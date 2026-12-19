@@ -621,3 +621,22 @@ def test_linked_topics_are_bounded(monkeypatch):
         else:
             with pytest.raises(ValueError):
                 pages._plans(raw)
+
+
+def test_research_questions_keep_registered_first_pair():
+    """04 §4：首项比较按提案表达的研究顺序展示，不能用规范 JSON 的键名字母序代替。"""
+    from rsi import pwm_pilot
+
+    root, plans = _follow_plan()
+    recipes = root.parents[1] / "recipes"
+    for plan in plans:
+        key = plan["key"] if plan["key"] != "windows" else "window"
+        proposal = getattr(pwm_pilot, key + "_proposal")(recipes)
+        ids = {arm: label for arm, label, _, _ in plan["design"]}
+        expected = [[ids[k] for k in pair] for pair in proposal["classes"]["contrasts"].values()]
+        listed = [p for p in plan["contrasts"] if len(p) == 2]
+        # 全部比较均存在也不能保证第一项正确。模拟按名称重排后挤掉主检验的情况。
+        assert sorted(listed) == sorted(expected)
+        assert plan["contrasts"][0] == expected[0]
+        shifted = [*listed[1:], listed[0]]
+        assert sorted(shifted) == sorted(expected) and shifted[0] != expected[0]

@@ -245,7 +245,7 @@ def _validate_training(pilot, study, arms):
 
 
 # 07 §5.4：发布脚本只认已复核的研究问题、配方顺序和任务图，不接受执行端的自由文本。
-PLAN_DIGEST = "f5cf014cc022bdc285e00af88aaf1fe252a45dd90f89640ce97eb0259a133a11"
+PLAN_DIGEST = "4ac21c0a30e52a53f48de4d136c908e6bd85ac194ba6e6a39fb52153808eb049"
 
 
 def _plans(raw):
