@@ -245,7 +245,7 @@ def _validate_training(pilot, study, arms):
 
 
 # 07 §5.4：发布脚本只认已复核的研究问题、配方顺序和任务图，不接受执行端的自由文本。
-PLAN_DIGEST = "e746c16064267864898a7219b8a2a666b6310a3b3871d8ea0192e1f2e7a846b2"
+PLAN_DIGEST = "f5cf014cc022bdc285e00af88aaf1fe252a45dd90f89640ce97eb0259a133a11"
 
 
 def _plans(raw):
@@ -259,7 +259,7 @@ def _plans(raw):
             v = plan[field]
             require(type(v) is str and re.fullmatch(pattern, v) and v not in seen, "路线、任务图或发布版本重复或无效")
             seen.add(v)
-        numeric(plan["topic"], 1, 6, integer=True)
+        numeric(plan["topic"], 1, 8, integer=True)
         numeric(plan["steps"], 1, 2**53 - 1, integer=True)
         names, labels = set(), set()
         for arm, label, explanation, size in plan["design"]:
