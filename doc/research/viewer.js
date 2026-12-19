@@ -475,16 +475,35 @@ function pairedRows(r){
  })
  return pairs
 }
-function comparisonRows(r){
- if(!r.info.verified)return ''
+function roundMeans(r){
+ if(!r.info.verified)return []
  const byLabel=Object.fromEntries(r.design.map(([arm,k])=>[k,r.info.rows.filter(z=>z.arm===arm)]))
  const mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length
- const pairs=pairedRows(r)
- const means=r.design.map(([,k,desc,size])=>{
+ return r.design.map(([,k,desc,size])=>{
    const rows=byLabel[k]
    return {k,desc,size,auc:mean(rows.map(v=>v.val_auc)),ap:mean(rows.map(v=>v.val_ap)),
     cost:rows.reduce((a,b)=>a+b.card_hours,0),peak:Math.max(...rows.map(v=>v.peak_bytes))/2**30}
  })
+}
+
+// 04 §4。等待本轮整批核验时，明确标注上一轮的登记主候选。不能挑已结算的高分项。
+function previousResult(r){
+ if(r.info.verified)return ''
+ const last=followups.find(p=>p.key===r.previous)
+ if(!last?.info.verified||last.info.stop)return ''
+ const [e,j,main]=roundMeans(last)
+ const item=(name,value)=>`<div><dt>${name}</dt><dd>${value}</dd></div>`
+ return `<aside class="last-result" aria-label="上一轮已核验结果" data-source="${safe(last.key)}">
+   <div><span>上一轮已核验</span>${a('pwm/'+last.key,roundName(last)+' →')}</div>
+   <dl>${item(safe(main.k)+' · AUC',num(main.auc))}${item(safe(main.k)+' · AP',num(main.ap))}
+   ${item('相对 E · ΔAUC',signed(main.auc-e.auc))}${item('相对 J · ΔAUC',signed(main.auc-j.auc))}</dl>
+   <p>上一轮主候选 ${safe(main.k)}，训练内三个配对种子的均值。E 为主网，J 为容量参照。两者均为单网，尚未比较强树。</p>
+ </aside>`
+}
+function comparisonRows(r){
+ if(!r.info.verified)return ''
+ const means=roundMeans(r)
+ const pairs=pairedRows(r)
  const ref=means[0].auc
  const scale=Math.max(1e-12,...means.map(v=>Math.abs(v.auc-ref)))
  const chart=means.map(({k,auc,ap})=>{
@@ -516,7 +535,7 @@ function followPage(r,view='pwm'){
  ${sub('任务图摘要')}${code(info.study)}<div class="links">${ext(repo+'/commit/'+release,'运行版本 '+release.slice(0,7))}${ext(repo+'/blob/'+release+'/doc/pwm/'+key+'.md','预登记方案')}</div></article>`
  if(view==='timeline')return head+links+record+source
  if(view==='decisions')return head+links+rules+(comparisonRows(r)||progress)+source
- return head+links+(info.verified?comparisonRows(r)+progress:progress)+rules+source
+ return head+links+(info.verified?comparisonRows(r)+progress:previousResult(r)+progress)+rules+source
 }
 
 // 04 §4。固定每轮登记时的主候选，避免把事后挑出的最高分串成一条虚假的提升曲线。
@@ -594,7 +613,12 @@ const studies=[
   '十个语义组各有八维表示。保持相同投影权重，按组改变输出通道的顺序，区分内容和偏置的贡献。',
   '正向与反向重排都应稳定超过原配方和统一重排。若依赖一个特定顺序，就停止按组重排。',
   '人工构造的线性投影在组均值上可从 8 个独立方向增至 64 个。仅限这一步，不代表整网容量或真实收益。',
-  'https://arxiv.org/pdf/2106.11959#page=9','FT-Transformer · 特征偏置消融']
+  'https://arxiv.org/pdf/2106.11959#page=9','FT-Transformer · 特征偏置消融'],
+ ['个人基准','同样的变化，对稳定用户和波动用户意味着什么？','人工反例',
+  '用过去四周估计个人水平和波动。分别测试减去个人均值、按波动缩放、两者同时使用和两者都不做。原网络仍能看到当期水平。',
+  '同时校正须在三个配对种子的 AUC、AP 上都超过各单独校正、同容量未校正、相邻周水平及原配方。未获支持就不继续调整个人窗口。',
+  '两段人工历史的均值、上周值和当期值都一样。按波动缩放后，同一次上升的编码可以从 0.667 变为 0.536。这是特征值，不能当成 AUC。',
+  'https://github.com/ts-kim/RevIN','RevIN · 逐序列归一化']
 ]
 function agendaLink(){
  return groupingInfo?`<div class="agenda-link">${a('pwm/agenda','研究方向与停止条件 →')}<span>用户状态演化 · 已完成的检验与后续假设</span></div>`:''
@@ -602,6 +626,15 @@ function agendaLink(){
 // 03 §4.2：不把旧版首轮、跨期试验和未扣费的预留算进当前五窗账。
 function currentLedger(){
  const runs=[bridgeInfo,groupingInfo,...followups.map(d=>d.info)].filter(Boolean)
+ // 04 §4。区分计费训练次数与重复对照。只统计整批核验的配置名，不推断跨版本等价。
+ const checked=runs.filter(d=>d.verified&&!d.stop).flatMap(d=>d.rows)
+ const seen=new Set(), repeated=checked.filter(row=>{
+   const k=JSON.stringify([row.arm,row.seed])
+   if(seen.has(k))return true
+   seen.add(k)
+   return false
+ })
+ const reuse=checked.length?`<p class="ledger-repeat">已核验的 ${checked.length} 次训练涉及 ${new Set(checked.map(row=>row.arm)).size} 个配置名。按配置名和种子计有 ${seen.size} 种组合，另有 ${repeated.length} 次重复，占 ${num(repeated.reduce((n,row)=>n+row.card_hours,0),2)} 卡时。重复项照常计费，不增加独立验证人群。</p>`:''
  const closed=runs.flatMap(d=>d.rows).filter(x=>x.state==='settled'||x.state==='failed')
  const totals=[
    ['已核验整轮',runs.filter(d=>d.verified).length,'轮'],
@@ -612,7 +645,7 @@ function currentLedger(){
  return `<section class="ledger-line" aria-label="契约 1.5 五窗累计">
   <h2>五窗累计 <small>契约 1.5 · 从第二轮起</small></h2>
   <dl>${totals.map(([title,value,unit])=>`<div><dt>${title}</dt><dd><b>${value}</b> ${unit}</dd></div>`).join('')}</dl>
- </section>`
+ </section>${reuse}`
 }
 function agendaPage(){
  const recent=currentRound(),g=recent?.info??groupingInfo
@@ -635,7 +668,7 @@ function agendaPage(){
    }
    return `
    <article class="paper agenda-item">
-    <header><span class="kicker">0${i+1}　${kind}</span>${test?roundBadge(test):badge(stage,i<2?'warn':'')}</header>
+    <header><span class="kicker">${String(i+1).padStart(2,'0')}　${kind}</span>${test?roundBadge(test):badge(stage,i<2?'warn':'')}</header>
     <h2>${title}</h2><p>${idea}</p>
     <dl><dt>现有证据</dt><dd>${note}</dd><dt>停止条件</dt><dd>${stop}</dd></dl>
     <footer>${ext(url.startsWith('https://')?url:survey+url,label)}${path.map(r=>a('pwm/'+r.key,r.number+' · 查看实验 →')).join('')}</footer>

@@ -543,6 +543,14 @@ def test_ongoing_work_is_separate_from_completed_rounds(tmp_path, monkeypatch):
         assert "evidenceTrail()" in js and "每轮主候选与主网 E 的距离" in js
         assert "if(!run.verified)return '—'" in js
         assert "if(!r.info.verified)return ''" in js and "comparisonRows(r)" in js
+        # 04 §4：只读直接前序的核验结果，不能从在途项或多个历史主候选中挑分。
+        proof = js.split("function previousResult(r){", 1)[1].split("function comparisonRows(r){", 1)[0]
+        assert "if(r.info.verified)return ''" in proof
+        assert "p.key===r.previous" in proof and "if(!last?.info.verified||last.info.stop)return ''" in proof
+        assert "const [e,j,main]=roundMeans(last)" in proof and "r.info.rows" not in proof
+        assert "previousResult(r)+progress" in js
+        assert "runs.filter(d=>d.verified&&!d.stop)" in js
+        assert "JSON.stringify([row.arm,row.seed])" in js and "ledger-repeat" in js
         assert "previous.verified&&!info.verified" in js
         with pytest.raises(ValueError):
             pages.build(root, out=tmp_path/"missing", followup=paths, **{**files, "grouping": None})
@@ -610,13 +618,13 @@ def test_followup_design_is_pinned_and_distinct(monkeypatch):
 
 
 def test_linked_topics_are_bounded(monkeypatch):
-    """07 §5.4：分组通道的人工反例也有独立问题。超过已列出的问题数时拒绝。"""
+    """07 §5.4：分组通道及个人基准的人工反例也有独立问题。超过已列出的问题数时拒绝。"""
     import hashlib
     _, plans = _follow_plan()
-    for n in [7, 8, 9, 10, 0, True]:
+    for n in [7, 8, 9, 10, 11, 0, True]:
         raw = json.dumps([dict(plans[0], topic=n)], ensure_ascii=False).encode()
         monkeypatch.setattr(pages, "PLAN_DIGEST", hashlib.sha256(raw).hexdigest())
-        if n in (7, 8, 9):
+        if n in (7, 8, 9, 10):
             assert pages._plans(raw)[0]["topic"] == n
         else:
             with pytest.raises(ValueError):
