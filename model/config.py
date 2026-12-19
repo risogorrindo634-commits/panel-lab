@@ -133,6 +133,8 @@ class ModelConfig:
     #: 04 §4：变化幅度在分组前还是分组后提取。零期表示同容量当期对照。
     pwm_change: str = "off"
     pwm_lags: int = 0
+    # 04 §4：双通道的周距权重。f 为一周半衰期，s 为四周，u 为等权。
+    pwm_memory: str = "off"
 
     def __post_init__(self) -> None:
         if (self.pwm not in ("off", "block", "factored", "local")
@@ -140,6 +142,9 @@ class ModelConfig:
                 or type(self.pwm_state) is not bool or type(self.pwm_causal) is not bool
                 or type(self.pwm_bridge_mean) is not bool or type(self.pwm_readout_mean) is not bool):
             raise ConfigError("03 §1：PWM 的跨期通道、分组或布尔开关无效")
+        if (self.pwm_memory not in ("off", "fs", "sf", "ff", "ss", "uu")
+                or (self.pwm_memory != "off" and (self.pwm != "factored" or not self.pwm_causal))):
+            raise ConfigError("04 §4：双通道记忆只允许因果分解模型的指定组合")
         if (self.pwm_change not in ("off", "field", "group")
                 or type(self.pwm_lags) is not int or self.pwm_lags < 0
                 or (self.pwm_change == "off" and self.pwm_lags)
@@ -187,6 +192,8 @@ class ModelConfig:
         if self.first_week == "off":
             # 旧配方、省略此字段的权重继续沿用原先摘要。
             out.pop("first_week")
+        if self.pwm_memory == "off":
+            out.pop("pwm_memory")
         if self.pwm_change == "off":
             out.pop("pwm_change")
             out.pop("pwm_lags")

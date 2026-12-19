@@ -32,6 +32,8 @@
 
 [第 5 轮回顾](yambda-05.md) · [第 6 轮逐列历史对照](history.md)
 
+[第 6 轮回顾](yambda-06.md) · [第 7 轮快慢状态对照](memory.md)
+
 ## 机制差异
 
 | 路径 | M4 逐列网络及 smoke | 登记的 E / J | PWM 监督原型 |
