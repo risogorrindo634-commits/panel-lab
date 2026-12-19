@@ -54,7 +54,7 @@
 问题摘要为 `6ab0f59613132ebc885f78c600589080ba519b5507b6b375f232b99d161a9281`，类别和配方摘要为 `b0f18d380e307a97a0a2859ef95202523152333540ecb618730943121cad3f27`。下面的命令只作验收与回看，不启动服务或签发授权。
 
 ```bash
-python3 -B -m doc.pwm.pilot --recipes "$PWD/recipes"
+python3 -B -m doc.pwm.pilot --grid --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_grid.py tests/test_m9_device_pool.py tests/test_m9_intake.py
 python3 -B -m doc.pwm.bridge_review --grid --code "$PWD" --feedback "$INBOX/round-1.json"
 ```
