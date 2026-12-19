@@ -44,7 +44,8 @@ def test_opposite_changes_cancel_only_after_grouping():
         torch.testing.assert_close(early[:, 1:] - late[:, 1:], torch.ones_like(early[:, 1:]))
 
 
-@pytest.mark.parametrize("mode, lags", [("field", 0), ("field", 3), ("field", 11), ("group", 3), ("group", 11)])
+@pytest.mark.parametrize("mode, lags", [("field", 0), ("field", 1), ("field", 3), ("field", 11),
+                                         ("group", 1), ("group", 3), ("group", 11)])
 @pytest.mark.parametrize("grouping", ["semantic", "balanced", "single"])
 def test_change_is_trainable_causal_and_layout_safe(tmp_path, mode, lags, grouping):
     plan = _plan(n_numeric=11, n_periods=12)
@@ -117,13 +118,17 @@ def test_matched_history_plan_is_the_active_version():
     assert device_pool.workload(v) != device_pool.workload(old)
     assert device_pool.job_hours(v, 7199) == 48
     pair, base = v["pair"], pwm_pilot.HISTORY_PARENT
-    new = ["pwm_field11", "pwm_group11", "pwm_field3", "pwm_group3", "pwm_field0"]
+    pairs = v["classes"]["contrasts"]
+    assert pairs["before_short"] == ["pwm_field1", "pwm_group1"]
+    for name, ref in (("level", "pwm_field0"), ("original", base), ("capacity", "joint_J"), ("incumbent", "joint_E")):
+        assert pairs["recent_"+name] == ["pwm_field1", ref]
+    new = ["pwm_field11", "pwm_group11", "pwm_field1", "pwm_group1", "pwm_field0"]
     assert list(pair) == v["classes"]["order"] == ["joint_E", "joint_J", new[0], base, *new[1:]]
     for k in ("joint_E", "joint_J", base):
         assert pair[k] == old["pair"][k]
     assert all(m["train"] == pair[base]["train"] for m in pair.values())
     assert len({schema.digest(m["model"]) for m in pair.values()}) == 8
-    for name, mode, lags in zip(new, ["field", "group", "field", "group", "field"], [11, 11, 3, 3, 0], strict=True):
+    for name, mode, lags in zip(new, ["field", "group", "field", "group", "field"], [11, 11, 1, 1, 0], strict=True):
         assert pair[name]["model"] == dict(pair[base]["model"], pwm_change=mode, pwm_lags=lags)
         assert q["shapes"][name]["parameters"] == q["shapes"][base]["parameters"] + 128
     with pytest.raises(schema.Blocked):

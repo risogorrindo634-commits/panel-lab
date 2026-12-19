@@ -221,8 +221,9 @@ HISTORY_PARENT = GRID_PARENT
 HISTORY_MAIN = "pwm_field11"
 HISTORY_CONTROLS = {
     "pwm_group11": dict(pwm_change="group"),
-    "pwm_field3": dict(pwm_lags=3),
-    "pwm_group3": dict(pwm_change="group", pwm_lags=3),
+    # 04 §4：第四轮短窗优于四周差分，改用紧邻上一周，另和等参数当期投影配对。
+    "pwm_field1": dict(pwm_lags=1),
+    "pwm_group1": dict(pwm_change="group", pwm_lags=1),
     "pwm_field0": dict(pwm_lags=0),
 }
 
@@ -242,9 +243,11 @@ def history_proposal(directory):
         else:
             pair[k] = dict(name=k, model={**main, **HISTORY_CONTROLS.get(k, {})}, train=dict(base["train"]))
         recipe(pair[k])
-    contrasts = dict(before_full=[HISTORY_MAIN, "pwm_group11"], before_short=["pwm_field3", "pwm_group3"],
-                     span_field=[HISTORY_MAIN, "pwm_field3"], span_group=["pwm_group11", "pwm_group3"],
+    contrasts = dict(before_full=[HISTORY_MAIN, "pwm_group11"], before_short=["pwm_field1", "pwm_group1"],
+                     span_field=[HISTORY_MAIN, "pwm_field1"], span_group=["pwm_group11", "pwm_group1"],
                      level=[HISTORY_MAIN, "pwm_field0"], original=[HISTORY_MAIN, HISTORY_PARENT],
+                     recent_level=["pwm_field1", "pwm_field0"], recent_original=["pwm_field1", HISTORY_PARENT],
+                     recent_capacity=["pwm_field1", "joint_J"], recent_incumbent=["pwm_field1", "joint_E"],
                      capacity=[HISTORY_MAIN, "joint_J"], incumbent=[HISTORY_MAIN, "joint_E"])
     classes = dict(main=[*BASELINES, HISTORY_MAIN, HISTORY_PARENT], parent=HISTORY_MAIN,
                    controls={k: dict(changes=dict(diff)) for k, diff in HISTORY_CONTROLS.items()},
