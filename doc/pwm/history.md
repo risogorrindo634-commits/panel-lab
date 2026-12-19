@@ -46,7 +46,7 @@
 问题摘要为 `e9c97e793c137be4a1509d90bf94cfbd22ca3eec914033bba071d9fb24218d87`，类别与配方摘要为 `b16c5d1fb9263a28c5aa88342f92f32b3f3cb1815ef1491ae79617a80f8cdba9`。本地入口仅复算提案、人工反例和经执行端验签的回传。
 
 ```bash
-python3 -B -m doc.pwm.pilot --recipes "$PWD/recipes"
+python3 -B -m doc.pwm.pilot --history --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_history.py tests/test_m9_device_pool.py tests/test_m9_intake.py
 python3 -B -m doc.pwm.bridge_review --history --code "$PWD" --feedback "$INBOX/round-1.json"
 ```
