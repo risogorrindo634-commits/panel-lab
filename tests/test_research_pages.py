@@ -607,3 +607,36 @@ def test_followup_design_is_pinned_and_distinct(monkeypatch):
         monkeypatch.setattr(pages, "PLAN_DIGEST", pages.digest(data))
         with pytest.raises(ValueError):
             pages._plans(data)
+
+
+def test_linked_topics_are_bounded(monkeypatch):
+    """07 §5.4：组内加权与分组跨周各有一个问题。超过已列出的问题数时拒绝。"""
+    import hashlib
+    _, plans = _follow_plan()
+    for n in [7, 8, 9, 0, True]:
+        raw = json.dumps([dict(plans[0], topic=n)], ensure_ascii=False).encode()
+        monkeypatch.setattr(pages, "PLAN_DIGEST", hashlib.sha256(raw).hexdigest())
+        if n in (7, 8):
+            assert pages._plans(raw)[0]["topic"] == n
+        else:
+            with pytest.raises(ValueError):
+                pages._plans(raw)
+
+
+def test_research_questions_keep_registered_first_pair():
+    """04 §4：首项比较按提案表达的研究顺序展示，不能用规范 JSON 的键名字母序代替。"""
+    from rsi import pwm_pilot
+
+    root, plans = _follow_plan()
+    recipes = root.parents[1] / "recipes"
+    for plan in plans:
+        key = plan["key"] if plan["key"] != "windows" else "window"
+        proposal = getattr(pwm_pilot, key + "_proposal")(recipes)
+        ids = {arm: label for arm, label, _, _ in plan["design"]}
+        expected = [[ids[k] for k in pair] for pair in proposal["classes"]["contrasts"].values()]
+        listed = [p for p in plan["contrasts"] if len(p) == 2]
+        # 全部比较均存在也不能保证第一项正确。模拟按名称重排后挤掉主检验的情况。
+        assert sorted(listed) == sorted(expected)
+        assert plan["contrasts"][0] == expected[0]
+        shifted = [*listed[1:], listed[0]]
+        assert sorted(shifted) == sorted(expected) and shifted[0] != expected[0]

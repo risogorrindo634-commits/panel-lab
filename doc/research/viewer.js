@@ -460,8 +460,8 @@ function followProgress(r){
  <p>${safe(r.question)}${info.verified?'仅作训练内选优。':'整轮核验后显示配对差值。'}</p>
  <p class="route-next">${a('pwm/'+r.key,'查看'+r.title+' →')}</p></div>`
 }
-function comparisonRows(r){
- if(!r.info.verified)return ''
+function pairedRows(r){
+ if(!r.info.verified)return []
  const byLabel=Object.fromEntries(r.design.map(([arm,k])=>[k,r.info.rows.filter(x=>x.arm===arm)]))
  const mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length
  // 成对相减，只整理原报告末轮标量。每个种子的预测和测试标签均不出现在网页。
@@ -473,6 +473,13 @@ function comparisonRows(r){
    const label=c?'('+a+' − '+b+') − ('+c+' − '+d+')':a+' − '+b
    return values.map((v,i)=>[safe(label),i?'ΔAP':'ΔAUC',...v.map(signed),signed(mean(v)),sign])
  })
+ return pairs
+}
+function comparisonRows(r){
+ if(!r.info.verified)return ''
+ const byLabel=Object.fromEntries(r.design.map(([arm,k])=>[k,r.info.rows.filter(z=>z.arm===arm)]))
+ const mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length
+ const pairs=pairedRows(r)
  const means=r.design.map(([,k,desc,size])=>{
    const rows=byLabel[k]
    return {k,desc,size,auc:mean(rows.map(v=>v.val_auc)),ap:mean(rows.map(v=>v.val_ap)),
@@ -532,7 +539,7 @@ function evidenceTrail(){
    const status=run.stop?'已停止':run.verified?'已核验':'核验前'
    return [a('pwm/'+key,title),safe(tag),closed.length+' / '+run.rows.length+' · '+status,diff('val_auc'),diff('val_ap'),num(cost,2)]
  })
- return `<section class="paper trail">
+ return `<section class="paper round-evidence">
   <div class="linehead"><h2>每轮主候选与主网 E 的距离</h2>${badge('训练内 · 三个配对种子')}</div>
   ${table(['实验','候选','结算','ΔAUC','ΔAP','全轮卡时'],rows)}
   ${sub('只列事先选定的主候选。正值表示主候选高于同批复训的 E。点击实验查看全部消融和逐种子记录。未核验不展示分数，卡时只计已结算项。')}
@@ -572,10 +579,35 @@ const studies=[
   '从可见历史中的早期位置预测其后若干周，目标均须在任务锚点内。先以无辅助损失的同结构模型为对照。',
   '若打乱未来顺序后效果不变，或控制额外训练步数后收益消失，就放弃该解释。',
   '现有五窗监督入口不开放该训练目标。此处只记录提案，没有使用未来标签。',
-  'case-studies/netflix/README.md#L619-L620','Netflix · 未来窗口']
+  'case-studies/netflix/README.md#L619-L620','Netflix · 未来窗口'],
+ ['组内权重','同组的字段应该同等重要吗？','研究提案',
+  '固定语义分组，比较按当前表示调整权重、每列固定偏好，以及只缩放整组的等容量模型。',
+  '只有动态权重同时胜过固定权重和整组缩放，才继续检验组内选择。否则不把幅度变化当成选择收益。',
+  '十个语义组的宽度从 4 到 196 列。第三轮比较了分组方式，没有单独改变组内权重。',
+  'https://arxiv.org/abs/1908.07442','TabNet · 字段选择'],
+ ['分组跨周','每个组应该自己挑选历史周吗？','研究提案',
+  '原模型在跨周前又把十个组压成一个均值。保持参数量，分别让每组自己挑周、保留本组内容，或同时做两件事。',
+  '分组方案要同时提高原模型和同计算量共享方案的 AUC 与 AP。缺少配对支持就不扩大规模。',
+  '只对调早期两组的记录，逐周均值不变。这是均值可能丢掉历史对应关系的一个反例，无法推断真实收益。',
+  'https://arxiv.org/abs/1912.12180','轴向注意力 · 分维度计算']
 ]
 function agendaLink(){
  return groupingInfo?`<div class="agenda-link">${a('pwm/agenda','研究方向与停止条件 →')}<span>用户状态演化 · 已完成的检验与后续假设</span></div>`:''
+}
+// 03 §4.2：不把旧版首轮、跨期试验和未扣费的预留算进当前五窗账。
+function currentLedger(){
+ const runs=[bridgeInfo,groupingInfo,...followups.map(d=>d.info)].filter(Boolean)
+ const closed=runs.flatMap(d=>d.rows).filter(x=>x.state==='settled'||x.state==='failed')
+ const totals=[
+   ['已核验整轮',runs.filter(d=>d.verified).length,'轮'],
+   ['已结算训练',closed.filter(x=>x.state==='settled').length,'项'],
+   ['失败',closed.filter(x=>x.state==='failed').length,'项'],
+   ['累计成本',num(closed.reduce((n,x)=>n+x.card_hours,0),2),'卡时']
+ ]
+ return `<section class="ledger-line" aria-label="契约 1.5 五窗累计">
+  <h2>五窗累计 <small>契约 1.5 · 从第二轮起</small></h2>
+  <dl>${totals.map(([title,value,unit])=>`<div><dt>${title}</dt><dd><b>${value}</b> ${unit}</dd></div>`).join('')}</dl>
+ </section>`
 }
 function agendaPage(){
  const recent=currentRound(),g=recent?.info??groupingInfo
@@ -587,7 +619,15 @@ function agendaPage(){
  const detail=summarize.map(({state,label,n})=>`<span><i class="phase-${state}"></i>${label} ${n}</span>`).join('')
  const active=studies.map(([kind,title,stage,idea,stop,note,url,label],i)=>{
    const path=followups.filter(r=>r.topic===i+1), test=path.at(-1)
-   if(test)note=test.info.verified?'已核验 '+test.info.rows.length+' 项训练。详细页可查三种子配对差、成本和停止条件。':test.summary
+   const next=test&&followups.find(r=>r.previous===test.key)
+   if(test){
+     note=safe(test.summary)
+     if(test.info.verified){
+       const [auc,ap]=pairedRows(test)
+       note=auc[0]+' 的平均 ΔAUC '+auc[5]+'，ΔAP '+ap[5]+'。两项指标的三个配对种子'+auc[6]+'。'
+       if(next)note+='<span class="agenda-decision">'+safe(next.prior)+'</span>'
+     }
+   }
    return `
    <article class="paper agenda-item">
     <header><span class="kicker">0${i+1}　${kind}</span>${test?roundBadge(test):badge(stage,i<2?'warn':'')}</header>
@@ -605,8 +645,9 @@ function agendaPage(){
    <p>${recent?safe(recent.prior)+' '+safe(recent.summary):'把时间注意力限制在当周后，组均值仍有帮助。这一轮固定网络，检验是否需要保留多个字段组。'}已启动包含读取和准备数据，不能据此推断设备利用率。</p>
    <div class="links">${recent?roundLinks(recent)+a('pwm/'+recent.previous,'上一轮证据'):a('pwm/bridge','第二轮 · 配对证据')+a('pwm/grouping','第三轮 · 分组对照')+a('timeline/grouping','逐项进度')+a('decisions/grouping','如何取舍')}</div>
   </section>
+  ${currentLedger()}
   ${evidenceTrail()}
-  <div class="linehead agenda-heading"><h2>六个研究问题</h2>${ext(survey+'rsi-framework/design.md#L106-L113','AIResearch · 实验设计')}</div>
+  <div class="linehead agenda-heading"><h2>研究问题与停止条件</h2>${ext(survey+'rsi-framework/design.md#L106-L113','AIResearch · 实验设计')}</div>
   <section class="agenda-grid" aria-label="候选研究方向">${active}</section>
   <p class="sub">研究目标不变。逐期与独立锁定均须对冻结强树和同输入强树严格领先 0.200 AUC，并满足其余判定条件。训练内留出用于选优，不能证明达标。</p>`
 }
@@ -642,10 +683,10 @@ function routesPage(){
    <h2>用户状态演化模型 <em>PWM</em></h2>
    ${routeProgress(true)}${agendaLink()}
    <div class="ways">
-    ${pilotInfo?way('pwm/yambda','第一轮 · Yambda 五窗训练','三组主比较，四组结构消融。固定 3 个种子，只比较训练内留出。',badge(pilotStatus(),pilotInfo.stop?'bad':pilotInfo.verified?'good':'warn')):''}
-    ${pilotInfo?.verified?way('pwm/bridge','第二轮 · 组均值与跨周传递','拆开同期令牌、消息来源和每周读出，查看五个问题的配对设计。',bridgeBadge()):''}
     ${[...followups].reverse().map(r=>way('pwm/'+r.key,roundName(r),r.question,roundBadge(r))).join('')}
     ${groupingInfo?way('pwm/grouping','第三轮 · 字段分组','把 346 列按语义、均衡或单组聚合，用三个配对种子比较。',groupingBadge()):''}
+    ${pilotInfo?.verified?way('pwm/bridge','第二轮 · 组均值与跨周传递','拆开同期令牌、消息来源和每周读出，查看五个问题的配对设计。',bridgeBadge()):''}
+    ${pilotInfo?way('pwm/yambda','第一轮 · Yambda 五窗训练','三组主比较，四组结构消融。固定 3 个种子，只比较训练内留出。',badge(pilotStatus(),pilotInfo.stop?'bad':pilotInfo.verified?'good':'warn')):''}
     ${way('pwm/bundle','合成对照 · 整体替换','保持训练方法一致，把原有逐列网络换成多组状态模型。在两个合成时期都落后。',badge(pwmDirection(0),'bad'))}
     ${way('pwm/groups','合成对照 · 分组消融','保持参数量一致，比较单组与多组。两期都没有足够证据支持多组更好。',badge(pwmDirection(1)))}
     ${pilotInfo?'':way('decisions/pwm','下一步怎样选','为什么先查末期捷径，再查状态写入？哪项观察能否定这些解释？',badge('待检验'))}
