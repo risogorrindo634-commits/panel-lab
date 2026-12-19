@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from math import log
 
 import torch
 from torch import nn
@@ -181,6 +182,38 @@ class _ScaleMemory(nn.Module):
         return x + torch.cat((a, b), dim=-1) @ self.out
 
 
+class _WeekMatch(nn.Module):
+    """04 §4：比较同一个用户内的内容匹配、时距与二者叠加。不检索其他用户。"""
+
+    def __init__(self, plan: ColumnPlan, cfg: ModelConfig):
+        super().__init__()
+        step = torch.arange(plan.n_periods, dtype=torch.float32)
+        self.register_buffer("gap", step[:, None] - step[None, :], persistent=False)
+        self.content, self.decay = {
+            "combined": (1, 1), "similar": (1, 0), "recent": (0, 1),
+            "flat": (0, 0), "opposite": (-1, 1),
+        }[cfg.pwm_match]
+        # 与未开启路径的模型从同一个函数出发，不额外消耗随机数。
+        self.projection = nn.Parameter(torch.zeros(cfg.d_col, cfg.d_col))
+
+    def weights(self, x, present):
+        """01 §9：当期只作查询，候选为有观测的严格过去。没有可见历史时得到全零。"""
+        known = present.bool()
+        allowed = known & known.transpose(1, 2) & (self.gap > 0)
+        # 共享各组的匹配权重。每期只在自己的特征维归一化，不拿未来周做中心化。
+        unit = nn.functional.normalize(x.flatten(2).float(), dim=-1, eps=1e-4)
+        similarity = torch.bmm(unit, unit.transpose(1, 2)).clamp(-1., 1.)
+        # 同向与正交的比值为四倍。近因半衰期与慢状态通道一致，固定四周。
+        score = log(4.) * self.content * similarity - (log(2.) / 4.) * self.decay * self.gap
+        # 不能用全负无穷的 softmax。先用有限值排除非法位置，再清空无历史行。
+        return torch.softmax(score.masked_fill(~allowed, -1e9), dim=-1) * allowed
+
+    def forward(self, x, present):
+        weights = self.weights(x, present).to(x.dtype)
+        reference = torch.bmm(weights, x.flatten(2)).reshape_as(x)
+        return x + reference @ self.projection
+
+
 class PwmMixer(DomainMixer):
     """保留到同期注意力之前的组令牌，形状为 (B, P, G, D)。"""
 
@@ -214,6 +247,7 @@ class PwmMixer(DomainMixer):
         self.window = _WindowEmbedding(self.plan, cfg) if cfg.pwm_span else None
         self.change = _ColumnChange(self.plan, cfg) if cfg.pwm_change != "off" else None
         self.memory = _ScaleMemory(self.plan, cfg) if cfg.pwm_memory != "off" else None
+        self.match = _WeekMatch(self.plan, cfg) if cfg.pwm_match != "off" else None
         grid = None
         if cfg.pwm_grid != "default":
             if not self.plan.n_numeric:
@@ -243,6 +277,8 @@ class PwmMixer(DomainMixer):
             record.update(version=5, change=c.pwm_change, lags=c.pwm_lags)
         if self.memory is not None:
             record.update(version=6, memory=c.pwm_memory, rates=list(self.memory.rates))
+        if self.match is not None:
+            record.update(version=7, match=c.pwm_match, half_life=4, cosine_ratio=4)
         return record
 
     def _edges(self, edges):
@@ -314,6 +350,8 @@ class PwmMixer(DomainMixer):
             means = self.change(means, batch.present)
         if self.memory is not None:
             means = self.memory(means, batch.present)
+        if self.match is not None:
+            means = self.match(means, batch.present)
         return self.out(means) + self.presence(batch.present).unsqueeze(2)
 
 class _Attention(nn.Module):
