@@ -114,6 +114,37 @@ class _WindowEmbedding(nn.Module):
         return torch.einsum("bpcf,cfd->bpcd", features, self.weight[sl])
 
 
+class _ColumnChange(nn.Module):
+    """04 §4：比较先度量列内变化再合并，和先合并再度量变化。两条路共享同一公式。"""
+
+    def __init__(self, plan: ColumnPlan, cfg: ModelConfig):
+        super().__init__()
+        if cfg.pwm_lags >= plan.n_periods:
+            raise ModelError("04 §4：回看期数不能超过首期之后可见的历史长度")
+        self.lags = cfg.pwm_lags
+        t = torch.arange(plan.n_periods)
+        gap = t[:, None] - t[None, :]
+        self.register_buffer("history", ((gap > 0) & (gap <= self.lags)).float(), persistent=False)
+        # 不消耗随机数。与原配方的起点逐位相同，变化方向与幅度分别有可训练系数。
+        self.weight = nn.Parameter(torch.zeros(2 * cfg.d_col, cfg.d_col))
+
+    def difference(self, x: torch.Tensor, present: torch.Tensor) -> torch.Tensor:
+        """01 §9：只用更早且出席的周期形成参照，分母为空时没有可比较的变化。"""
+        if self.lags == 0:
+            # 无额外历史的同参数对照，用同一投影提取当期水平及其绝对值。
+            return x
+        selected = self.history.unsqueeze(0) * present.transpose(1, 2)
+        count = selected.sum(dim=-1, keepdim=True)
+        weights = (selected / count.clamp_min(1)).to(x.dtype)
+        reference = torch.bmm(weights, x.flatten(2)).reshape_as(x)
+        return (x - reference) * (count > 0).unsqueeze(-1)
+
+    def forward(self, x: torch.Tensor, present: torch.Tensor) -> torch.Tensor:
+        change = self.difference(x, present)
+        # 同一组内线性变化与均值可交换。绝对值能区分成员反向变化与所有成员不变。
+        return x + torch.cat((change, change.abs()), dim=-1) @ self.weight
+
+
 class PwmMixer(DomainMixer):
     """保留到同期注意力之前的组令牌，形状为 (B, P, G, D)。"""
 
@@ -145,6 +176,7 @@ class PwmMixer(DomainMixer):
         self.out = nn.Linear(cfg.d_col, cfg.d_model)
         self.presence = nn.Linear(1, cfg.d_model, bias=False)
         self.window = _WindowEmbedding(self.plan, cfg) if cfg.pwm_span else None
+        self.change = _ColumnChange(self.plan, cfg) if cfg.pwm_change != "off" else None
         grid = None
         if cfg.pwm_grid != "default":
             if not self.plan.n_numeric:
@@ -170,6 +202,8 @@ class PwmMixer(DomainMixer):
             record.update(version=4, grid=c.pwm_grid, fixed_edges=list(_GRID))
             if c.pwm_grid == "sparse":
                 record.update(tight_width=_TIGHT, min_tight=4)
+        if self.change is not None:
+            record.update(version=5, change=c.pwm_change, lags=c.pwm_lags)
         return record
 
     def _edges(self, edges):
@@ -216,6 +250,8 @@ class PwmMixer(DomainMixer):
             updated = x[:, :, :length] + correction
             x = updated if end == sl.stop else torch.cat((updated, x[:, :, length:]), dim=2)
         tokens = self.cell(x + group_lookup(self.types, self.kinds[sl]))
+        if self.cfg.pwm_change == "field":
+            tokens = self.change(tokens, batch.present)
         return group_sum(tokens, self.ids[sl], self.groups)
 
     def forward(self, enc: ColumnTokenEncoder, batch: TensorBatch, normalized, edges, chunks):
@@ -234,7 +270,10 @@ class PwmMixer(DomainMixer):
                 part = self._part(enc, batch, normalized, edges, sl)
             groups = groups + part
         # 01 §6：真实零值与缺席分开。枚举未知有自己的保留行，数值单元不允许为空。
-        return self.out(groups / self.counts) + self.presence(batch.present).unsqueeze(2)
+        means = groups / self.counts
+        if self.cfg.pwm_change == "group":
+            means = self.change(means, batch.present)
+        return self.out(means) + self.presence(batch.present).unsqueeze(2)
 
 class _Attention(nn.Module):
     """通用算子实现，注意力分数在单精度上归一化。每个查询至少可访问自身。"""

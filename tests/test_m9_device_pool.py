@@ -14,7 +14,7 @@ from test_m9_pwm_training import bridge_round, export, nodes, _wave
 from tools.mandate import apply
 
 
-def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False):
+def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False, grid=False):
     raw = [dict(host="a", slot="cpu")]
     raw.extend(dict(host=h, slot=i) for h in ("a", "b") for i in range(8))
     root = Path(__file__).resolve().parents[1]
@@ -23,6 +23,8 @@ def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=Fal
         plan = dict(pwm_pilot.outline(pair, initial=True), pair=pair)
     elif bridge:
         plan = pwm_pilot.bridge_proposal(root)
+    elif grid:
+        plan = pwm_pilot.grid_proposal(root/"recipes")
     elif windows:
         plan = pwm_pilot.window_proposal(root/"recipes")
     elif grouping:
@@ -52,8 +54,8 @@ def test_authorized_family_includes_new_candidate_but_not_training_change():
     plan = pwm_pilot.proposal(Path(__file__).resolve().parents[1])
     family = device_pool.plan_family(plan)
     updated = deepcopy(plan)
-    updated["pair"][pwm_pilot.GRID_PARENT]["model"]["pwm"] = "block"
-    updated["goal"]["primary"] = pwm_pilot.GRID_PARENT
+    updated["pair"][pwm_pilot.HISTORY_PARENT]["model"]["pwm"] = "block"
+    updated["goal"]["primary"] = pwm_pilot.HISTORY_PARENT
     assert family == device_pool.plan_family(updated)
     assert schema.digest(plan) != schema.digest(updated)
     for key, value in (("seeds", [1, 2, 3]), ("task", "other"), ("labels", "test")):
@@ -65,7 +67,7 @@ def test_authorized_family_includes_new_candidate_but_not_training_change():
     assert family != device_pool.plan_family(other)
     for key in ("pwm", "input_layer"):
         other = deepcopy(plan)
-        other["pair"][pwm_pilot.GRID_PARENT]["model"][key] = "invalid"
+        other["pair"][pwm_pilot.HISTORY_PARENT]["model"][key] = "invalid"
         with pytest.raises(core.LaunchError):
             device_pool.plan_family(other)
 
@@ -381,11 +383,20 @@ def test_prior_workload_cannot_be_relabelled_or_revived(tmp_path):
     assert not (directory/"3").exists() and schema.read(directory/"active") == staged
 
 
-@pytest.fixture(params=["windows", "grid"])
+# 03 §4.2：每次增加计划，都从紧邻的上一批承接余额，并保留历次回传的反例。
+_FOLLOWUP = {
+    "windows": (pwm_pilot.window_proposal, "grouping", 24, "pwm_level1", {"span_interaction"}),
+    "grid": (pwm_pilot.grid_proposal, "windows", 18, pwm_pilot.GRID_FIXED, set()),
+    "history": (pwm_pilot.history_proposal, "grid", 24, "pwm_field0", {"placement_interaction"}),
+}
+
+
+@pytest.fixture(params=_FOLLOWUP)
 def followup_round(request, monkeypatch):
     """验收保留旧版计划。只有在复算旧版时才替换入口。"""
-    if request.param == "windows":
-        monkeypatch.setattr(pwm_pilot, "proposal", lambda code: pwm_pilot.window_proposal(code/"recipes"))
+    if request.param != "history":
+        factory = _FOLLOWUP[request.param][0]
+        monkeypatch.setattr(pwm_pilot, "proposal", lambda code: factory(code/"recipes"))
     return request.param
 
 
@@ -396,9 +407,9 @@ def test_followup_has_new_plan_and_inherits_costs(followup_round, nodes, tmp_pat
 
     root = tmp_path.resolve()/"pool"/"joint"
     root.mkdir(parents=True)
-    window = followup_round == "windows"
-    count, arm = (24, "pwm_level1") if window else (18, pwm_pilot.GRID_FIXED)
-    old = _record(grouping=window, windows=not window)
+    expected, previous, count, arm, extra = _FOLLOWUP[followup_round]
+    prior_flag = {previous: True}
+    old = _record(**prior_flag)
     prior = _prior(old, apply(root, old))
     record = _record(prior, tag=followup_round)
     assert old["budget"]["family_sha256"] == record["budget"]["family_sha256"]
@@ -410,7 +421,6 @@ def test_followup_has_new_plan_and_inherits_costs(followup_round, nodes, tmp_pat
     cpu = nodes[0]
     _bind_devices(nodes, record, root)
     plan = pwm_pilot.proposal(cpu.paths["code"])
-    expected = pwm_pilot.window_proposal if window else pwm_pilot.grid_proposal
     assert plan == expected(cpu.paths["code"]/"recipes")
     order = [(name, s) for name in plan["classes"]["order"] for s in (17, 29, 43)]
     assert len(order) == count and not cpu.tune["comparisons"]
@@ -436,10 +446,10 @@ def test_followup_has_new_plan_and_inherits_costs(followup_round, nodes, tmp_pat
     flag = {followup_round: True}
     result = review(cpu.paths["code"], [feedback], **flag)
     assert result["trials"] == count and result["card_hours"] == pytest.approx(count*.01)
-    assert set(result["paired"]) == set(plan["classes"]["contrasts"]) | ({"span_interaction"} if window else set())
+    assert set(result["paired"]) == set(plan["classes"]["contrasts"]) | extra
     assert not result["registrable"] and not result["promoted"]
     with pytest.raises(schema.Blocked):
-        review(cpu.paths["code"], [feedback], grouping=window, windows=not window)
+        review(cpu.paths["code"], [feedback], **prior_flag)
     bad = deepcopy(feedback)
     for row in bad["packet"]["rows"]:
         if row["arm"] == arm:

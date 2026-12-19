@@ -130,6 +130,9 @@ class ModelConfig:
     pwm_span: int = 0
     #: 04 §4：默认沿用原数值编码。固定八段和稀疏列回退只用于因果分解网络。
     pwm_grid: str = "default"
+    #: 04 §4：变化幅度在分组前还是分组后提取。零期表示同容量当期对照。
+    pwm_change: str = "off"
+    pwm_lags: int = 0
 
     def __post_init__(self) -> None:
         if (self.pwm not in ("off", "block", "factored", "local")
@@ -137,6 +140,11 @@ class ModelConfig:
                 or type(self.pwm_state) is not bool or type(self.pwm_causal) is not bool
                 or type(self.pwm_bridge_mean) is not bool or type(self.pwm_readout_mean) is not bool):
             raise ConfigError("03 §1：PWM 的跨期通道、分组或布尔开关无效")
+        if (self.pwm_change not in ("off", "field", "group")
+                or type(self.pwm_lags) is not int or self.pwm_lags < 0
+                or (self.pwm_change == "off" and self.pwm_lags)
+                or (self.pwm_change != "off" and (self.pwm != "factored" or not self.pwm_causal))):
+            raise ConfigError("04 §4：列内变化需要因果分解网络及非负整数回看期数，关闭时回看期数须为零")
         if self.pwm_grid not in ("default", "fixed", "sparse") or (
                 self.pwm_grid != "default" and (
                     self.pwm != "factored" or not self.pwm_causal or self.n_bins != 8)):
@@ -179,6 +187,9 @@ class ModelConfig:
         if self.first_week == "off":
             # 旧配方、省略此字段的权重继续沿用原先摘要。
             out.pop("first_week")
+        if self.pwm_change == "off":
+            out.pop("pwm_change")
+            out.pop("pwm_lags")
         if self.pwm_grid == "default":
             out.pop("pwm_grid")
         if self.pwm_window == "off":
