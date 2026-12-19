@@ -214,6 +214,38 @@ class _WeekMatch(nn.Module):
         return x + reference @ self.projection
 
 
+class _WithinGroup(nn.Module):
+    """04 §4：按不透明列标识学习组内权重，分离组内相对分配与整组幅度。"""
+
+    def __init__(self, n_columns: int, cfg: ModelConfig):
+        super().__init__()
+        self.mode = cfg.pwm_pool
+        self.slope = nn.Parameter(torch.zeros(n_columns))
+
+    def partial(self, tokens, ids, groups, sl):
+        """在分块内只累加分子与分母。先按块归一会改变跨块同组的相对权重。"""
+        slope = self.slope[sl].view(1, 1, -1, 1)
+        if self.mode.startswith("fixed"):
+            score = slope.expand_as(tokens[..., :1])
+        else:
+            # 每个样本、周期、字段独立计算强度，避免按整段时间或跨用户做归一。
+            rms = (tokens.float().square().mean(dim=-1, keepdim=True) + 1e-6).sqrt()
+            score = slope * (2. * rms / (1. + rms))
+        weights = (1. + .95 * torch.tanh(score)).to(tokens.dtype)
+        # 整组缩放对照只使用平均权重，不改变组内向量的相对贡献。
+        values = tokens if self.mode == "scale" else tokens * weights
+        return group_sum(torch.cat((values, weights), dim=-1), ids, groups)
+
+    def reduce(self, sums, counts):
+        values, weights = sums[..., :-1], sums[..., -1:]
+        if self.mode == "scale":
+            return values / counts * (weights / counts)
+        if self.mode.endswith("_raw"):
+            return values / counts
+        # 权重下限为 0.05，每个已建组至少有一列。
+        return values / weights.clamp_min(1e-6)
+
+
 class PwmMixer(DomainMixer):
     """保留到同期注意力之前的组令牌，形状为 (B, P, G, D)。"""
 
@@ -248,6 +280,7 @@ class PwmMixer(DomainMixer):
         self.change = _ColumnChange(self.plan, cfg) if cfg.pwm_change != "off" else None
         self.memory = _ScaleMemory(self.plan, cfg) if cfg.pwm_memory != "off" else None
         self.match = _WeekMatch(self.plan, cfg) if cfg.pwm_match != "off" else None
+        self.pool = _WithinGroup(len(self.assignments), cfg) if cfg.pwm_pool != "off" else None
         grid = None
         if cfg.pwm_grid != "default":
             if not self.plan.n_numeric:
@@ -279,6 +312,8 @@ class PwmMixer(DomainMixer):
             record.update(version=6, memory=c.pwm_memory, rates=list(self.memory.rates))
         if self.match is not None:
             record.update(version=7, match=c.pwm_match, half_life=4, cosine_ratio=4)
+        if self.pool is not None:
+            record.update(version=8, pool=c.pwm_pool, max_change=.95)
         return record
 
     def _edges(self, edges):
@@ -327,12 +362,15 @@ class PwmMixer(DomainMixer):
         tokens = self.cell(x + group_lookup(self.types, self.kinds[sl]))
         if self.cfg.pwm_change == "field":
             tokens = self.change(tokens, batch.present)
+        if self.pool is not None:
+            return self.pool.partial(tokens, self.ids[sl], self.groups, sl)
         return group_sum(tokens, self.ids[sl], self.groups)
 
     def forward(self, enc: ColumnTokenEncoder, batch: TensorBatch, normalized, edges, chunks):
         edges = self._edges(edges)
         batch = self._visible(batch, enc)
-        groups = normalized.new_zeros((*normalized.shape[:2], self.groups, self.cfg.d_col))
+        width = self.cfg.d_col + int(self.pool is not None)
+        groups = normalized.new_zeros((*normalized.shape[:2], self.groups, width))
         for sl in chunks:
             if sl.start == sl.stop:
                 continue
@@ -345,7 +383,7 @@ class PwmMixer(DomainMixer):
                 part = self._part(enc, batch, normalized, edges, sl)
             groups = groups + part
         # 01 §6：真实零值与缺席分开。枚举未知有自己的保留行，数值单元不允许为空。
-        means = groups / self.counts
+        means = groups / self.counts if self.pool is None else self.pool.reduce(groups, self.counts)
         if self.cfg.pwm_change == "group":
             means = self.change(means, batch.present)
         if self.memory is not None:

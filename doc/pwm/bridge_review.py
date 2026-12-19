@@ -36,14 +36,20 @@ def _paired(rows, contrasts, seeds):
         pairs["match_interaction"] = {
             k: [a - b for a, b in zip(pairs["match_recent"][k], pairs["match_uniform"][k], strict=True)]
             for k in ("val_auc", "val_ap")}
+    if "normalized" in contrasts:
+        pairs["pool_interaction"] = {
+            k: [a - b for a, b in zip(pairs["normalized"][k], pairs["unnormalized"][k], strict=True)]
+            for k in ("val_auc", "val_ap")}
     return {name: {k: dict(per_seed=v, mean=fmean(v)) for k, v in measures.items()}
             for name, measures in pairs.items()}
 
 
-def review(code, deliveries, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False):
+def review(code, deliveries, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False):
     """接收同一计划的一轮或多轮已核验回传。只输出汇总、来源摘要和费用，不回显原始记录。"""
-    require(sum((windows, grouping, grid, history, memory, match)) <= 1, "04 §4：一次只能回看一份计划")
-    if match:
+    require(sum((windows, grouping, grid, history, memory, match, pool)) <= 1, "04 §4：一次只能回看一份计划")
+    if pool:
+        plan = pwm_pilot.pool_proposal(code / "recipes")
+    elif match:
         plan = pwm_pilot.match_proposal(code / "recipes")
     elif memory:
         plan = pwm_pilot.memory_proposal(code / "recipes")
@@ -124,7 +130,9 @@ def review(code, deliveries, *, grouping=False, windows=False, grid=False, histo
             "03 §4.2、04 §4：未完成、重复结算或跨计划、人群、步数发生变化")
     # 第二轮 N 减少了 64 个参数。分组对照全部沿用 N，单组也须匹配。
     excluded = set(pwm_pilot.BASELINES)
-    if match:
+    if pool:
+        excluded.add(pwm_pilot.POOL_PARENT)
+    elif match:
         excluded.add(pwm_pilot.MATCH_PARENT)
     elif memory:
         excluded.add(pwm_pilot.MEMORY_PARENT)
@@ -148,6 +156,7 @@ if __name__ == "__main__":
     parser.add_argument("--code", type=Path, required=True, help="对应计划的只读代码目录")
     parser.add_argument("--feedback", type=Path, nargs="+", required=True, help="按轮次排序的服务回传")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--pool", action="store_true", help="核对组内动态与静态加权对照")
     version.add_argument("--match", action="store_true", help="核对相似周与邻近周对照")
     version.add_argument("--memory", action="store_true", help="核对双通道的周距权重")
     version.add_argument("--history", action="store_true", help="核对列内与组内的变化幅度")
@@ -156,4 +165,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="仅核对字段分组对照的回传")
     args = parser.parse_args()
     print(canonical(review(args.code, [read(p) for p in args.feedback], grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool)).decode())

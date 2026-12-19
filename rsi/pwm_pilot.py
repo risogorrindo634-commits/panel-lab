@@ -228,6 +228,22 @@ HISTORY_CONTROLS = {
 }
 
 
+def _matched(old, primary, repeat, main, controls, contrasts):
+    """04 §4：同一训练配方，同批复训参照。未匹配参数量的原模型不纳入等容量对照。"""
+    base = old["pair"][repeat]
+    pair = {k: old["pair"][k] for k in BASELINES}
+    for k in (primary, repeat, *controls):
+        if k == repeat:
+            pair[k] = base
+        else:
+            pair[k] = dict(name=k, model={**main, **controls.get(k, {})}, train=dict(base["train"]))
+        recipe(pair[k])
+    classes = dict(main=[*BASELINES, primary, repeat], parent=primary,
+                   controls={k: dict(changes=dict(diff)) for k, diff in controls.items()},
+                   recipes={k: digest(v) for k, v in pair.items()}, order=list(pair), contrasts=contrasts)
+    return dict(pair=pair, goal=dict(old["goal"], primary=primary), classes=classes)
+
+
 def history_proposal(directory):
     """同等容量下，比较先合并再计算幅度与先计算幅度再合并。"""
     old = grid_proposal(directory)
@@ -235,24 +251,14 @@ def history_proposal(directory):
     base = old["pair"][HISTORY_PARENT]
     require(base["model"]["pwm"] == "factored" and base["model"]["pwm_causal"]
             and base["model"].get("pwm_change", "off") == "off", "04 §4：逐列对照须从同一因果模型开始")
-    pair = {k: old["pair"][k] for k in BASELINES}
     main = dict(base["model"], pwm_change="field", pwm_lags=11)
-    for k in (HISTORY_MAIN, HISTORY_PARENT, *HISTORY_CONTROLS):
-        if k == HISTORY_PARENT:
-            pair[k] = base
-        else:
-            pair[k] = dict(name=k, model={**main, **HISTORY_CONTROLS.get(k, {})}, train=dict(base["train"]))
-        recipe(pair[k])
     contrasts = dict(before_full=[HISTORY_MAIN, "pwm_group11"], before_short=["pwm_field1", "pwm_group1"],
                      span_field=[HISTORY_MAIN, "pwm_field1"], span_group=["pwm_group11", "pwm_group1"],
                      level=[HISTORY_MAIN, "pwm_field0"], original=[HISTORY_MAIN, HISTORY_PARENT],
                      recent_level=["pwm_field1", "pwm_field0"], recent_original=["pwm_field1", HISTORY_PARENT],
                      recent_capacity=["pwm_field1", "joint_J"], recent_incumbent=["pwm_field1", "joint_E"],
                      capacity=[HISTORY_MAIN, "joint_J"], incumbent=[HISTORY_MAIN, "joint_E"])
-    classes = dict(main=[*BASELINES, HISTORY_MAIN, HISTORY_PARENT], parent=HISTORY_MAIN,
-                   controls={k: dict(changes=dict(diff)) for k, diff in HISTORY_CONTROLS.items()},
-                   recipes={k: digest(v) for k, v in pair.items()}, order=list(pair), contrasts=contrasts)
-    return dict(pair=pair, goal=dict(old["goal"], primary=HISTORY_MAIN), classes=classes)
+    return _matched(old, HISTORY_MAIN, HISTORY_PARENT, main, HISTORY_CONTROLS, contrasts)
 
 
 # 04 §4：仅改变两个记忆通道的时间尺度，不更换原有跨期注意力及读出。
@@ -269,23 +275,13 @@ def memory_proposal(directory):
     base = old["pair"][MEMORY_PARENT]
     require(base["model"]["pwm"] == "factored" and base["model"]["pwm_causal"]
             and base["model"].get("pwm_memory", "off") == "off", "04 §4：记忆对照需从同一因果模型开始")
-    pair = {k: old["pair"][k] for k in BASELINES}
     main = dict(base["model"], pwm_memory="fs")
-    for k in (MEMORY_MAIN, MEMORY_PARENT, *MEMORY_CONTROLS):
-        if k == MEMORY_PARENT:
-            pair[k] = base
-        else:
-            pair[k] = dict(name=k, model={**main, **MEMORY_CONTROLS.get(k, {})}, train=dict(base["train"]))
-        recipe(pair[k])
     contrasts = dict(fast=[MEMORY_MAIN, "pwm_ff"], slow=[MEMORY_MAIN, "pwm_ss"],
                      uniform=[MEMORY_MAIN, "pwm_uu"], reverse_fast=["pwm_sf", "pwm_ff"],
                      reverse_slow=["pwm_sf", "pwm_ss"], reverse_uniform=["pwm_sf", "pwm_uu"],
                      order=[MEMORY_MAIN, "pwm_sf"], original=[MEMORY_MAIN, MEMORY_PARENT],
                      capacity=[MEMORY_MAIN, "joint_J"], incumbent=[MEMORY_MAIN, "joint_E"])
-    classes = dict(main=[*BASELINES, MEMORY_MAIN, MEMORY_PARENT], parent=MEMORY_MAIN,
-                   controls={k: dict(changes=dict(diff)) for k, diff in MEMORY_CONTROLS.items()},
-                   recipes={k: digest(v) for k, v in pair.items()}, order=list(pair), contrasts=contrasts)
-    return dict(pair=pair, goal=dict(old["goal"], primary=MEMORY_MAIN), classes=classes)
+    return _matched(old, MEMORY_MAIN, MEMORY_PARENT, main, MEMORY_CONTROLS, contrasts)
 
 
 # 04 §4：固定原有字段路径与读出，限定只检索同一用户自己的历史。
@@ -302,24 +298,36 @@ def match_proposal(directory):
     base = old["pair"][MATCH_PARENT]
     require(base["model"]["pwm"] == "factored" and base["model"]["pwm_causal"]
             and base["model"].get("pwm_match", "off") == "off", "04 §4：相似周须在因果网络上进行配对")
-    pair = {k: old["pair"][k] for k in BASELINES}
     main = dict(base["model"], pwm_match="combined")
-    for k in (MATCH_MAIN, MATCH_PARENT, *MATCH_CONTROLS):
-        if k == MATCH_PARENT:
-            pair[k] = base
-        else:
-            pair[k] = dict(name=k, model={**main, **MATCH_CONTROLS.get(k, {})}, train=dict(base["train"]))
-        recipe(pair[k])
     contrasts = dict(match_recent=[MATCH_MAIN, "pwm_recent"], match_uniform=["pwm_similar", "pwm_flat"],
                      time_content=[MATCH_MAIN, "pwm_similar"], time_uniform=["pwm_recent", "pwm_flat"],
                      direction=[MATCH_MAIN, "pwm_opposite"], original=[MATCH_MAIN, MATCH_PARENT],
                      capacity=[MATCH_MAIN, "joint_J"], incumbent=[MATCH_MAIN, "joint_E"])
-    classes = dict(main=[*BASELINES, MATCH_MAIN, MATCH_PARENT], parent=MATCH_MAIN,
-                   controls={k: dict(changes=dict(diff)) for k, diff in MATCH_CONTROLS.items()},
-                   recipes={k: digest(v) for k, v in pair.items()}, order=list(pair), contrasts=contrasts)
-    return dict(pair=pair, goal=dict(old["goal"], primary=MATCH_MAIN), classes=classes)
+    return _matched(old, MATCH_MAIN, MATCH_PARENT, main, MATCH_CONTROLS, contrasts)
+
+
+# 04 §4：在同一分组内，比较动态选择、静态偏好与纯缩放。
+POOL_PARENT = MATCH_PARENT
+POOL_MAIN = "pwm_dynamic"
+POOL_CONTROLS = {"pwm_" + k: dict(pwm_pool=k) for k in ("fixed", "dynamic_raw", "fixed_raw", "scale")}
+
+
+def pool_proposal(directory):
+    """均值基线之外的五组各增加每列一个参数，主候选用当期向量幅度调整权重。"""
+    old = match_proposal(directory)
+    require(POOL_PARENT in (MATCH_PARENT, MATCH_MAIN, *MATCH_CONTROLS),
+            "04 §4：组内加权参照必须是上一轮实际配方")
+    base = old["pair"][POOL_PARENT]
+    require(base["model"]["pwm"] == "factored" and base["model"]["pwm_causal"]
+            and base["model"].get("pwm_pool", "off") == "off", "04 §4：组内加权须从等权因果网络出发")
+    main = dict(base["model"], pwm_pool="dynamic")
+    contrasts = dict(normalized=[POOL_MAIN, "pwm_fixed"], unnormalized=["pwm_dynamic_raw", "pwm_fixed_raw"],
+                     dynamic_mass=[POOL_MAIN, "pwm_dynamic_raw"], fixed_mass=["pwm_fixed", "pwm_fixed_raw"],
+                     selection=[POOL_MAIN, "pwm_scale"], original=[POOL_MAIN, POOL_PARENT],
+                     capacity=[POOL_MAIN, "joint_J"], incumbent=[POOL_MAIN, "joint_E"])
+    return _matched(old, POOL_MAIN, POOL_PARENT, main, POOL_CONTROLS, contrasts)
 
 
 def proposal(code):
     """04 §4：一版只激活一个研究计划。历史入口仅用于比较及复核。"""
-    return match_proposal(code / "recipes")
+    return pool_proposal(code / "recipes")
