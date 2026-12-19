@@ -45,7 +45,7 @@ CM 需同时通过第 1 项且稳定超过 N，才保留该结构。对 J 一致
 问题摘要为 `7349c014d5e3969fa66994f3ea6a585f7b8ee60d049cce3961ed72a359c1e0eb`，类别与配方摘要为 `d75c274151b4622108a9ec2a47cc410ab8ff94d1eb4c3011b5a71a276ff56672`。本地入口仅复算提案、人工反例和经执行端验签的回传。
 
 ```bash
-python3 -B -m doc.pwm.pilot --recipes "$PWD/recipes"
+python3 -B -m doc.pwm.pilot --match --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_match.py tests/test_m9_device_pool.py tests/test_m9_intake.py
 python3 -B -m doc.pwm.bridge_review --match --code "$PWD" --feedback "$INBOX/round-1.json"
 ```
