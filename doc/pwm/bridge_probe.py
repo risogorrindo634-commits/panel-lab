@@ -79,11 +79,13 @@ def _check(net, other, batch):
                 future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0)
 
 
-def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False):
+def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False):
     """两条路径同一初始化、同一输入。计时不含初始化和向主机复制。"""
     # 04 §4：只接受所选计划内的状态模型。历史配方名称不能替代本轮实物。
-    require(sum((windows, grouping, grid, history, memory, match)) <= 1, "04 §4：一次只能检查一份计划")
-    if match:
+    require(sum((windows, grouping, grid, history, memory, match, pool)) <= 1, "04 §4：一次只能检查一份计划")
+    if pool:
+        pair = pwm_pilot.pool_proposal(directory)["pair"]
+    elif match:
         pair = pwm_pilot.match_proposal(directory)["pair"]
     elif memory:
         pair = pwm_pilot.memory_proposal(directory)["pair"]
@@ -121,6 +123,9 @@ def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=
     if net.mix.match is not None:
         with torch.no_grad():
             net.mix.match.projection.normal_(std=.12)
+    if net.mix.pool is not None:
+        with torch.no_grad():
+            net.mix.pool.slope.normal_(std=.3)
     ref = _batch(72, plan)
     ref = ref._replace(numeric=net.numeric_columns(ref.numeric))
     net.norm.fit_from_batches([ref])
@@ -169,6 +174,7 @@ if __name__ == "__main__":
     parser.add_argument("--recipes", type=Path, required=True)
     parser.add_argument("--arm", required=True, help="所选计划内的状态模型名称")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--pool", action="store_true", help="核对组内动态与静态加权对照")
     version.add_argument("--match", action="store_true", help="核对相似周与邻近周对照")
     version.add_argument("--memory", action="store_true", help="核对双通道的周距权重")
     version.add_argument("--history", action="store_true", help="核对列内与组内的变化幅度")
@@ -177,4 +183,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="核对分组对照，默认核对第二轮")
     args = parser.parse_args()
     print(canonical(probe(args.recipes, args.arm, grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool)).decode())
