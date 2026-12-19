@@ -607,3 +607,21 @@ footer a:hover{color:var(--rust)}
  .ledger-line dl{grid-template-columns:1fr 1fr}
  .ledger-line b{font-size:22px}
 }
+
+/* 04 §4。把已核验的一轮和当前待验的进度分开显示。 */
+.last-result {margin:0 0 20px;padding:20px 24px;border:1px solid var(--fine);border-left:3px solid var(--fern);border-radius:12px;background:var(--paper);display:grid;grid-template-columns:minmax(186px,1.4fr) 4fr;gap:12px 24px;align-items:center}
+.last-result>div {display:flex;flex-direction:column;gap:3px}
+.last-result span {font-size:12px;color:var(--fern)}
+.last-result a {width:fit-content;font-size:15px}
+.last-result dl {display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:0}
+.last-result dt {font-size:12px;color:var(--soft)}
+.last-result dd {font:500 clamp(17px,1.6vw,21px)/1.4 var(--mono);letter-spacing:-.04em;margin:2px 0 0;font-variant-numeric:tabular-nums}
+.last-result p {grid-column:1/-1;margin:0;font-size:13px;color:var(--soft)}
+@media(max-width:900px){
+ .last-result {grid-template-columns:1fr;padding:16px}
+ .last-result>div {flex-direction:row;gap:5px 14px;flex-wrap:wrap;align-items:baseline}
+}
+@media(max-width:590px){
+ .last-result dl {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.ledger-repeat {font-size:13px;line-height:1.75;color:var(--soft);margin:0 4px 20px}
