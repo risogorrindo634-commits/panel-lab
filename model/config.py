@@ -135,6 +135,8 @@ class ModelConfig:
     pwm_lags: int = 0
     # 04 §4：双通道的周距权重。f 为一周半衰期，s 为四周，u 为等权。
     pwm_memory: str = "off"
+    # 04 §4：对本用户严格更早的周增加一条相似度或时距加权路径。
+    pwm_match: str = "off"
 
     def __post_init__(self) -> None:
         if (self.pwm not in ("off", "block", "factored", "local")
@@ -142,6 +144,9 @@ class ModelConfig:
                 or type(self.pwm_state) is not bool or type(self.pwm_causal) is not bool
                 or type(self.pwm_bridge_mean) is not bool or type(self.pwm_readout_mean) is not bool):
             raise ConfigError("03 §1：PWM 的跨期通道、分组或布尔开关无效")
+        if (self.pwm_match not in ("off", "combined", "similar", "recent", "flat", "opposite")
+                or (self.pwm_match != "off" and (self.pwm != "factored" or not self.pwm_causal))):
+            raise ConfigError("04 §4：相似周匹配只允许因果分解模型的指定组合")
         if (self.pwm_memory not in ("off", "fs", "sf", "ff", "ss", "uu")
                 or (self.pwm_memory != "off" and (self.pwm != "factored" or not self.pwm_causal))):
             raise ConfigError("04 §4：双通道记忆只允许因果分解模型的指定组合")
@@ -192,6 +197,8 @@ class ModelConfig:
         if self.first_week == "off":
             # 旧配方、省略此字段的权重继续沿用原先摘要。
             out.pop("first_week")
+        if self.pwm_match == "off":
+            out.pop("pwm_match")
         if self.pwm_memory == "off":
             out.pop("pwm_memory")
         if self.pwm_change == "off":

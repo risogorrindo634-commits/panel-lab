@@ -288,6 +288,38 @@ def memory_proposal(directory):
     return dict(pair=pair, goal=dict(old["goal"], primary=MEMORY_MAIN), classes=classes)
 
 
+# 04 §4：固定原有字段路径与读出，限定只检索同一用户自己的历史。
+MATCH_PARENT = MEMORY_PARENT
+MATCH_MAIN = "pwm_combined"
+MATCH_CONTROLS = {"pwm_" + k: dict(pwm_match=k) for k in ("similar", "recent", "flat", "opposite")}
+
+
+def match_proposal(directory):
+    """比较有无时间衰减时的内容匹配，并用反转相似度检验方向性。"""
+    old = memory_proposal(directory)
+    require(MATCH_PARENT in (MEMORY_PARENT, MEMORY_MAIN, *MEMORY_CONTROLS),
+            "04 §4：相似周参照必须是上一轮实际配方")
+    base = old["pair"][MATCH_PARENT]
+    require(base["model"]["pwm"] == "factored" and base["model"]["pwm_causal"]
+            and base["model"].get("pwm_match", "off") == "off", "04 §4：相似周须在因果网络上进行配对")
+    pair = {k: old["pair"][k] for k in BASELINES}
+    main = dict(base["model"], pwm_match="combined")
+    for k in (MATCH_MAIN, MATCH_PARENT, *MATCH_CONTROLS):
+        if k == MATCH_PARENT:
+            pair[k] = base
+        else:
+            pair[k] = dict(name=k, model={**main, **MATCH_CONTROLS.get(k, {})}, train=dict(base["train"]))
+        recipe(pair[k])
+    contrasts = dict(match_recent=[MATCH_MAIN, "pwm_recent"], match_uniform=["pwm_similar", "pwm_flat"],
+                     time_content=[MATCH_MAIN, "pwm_similar"], time_uniform=["pwm_recent", "pwm_flat"],
+                     direction=[MATCH_MAIN, "pwm_opposite"], original=[MATCH_MAIN, MATCH_PARENT],
+                     capacity=[MATCH_MAIN, "joint_J"], incumbent=[MATCH_MAIN, "joint_E"])
+    classes = dict(main=[*BASELINES, MATCH_MAIN, MATCH_PARENT], parent=MATCH_MAIN,
+                   controls={k: dict(changes=dict(diff)) for k, diff in MATCH_CONTROLS.items()},
+                   recipes={k: digest(v) for k, v in pair.items()}, order=list(pair), contrasts=contrasts)
+    return dict(pair=pair, goal=dict(old["goal"], primary=MATCH_MAIN), classes=classes)
+
+
 def proposal(code):
     """04 §4：一版只激活一个研究计划。历史入口仅用于比较及复核。"""
-    return memory_proposal(code / "recipes")
+    return match_proposal(code / "recipes")
