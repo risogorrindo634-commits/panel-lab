@@ -145,6 +145,42 @@ class _ColumnChange(nn.Module):
         return x + torch.cat((change, change.abs()), dim=-1) @ self.weight
 
 
+class _ScaleMemory(nn.Module):
+    """04 §4：只对已经出席的历史做两次周距加权。各通道的参数独立。"""
+
+    def __init__(self, plan: ColumnPlan, cfg: ModelConfig):
+        super().__init__()
+        # 周距沿真实面板位置计，连续缺席不能把前一次活动误当成上一周。
+        axis = torch.arange(plan.n_periods, dtype=torch.float32)
+        gap = axis[:, None] - axis[None, :]
+        self.register_buffer("gap", gap, persistent=False)
+        self.rates = tuple({"f": 1., "s": .25, "u": 0.}[k] for k in cfg.pwm_memory)
+        # 正负恒等初始化使同速对照也有不同的非线性响应。零输出使首次前向与父配方一致。
+        d = cfg.d_col
+        self.left = nn.Parameter(torch.eye(d))
+        self.right = nn.Parameter(-torch.eye(d))
+        self.out = nn.Parameter(torch.zeros(2 * d, d))
+
+    def summaries(self, x, present):
+        """01 §9：以最近一次可见观测为基准，避免长空窗令所有未归一权重下溢。"""
+        available = (self.gap > 0).unsqueeze(0) & present.transpose(1, 2).bool()
+        distances = self.gap.unsqueeze(0).masked_fill(~available, float(self.gap.shape[0]))
+        elapsed = distances - distances.amin(-1, keepdim=True)
+        parts = []
+        for rate in self.rates:
+            raw = torch.exp(elapsed * (-0.6931471805599453 * rate)) * available
+            weights = (raw / raw.sum(-1, keepdim=True).clamp_min(1.)).to(x.dtype)
+            parts.append(torch.bmm(weights, x.flatten(2)).reshape_as(x))
+        return tuple(parts)
+
+    def forward(self, x, present):
+        first, second = self.summaries(x, present)
+        a = torch.nn.functional.gelu(first @ self.left)
+        b = torch.nn.functional.gelu(second @ self.right)
+        # 没有有效历史时，两个零向量经过无偏置变换仍严格为零。
+        return x + torch.cat((a, b), dim=-1) @ self.out
+
+
 class PwmMixer(DomainMixer):
     """保留到同期注意力之前的组令牌，形状为 (B, P, G, D)。"""
 
@@ -177,6 +213,7 @@ class PwmMixer(DomainMixer):
         self.presence = nn.Linear(1, cfg.d_model, bias=False)
         self.window = _WindowEmbedding(self.plan, cfg) if cfg.pwm_span else None
         self.change = _ColumnChange(self.plan, cfg) if cfg.pwm_change != "off" else None
+        self.memory = _ScaleMemory(self.plan, cfg) if cfg.pwm_memory != "off" else None
         grid = None
         if cfg.pwm_grid != "default":
             if not self.plan.n_numeric:
@@ -204,6 +241,8 @@ class PwmMixer(DomainMixer):
                 record.update(tight_width=_TIGHT, min_tight=4)
         if self.change is not None:
             record.update(version=5, change=c.pwm_change, lags=c.pwm_lags)
+        if self.memory is not None:
+            record.update(version=6, memory=c.pwm_memory, rates=list(self.memory.rates))
         return record
 
     def _edges(self, edges):
@@ -273,6 +312,8 @@ class PwmMixer(DomainMixer):
         means = groups / self.counts
         if self.cfg.pwm_change == "group":
             means = self.change(means, batch.present)
+        if self.memory is not None:
+            means = self.memory(means, batch.present)
         return self.out(means) + self.presence(batch.present).unsqueeze(2)
 
 class _Attention(nn.Module):
