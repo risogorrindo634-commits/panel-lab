@@ -79,11 +79,13 @@ def _check(net, other, batch):
                 future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0)
 
 
-def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False):
+def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False):
     """两条路径同一初始化、同一输入。计时不含初始化和向主机复制。"""
     # 04 §4：只接受所选计划内的状态模型。历史配方名称不能替代本轮实物。
-    require(sum((windows, grouping, grid, history)) <= 1, "04 §4：一次只能检查一份计划")
-    if history:
+    require(sum((windows, grouping, grid, history, memory)) <= 1, "04 §4：一次只能检查一份计划")
+    if memory:
+        pair = pwm_pilot.memory_proposal(directory)["pair"]
+    elif history:
         pair = pwm_pilot.history_proposal(directory)["pair"]
     elif grid:
         pair = pwm_pilot.grid_proposal(directory)["pair"]
@@ -111,6 +113,9 @@ def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=
     if net.mix.change is not None:
         with torch.no_grad():
             net.mix.change.weight.normal_(std=.12)
+    if net.mix.memory is not None:
+        with torch.no_grad():
+            net.mix.memory.out.normal_(std=.12)
     ref = _batch(72, plan)
     ref = ref._replace(numeric=net.numeric_columns(ref.numeric))
     net.norm.fit_from_batches([ref])
@@ -159,10 +164,11 @@ if __name__ == "__main__":
     parser.add_argument("--recipes", type=Path, required=True)
     parser.add_argument("--arm", required=True, help="所选计划内的状态模型名称")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--memory", action="store_true", help="核对双通道的周距权重")
     version.add_argument("--history", action="store_true", help="核对列内与组内的变化幅度")
     version.add_argument("--grid", action="store_true", help="核对分段刻度对照")
     version.add_argument("--windows", action="store_true", help="核对相邻分窗的对照")
     version.add_argument("--grouping", action="store_true", help="核对分组对照，默认核对第二轮")
     args = parser.parse_args()
     print(canonical(probe(args.recipes, args.arm, grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory)).decode())

@@ -255,6 +255,39 @@ def history_proposal(directory):
     return dict(pair=pair, goal=dict(old["goal"], primary=HISTORY_MAIN), classes=classes)
 
 
+# 04 §4：仅改变两个记忆通道的时间尺度，不更换原有跨期注意力及读出。
+MEMORY_PARENT = HISTORY_PARENT
+MEMORY_MAIN = "pwm_fs"
+MEMORY_CONTROLS = {"pwm_" + k: dict(pwm_memory=k) for k in ("sf", "ff", "ss", "uu")}
+
+
+def memory_proposal(directory):
+    """检查快慢是否互补。两个通道的顺序都要与三个同速对照比较。"""
+    old = history_proposal(directory)
+    require(MEMORY_PARENT in (HISTORY_PARENT, HISTORY_MAIN, *HISTORY_CONTROLS),
+            "04 §4：双通道参照必须是上一轮实际配方")
+    base = old["pair"][MEMORY_PARENT]
+    require(base["model"]["pwm"] == "factored" and base["model"]["pwm_causal"]
+            and base["model"].get("pwm_memory", "off") == "off", "04 §4：记忆对照需从同一因果模型开始")
+    pair = {k: old["pair"][k] for k in BASELINES}
+    main = dict(base["model"], pwm_memory="fs")
+    for k in (MEMORY_MAIN, MEMORY_PARENT, *MEMORY_CONTROLS):
+        if k == MEMORY_PARENT:
+            pair[k] = base
+        else:
+            pair[k] = dict(name=k, model={**main, **MEMORY_CONTROLS.get(k, {})}, train=dict(base["train"]))
+        recipe(pair[k])
+    contrasts = dict(fast=[MEMORY_MAIN, "pwm_ff"], slow=[MEMORY_MAIN, "pwm_ss"],
+                     uniform=[MEMORY_MAIN, "pwm_uu"], reverse_fast=["pwm_sf", "pwm_ff"],
+                     reverse_slow=["pwm_sf", "pwm_ss"], reverse_uniform=["pwm_sf", "pwm_uu"],
+                     order=[MEMORY_MAIN, "pwm_sf"], original=[MEMORY_MAIN, MEMORY_PARENT],
+                     capacity=[MEMORY_MAIN, "joint_J"], incumbent=[MEMORY_MAIN, "joint_E"])
+    classes = dict(main=[*BASELINES, MEMORY_MAIN, MEMORY_PARENT], parent=MEMORY_MAIN,
+                   controls={k: dict(changes=dict(diff)) for k, diff in MEMORY_CONTROLS.items()},
+                   recipes={k: digest(v) for k, v in pair.items()}, order=list(pair), contrasts=contrasts)
+    return dict(pair=pair, goal=dict(old["goal"], primary=MEMORY_MAIN), classes=classes)
+
+
 def proposal(code):
     """04 §4：一版只激活一个研究计划。历史入口仅用于比较及复核。"""
-    return history_proposal(code / "recipes")
+    return memory_proposal(code / "recipes")
