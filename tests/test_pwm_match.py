@@ -101,3 +101,42 @@ def test_match_causal_during_training_with_column_reorder(tmp_path, mode, groupi
 def test_history_match_rejects_invalid_settings(bad):
     with pytest.raises(ConfigError, match="相似周"):
         _net(**{**dict(pwm_match="recent"), **bad})
+
+
+def test_match_proposal_order_and_receipts():
+    from pathlib import Path
+    from doc.pwm import pilot
+    from doc.pwm.bridge_probe import probe
+    from doc.pwm.bridge_review import review
+    from launcher import device_pool, pwm_training
+    from rsi import pwm_pilot, schema
+
+    root = Path(__file__).resolve().parents[1]
+    v = pwm_training.proposal(root)
+    q = pilot.proposal(root / "recipes")
+    old = pwm_pilot.memory_proposal(root / "recipes")
+    assert q["pilot"]["trials"] == 24 and q["pilot"]["test_queries"] == 0
+    assert q["protocol"]["classes"] == v["classes"] and q["protocol"]["goal"] == v["goal"]
+    assert not q["training_authorized"] and not q["registrable"]
+    assert device_pool.plan_family(v) == device_pool.plan_family(old)
+    assert device_pool.workload(v) != device_pool.workload(old)
+    assert device_pool.job_hours(v, 7199) == 48
+    pair, base = v["pair"], pwm_pilot.MATCH_PARENT
+    new = ["pwm_combined", "pwm_similar", "pwm_recent", "pwm_flat", "pwm_opposite"]
+    assert list(pair) == v["classes"]["order"] == ["joint_E", "joint_J", new[0], base, *new[1:]]
+    for k in ("joint_E", "joint_J", base):
+        assert pair[k] == old["pair"][k]
+    assert all(m["train"] == pair[base]["train"] for m in pair.values())
+    assert len({schema.digest(m["model"]) for m in pair.values()}) == 8
+    for name in new:
+        assert pair[name]["model"] == dict(pair[base]["model"], pwm_match=name[4:])
+        assert q["shapes"][name]["parameters"] == q["shapes"][base]["parameters"] + 64
+    contrasts = list(v["classes"]["contrasts"].values())
+    for left, right in ((0, 2), (1, 3), (0, 1), (2, 3), (0, 4)):
+        assert [new[left], new[right]] in contrasts
+    with pytest.raises(schema.Blocked):
+        probe(root / "recipes", "pwm_combined", memory=True)
+    with pytest.raises(schema.Blocked):
+        pilot.proposal(root / "recipes", history=True, memory=True)
+    with pytest.raises(schema.Blocked):
+        review(root, [], memory=True, match=True)

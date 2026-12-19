@@ -97,7 +97,7 @@ def test_memory_rejects_invalid_paths(bad):
         _net(**{**dict(pwm_memory="fs"), **bad})
 
 
-def test_memory_proposal_order_and_receipts():
+def test_memory_proposal_order_and_receipts(monkeypatch):
     from pathlib import Path
     from doc.pwm import pilot
     from doc.pwm.bridge_probe import probe
@@ -106,8 +106,9 @@ def test_memory_proposal_order_and_receipts():
     from rsi import pwm_pilot, schema
 
     root = Path(__file__).resolve().parents[1]
+    monkeypatch.setattr(pwm_pilot, "proposal", lambda code: pwm_pilot.memory_proposal(code/"recipes"))
     v = pwm_training.proposal(root)
-    q = pilot.proposal(root / "recipes")
+    q = pilot.proposal(root / "recipes", memory=True)
     old = pwm_pilot.history_proposal(root / "recipes")
     assert q["pilot"]["trials"] == 24 and q["pilot"]["test_queries"] == 0
     assert q["protocol"]["classes"] == v["classes"] and q["protocol"]["goal"] == v["goal"]

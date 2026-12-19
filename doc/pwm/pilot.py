@@ -54,14 +54,15 @@ def _shape(config, metas, plan):
     return info
 
 
-def proposal(directory: Path, *, initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False):
+def proposal(directory: Path, *, initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False):
     """给出各阶段备选数量，不能用作可执行图或跨阶段额度。"""
-    require(sum((bridge, initial, grouping, windows, grid, history)) <= 1, "04 §4：只能复算一份已命名的提案")
+    require(sum((bridge, initial, grouping, windows, grid, history, memory)) <= 1, "04 §4：只能复算一份已命名的提案")
     if not (bridge or initial):
         factory = (pwm_pilot.grouping_proposal if grouping else
                    pwm_pilot.window_proposal if windows else
                    pwm_pilot.grid_proposal if grid else
-                   pwm_pilot.history_proposal if history else pwm_pilot.memory_proposal)
+                   pwm_pilot.history_proposal if history else
+                   pwm_pilot.memory_proposal if memory else pwm_pilot.match_proposal)
         item = factory(directory)
         models, goal, classes = item["pair"], item["goal"], item["classes"]
         plan_summary = dict(goal=goal, classes=classes, goal_sha256=digest(goal), classes_sha256=digest(classes),
@@ -92,6 +93,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--recipes", type=Path, required=True, help="已检出的配方目录")
     which = parser.add_mutually_exclusive_group()
+    which.add_argument("--memory", action="store_true", help="只复算第七轮快慢通道提案")
     which.add_argument("--history", action="store_true", help="只复算第六轮幅度提案")
     which.add_argument("--grid", action="store_true", help="只复算第五轮刻度提案")
     which.add_argument("--windows", action="store_true", help="只复算第四轮分窗提案")
@@ -100,4 +102,4 @@ if __name__ == "__main__":
     which.add_argument("--initial", action="store_true", help="只复算首轮七组历史提案，不切换执行计划")
     args = parser.parse_args()
     print(canonical(proposal(args.recipes, initial=args.initial, bridge=args.bridge, grouping=args.grouping,
-                             windows=args.windows, grid=args.grid, history=args.history)).decode())
+                             windows=args.windows, grid=args.grid, history=args.history, memory=args.memory)).decode())
