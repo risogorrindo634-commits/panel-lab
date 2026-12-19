@@ -124,9 +124,14 @@ def test_legacy_and_devices_cannot_be_mixed():
 
 
 @pytest.mark.parametrize("pool", [False, True, "pwm", "pwm_auto", "devices", "devices_bridge", "devices_grouping",
-                                  "devices_windows", "devices_grid", "devices_history", "devices_memory", "devices_match"])
+                                  "devices_windows", "devices_grid", "devices_history", "devices_memory",
+                                  "devices_match", "devices_pool"])
 def test_intake_issue_and_automatic_start(data, monkeypatch, pool):
     trials = 24
+    if pool == "devices_pool":
+        from rsi import pwm_pilot
+        monkeypatch.setattr(pwm_pilot, "proposal", lambda code: pwm_pilot.pool_proposal(code/"recipes"))
+        pool, trials = "devices", 24
     if pool == "devices_match":
         from rsi import pwm_pilot
         monkeypatch.setattr(pwm_pilot, "proposal", lambda code: pwm_pilot.match_proposal(code/"recipes"))

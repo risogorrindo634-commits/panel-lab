@@ -328,6 +328,30 @@ def pool_proposal(directory):
     return _matched(old, POOL_MAIN, POOL_PARENT, main, POOL_CONTROLS, contrasts)
 
 
+# 04 §4：把历史周权重和跨周内容的来源拆开。同期注意力、层数、参数和末周读出不变。
+AXIS_PARENT = POOL_PARENT
+AXIS_MAIN = "pwm_linked"
+AXIS_CONTROLS = {"pwm_" + k: dict(pwm_axis=k) for k in ("weights", "values", "shared", "pooled")}
+
+
+def axis_proposal(directory):
+    """比较哪些组能独立选周、传递内容和接收历史消息。"""
+    old = pool_proposal(directory)
+    require(AXIS_PARENT in (POOL_PARENT, POOL_MAIN, *POOL_CONTROLS),
+            "04 §4：分组跨周注意力需复用上一轮实际配方")
+    base = old["pair"][AXIS_PARENT]
+    require(base["model"]["pwm"] == "factored" and base["model"]["pwm_causal"]
+            and not base["model"]["pwm_state"] and base["model"].get("pwm_axis", "off") == "off",
+            "04 §4：分组跨周注意力须从所有组共用一条因果历史开始")
+    main = dict(base["model"], pwm_axis="linked")
+    contrasts = dict(own_keys=[AXIS_MAIN, "pwm_values"], mean_keys=["pwm_weights", "pwm_shared"],
+                     own_content=[AXIS_MAIN, "pwm_weights"], mean_content=["pwm_values", "pwm_shared"],
+                     both=[AXIS_MAIN, "pwm_shared"], delivery=[AXIS_MAIN, "pwm_pooled"],
+                     replication=["pwm_shared", AXIS_PARENT], original=[AXIS_MAIN, AXIS_PARENT],
+                     capacity=[AXIS_MAIN, "joint_J"], incumbent=[AXIS_MAIN, "joint_E"])
+    return _matched(old, AXIS_MAIN, AXIS_PARENT, main, AXIS_CONTROLS, contrasts)
+
+
 def proposal(code):
     """04 §4：一版只激活一个研究计划。历史入口仅用于比较及复核。"""
-    return pool_proposal(code / "recipes")
+    return axis_proposal(code / "recipes")
