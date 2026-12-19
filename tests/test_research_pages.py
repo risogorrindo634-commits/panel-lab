@@ -610,13 +610,13 @@ def test_followup_design_is_pinned_and_distinct(monkeypatch):
 
 
 def test_linked_topics_are_bounded(monkeypatch):
-    """07 §5.4：组内加权与分组跨周各有一个问题。超过已列出的问题数时拒绝。"""
+    """07 §5.4：分组通道的人工反例也有独立问题。超过已列出的问题数时拒绝。"""
     import hashlib
     _, plans = _follow_plan()
-    for n in [7, 8, 9, 0, True]:
+    for n in [7, 8, 9, 10, 0, True]:
         raw = json.dumps([dict(plans[0], topic=n)], ensure_ascii=False).encode()
         monkeypatch.setattr(pages, "PLAN_DIGEST", hashlib.sha256(raw).hexdigest())
-        if n in (7, 8):
+        if n in (7, 8, 9):
             assert pages._plans(raw)[0]["topic"] == n
         else:
             with pytest.raises(ValueError):
