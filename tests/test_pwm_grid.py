@@ -119,7 +119,7 @@ def test_fixed_requires_numeric_and_skips_data_derived_edges():
     assert torch.equal(m.mix._edges(None), m.mix._edges(torch.full((3, 9), torch.nan)))
 
 
-def test_matched_grid_proposal_and_linear_capacity_control():
+def test_matched_grid_proposal_and_linear_capacity_control(monkeypatch):
     from pathlib import Path
     from doc.pwm import pilot
     from doc.pwm.bridge_probe import probe
@@ -128,8 +128,9 @@ def test_matched_grid_proposal_and_linear_capacity_control():
     from rsi import pwm_pilot, schema
 
     root = Path(__file__).resolve().parents[1]
+    monkeypatch.setattr(pwm_pilot, "proposal", lambda code: pwm_pilot.grid_proposal(code/"recipes"))
     v = pwm_training.proposal(root)
-    q = pilot.proposal(root / "recipes")
+    q = pilot.proposal(root / "recipes", grid=True)
     old = pwm_pilot.window_proposal(root / "recipes")
     assert q["pilot"]["trials"] == 18 and q["pilot"]["test_queries"] == 0
     assert q["protocol"]["classes"] == v["classes"] and q["protocol"]["goal"] == v["goal"]

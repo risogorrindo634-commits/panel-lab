@@ -216,6 +216,45 @@ def grid_proposal(directory):
     return dict(pair=pair, goal=dict(old["goal"], primary=GRID_MAIN), classes=classes)
 
 
+# 04 §4：固定上一轮的数值与时间路径，只改变幅度统计的位置和回看期数。
+HISTORY_PARENT = GRID_PARENT
+HISTORY_MAIN = "pwm_field11"
+HISTORY_CONTROLS = {
+    "pwm_group11": dict(pwm_change="group"),
+    # 04 §4：第四轮短窗优于四周差分，改用紧邻上一周，另和等参数当期投影配对。
+    "pwm_field1": dict(pwm_lags=1),
+    "pwm_group1": dict(pwm_change="group", pwm_lags=1),
+    "pwm_field0": dict(pwm_lags=0),
+}
+
+
+def history_proposal(directory):
+    """同等容量下，比较先合并再计算幅度与先计算幅度再合并。"""
+    old = grid_proposal(directory)
+    require(HISTORY_PARENT in (GRID_PARENT, GRID_MAIN, GRID_FIXED, GRID_LINEAR), "04 §4：逐列对照须来自刻度实验")
+    base = old["pair"][HISTORY_PARENT]
+    require(base["model"]["pwm"] == "factored" and base["model"]["pwm_causal"]
+            and base["model"].get("pwm_change", "off") == "off", "04 §4：逐列对照须从同一因果模型开始")
+    pair = {k: old["pair"][k] for k in BASELINES}
+    main = dict(base["model"], pwm_change="field", pwm_lags=11)
+    for k in (HISTORY_MAIN, HISTORY_PARENT, *HISTORY_CONTROLS):
+        if k == HISTORY_PARENT:
+            pair[k] = base
+        else:
+            pair[k] = dict(name=k, model={**main, **HISTORY_CONTROLS.get(k, {})}, train=dict(base["train"]))
+        recipe(pair[k])
+    contrasts = dict(before_full=[HISTORY_MAIN, "pwm_group11"], before_short=["pwm_field1", "pwm_group1"],
+                     span_field=[HISTORY_MAIN, "pwm_field1"], span_group=["pwm_group11", "pwm_group1"],
+                     level=[HISTORY_MAIN, "pwm_field0"], original=[HISTORY_MAIN, HISTORY_PARENT],
+                     recent_level=["pwm_field1", "pwm_field0"], recent_original=["pwm_field1", HISTORY_PARENT],
+                     recent_capacity=["pwm_field1", "joint_J"], recent_incumbent=["pwm_field1", "joint_E"],
+                     capacity=[HISTORY_MAIN, "joint_J"], incumbent=[HISTORY_MAIN, "joint_E"])
+    classes = dict(main=[*BASELINES, HISTORY_MAIN, HISTORY_PARENT], parent=HISTORY_MAIN,
+                   controls={k: dict(changes=dict(diff)) for k, diff in HISTORY_CONTROLS.items()},
+                   recipes={k: digest(v) for k, v in pair.items()}, order=list(pair), contrasts=contrasts)
+    return dict(pair=pair, goal=dict(old["goal"], primary=HISTORY_MAIN), classes=classes)
+
+
 def proposal(code):
     """04 §4：一版只激活一个研究计划。历史入口仅用于比较及复核。"""
-    return grid_proposal(code / "recipes")
+    return history_proposal(code / "recipes")
