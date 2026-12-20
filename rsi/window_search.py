@@ -106,7 +106,11 @@ def paired_report(packet, summary):
 
 def deliveries(source, verified):
     """04§4：调用方先验签，按排布传入完整回传。不能用手填的指标投影替代整批回执。"""
-    choices = schedules(source)["choices"]
+    return _deliveries(schedules(source)["choices"], verified)
+
+
+def _deliveries(choices, verified):
+    """04§4：普通排布与独立容量测量各自从合法来源导出范围，共用完整回传检查。"""
     require(type(verified) is dict and set(verified) <= set(choices), "04§4：训练反馈排布未登记")
     outputs, same = {}, None
     for name, delivery in verified.items():
@@ -144,8 +148,13 @@ def select(source, feedback):
 
     调用方须已核验签名和只读回执来源。这里只提下一批建议，不发放任何执行凭证。
     """
-    plan = schedules(source)
-    choices = plan["choices"]
+    choices = schedules(source)["choices"]
+    tables = _paired_tables(choices, feedback)
+    return _choose(choices, feedback, tables)
+
+
+def _paired_tables(choices, feedback):
+    """04§4：只核对全部条目，不据此认定容量测量拥有选窗权。"""
     require(type(feedback) is dict and set(feedback) <= set(choices),
             "04§4：候选布局与训练覆盖不符")
     seen, tables, match = set(), {}, None
@@ -177,6 +186,10 @@ def select(source, feedback):
             match = holdout, set(table)
         require((holdout, set(table)) == match, "04§4：末窗人群、种子、配方或候选不同")
         tables[name] = table
+    return tables
+
+
+def _choose(choices, feedback, tables):
     missing = [k for k in choices if k not in feedback]
     # 仅在所有模型、种子、两项验证指标上都超过密集方案才缩减窗口。
     # 多个方案同时通过时不按一次最高分挑选，先取训练窗较少者。此规则只作开发决策。
