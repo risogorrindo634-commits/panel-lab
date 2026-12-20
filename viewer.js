@@ -1654,6 +1654,22 @@ const systemMonitor=(()=>{
  const count=(x,limit=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=0&&x<=limit
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
  const ratio=(a,b)=>b>0?a/b:null
+ const week=7*24*3600
+ function recent(rows,cutoff){
+   const kept=rows.filter(r=>r[0]>cutoff)
+   // 窗口左侧的进程计数不再可用。只清首点差量，设备瞬时读数仍然有效。
+   if(kept.length&&kept.length<rows.length)kept[0]=kept[0].slice(0,9).concat([0,0,0,0,0])
+   return kept
+ }
+ // 保留已核对的原始快照用于比较和验摘要。显示时再按浏览器时间裁剪，断网也能过期。
+ function visible(data,now){
+   if(!data)return
+   const cutoff=Math.max(data.at,now)-week
+   const preparations=data.preparations.map(p=>p&&p[1]<=cutoff?[null,p[1],p[2],null]:p)
+   const batches=data.batches.map(b=>({...b,pools:b.pools.map(rows=>recent(rows,cutoff)),
+     phases:Date.parse(b.progress.date)/1000<=cutoff?b.phases.map(()=>null):b.phases}))
+   return {...data,preparations,batches}
+ }
  function series(rows,capacity,step,start,end,old=[]){
    assert(Array.isArray(rows)&&rows.length<=5760&&rows.length>=old.length)
    let last
@@ -1685,15 +1701,21 @@ const systemMonitor=(()=>{
    if(data===undefined){assert(!old);return}
    exact(data,'schema at preparations batches digest')
    assert(data.schema===1&&count(data.at,4102444800)&&data.at>0&&data.at>=(old?.at??0))
+   const retained=visible(old,data.at)
    list(data.preparations,definitions.preparations.length)
    data.preparations.forEach((p,i)=>{
-     const was=old?.preparations[i]
+     const was=retained?.preparations[i]
      if(p===null){assert(!was);return}
      list(p,4)
      const [start,until,status,cpu]=p
-     assert(count(start,until)&&start>0&&count(until,data.at)&&['done','running','failed'].includes(status))
-     assert(cpu===null||count(cpu,(until-start+1)*4096))
-     if(was)assert(start===was[0]&&until>=was[1]&&(was[2]==='running'||same(was,p)))
+     assert(count(until,data.at)&&until>0&&['done','running','failed'].includes(status))
+     if(until<=data.at-week)assert(start===null&&cpu===null)
+     else{
+       assert(count(start,until)&&start>0)
+       assert(cpu===null||count(cpu,(until-start+1)*4096))
+     }
+     if(was)assert((start===was[0]||(was[0]===null&&start!==null&&start<=was[1]))&&
+       until>=was[1]&&(was[2]==='running'||same(was,p)))
    })
    assert(Array.isArray(data.batches)&&data.batches.length<=definitions.studies.length&&
      data.batches.length>=(old?.batches.length??0))
@@ -1701,7 +1723,7 @@ const systemMonitor=(()=>{
    if(data.batches.length)assert(history.length===plans.length+3&&history.every(x=>x?.verified))
    for(const [i,b] of data.batches.entries()){
      exact(b,'progress pools phases')
-     const spec=definitions.studies[i], run=b.progress, was=old?.batches[i]
+     const spec=definitions.studies[i], run=b.progress, was=retained?.batches[i]
      const design=plans.find(p=>p.key===spec.design).design
      assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
      checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows))
@@ -1717,6 +1739,7 @@ const systemMonitor=(()=>{
      b.pools.forEach((rows,j)=>{
        const cut=spec.diagnostic_until, oldRows=was?.pools[j]??[]
        assert(Array.isArray(rows)&&rows.length>=oldRows.length&&oldRows.every((x,k)=>same(x,rows[k])))
+       assert(!rows.length||rows[0][0]>data.at-week)
        const index=rows.filter(r=>r[0]<=cut).length
        series(rows.slice(0,index),spec.pools[j],15,prep[1],Math.min(end,cut))
        series(rows.slice(index),spec.pools[j],spec.interval,Math.max(prep[1],cut+1),end)
@@ -1725,6 +1748,7 @@ const systemMonitor=(()=>{
      b.phases.forEach((row,k)=>{
        if(was?.phases[k])assert(same(row,was.phases[k]))
        if(row!==null){
+         assert(end>data.at-week)
          list(row,5)
          const sum=row.reduce((s,a)=>s+a,0)
          assert(run.rows[k].state==='settled'&&row.every(x=>count(x,7200000))&&sum>0&&
@@ -1782,11 +1806,37 @@ const systemMonitor=(()=>{
    for(const row of progress.rows){q[row.state]++;q.cost+=row.card_hours??0}
    return q
  }
- return {series,stats,combine,report,queue,validate,payload,audit}
+ return {series,stats,combine,report,queue,validate,payload,audit,visible,week}
 })()
 
 // 07§5.4。观测不驱动调度。卡时、累计 CPU 时间和设备采样分别展示。
-let monitorData
+let monitorData,monitorSnapshot,expiryTimer
+function setMonitor(snapshot){
+ clearTimeout(expiryTimer)
+ monitorSnapshot=snapshot
+ monitorData=systemMonitor.visible(snapshot,Math.floor(Date.now()/1000))
+ if(!monitorData)return
+ // 仅在下一个读数到期时更新本地显示。不轮询执行端，也不请求新的网页数据。
+ let first=Infinity
+ for(const p of monitorData.preparations)if(p&&p[0]!==null)first=Math.min(first,p[1])
+ for(const b of monitorData.batches){
+   for(const rows of b.pools)if(rows.length)first=Math.min(first,rows[0][0])
+   if(b.phases.some(Boolean))first=Math.min(first,Date.parse(b.progress.date)/1000)
+ }
+ if(!Number.isFinite(first))return
+ expiryTimer=setTimeout(()=>{
+   setMonitor(monitorSnapshot)
+   if(currentPath.startsWith('system-monitor')){
+     const y=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
+     render(true)
+     $('paper').querySelectorAll('details').forEach((d,i)=>{d.open=!!opened[i]})
+     window.scrollTo(0,y)
+   }else{
+     const teaser=document.querySelector('.sys-teaser')
+     if(teaser)teaser.outerHTML=systemTeaser()
+   }
+ },Math.max(1,Math.min(systemMonitor.week*1000,(first+systemMonitor.week)*1000-Date.now())))
+}
 const sysClock=t=>Number.isInteger(t)?stamp(new Date(t*1000).toISOString()).slice(5):'—'
 const sysPct=x=>Number.isFinite(x)?num(x,2)+'%':'—'
 const sysFraction=(x,n)=>n?sysPct(100*x/n):'—'
@@ -1888,17 +1938,17 @@ function systemTeaser(){
 function sysPrepTable(){
  const labels={done:'完成',running:'仍在准备',failed:'已失败'}
  const rows=monitorData.preparations.flatMap((x,i)=>{
-   if(!x)return []
+   if(!x||x[0]===null)return []
    const [from,to,state,cpu]=x
    return [[sysPrep(i),labels[state],sysClock(from),sysClock(to)+(state==='running'?' 采样':''),sysDuration(to-from),sysDuration(cpu)]]
  })
  return `<div class="linehead"><h2>数据处理耗时</h2><span class="id">训练前 · 独立作业</span></div>
  ${sub('从准备作业启动到退出或采样时为止，包含读取、校验、转换与导出。各作业可能同时运行。准备完成不代表已训练。')}
- ${rows.length?table(['数据与窗口','快照状态','开始','截止','已用墙钟','已观测 CPU 核时长'],rows):sub('暂无准备作业摘要。')}`
+ ${rows.length?table(['数据与窗口','快照状态','开始','截止','已用墙钟','已观测 CPU 核时长'],rows):sub('最近 7 天没有准备作业耗时记录。')}`
 }
 function sysPhases(b){
  const phases=b.phases.filter(Boolean)
- if(!phases.length)return tip('训练内部阶段尚未计时',
+ if(!phases.length)return tip('最近 7 天无训练分段计时',
    '已发布的记录缺少输入初始化、数据暂存、归一化、设备初始化和训练循环的分段报告。不能用占卡时长倒推这些阶段。')
  const labels=['输入初始化','数据暂存','归一化','设备初始化','训练循环']
  return `<h3>训练内部分段</h3>${sub('只统计已回传的 '+phases.length+' / '+b.progress.rows.length+' 项，每段为一次训练的平均墙钟耗时。')}
@@ -1954,7 +2004,7 @@ function sysObservations(item,range){
  const filters=`<div class="sys-tabs" aria-label="观测时段">${[
    ...(regular?[['all','常规采样'],['30','末 30 分钟']]:[]),...(diag?[['diagnostic','短时诊断']]:[])
  ].map(([k,t])=>`<a href="#system-monitor/${spec.key}/${k}"${(short?k==='diagnostic':minutes?k==='30':k==='all')?' aria-current="page"':''}>${t}</a>`).join('')}</div>`
- if(!r.end)return filters+tip('暂无设备观测','本段没有发布采样点。任务已启动也不能据此推断 NPU 利用率。')
+ if(!r.end)return filters+tip('最近 7 天无对应设备读数','历史读数到期或没有采到有效时段。缺少读数不能推断设备空闲。')
  const cards=`<div class="sys-kpi">
  ${sysCard('AI Core 平均利用率',sysPct(r.load),r.seen+' 个有效卡次，含空闲卡')}
  ${sysCard('本轮占卡率',sysFraction(r.own,r.seen),'本轮占用卡的 AI Core 均值 '+sysPct(r.work))}
@@ -1967,7 +2017,7 @@ function sysObservations(item,range){
    g.cpu!==null?sysDuration(g.cpu):'—',g.read===null?'—':num(g.read/1024,2),g.write===null?'—':num(g.write/1024,2)])
  const points=r.groups.map(g=>details('节点 '+String.fromCharCode(65+g.i)+' · '+g.n+' 个采样点',g.n?table(
    ['北京时间','进程数','占卡 / 可观测','AI Core','占用卡 AI Core','CPU 核秒','逻辑读 MiB','逻辑写 MiB'],
-   g.rows.slice().reverse().map(x=>[time(x[0]),x[1],x[2]?x[3]+' / '+x[2]:'—',sysPct(x[2]?x[4]/x[2]:null),
+   g.rows.slice().reverse().map(x=>[sysClock(x[0]),x[1],x[2]?x[3]+' / '+x[2]:'—',sysPct(x[2]?x[4]/x[2]:null),
    sysPct(x[3]?x[5]/x[3]:null),x[10]?num(x[11]/1000,2):'—',x[10]?x[12]:'—',x[10]?x[13]:'—'])):sub('未覆盖'))).join('')
  return `<div class="linehead"><h2>计算资源</h2>${filters}</div>
  <p class="sys-stamp">${sysClock(r.start)} 至 ${sysClock(r.end)} · 北京时间 ·
@@ -1984,7 +2034,7 @@ function sysObservations(item,range){
 function systemPage(k,range){
  const item=sysItem(k)
  const head=intro('运行观察 · 只读快照','系统监控',
-   '队列、训练进程与设备计算分别统计。页面只读取已公开快照，刷新不会访问训练机器。')
+   '资源读数和耗时明细仅保留最近 7 天。训练结算与研究证据长期保留。页面只读公开快照，刷新不会访问训练机器。')
  const missing=tip('未收录这段观测','未采样的历史保留为空。'+(k?'可返回最新批次。':'卡时不能反推出实际利用率。'))
  if(!monitorData||!item)return head+missing+(monitorData?sysPrepTable():'')+(k?a('system-monitor','返回系统监控'):'')
  const {run,spec}=item
@@ -1997,7 +2047,7 @@ function systemPage(k,range){
  ${details('指标定义与边界',`<p>每张卡的一次有效读数计一个卡次。实际利用率为驱动报告的 AI Core 百分比之和除以可观测卡次。本轮占卡要求该卡上有本轮训练进程。其他作业占用、设备异常及未读取的卡均不进分母。</p>
  <p>设备采样覆盖按共同观测时段的预计卡次计算，无法涵盖采样开始以前或结束以后的时间。CPU 仅计区间两端身份一致的训练进程，不含其间退出或新进入的进程。前置作业单列。核时长可因多核并行而高于墙钟时长。</p>
  <p>仅对同一窗口内的样本汇总。监控与正式计费、模型效果、停发和晋级判定相互独立。</p>
- <p>快照摘要 ${code(monitorData.digest)}</p>${ext(repo+'/blob/main/doc/research/system.md','采样和核验方法')}`)}
+ <p>系统快照按核对时间滚动，浏览器会继续隐藏满 7 天的读数。首个保留点不计跨界 CPU 和读写差量。原始公开快照摘要 ${code(monitorData.digest)}</p>${ext(repo+'/blob/main/doc/research/system.md','采样和核验方法')}`)}
  </section>`
 }
 
@@ -3724,9 +3774,9 @@ async function refresh(manual=false){
    const grouping=next.grouping
    checkGrouping(grouping,bridge,pilot,groupingInfo)
    const latest=checkFollowups(next.followups===undefined?[]:next.followups,pilot,bridge,grouping)
-   const resources=await systemMonitor.validate(next.system,monitorData,systemCatalog,plans,
+   const resources=await systemMonitor.validate(next.system,monitorSnapshot,systemCatalog,plans,
      [pilot,bridge,grouping,...latest.map(r=>r.info)],checkTraining,checksum)
-   const telemetryChanged=JSON.stringify(resources)!==JSON.stringify(monitorData)
+   const telemetryChanged=JSON.stringify(systemMonitor.visible(resources,Math.floor(Date.now()/1000)))!==JSON.stringify(monitorData)
    const checkedReview=await matchesReview(pilot)
    const aligned=await checkedTreeRuns([bridge,grouping,...latest.map(item=>item.info)])
    const pilotChanged=JSON.stringify(pilot)!==JSON.stringify(pilotInfo)||JSON.stringify(bridge)!==JSON.stringify(bridgeInfo)||
@@ -3746,7 +3796,7 @@ async function refresh(manual=false){
    bridgeInfo=bridge
    groupingInfo=grouping
    followups=latest
-   monitorData=resources
+   setMonitor(resources)
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
