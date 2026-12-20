@@ -145,6 +145,8 @@ class ModelConfig:
     pwm_volume: str = "off"
     # 04 §4：按完整的时间路径检查额外的列内历史与周间传递，关闭时沿用原操作。
     pwm_paths: str = "off"
+    # 04 §4：分解式跨周注意力中，半数头保留原来的水平，半数头比较两个互斥时段。
+    pwm_contrast: str = "off"
 
     def __post_init__(self) -> None:
         if (self.pwm not in ("off", "block", "factored", "local")
@@ -152,6 +154,14 @@ class ModelConfig:
                 or type(self.pwm_state) is not bool or type(self.pwm_causal) is not bool
                 or type(self.pwm_bridge_mean) is not bool or type(self.pwm_readout_mean) is not bool):
             raise ConfigError("03 §1：PWM 的跨期通道、分组或布尔开关无效")
+        if (self.pwm_contrast not in ("off", "learn_delta", "learn_mean", "fixed_delta", "fixed_mean", "spaced")
+                or (self.pwm_contrast != "off" and (
+                    self.pwm != "factored" or self.pwm_state or not self.pwm_causal or self.use_shortcut
+                    or type(self.n_heads) is not int or self.n_heads < 2 or self.n_heads % 2
+                    or self.pwm_paths not in ("off", "flat") or self.pwm_axis not in ("off", "linked")
+                    or self.pwm_volume not in ("off", "full")
+                    or any(v != "off" for v in (self.pwm_window, self.pwm_change, self.pwm_match, self.pwm_memory))))):
+            raise ConfigError("04 §4：跨周差分需要偶数个因果注意力头和完整可见前缀")
         if (self.pwm_paths not in ("off", "flat", "self", "learn_point", "flat_point", "self_point")
                 or (self.pwm_paths != "off" and (
                     self.pwm != "factored" or self.pwm_state or not self.pwm_causal
@@ -225,6 +235,8 @@ class ModelConfig:
         if self.first_week == "off":
             # 旧配方、省略此字段的权重继续沿用原先摘要。
             out.pop("first_week")
+        if self.pwm_contrast == "off":
+            out.pop("pwm_contrast")
         if self.pwm_paths == "off":
             out.pop("pwm_paths")
         if self.pwm_volume == "off":

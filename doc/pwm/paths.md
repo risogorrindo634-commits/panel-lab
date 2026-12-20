@@ -47,7 +47,7 @@
 问题摘要 `11d29d3895fbeb1336ffeb54af699b4d72d045ac2e578e8c561de0015ea69e91`，类别和配方摘要 `78cdb9032aac99dc66b2f202aadfc07945bc93a4bedf8f1335871789ecd839ce`。人工反例分别核对卷积输出和跨周消息的历史梯度，整网输入后缀不得影响前缀。以下只复算提案与已核验的回传。
 
 ```bash
-python3 -B -m doc.pwm.pilot --recipes "$PWD/recipes"
+python3 -B -m doc.pwm.pilot --paths --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_paths.py tests/test_m9_device_pool.py tests/test_m9_intake.py
 python3 -B -m doc.pwm.bridge_review --paths --code "$PWD" --feedback "$INBOX/round-1.json"
 ```

@@ -410,6 +410,32 @@ def paths_proposal(directory):
     return _matched(old, PATHS_MAIN, PATHS_PARENT, main, PATHS_CONTROLS, contrasts)
 
 
+# 04 §4：半数头保留原有注意力，另半数头在两个时间集合内分别归一化。
+CONTRAST_PARENT = PATHS_PARENT
+CONTRAST_MAIN = "pwm_contrast_learn_delta"
+CONTRAST_CONTROLS = {"pwm_contrast_" + mode: dict(pwm_contrast=mode)
+                     for mode in ("learn_mean", "fixed_delta", "fixed_mean", "spaced")}
+
+
+def contrast_proposal(directory):
+    """改变时间头的归一化与符号，复用字段层、位置、残差、前馈层、投影和任务头。"""
+    old = paths_proposal(directory)
+    require(CONTRAST_PARENT in (PATHS_PARENT, PATHS_MAIN), "04 §4：差分注意力须从上轮预登记的保留项出发")
+    base = old["pair"][CONTRAST_PARENT]
+    require(base["model"].get("pwm_contrast", "off") == "off" and base["model"]["n_heads"] == 4
+            and base["model"].get("pwm_paths", "off") in ("off", "flat")
+            and base["model"]["pwm"] == "factored" and not base["model"]["pwm_state"]
+            and base["model"]["pwm_causal"], "04 §4：只接受具有四头完整因果前缀的原模型")
+    main = dict(base["model"], pwm_contrast="learn_delta")
+    mean, fixed, average, spaced = CONTRAST_CONTROLS
+    contrasts = dict(learned_sign=[CONTRAST_MAIN, mean], fixed_sign=[fixed, average],
+                     learned_delta=[CONTRAST_MAIN, fixed], learned_level=[mean, average],
+                     adjacent=[CONTRAST_MAIN, spaced], original=[CONTRAST_MAIN, CONTRAST_PARENT],
+                     split_level=[mean, CONTRAST_PARENT], capacity=[CONTRAST_MAIN, "joint_J"],
+                     incumbent=[CONTRAST_MAIN, "joint_E"])
+    return _matched(old, CONTRAST_MAIN, CONTRAST_PARENT, main, CONTRAST_CONTROLS, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return paths_proposal(code / "recipes")
+    return contrast_proposal(code / "recipes")

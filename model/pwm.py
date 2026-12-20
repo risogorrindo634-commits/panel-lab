@@ -321,6 +321,8 @@ class PwmMixer(DomainMixer):
             record.update(version=10, volume=c.pwm_volume)
         if c.pwm_paths != "off":
             record.update(version=11, paths=c.pwm_paths)
+        if c.pwm_contrast != "off":
+            record.update(version=12, contrast=c.pwm_contrast, recent_weeks=4)
         return record
 
     def _edges(self, edges):
@@ -399,12 +401,50 @@ class PwmMixer(DomainMixer):
             means = self.match(means, batch.present)
         return self.out(means) + self.presence(batch.present).unsqueeze(2)
 
+class _TemporalContrast(nn.Module):
+    """04 §4：保留一半前缀头。另一半头用同一份打分分别归一化近期和其余前缀。"""
+
+    def __init__(self, periods, mode):
+        super().__init__()
+        if type(periods) is not int or periods < 5:
+            raise ModelError("04 §4：比较最近四周与更早历史至少需要五周")
+        self.fixed = mode.startswith("fixed")
+        self.sign = 1 if mode.endswith("_mean") else -1
+        t = torch.arange(periods)
+        prefix = t[:, None] >= t[None, :]
+        active = t[:, None] >= 4
+        if mode == "spaced":
+            # 等距对照保留当周。同为四个位置，含首、末周和向下取整的两个三分点。
+            points = (t[:, None] * torch.arange(4)[None, :]) // 3
+            selected = (points[:, :, None] == t[None, None, :]).any(1)
+        else:
+            selected = t[:, None] - t[None, :] < 4
+        # 最初四周没有完整比较。两个临时归一化都用可见前缀，避免全掩码产生非数，
+        # 最后直接用原始注意力。位置只依赖前缀，缺席也是一个有标记的历史位置。
+        self.register_buffer("active", active, persistent=False)
+        self.register_buffer("near", prefix & (selected | ~active), persistent=False)
+        self.register_buffer("past", prefix & (~selected | ~active), persistent=False)
+
+    def forward(self, logits, ordinary):
+        level, fallback = ordinary.chunk(2, dim=1)
+        score = logits[:, level.size(1):]
+        if self.fixed:
+            score = torch.zeros_like(score)
+        near = torch.softmax(score.masked_fill(~self.near, float("-inf")), dim=-1)
+        past = torch.softmax(score.masked_fill(~self.past, float("-inf")), dim=-1)
+        # 同一组值投影。先在权重上做加减，再过一次丢弃、一次矩阵乘。
+        # 有效行在丢弃前两侧的绝对权重各为 1/2。差分抵消常量，均值对照保留常量。
+        change = torch.where(self.active, (near + self.sign * past) * 0.5, fallback)
+        return torch.cat((level, change), dim=1)
+
+
 class _Attention(nn.Module):
     """通用算子实现，注意力分数在单精度上归一化。每个查询至少可访问自身。"""
 
-    def __init__(self, cfg: ModelConfig, *, uniform: bool = False):
+    def __init__(self, cfg: ModelConfig, *, uniform: bool = False, contrast=None):
         super().__init__()
         self.uniform = uniform
+        self.contrast = contrast
         d = cfg.d_model
         self.heads = cfg.n_heads
         self.width = d // self.heads
@@ -426,12 +466,16 @@ class _Attention(nn.Module):
         qkv = projected.reshape(b, length, 3, self.heads, self.width)
         q, k, v = (a.transpose(1, 2) for a in qkv.unbind(2))
         score = (q.float() @ k.float().transpose(-1, -2)) * (self.width ** -0.5)
+        raw = score
         if self.uniform:
             # 04 §4：先清除内容打分，再屏蔽未来。不能把已经加上负无穷的掩码抹掉。
             score = torch.zeros_like(score)
         if blocked is not None:
             score = score.masked_fill(blocked, float("-inf"))
-        y = self.drop(torch.softmax(score, dim=-1)).to(v.dtype) @ v
+        weights = torch.softmax(score, dim=-1)
+        if self.contrast is not None:
+            weights = self.contrast(raw, weights)
+        y = self.drop(weights).to(v.dtype) @ v
         return self.drop(self.proj(y.transpose(1, 2).reshape(b, length, d)))
 
 
@@ -447,11 +491,12 @@ def _state(x, learned, group_mean=False):
 class _Block(nn.Module):
     """同期充分交互，再改变跨期通路。两种注意力的参数彼此独立。"""
 
-    def __init__(self, cfg: ModelConfig):
+    def __init__(self, cfg: ModelConfig, periods=None):
         super().__init__()
         self.cfg = cfg
         self.field = _Attention(cfg)
-        self.bridge = _Attention(cfg, uniform=cfg.pwm_paths in ("flat", "flat_point"))
+        contrast = _TemporalContrast(periods, cfg.pwm_contrast) if cfg.pwm_contrast != "off" else None
+        self.bridge = _Attention(cfg, uniform=cfg.pwm_paths in ("flat", "flat_point"), contrast=contrast)
         d = cfg.d_model
         self.ff = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, 4 * d), nn.GELU(),
                                 nn.Linear(4 * d, d), nn.Dropout(cfg.dropout))
@@ -490,7 +535,7 @@ class PwmBody(nn.Module):
         self.cfg = cfg
         self.position = nn.Parameter(torch.zeros(periods, cfg.d_model))
         self.state = nn.Parameter(torch.zeros(cfg.d_model)) if cfg.pwm_state else None
-        self.blocks = nn.ModuleList(_Block(cfg) for _ in range(cfg.n_layers))
+        self.blocks = nn.ModuleList(_Block(cfg, periods) for _ in range(cfg.n_layers))
         self.final = nn.LayerNorm(cfg.d_model)
         self.tokens = groups + int(cfg.pwm_state)
         axis = torch.arange(periods)
@@ -512,10 +557,14 @@ class PwmBody(nn.Module):
         # 两条通路的分数都为单精度。分数求和仅供比较，前向不一定同时持有两者。
         tracks = t if self.cfg.pwm_axis != "off" else 1
         entries = p * t ** 2 + tracks * length ** 2
-        return dict(tokens_per_period=t, bridge_length=length,
+        cost = dict(tokens_per_period=t, bridge_length=length,
                     body_macs_per_user=self.cfg.n_layers * ((12 * p * t + 4 * tracks * length) * d ** 2 + 2 * d * entries),
                     score_bytes_per_layer=batch_size * self.cfg.n_heads * entries * 4,
                     note="理论乘加仅含主体线性层及注意力矩阵乘。分数张量字节数不能代替实测峰值。")
+        if self.cfg.pwm_contrast != "off":
+            # 两个半头分数阵各多一次归一化。记录其元素总量，不推算分配器峰值。
+            cost["extra_softmax_cells_per_layer"] = batch_size * self.cfg.n_heads * tracks * p ** 2
+        return cost
 
     def forward(self, groups: torch.Tensor) -> torch.Tensor:
         x = groups
