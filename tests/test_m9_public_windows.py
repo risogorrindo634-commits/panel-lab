@@ -182,13 +182,16 @@ def test_nine_anchors_reach_real_training_entry(tmp_path):
     for name in names:
         args.extend(["--panel", str(Path(source["export"])/"views"/name)])
     held = set()
-    # 保留旧日位和减半读出走九窗入口的回归验证，新片段检索须得到相同的人群与留出。
+    # 保留日位、减半和片段检索的九窗回归验证。组查询也须得到同一人群与留出。
     old = pwm_pilot.for_training_windows(pwm_pilot.weekalign_proposal(ROOT/"recipes"),
                                          training_scope.from_evidence(evidence))
     prior = pwm_pilot.for_training_windows(pwm_pilot.boundary_proposal(ROOT/"recipes"),
                                            training_scope.from_evidence(evidence))
-    assert plan["goal"]["primary"] == pwm_pilot.ANALOG_MAIN
+    analog = pwm_pilot.for_training_windows(pwm_pilot.analog_proposal(ROOT/"recipes"),
+                                            training_scope.from_evidence(evidence))
+    assert plan["goal"]["primary"] == pwm_pilot.QUERY_MAIN
     for source_plan, arm in [(old, pwm_pilot.ALIGN_MAIN), (prior, pwm_pilot.BOUNDARY_MAIN),
+                             (analog, pwm_pilot.ANALOG_MAIN), (plan, "pwm_query_mean"),
                              (plan, "joint_E"), (plan, "joint_J"),
                              (plan, plan["goal"]["primary"])]:
         cfg = deepcopy(source_plan["pair"][arm])

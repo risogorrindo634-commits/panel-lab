@@ -192,11 +192,12 @@ def test_reject_ambiguous_designs():
         pilot.proposal(DIR, analog=True, weekalign=True)
 
 
-def test_analog_uses_matched_control_and_registered_scope():
+def test_analog_uses_matched_control_and_registered_scope(monkeypatch):
+    monkeypatch.setattr(plans, "proposal", lambda code: plans.analog_proposal(code/"recipes"))
     plan = pwm_training.proposal(ROOT)
     prior = plans.boundary_proposal(DIR)
     spec = pilot.proposal(DIR, analog=True)
-    assert spec == pilot.proposal(DIR)
+    assert spec["protocol"]["trials"] == 24 and spec["protocol"]["goal"]["primary"] == MAIN
     assert plan == plans.analog_proposal(DIR) and plan["goal"]["primary"] == MAIN
     assert plan["classes"]["order"] == ["joint_E", "joint_J", MAIN, BASE,
                                         *("pwm_analog_" + m for m in ANALOG_MODES[1:])]

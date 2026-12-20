@@ -48,6 +48,7 @@ from model.activity import Activity, WindowEncoder
 from model.return_days import ReturnDays
 from model.weekalign import WeekAlign
 from model.analog import AnalogReadout
+from model.group_query import GroupQuery
 from model.batch import TensorBatch, masked_mean
 from model.columns import ColumnPlan
 from model.config import NEVER_INHERITED, PARAM_GROUPS, WEIGHTS_FILE, ModelConfig
@@ -369,6 +370,11 @@ class PanelNet(nn.Module):
             # 03 §3。原 AV 参数、初始化及训练随机序列保持不变。
             with torch.random.fork_rng(devices=[]):
                 self.analog = AnalogReadout(plan, cfg.d_model, cfg.pwm_analog)
+        self.group_query = None
+        if cfg.pwm_query != "off":
+            # 03 §3。查询的初始化不改变原骨干参数或训练时随机数序列。
+            with torch.random.fork_rng(devices=[]):
+                self.group_query = GroupQuery(cfg.d_model, cfg.n_heads, cfg.pwm_query)
 
     # ------------------------------------------------------------------ 前向
 
@@ -438,7 +444,11 @@ class PanelNet(nn.Module):
 
     def representation(self, batch: TensorBatch) -> torch.Tensor:
         """多任务共享一个用户表示。路由和专家只见截止期内的历史。"""
-        h = self.body(self.input_stage(batch))  # (B, P, d)
+        inputs = self.input_stage(batch)
+        if self.group_query is None:
+            h = self.body(inputs)  # (B, P, d)
+        else:
+            h, tokens = self.body(inputs, with_tokens=True)
         anchor = h[:, -1, :]  # 锚点期：窗口内最后一个位置
         pooled = masked_mean(h, batch.present, dim=1)
         r = self.readout(torch.cat([anchor, pooled], dim=-1))
@@ -451,6 +461,8 @@ class PanelNet(nn.Module):
             r = r + self.weekalign(batch.numeric, batch.present)
         if self.analog is not None:
             r = r + self.analog(batch.numeric, batch.present)
+        if self.group_query is not None:
+            r = r + self.group_query(tokens, batch.present)
         if self.daily is not None:
             r = r + self.daily(batch.numeric, batch.present)
         if self.window is not None:

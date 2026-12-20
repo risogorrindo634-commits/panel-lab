@@ -655,6 +655,26 @@ def analog_proposal(directory):
     return _matched(old, ANALOG_MAIN, ANALOG_PARENT, main, ANALOG_CONTROLS, contrasts)
 
 
+QUERY_PARENT = WEEKPAIR_PARENT
+QUERY_MAIN = "pwm_query_groups"
+QUERY_CONTROLS = {"pwm_query_mean": dict(pwm_query="mean")}
+
+
+def query_proposal(directory):
+    """04 §4。主任务对最终各周组令牌的查询，能否超过只区分周的等参数读出？"""
+    old = weekpair_proposal(directory)
+    base = old["pair"][QUERY_PARENT]
+    require(base["model"] == dict(old["pair"]["pwm_mean"]["model"], activity="qualified", pwm_volume="total")
+            and base["train"] == old["pair"]["joint_J"]["train"] == old["pair"]["joint_E"]["train"],
+            "04 §4：组查询要求同配方的总量父项、主力和工作对照")
+    mean, = QUERY_CONTROLS
+    contrasts = dict(selection=[QUERY_MAIN, mean], pooled=[mean, QUERY_PARENT],
+                     original=[QUERY_MAIN, QUERY_PARENT], capacity=[QUERY_MAIN, "joint_J"],
+                     incumbent=[QUERY_MAIN, "joint_E"])
+    main = dict(base["model"], pwm_query="groups")
+    return _matched(old, QUERY_MAIN, QUERY_PARENT, main, QUERY_CONTROLS, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return analog_proposal(code / "recipes")
+    return query_proposal(code / "recipes")
