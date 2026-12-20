@@ -857,6 +857,21 @@ def test_tree_reference_rejects_changes_even_when_rehashed(monkeypatch, case):
         pages._tree_reference(raw, plans)
 
 
+def test_predictability_is_a_diagnostic_and_cannot_publish_a_model_result():
+    """02 §3、04 §1。推算不能接受未对齐快照，假设 0.800 不能通过严格条件。"""
+    root, _ = _follow_plan()
+    js = pages.read(root / "viewer.js").decode()
+    code = js.split("function marginConditions(base){", 1)[1].split("function treeSummary(", 1)[0]
+    assert "Number.isFinite(base)" in code and "base<0||base>1" in code
+    assert "possible:base<.8" in code and "room > 0 ? .200/room : null" in code
+    assert "if(!trainingTreeTally())return null" in code
+    assert "marginConditions(treeMean(treeSource.scores))" in code
+    assert all(x in code for x in ("缺少已配对", "假设情景", "不进入成绩表或选优", "真实未来"))
+    assert not any(term in code for term in ("fetch(", ".verified=", "val_auc", "val_ap", "progressLine("))
+    assert "here==='routes/predictability'" in js and js.count("${questionRoom()}") == 2
+    assert "setAttribute('aria-pressed',String(b===btn))" in js
+
+
 def test_home_topics_show_the_latest_run_only_and_link_to_unexecuted_hypotheses():
     """04 §4。计划、已开工、停发和核验分列。重复研究同一问题不能抬高首页的问题数。"""
     root, plans = _follow_plan()
@@ -882,3 +897,43 @@ def test_weekpair_has_its_own_topic_and_original_evidence():
     assert proposals.count("\n ['") == pages.TOPIC_COUNT >= 16
     assert "['总量与周变化','已知有效播放总量" in proposals
     assert "单项差值不能相加" in proposals and "doc/pwm/yambda-11.md" in proposals
+
+
+def test_field_projection_question_is_distinct_from_group_reordering():
+    """04 §4。两条路径保留各自的对照，不能用同一条回传代答。"""
+    root, _ = _follow_plan()
+    js = pages.read(root / "viewer.js").decode()
+    section = js.split("const studies=[", 1)[1].split("\n]", 1)[0]
+    assert "['分组投影','各组使用相同通道" in section
+    assert "['逐列投影','每个字段直接送进 Transformer" in section
+    assert "广播 ZG 和错位 ZR" in section and "model/pwm.py#L249" in section
+
+
+def test_value_center_and_activity_boundary_are_different_hypotheses():
+    """04 §4。时间层的权重和读出层的计数门槛分别登记。手动提案不能附带任务状态。"""
+    root, _ = _follow_plan()
+    js = pages.read(root / "viewer.js").decode()
+    section = js.split("const studies=[", 1)[1].split("\n]", 1)[0]
+    blocks = section.split("\n ['")[1:]
+    assert len(blocks) == pages.TOPIC_COUNT >= 19
+    assert blocks[17].startswith("个人平均状态") and "当期偏差 HD" in blocks[17]
+    assert blocks[18].startswith("个人减半线") and "方向的 BH" in blocks[18]
+    assert "判定通过" not in blocks[17] + blocks[18]
+    assert "arxiv.org/pdf/2306.17759#page=8" in blocks[17]
+    assert "04_research_contract.md#2-" in blocks[18]
+
+
+def test_branch_navigation_covers_every_question_once_and_uses_registered_primary():
+    """04 §4。遗漏、二次计数、换成旁支最佳分都会误导读者。"""
+    root, _ = _follow_plan()
+    js = pages.read(root / "viewer.js").decode()
+    body = js.split("const branchFamilies=", 1)[1].split("\nfunction branchGroups", 1)[0]
+    groups = json.loads(body.replace("'", '"'))
+    assert len({g[0] for g in groups}) == len(groups)
+    assert sorted(i for g in groups for i in g[3]) == list(range(1, pages.TOPIC_COUNT + 1))
+    assert "new Set(ids).size!==items.size" in js
+    assert "branchNav()" in js and "content=branchesPage(p)" in js
+    entry = js.split("function branchEntry(r){", 1)[1].split("function branchesPage", 1)[0]
+    assert "r.info.stop||!r.info.verified" in entry
+    assert "r.design[2]" in entry and "treeDifferences(r.info,arm)" in entry
+    assert "等待强树配对" in entry and "Math.max" not in entry

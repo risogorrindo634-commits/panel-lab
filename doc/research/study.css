@@ -851,3 +851,71 @@ p.tree-line span,.tree-wait{font:14px/1.65 var(--sans);color:var(--soft)}
  .tree-tally-list li{grid-template-columns:repeat(2,minmax(0,1fr))}
  .tree-tally-list span{text-align:right}
 }
+
+/* 04 §1：把必要条件与两组实测进度分开，不把推算画成完成进度。 */
+.room-note{display:flex;align-items:center;gap:12px 22px;flex-wrap:wrap;border-top:1px solid var(--fine);padding:22px 0 6px;margin-top:25px}
+.room-note>div{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.room-note>div>span:first-child{background:var(--shade);padding:5px 9px;font:13px var(--mono);border-radius:50%}
+.room-note h3,.room-note p{margin:0}
+.room-note h3 a{font:600 21px/1.5 var(--serif);color:var(--ink)}
+.room-note p{flex:1 1 270px;color:var(--soft);font-size:14px}
+.room-note>a{font-size:14px}
+.bound-study p{max-width:78ch;line-height:1.9}
+.bound-study section{padding-block:14px 8px;border-bottom:1px solid var(--fine)}
+.bound-study h3{margin:0;font:600 19px/1.55 var(--serif)}
+.room-tabs{display:flex;flex-wrap:wrap;gap:7px;margin:19px 0}
+.room-tabs button{border:1px solid var(--fine);padding:8px 14px;border-radius:22px;color:var(--soft);background:transparent;cursor:pointer;font:14px var(--sans)}
+.room-tabs button[aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.room-score{border-radius:14px;padding:clamp(16px,3vw,32px);background:var(--shade);margin-bottom:24px}
+.room-score>span{font-size:13px;letter-spacing:.05em;color:var(--soft)}
+.room-score p{margin:0}
+.room-score b{color:var(--rust)}
+.room-points{display:flex;align-items:center;flex-wrap:wrap;gap:clamp(14px,4vw,45px);margin:18px 0 20px}
+.room-points small{display:block;margin-bottom:6px;color:var(--soft);font-size:14px}
+.room-points strong{font:500 clamp(20px,3.7vw,43px)/1.15 var(--mono);letter-spacing:-.045em}
+.room-points>div:nth-child(2){font:15px var(--mono);color:var(--soft)}
+.room-points>div:last-child{color:var(--rust)}
+@media(max-width:590px){
+ .room-points{display:grid;justify-items:start;gap:10px}
+ .room-points strong{font-size:29px}
+ .room-points small{margin-bottom:3px}
+ .room-note{display:grid}
+ .room-note h3 a{font-size:19px}
+ .room-tabs button{padding:9px 12px}
+}
+
+/* 按研究目的浏览。同一问题的多轮实验共享一个进度标记。 */
+.branch-bar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 21px}
+.branch-bar a{display:block;border:1px solid var(--fine);border-radius:12px;background:var(--paper);color:var(--ink);padding:13px 16px}
+.branch-bar a:hover,.branch-bar a:focus-visible,.branch-bar a[aria-current]{border-color:var(--copper);color:var(--rust)}
+.branch-bar a[aria-current]{background:var(--warm)}
+.branch-bar strong{font-size:16px;line-height:1.5;font-weight:600}
+.branch-bar span{display:flex;gap:4px;margin:11px 0 8px}
+.branch-bar i{flex:1;border-radius:3px;height:5px;background:var(--fine)}
+.branch-bar .node-reviewed{background:var(--fern)}
+.branch-bar .node-active{background:var(--copper)}
+.branch-bar .node-stopped{background:var(--ink)}
+.branch-bar small{display:block;font-size:13px;color:var(--soft)}
+.branch-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:25px 0}
+.branch-item+.branch-item{margin-top:0}
+.branch-item header,.branch-item li{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 14px;justify-content:space-between}
+.branch-item header,.branch-item .links{font-size:14px}
+.branch-item a{color:var(--rust)}
+.branch-item a:hover{text-decoration:underline}
+.branch-item h2{font-size:clamp(20px,2.1vw,25px);line-height:1.44;margin:16px 0 12px}
+.branch-item p,.branch-item li{line-height:1.72;font-size:15px;color:var(--soft);margin:9px 0 0}
+.branch-item strong,.branch-item b{font-weight:600;color:var(--ink)}
+.branch-item ul{list-style:none;padding:0;margin:17px 0 0}
+.branch-item li{padding:15px 0 0;border-top:1px solid var(--fine);font-size:14px;overflow-wrap:anywhere}
+.branch-item li div{width:100%;margin-top:0}
+.branch-score b{font:15px var(--mono);color:var(--ink)}
+@media(max-width:880px){
+ .branch-cards{grid-template-columns:1fr}
+ .branch-bar{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:480px){
+ .branch-bar{gap:7px}
+ .branch-bar a{padding:10px 9px}
+ .branch-bar small{font-size:12px}
+ .branch-bar strong{font-size:15px}
+}
