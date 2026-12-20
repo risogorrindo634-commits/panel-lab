@@ -455,6 +455,8 @@ def test_grouping_keeps_previous_receipts_and_progress(tmp_path, monkeypatch):
         assert all(s in js for s in ("研究方向与停止条件", "停止条件", "人工反例", "待工程扩展"))
         assert "AIResearch/blob/" in js and "/recsys/" in js
         assert "AIResearch/blob/main" not in js
+        assert "applications/telecom-lessons-from-ten-companies.md#L419-L426" in js
+        assert "近四周次序" in js
         assert "agenda-meter" in js and "agenda-key" in js and "groupingBadge()" in js
 
 
@@ -550,6 +552,14 @@ def test_ongoing_work_is_separate_from_completed_rounds(tmp_path, monkeypatch):
         assert "['val_auc','val_ap'].every" in series and ".every(d=>d>0)" in series
         assert "row.seed===seed&&row.arm===name" in series and "roundMeans(" not in series
         assert "最近一轮主候选" in js and "${seriesResult()}" in js
+        # 04 §4：同名同种子只有在指标、参数和步数一致时才可跨轮去重。
+        census = js.split("function allArms(){", 1)[1].split("function evidenceTrail(){", 1)[0]
+        assert "if(!run?.verified||run.stop)continue" in census and "primaryRounds()" in census
+        assert "row.val_auc,row.val_ap,row.parameters,row.expected_steps" in census
+        assert census.index("seen.get(id)!==proof") < census.index("if(!row.arm.startsWith('pwm_'))")
+        assert "refs.get(k+row.seed)" in census and "every(v=>v<0)" in census
+        assert "${allArms()}" in js and "暂停跨轮去重" in census
+
         assert "if(!run.verified)return '—'" in js
         assert "if(!r.info.verified)return ''" in js and "comparisonRows(r)" in js
         # 04 §4：只读直接前序的核验结果，不能从在途项或多个历史主候选中挑分。
@@ -626,14 +636,35 @@ def test_followup_design_is_pinned_and_distinct(monkeypatch):
             pages._plans(data)
 
 
+def test_seed_figure_cannot_mix_hypotheses_or_unverified_periods():
+    """04 §4：同配对同种子，无同批回传或步骤不符时不能画为正差或零差。"""
+    source = Path(__file__).resolve().parents[1] / "doc" / "research"
+    js = (source / "viewer.js").read_text()
+    body = js.split('function pairedTrailRows(', 1)[1].split('function pairedTrailPlot(', 1)[0]
+    assert "primaryRounds()" in body and "if(!run?.verified||run.stop)continue" in body
+    assert "r.seed===seed" in body and "item.length!==2" in body and "!target||!base" in body
+    assert "target.expected_steps!==base.expected_steps" in body
+    assert "diff.push(target[metric]-base[metric])" in body
+    assert "['val_auc','val_ap']" in body and "['joint_E','joint_J']" in body
+
+
+def test_phone_comparison_labels_share_the_original_table():
+    """07 §5.4：紧凑布局只改显示，字段名与数值仍由原来的两张表提供。"""
+    source = Path(__file__).resolve().parents[1] / "doc" / "research"
+    js, css = ((source / name).read_text() for name in ("viewer.js", "study.css"))
+    assert 'data-heading="${safe(labels[i])}"' in js and 'attr(data-heading)' in css
+    for group in ("primary-list", "all-arms"):
+        assert f"rows,'{group}')" in js and f".{group} td:" in css
+
+
 def test_linked_topics_are_bounded(monkeypatch):
-    """07 §5.4：分组通道及个人基准的人工反例也有独立问题。超过已列出的问题数时拒绝。"""
+    """07 §5.4：每一项新实验都必须绑定研究问题。超过已列出的问题数时拒绝。"""
     import hashlib
     _, plans = _follow_plan()
-    for n in [7, 8, 9, 10, 11, 0, True]:
+    for n in [7, 8, 9, 10, 11, 12, 13, 14, 0, True]:
         raw = json.dumps([dict(plans[0], topic=n)], ensure_ascii=False).encode()
         monkeypatch.setattr(pages, "PLAN_DIGEST", hashlib.sha256(raw).hexdigest())
-        if n in (7, 8, 9, 10):
+        if n in (7, 8, 9, 10, 11, 12, 13):
             assert pages._plans(raw)[0]["topic"] == n
         else:
             with pytest.raises(ValueError):
