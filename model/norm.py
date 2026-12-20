@@ -218,6 +218,25 @@ class PerPositionNormalizer(nn.Module):
 
         只统计 `present = 1` 且 `pad_mask = 1` 的格子：缺席期的 0 和补位行都不是观测。
         """
+        self.fit_moments(self.batch_moments(batch) for batch in batches)
+
+    @torch.no_grad()
+    def batch_moments(self, batch) -> tuple:
+        """03 §3：每批单独计算，合并时仍按原来的窗口、批次顺序逐个相加。"""
+        numeric = static = None
+        if self.n_cols > 0:
+            w = (batch.present * batch.pad_mask.view(-1, 1, 1)).detach().cpu()
+            x = batch.numeric.detach().cpu().double()
+            numeric = (w.sum(dim=0), (x * w).sum(dim=0), (x * x * w).sum(dim=0))
+        if self.static.n_cols > 0:
+            sx = batch.static_num.detach().cpu().double()
+            sw = batch.pad_mask.detach().cpu().view(-1, 1)
+            static = (sw.expand_as(sx).sum(dim=0), (sx * sw).sum(dim=0), (sx * sx * sw).sum(dim=0))
+        return numeric, static
+
+    @torch.no_grad()
+    def fit_moments(self, parts: Iterable) -> None:
+        """01 §9、03 §3：每项只包含该批的掩码计数、一阶和二阶和，不留用户或输入行。"""
         ns = self.static.n_cols
         count = torch.zeros(self.n_periods, max(self.n_cols, 1), dtype=torch.float64)
         total = torch.zeros(self.n_periods, max(self.n_cols, 1), dtype=torch.float64)
@@ -225,20 +244,15 @@ class PerPositionNormalizer(nn.Module):
         s_count = torch.zeros(max(ns, 1), dtype=torch.float64)
         s_total = torch.zeros(max(ns, 1), dtype=torch.float64)
         s_total_sq = torch.zeros(max(ns, 1), dtype=torch.float64)
-        for batch in batches:
-            # 统计量在 CPU 上累加：这一遍是拟合，不是训练，而卡上的显存是稀缺的那一头
-            w = (batch.present * batch.pad_mask.view(-1, 1, 1)).detach().cpu()  # (B, P, 1)
-            if self.n_cols > 0:
-                x = batch.numeric.detach().cpu().double()  # (B, P, C)
-                count += w.sum(dim=0)
-                total += (x * w).sum(dim=0)
-                total_sq += (x * x * w).sum(dim=0)
-            if ns > 0:
-                sx = batch.static_num.detach().cpu().double()  # (B, Sn)
-                sw = batch.pad_mask.detach().cpu().view(-1, 1)
-                s_count += sw.expand_as(sx).sum(dim=0)
-                s_total += (sx * sw).sum(dim=0)
-                s_total_sq += (sx * sx * sw).sum(dim=0)
+        for numeric, static in parts:
+            if numeric is not None:
+                count += numeric[0]
+                total += numeric[1]
+                total_sq += numeric[2]
+            if static is not None:
+                s_count += static[0]
+                s_total += static[1]
+                s_total_sq += static[2]
         self.static.set_from(s_count, s_total, s_total_sq)
         if self.n_cols == 0:
             self.fitted.fill_(1.0)
@@ -277,14 +291,19 @@ class PerPositionNormalizer(nn.Module):
         if not self.is_fitted:
             raise ModelError("分段点要在归一化统计量之后拟合：先 fit_from_batches 再 fit_bins_from_batches")
         self.bins.reset()
+        self.fill_histogram(self.bins, batches)
+        self.bins.finalize()
+
+    @torch.no_grad()
+    def fill_histogram(self, bins: QuantileBins, batches: Iterable) -> None:
+        """01 §9：只对同一轮拟合好的均值方差做变换，所有读取器各自持有直方图。"""
         # 模型可能已经在卡上。两份统计量只取回一次，和直方图、输入批一起在主机计算。
         mean = self.mean.cpu().unsqueeze(0)
         std = self.std.cpu().unsqueeze(0)
         for batch in batches:
             x = (batch.numeric.detach().cpu() - mean) / std
             w = (batch.present * batch.pad_mask.view(-1, 1, 1)).detach().cpu()
-            self.bins.accumulate(x, w)
-        self.bins.finalize()
+            bins.accumulate(x, w)
 
     @property
     def is_fitted(self) -> bool:

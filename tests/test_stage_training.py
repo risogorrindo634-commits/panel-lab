@@ -267,8 +267,9 @@ def test_single_or_cpu_staging_uses_original_thread(tmp_path, npu, count, monkey
         assert all(reader._staged is not None for reader in (*readers, *stats, held[-1]))
 
 
-def test_five_window_staging_does_not_change_training(tmp_path, monkeypatch):
-    """03 §3：同种子跑两次人工五窗。只改变文件暂存的调度，模型与训练保持相同。"""
+@pytest.mark.parametrize("mode,parallel_fit", [("global", False), ("shard", True)])
+def test_five_window_staging_does_not_change_training(tmp_path, monkeypatch, mode, parallel_fit):
+    """03 §3：同种子跑两次人工五窗。比较暂存调度，再检查并行拟合不改变任何权重。"""
     import json
 
     torch = pytest.importorskip("torch")
@@ -293,10 +294,14 @@ def test_five_window_staging_does_not_change_training(tmp_path, monkeypatch):
     path.write_text(json.dumps(dict(
         model=dict(input_layer="columns", tasks=["drop_50"], pwm="factored", pwm_state=False,
                    d_model=16, d_col=4, n_heads=2, n_layers=1, n_bins=8, use_shortcut=False),
-        train=dict(joint=True, epochs=2, batch_size=32, stream_order="global"),
+        train=dict(joint=True, epochs=2, batch_size=32, stream_order=mode),
     )))
     args.extend(["--recipe", str(path), "--task", "drop_50", "--seed", "29", "--quiet"])
-    # 这里只比较暂存调度。合成训练一律在处理器执行，不代替现场单卡验收。
+    from model import loop
+    from types import SimpleNamespace
+
+    # 人工训练在处理器执行。只让统计拟合选择昇腾上会用的并行路径，不代替单卡验收。
+    serial_fit = loop.fit_normalizer
     monkeypatch.setattr(train, 'resolve_device', lambda devices: torch.device('cpu'))
     original = train._stage_training
     results = []
@@ -304,9 +309,15 @@ def test_five_window_staging_does_not_change_training(tmp_path, monkeypatch):
         dest = tmp_path / ("parallel" if parallel else "serial")
 
         def staging(*inputs, npu):
-            assert all(r.stream_order == "global" for r in inputs[2])
+            assert all(r.stream_order == mode for r in inputs[2])
             original(*inputs, npu=parallel)
 
+        def fit(model, readers, device):
+            assert loop._fit_in_parallel(model.norm, readers)
+            target = SimpleNamespace(type="npu") if parallel_fit and parallel else device
+            return serial_fit(model, readers, target)
+
+        monkeypatch.setattr(loop, "fit_normalizer", fit)
         monkeypatch.setattr(train, "_stage_training", staging)
         train.main([*args, "--out", str(dest)])
         results.append((json.loads((dest/"train_report.json").read_text()),
@@ -316,3 +327,78 @@ def test_five_window_staging_does_not_change_training(tmp_path, monkeypatch):
     for key in ("order_fingerprint", "data_usage", "training_population", "anchors", "metrics"):
         assert a[key] == b[key]
     assert w.keys() == v.keys() and all(torch.equal(w[name], v[name]) for name in w)
+
+
+@pytest.mark.parametrize("bins", [0, 8])
+def test_independent_statistics_match_per_batch_sums(tmp_path, monkeypatch, bins):
+    """03 §3：异步完成不改变浮点累加顺序，第一遍和直方图都按窗口隔离。"""
+    torch = pytest.importorskip("torch")
+    from threading import Barrier
+    from types import SimpleNamespace
+    from model import loop
+    from model.norm import PerPositionNormalizer
+
+    path = tmp_path / "features"
+    _split(path)
+    windows = [_readers(path, mode="shard", numeric=True) for _ in range(3)]
+    readers = [w[2] for w in windows]
+    model = SimpleNamespace(norm=PerPositionNormalizer(7, 12, n_bins=bins),
+                            numeric_columns=lambda x: x.flip(-1))
+    cpu = torch.device("cpu")
+    accelerator = SimpleNamespace(type="npu")
+    serial = loop.fit_normalizer(model, readers, cpu)
+    original = {k: v.clone() for k, v in model.norm.state_dict().items()}
+    counts = model.norm.bins.counts.clone()
+    assert loop._fit_in_parallel(model.norm, readers)
+    assert not loop._fit_in_parallel(model.norm, readers[:1])
+    assert not loop._fit_in_parallel(model.norm, [readers[0], readers[0]])
+    assert not loop._fit_in_parallel(model.norm, [readers[0], windows[1][1]])
+    assert not loop._fit_in_parallel(model.norm, [readers[0], windows[1][3]])
+    gate = Barrier(len(windows), timeout=20)
+    iterator = loop.iter_tensor_batches
+
+    def simultaneous(reader, device):
+        gate.wait()
+        yield from iterator(reader, device)
+
+    monkeypatch.setattr(loop, "iter_tensor_batches", simultaneous)
+    model.norm = PerPositionNormalizer(7, 12, n_bins=bins)
+    assert loop.fit_normalizer(model, readers, accelerator) == serial
+    assert serial["norm_stats"] == sum(map(len, readers))
+    assert serial["bins"] == (serial["norm_stats"] if bins else 0)
+    assert torch.equal(model.norm.bins.counts, counts)
+    assert all(torch.equal(original[k], v) for k, v in model.norm.state_dict().items())
+    for reader in readers:
+        monkeypatch.setattr(reader, "batch_size", 2**27)
+    assert not loop._fit_in_parallel(model.norm, readers)
+
+
+@pytest.mark.parametrize("failure", ["label", "short", "second"])
+def test_partial_fit_never_reaches_final_bins(tmp_path, monkeypatch, failure):
+    """01 §9：不得接收带标签批。任一窗口少批或第二遍异常都要终止。"""
+    torch = pytest.importorskip("torch")
+    from types import SimpleNamespace
+    from model import loop
+    from model.norm import PerPositionNormalizer
+
+    path = tmp_path / "broken"
+    _split(path)
+    readers = [_readers(path, numeric=True)[2] for _ in range(2)]
+    model = SimpleNamespace(norm=PerPositionNormalizer(7, 12, n_bins=8), numeric_columns=lambda x: x)
+    iterator = loop.iter_tensor_batches
+
+    def invalid(reader, device):
+        for batch in iterator(reader, device):
+            if reader is readers[1]:
+                if failure == "short":
+                    return
+                if failure == "label":
+                    batch = batch._replace(label=torch.zeros(batch.batch_size))
+                elif model.norm.is_fitted:
+                    raise OSError("01 §9：模拟第二遍读取中断")
+            yield batch
+
+    monkeypatch.setattr(loop, "iter_tensor_batches", invalid)
+    with pytest.raises(OSError if failure == "second" else loop.TrainError, match="01 §9"):
+        loop.fit_normalizer(model, readers, SimpleNamespace(type="npu"))
+    assert not model.norm.bins.is_fitted
