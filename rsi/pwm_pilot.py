@@ -585,6 +585,29 @@ def projection_proposal(directory):
     return _matched(old, PROJECTION_MAIN, PROJECTION_PARENT, primary, PROJECTION_CONTROLS, contrasts)
 
 
+ALIGN_PARENT = WEEKPAIR_PARENT
+ALIGN_MAIN = "pwm_align_same"
+ALIGN_CONTROLS = {"pwm_align_" + mode: dict(pwm_align=mode)
+                  for mode in ("shift", "all", "binary_same", "binary_shift")}
+
+
+def weekalign_proposal(directory):
+    """04 §4。近四周逐日查询此前八周，区分日位、次数和增加读出容量的影响。"""
+    old = weekpair_proposal(directory)
+    base = old["pair"][ALIGN_PARENT]
+    require(base["model"] == dict(old["pair"]["pwm_mean"]["model"], activity="qualified", pwm_volume="total")
+            and base["train"] == old["pair"]["joint_J"]["train"] == old["pair"]["joint_E"]["train"],
+            "04 §4：日位对齐要求同配方的总量父项、主力和工作对照")
+    shift, full, binary, shifted_binary = ALIGN_CONTROLS
+    contrasts = dict(weekly=[ALIGN_MAIN, shift], weekly_binary=[binary, shifted_binary],
+                     strength=[ALIGN_MAIN, binary], shifted_strength=[shift, shifted_binary],
+                     unrestricted=[ALIGN_MAIN, full], unrestricted_parent=[full, ALIGN_PARENT],
+                     rotated=[shift, ALIGN_PARENT], original=[ALIGN_MAIN, ALIGN_PARENT],
+                     capacity=[ALIGN_MAIN, "joint_J"], incumbent=[ALIGN_MAIN, "joint_E"])
+    main = dict(base["model"], pwm_align="same")
+    return _matched(old, ALIGN_MAIN, ALIGN_PARENT, main, ALIGN_CONTROLS, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return projection_proposal(code / "recipes")
+    return weekalign_proposal(code / "recipes")

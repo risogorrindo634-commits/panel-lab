@@ -158,14 +158,15 @@ def test_reject_before_first_view(tmp_path, monkeypatch, reason):
         freeze.freeze(source, tmp_path/"snapshot", names, settings, training_only=True)
 
 
-def test_return_entry_rejects_views_without_seven_daily_counts(tmp_path):
+@pytest.mark.parametrize("factory", [pwm_pilot.cadence_proposal, pwm_pilot.weekalign_proposal])
+def test_return_entry_rejects_views_without_seven_daily_counts(tmp_path, factory):
     """01 §5：不把未声明日序列的公开视图降级为周级训练。"""
     evidence = candidate(15)
     source, names, _ = training_export(tmp_path, evidence)
     plan = pwm_pilot.for_training_windows(
-        pwm_pilot.cadence_proposal(ROOT/"recipes"), training_scope.from_evidence(evidence))
+        factory(ROOT/"recipes"), training_scope.from_evidence(evidence))
     recipe = tmp_path/"return.json"
-    schema.save(recipe, plan["pair"]["pwm_return_both"])
+    schema.save(recipe, plan["pair"][plan["goal"]["primary"]])
     with pytest.raises(ModelError, match="完整日序列"):
         train.main(["--panel", str(Path(source["export"])/"views"/names[0]), "--recipe", str(recipe),
                     "--seed", "17", "--out", str(tmp_path/"unexpected"), "--task", "drop_50", "--quiet"])

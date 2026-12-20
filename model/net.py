@@ -46,6 +46,7 @@ from torch import nn
 
 from model.activity import Activity, WindowEncoder
 from model.return_days import ReturnDays
+from model.weekalign import WeekAlign
 from model.batch import TensorBatch, masked_mean
 from model.columns import ColumnPlan
 from model.config import NEVER_INHERITED, PARAM_GROUPS, WEIGHTS_FILE, ModelConfig
@@ -357,6 +358,11 @@ class PanelNet(nn.Module):
             # 03 §3。先构造完整父网络，读出分支不会消耗其后的训练随机数。
             with torch.random.fork_rng(devices=[]):
                 self.returns = ReturnDays(plan, cfg.d_model, cfg.pwm_return)
+        self.weekalign = None
+        if cfg.pwm_align != "off":
+            # 03 §3。新增通路与回访读出各自从父网络的同一初值开始。
+            with torch.random.fork_rng(devices=[]):
+                self.weekalign = WeekAlign(plan, cfg.d_model, cfg.pwm_align)
 
     # ------------------------------------------------------------------ 前向
 
@@ -435,6 +441,8 @@ class PanelNet(nn.Module):
             r = r + self.activity(batch.numeric, batch.present)
         if self.returns is not None:
             r = r + self.returns(batch.numeric, batch.present)
+        if self.weekalign is not None:
+            r = r + self.weekalign(batch.numeric, batch.present)
         if self.daily is not None:
             r = r + self.daily(batch.numeric, batch.present)
         if self.window is not None:

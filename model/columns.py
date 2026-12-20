@@ -145,7 +145,7 @@ def return_indices(plan):
     names = [n for n, g in zip(plan.numeric, plan.numeric_group_ids, strict=True) if plan.groups[g] == DAY_GROUP]
     if (plan.n_periods != 12 or sorted(names) != list(DAY_COLUMNS)
             or len(set(plan.numeric)) != len(plan.numeric)):
-        raise ModelError("01 §5、§9：回访间隔缺少可核对的十二周日序列")
+        raise ModelError("01 §5、§9：日级读出缺少可核对的十二周日序列")
     return tuple(plan.numeric.index(n) for n in DAY_COLUMNS[7:14])
 
 
@@ -156,7 +156,7 @@ def check_activity(meta, task, mode, daily_encoder=False, *, return_days=False):
     if return_days and (mode != "qualified" or daily_encoder or sorted(
             (c.name, c.kind, c.transform) for c in meta.columns if c.group == DAY_GROUP
     ) != [(n, "numeric", "log1p") for n in DAY_COLUMNS]):
-        raise ModelError("01 §5、§9：回访间隔要求完整日序列组及对数计数")
+        raise ModelError("01 §5、§9：回访间隔和日位对齐均要求完整日序列组及对数计数")
     if daily_encoder and (
         mode != "qualified" or meta.dataset != "yambda_500m"
         or len(meta.columns) != 85

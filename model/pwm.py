@@ -365,6 +365,8 @@ class PwmMixer(DomainMixer):
             record.update(version=15, field_projection=c.pwm_field_projection)
         if c.pwm_return != "off":
             record.update(version=14, return_days=c.pwm_return)
+        if c.pwm_align != "off":
+            record.update(version=16, weekalign=c.pwm_align)
         return record
 
     def _edges(self, edges):
