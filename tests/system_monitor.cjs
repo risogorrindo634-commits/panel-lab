@@ -342,3 +342,54 @@ test('容量只认结算与步数，禁止露出分数、排名、配对结果�
  assert.doesNotMatch(rendered,/AUC|ΔAP|预登记主候选|NaN|undefined/)
  assert.equal(benchmark().length,0)
 })
+
+test('末次采样按卡数加权，和包含准备期的时段均值分开',()=>{
+ const none=[t,4,8,0,0,0,0,0,0,0,0,0,0,0]
+ const a=point(t+300),b=[t+299,2,2,2,50,50,1,120,240,0,0,0,0,0]
+ const r=monitor.report({pools:[[none,a],[b]]},spec)
+ const s=r.latest
+ assert.equal(s.start,t+299)
+ assert.equal(s.end,t+300)
+ assert.equal(s.matched,2)
+ assert.equal(s.own,6)
+ assert.equal(s.seen,10)
+ assert.equal(s.active,5)
+ assert.equal(s.load,9)
+ assert.equal(s.work,15)
+ assert.equal(s.unseen,6)
+ assert.equal(r.load,5)
+ assert.equal(r.occupancy,6/18)
+})
+
+test('末次对齐不用断线前的设备，短时诊断单独对齐，缺读数不能填零',()=>{
+ const read=(age,short=false)=>monitor.report({pools:[[point(t-age)],[point(t)]]},
+   {...spec,diagnostic_until:short?t+1:t-600},0,-1,short).latest
+ assert.equal(read(150).seen,16)
+ assert.equal(read(151).seen,8)
+ assert.equal(read(151).unseen,8)
+ assert.equal(read(151).matched,1)
+ assert.equal(read(7,true).seen,16)
+ assert.equal(read(8,true).seen,8)
+ assert.equal(monitor.report({pools:[[],[]]},spec).latest,null)
+ const s=monitor.report({pools:[[[t,4,0,0,0,0,0,0,0,0,0,0,0,0]],[]]},spec).latest
+ assert.equal(s.seen,0)
+ assert.equal(s.work,null)
+ assert.equal(s.load,null)
+ assert.equal(s.unseen,16)
+})
+
+test('末次色条按观测分类显示，没有物理卡号，不把全缺测说成零负载',()=>{
+ const js=fs.readFileSync(path.join(__dirname,'../doc/research/system-view.js'),'utf8')
+ const body=js.slice(js.indexOf('function sysLatest('),js.indexOf('function systemTeaser('))
+ const render=Function('sysClock','sysPct',body+';return sysLatest')(String,n=>n+'%')
+ assert.equal(render(null),'')
+ const r=monitor.report(data,spec)
+ const html=render(r.latest)
+ assert.match(html,/本轮占用 4 \/ 8 张可观测卡/)
+ assert.match(html,/已对齐 1 \/ 2 个节点/)
+ assert.equal(html.match(/<i class="busy">/g).length,5)
+ assert.equal(html.match(/<i class="absent">/g).length,9)
+ const s=monitor.report({pools:[[[t,4,0,0,0,0,0,0,0,0,0,0,0,0]],[]]},spec).latest
+ assert.match(render(s),/没有可判断的设备读数/)
+ assert.doesNotMatch(render(s),/0 张可观测卡|本轮有计算 <b>0|NaN|undefined/)
+})

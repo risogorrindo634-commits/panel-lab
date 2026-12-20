@@ -151,6 +151,15 @@ const systemMonitor=(()=>{
      linked,possible:sum('possible'),coverage:ratio(seen,expected),
      start:starts.length?Math.min(...starts):null,end:ends.length?Math.max(...ends):null}
  }
+ // 07 §5.4。末次只取每个节点的一条记录。按半个采样周期对齐，不能用断线前的数据凑足设备。
+ function lastReadings(groups,step,end){
+   if(!end)return null
+   const rows=groups.map(g=>g.latest).filter(row=>row&&end-row[0]<=step/2)
+   const sum=i=>rows.reduce((s,row)=>s+row[i],0)
+   const seen=sum(2),own=sum(3),cap=groups.reduce((s,g)=>s+g.cap,0)
+   return {start:Math.min(...rows.map(row=>row[0])),end,matched:rows.length,nodes:groups.length,
+     cap,seen,unseen:cap-seen,own,active:sum(6),train:sum(1),load:ratio(sum(4),seen),work:ratio(sum(5),own)}
+ }
  function report(batch,spec,minutes=0,pool=-1,diagnostic=false){
    const step=diagnostic?15:spec.interval
    const streams=batch.pools.map(s=>s.filter(r=>(r[0]<=spec.diagnostic_until)===diagnostic))
@@ -163,7 +172,7 @@ const systemMonitor=(()=>{
    })
    const result=combine(groups,step)
    for(const g of groups)g.expected=result.end?Math.max(g.n,1+Math.round((result.end-result.start)/step)):0
-   return {groups,step,...result}
+   return {groups,step,...result,latest:lastReadings(groups,step,result.end)}
  }
  // 07§5.4。长曲线保留全部折线坐标，按相邻区段的极值限制可交互圆点数。
  function markers(rows,get,limit=96){
