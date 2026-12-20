@@ -207,9 +207,32 @@
       "task": "drop_50",
       "design": "weekpair",
       "primary": "pwm_volume_delta1",
-      "audit": null,
+      "audit": "5199dcad0372ffbe9ad742d02f23fbc61ee3919a43ecdac64ddbdcee1232d9a1",
       "diagnostic_until": 0,
       "memory": null
+    },
+    {
+      "key": "y9c",
+      "prep": 0,
+      "version": "1.6",
+      "release": "773ac66d3d3725c619e1ba0d6b65d0ab68ddb346",
+      "study": "ff615e238121f1da8683b517ccfdb7b5c0faca1536042f95b0c9e06c3c683ec3",
+      "proposal": "39de2c8d55cb335362e23ecd7001e4f4611702fea5ee8e8059bfdbb10796a673",
+      "pools": [
+        8,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "cadence",
+      "primary": "pwm_return_both",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "visible": 15,
+        "retrieval": "1dcfcc197dab34d836764da05a79858c70979a4649f431b379252e8c52315368",
+        "use": []
+      }
     }
   ],
   "selections": [
@@ -319,6 +342,104 @@
           "U",
           "L",
           "D"
+        ]
+      ]
+    },
+    {
+      "key": "cadence",
+      "primary": "pwm_return_both",
+      "design": [
+        [
+          "joint_E",
+          "E",
+          "主力单网"
+        ],
+        [
+          "joint_J",
+          "J",
+          "工作对照"
+        ],
+        [
+          "pwm_return_both",
+          "RT",
+          "历史回访间隔和当前等待偏置"
+        ],
+        [
+          "pwm_volume_total",
+          "AV",
+          "仅四周总量"
+        ],
+        [
+          "pwm_return_duration",
+          "RG",
+          "仅历史间隔长度"
+        ],
+        [
+          "pwm_return_risk",
+          "RB",
+          "仅当前等待偏置"
+        ],
+        [
+          "pwm_return_days",
+          "RD",
+          "保留日序，不加间隔或等待偏置"
+        ],
+        [
+          "pwm_return_bag",
+          "RW",
+          "周内忽略日期，仅保留每日数量集合"
+        ]
+      ],
+      "contrasts": [
+        [
+          "RT",
+          "RG"
+        ],
+        [
+          "RB",
+          "RD"
+        ],
+        [
+          "RT",
+          "RB"
+        ],
+        [
+          "RG",
+          "RD"
+        ],
+        [
+          "RD",
+          "RW"
+        ],
+        [
+          "RD",
+          "AV"
+        ],
+        [
+          "RW",
+          "AV"
+        ],
+        [
+          "RT",
+          "RD"
+        ],
+        [
+          "RT",
+          "AV"
+        ],
+        [
+          "RT",
+          "J"
+        ],
+        [
+          "RT",
+          "E"
+        ],
+        [
+          "RT",
+          "RG",
+          "RB",
+          "RD"
         ]
       ]
     }
