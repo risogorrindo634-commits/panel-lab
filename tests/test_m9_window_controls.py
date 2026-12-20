@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from rsi import pwm_pilot, window_controls as controls, window_search
+from rsi import pwm_pilot, window_capacity, window_controls as controls, window_search
 from rsi.schema import Blocked, digest
 
 CODE = Path(__file__).resolve().parents[1]
@@ -21,7 +21,8 @@ def _source(last=23):
 
 
 def _batch(source, name="dense"):
-    manifest = window_search.schedules(source)["choices"][name]
+    manifest = (window_capacity.manifest(source) if name == "capacity"
+                else window_search.schedules(source)["choices"][name])
     scope = {k: manifest[k] for k in ("dataset", "task", "train_ends")}
     scope.update(route="pwm-public-v1", evidence_sha256=digest(manifest),
                  inputs_sha256=digest(["views", name]))
@@ -237,3 +238,111 @@ def test_query_count_is_an_integer(key, value):
     raw["summary"]["feedback"] = digest(raw["packet"])
     with pytest.raises(Blocked):
         controls.bind(CODE, source, {"dense": raw})
+
+
+def _measurement(source):
+    delivery = _batch(source, "capacity")
+    summary, packet = delivery["summary"], delivery["packet"]
+    for row in packet["rows"]:
+        row.update(card_hours=0.25, expected_steps=10)
+    packet["card_hours"] = summary["hours"] = summary["own_hours"] = len(packet["rows"]) * 0.25
+    summary["feedback"] = digest(packet)
+    return {"capacity": delivery}
+
+
+def test_probing_cost_does_not_change_legal_training_boundary():
+    from adapters import training_export
+    from launcher import device_pool, pwm_training, training_scope
+
+    source = dict(_source(24), dataset="vk_lsvd")
+    snapshot = deepcopy(source)
+    probe = window_capacity.manifest(source)
+    joint = window_search.schedules(source)["choices"]["dense"]
+    assert source == snapshot
+    assert probe == dict(joint, train_ends=[20], available_at={"20": 24})
+    assert training_export._check_plan(source, probe) == [20]
+    pair = []
+    for payload in (probe, joint):
+        catalog = dict(evidence_sha256=digest(payload), views=[
+            dict(role="train", anchor=f"W{end}", feature_end=end, eval_users_sha256=None,
+                 view_sha256=digest([source["dataset"], end])) for end in payload["train_ends"]])
+        scope = training_scope.for_catalog(payload, catalog)
+        proposed = pwm_training.proposal(CODE, scope=scope)
+        pair.append(proposed)
+    assert device_pool.plan_family(pair[0]) == device_pool.plan_family(pair[1])
+    for arm, recipe in pair[0]["pair"].items():
+        original = pair[1]["pair"][arm]
+        assert recipe == dict(original, train=dict(original["train"], joint=False))
+
+
+@pytest.mark.parametrize("last", [15, 16, 17, 18])
+def test_existing_single_window_must_not_be_repeated(last):
+    with pytest.raises(Blocked, match="已有|现有排布"):
+        window_capacity.manifest(_source(last))
+
+
+def test_single_window_follows_latest_legally_available_end():
+    source = _source(24)
+    source["negatives_observable"]["20"] = False
+    source["available_at"]["18"] = 24
+    assert window_capacity.manifest(source)["train_ends"] == [19]
+    assert window_capacity.manifest(source)["available_at"] == {"19": 23}
+
+
+def test_capacity_not_a_fourth_way_to_win_the_search():
+    source = _source(24)
+    packet = _measurement(source)
+    summary = window_capacity.review(CODE, source, packet)
+    assert summary["hours"] == 6 and summary["trials"] == 24
+    assert summary["expected_steps"] == 10 and summary["slowest_hours"] == 0.25
+    assert summary["scenarios"]["dense"] == dict(windows=10, equal_window_hours=2.5, above_two_hours=True)
+    assert summary["scenarios"]["recent"]["above_two_hours"] is False
+    assert not any(summary[k] for k in ("registrable", "training_authorized", "promoted",
+                                        "test_queries", "selection_eligible"))
+    assert not {"val_auc", "val_ap", "selected", "next_trial", "predictions", "arms"} & set(summary)
+    with pytest.raises(Blocked):
+        window_search.deliveries(source, packet)
+    with pytest.raises(Blocked):
+        window_search.deliveries(source, {"dense": packet["capacity"]})
+    with pytest.raises(Blocked):
+        window_capacity.review(CODE, source, {"capacity": _batch(source)})
+    assert window_search.select(source, {})["next_trial"] == "dense"
+
+
+@pytest.mark.parametrize("bad", ["over", "missing", "negative", "tamper", "steps", "query", "wrong_source"])
+def test_unusable_capacity_feedback_is_rejected(bad):
+    source = _source(24)
+    verified = _measurement(source)
+    record = verified["capacity"]
+    packet = record["packet"]
+    r = packet["rows"][0]
+    if bad == "over":
+        r["card_hours"] = 2.01
+    elif bad == "missing":
+        packet["rows"].pop()
+    elif bad == "negative":
+        r["card_hours"] = -1
+    elif bad == "tamper":
+        r["card_hours"] += 0.001
+    elif bad == "steps":
+        r["expected_steps"] += 1
+    elif bad == "query":
+        packet["queries"] = 1
+    else:
+        source["source_sha256"] = "c"*64
+    record["summary"]["feedback"] = digest(packet)
+    with pytest.raises(Blocked):
+        window_capacity.review(CODE, source, verified)
+
+
+def test_measurement_command(tmp_path, capsys):
+    source = tmp_path/"source.json"
+    feedback = tmp_path/"measurement.json"
+    source.write_text(json.dumps(_source(24)))
+    feedback.write_text(json.dumps(_measurement(_source(24))))
+    window_capacity.main(["--source", str(source)])
+    assert json.loads(capsys.readouterr().out) == window_capacity.manifest(_source(24))
+    with pytest.raises(Blocked):
+        window_capacity.main(["--source", str(source), "--feedback", str(feedback)])
+    window_capacity.main(["--source", str(source), "--code", str(CODE), "--feedback", str(feedback)])
+    assert json.loads(capsys.readouterr().out) == window_capacity.review(CODE, _source(24), _measurement(_source(24)))
