@@ -661,10 +661,10 @@ def test_linked_topics_are_bounded(monkeypatch):
     """07 §5.4：每一项新实验都必须绑定研究问题。超过已列出的问题数时拒绝。"""
     import hashlib
     _, plans = _follow_plan()
-    for n in [7, 8, 9, 10, 11, 12, 13, 14, 0, True]:
+    for n in [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 0, True]:
         raw = json.dumps([dict(plans[0], topic=n)], ensure_ascii=False).encode()
         monkeypatch.setattr(pages, "PLAN_DIGEST", hashlib.sha256(raw).hexdigest())
-        if n in (7, 8, 9, 10, 11, 12, 13):
+        if n in (7, 8, 9, 10, 11, 12, 13, 14, 15):
             assert pages._plans(raw)[0]["topic"] == n
         else:
             with pytest.raises(ValueError):
@@ -733,3 +733,24 @@ def test_baseline_guide_refuses_incomplete_or_cross_round_pairs():
     assert "k==='baseline-guide'&&groupingInfo" in js
     assert "recipes/joint_E.json" in js and "recipes/joint_J.json" in js
     assert js.count("a('pwm/baseline-guide',") >= 4
+
+
+def test_attention_diagram_only_names_the_published_axis_models(monkeypatch):
+    """04 §4：固定结构说明只覆盖第十轮的六个状态模型，不能被实验键占用。"""
+    import hashlib
+    import re
+
+    root, plans = _follow_plan()
+    source = (root / "viewer.js").read_text()
+    plan = next(p for p in plans if p["key"] == "axis")
+    cases = source.split("const attentionCases=[", 1)[1].split("function temporalMap", 1)[0]
+    names = re.findall(r"\['([A-Z]+)',", cases)
+    models = {label: size for name, label, _, size in plan["design"] if name.startswith("pwm_")}
+    assert len(names) == len(models) == 6
+    assert set(names) == set(models) and set(models.values()) == {104697}
+    assert "k==='transformer'&&lookupRound('axis')" in source
+    assert "pwm/transformer" in source and "2410.05258" in source
+    raw = json.dumps([dict(plan, key="transformer")], ensure_ascii=False).encode()
+    monkeypatch.setattr(pages, "PLAN_DIGEST", hashlib.sha256(raw).hexdigest())
+    with pytest.raises(ValueError):
+        pages._plans(raw)

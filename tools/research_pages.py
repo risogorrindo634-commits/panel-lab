@@ -245,21 +245,21 @@ def _validate_training(pilot, study, arms):
 
 
 # 07 §5.4：发布脚本只认已复核的研究问题、配方顺序和任务图，不接受执行端的自由文本。
-PLAN_DIGEST = "aea796c70f4411695e22e95aaecca91df4520e8e3502b4cbdbfdefce6a593e11"
+PLAN_DIGEST = "dba1ef9f4f2e8eb5d55fa7de9c5162332a011cbb910263c57703ed0956de5c06"
 
 
 def _plans(raw):
     require(digest(raw) == PLAN_DIGEST, "研究问题清单摘要不匹配")
     plans = json.loads(raw, object_pairs_hook=_unique)
     require(type(plans) is list, "研究问题清单格式错误")
-    seen = {PILOT_STUDY, BRIDGE_STUDY, GROUPING_STUDY, "pilot", "bridge", "grouping", "agenda"}
+    seen = {PILOT_STUDY, BRIDGE_STUDY, GROUPING_STUDY, "pilot", "bridge", "grouping", "agenda", "transformer"}
     for plan in plans:
         exact(plan, "key topic study release steps title question summary prior design contrasts criteria")
         for field, pattern in (("key", r"[a-z][a-z0-9_]*"), ("study", r"[0-9a-f]{64}"), ("release", r"[0-9a-f]{40}")):
             v = plan[field]
             require(type(v) is str and re.fullmatch(pattern, v) and v not in seen, "路线、任务图或发布版本重复或无效")
             seen.add(v)
-        numeric(plan["topic"], 1, 13, integer=True)
+        numeric(plan["topic"], 1, 15, integer=True)
         numeric(plan["steps"], 1, 2**53 - 1, integer=True)
         names, labels = set(), set()
         for arm, label, explanation, size in plan["design"]:
