@@ -764,3 +764,20 @@ footer a:hover{color:var(--rust)}
  .tx-flow>div{padding:12px}.tx-flow b{font-size:16px}.tx-flow{overflow-wrap:anywhere}
  .map-answer{font-size:14px;padding:11px 12px}
 }
+
+/* 第十轮核验结论不随示例周切换。配置级成绩紧邻选择器。 */
+.tx-verdict{margin:24px 0;padding:18px 22px 20px;border-left:3px solid var(--fern);background:var(--sage);border-radius:0 11px 11px 0}
+.tx-verdict h2{margin:9px 0 6px;font-size:clamp(22px,2.4vw,30px)}
+.tx-verdict .links,.tx-model-grid .links{margin:10px 0 0}
+.tx-verdict p{margin:6px 0;line-height:1.65;font-variant-numeric:tabular-nums}
+.tx-results{border-block:1px solid var(--fine);padding:15px 0 12px;margin:18px 0 0}
+.tx-results span,.tx-results dt,.tx-results small,.tx-model-grid small{color:var(--soft);font-size:13px}
+.tx-results dl{margin:13px 0 4px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;font-variant-numeric:tabular-nums}
+.tx-results dd{margin:5px 0;font-size:clamp(17px,2vw,24px);line-height:1.22}
+.tx-model-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin-top:18px}
+.tx-model-grid>div{display:flex;flex-direction:column;border-top:2px solid var(--fine);padding:15px 0;overflow-wrap:anywhere}
+.tx-model-grid>div:first-child{border-color:var(--copper)}
+.tx-model-grid b{font:600 21px/1.35 var(--serif)}
+.tx-model-grid small{margin-top:4px}.tx-model-grid .links{margin-top:auto}
+@media(max-width:860px){.tx-model-grid{grid-template-columns:1fr;gap:0}.tx-results dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:590px){.tx-verdict{padding:13px 14px}.tx-results dt,.tx-results small{font-size:12px}.tx-results dl{gap:15px 8px}}
