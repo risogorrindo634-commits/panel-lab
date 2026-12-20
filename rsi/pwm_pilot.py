@@ -470,6 +470,50 @@ def for_training_windows(plan, scope):
     return dict(pair=pair, goal={**plan["goal"], **scope}, classes=classes)
 
 
+# 04 §4：回到两条已有信号的支路。沿用原配方，禁止从后续其他问题中临时挑换骨干。
+WEEKPAIR_PARENT = "pwm_volume_total"
+WEEKPAIR_MAIN = "pwm_volume_delta1"
+WEEKPAIR_LEVEL = "pwm_volume_level1"
+
+
+def weekpair_proposal(directory):
+    """同一因果组均值模型，交叉计数读出与一周变化。额外保留两个当期水平对照。"""
+    v = volume_proposal(directory)
+    w = window_proposal(directory)
+    base = WINDOW_PARENT
+    require(base == VOLUME_PARENT == "pwm_mean" and WEEKPAIR_PARENT == "pwm_volume_total"
+            and all(v["pair"][k] == w["pair"][k] for k in (*BASELINES, base))
+            and dict(v["goal"], primary=w["goal"]["primary"]) == w["goal"],
+            "04 §4：须使用第四轮和第十一轮共同的组均值骨干、训练配方和问题")
+    old = v["pair"][WEEKPAIR_PARENT]
+    require(old["model"] == dict(w["pair"][base]["model"], pwm_volume="total", activity="qualified"),
+            "04 §4：只接收第十一轮固定的计数总量读出")
+    pair = {k: v["pair"][k] for k in BASELINES}
+    d, a = "pwm_delta1", "pwm_level1"
+    for name in (WEEKPAIR_MAIN, WEEKPAIR_PARENT, base, d, a, WEEKPAIR_LEVEL):
+        if name in (WEEKPAIR_MAIN, WEEKPAIR_LEVEL):
+            mode = "delta" if name == WEEKPAIR_MAIN else "level"
+            pair[name] = dict(name=name, model=dict(old["model"], pwm_span=1, pwm_window=mode),
+                              train=dict(old["train"]))
+        else:
+            pair[name] = (v if name == WEEKPAIR_PARENT else w)["pair"][name]
+        recipe(pair[name])
+    for arm, mode in ((d, "delta"), (a, "level")):
+        require(pair[arm]["model"] == dict(pair[base]["model"], pwm_span=1, pwm_window=mode)
+                and pair[arm]["train"] == old["train"] == pair[base]["train"],
+                "04 §4：须逐项复用原一周分窗，禁止改动训练配方或增加输入")
+    contrasts = dict(delta_with=[WEEKPAIR_MAIN, WEEKPAIR_PARENT], delta_alone=[d, base],
+                     level_with=[WEEKPAIR_LEVEL, WEEKPAIR_PARENT], level_alone=[a, base],
+                     count_delta=[WEEKPAIR_MAIN, d], count_level=[WEEKPAIR_LEVEL, a],
+                     count_only=[WEEKPAIR_PARENT, base], change_with=[WEEKPAIR_MAIN, WEEKPAIR_LEVEL],
+                     change_alone=[d, a], capacity=[WEEKPAIR_MAIN, "joint_J"], incumbent=[WEEKPAIR_MAIN, "joint_E"])
+    # 重训的四个原方案不补默认字段，完整保留其摘要。只有新增的两组配方是一处字段可互换的对照。
+    classes = dict(main=[*BASELINES, WEEKPAIR_MAIN, WEEKPAIR_PARENT, base, d, a], parent=WEEKPAIR_MAIN,
+                   controls={WEEKPAIR_LEVEL: dict(changes=dict(pwm_window="level"))},
+                   recipes={k: digest(v) for k, v in pair.items()}, order=list(pair), contrasts=contrasts)
+    return dict(pair=pair, goal=dict(v["goal"], primary=WEEKPAIR_MAIN), classes=classes)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return refine_proposal(code / "recipes")
+    return weekpair_proposal(code / "recipes")

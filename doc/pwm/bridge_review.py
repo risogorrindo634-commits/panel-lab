@@ -44,6 +44,12 @@ def _paired(rows, contrasts, seeds):
         pairs["axis_interaction"] = {
             k: [a - b for a, b in zip(pairs["own_keys"][k], pairs["mean_keys"][k], strict=True)]
             for k in ("val_auc", "val_ap")}
+    if "delta_with" in contrasts:
+        # 04 §4：两组原方案的额外参数量不同。区分新投影和改变其输入，两者各自按种子配对。
+        for term in ("delta", "level", "change"):
+            pairs[term + "_interaction"] = {
+                k: [a - b for a, b in zip(pairs[term + "_with"][k], pairs[term + "_alone"][k], strict=True)]
+                for k in ("val_auc", "val_ap")}
     if "refresh_with" in contrasts:
         pairs["refine_interaction"] = {
             k: [a - b for a, b in zip(pairs["refresh_with"][k], pairs["refresh_alone"][k], strict=True)]
@@ -64,10 +70,12 @@ def _paired(rows, contrasts, seeds):
             for name, measures in pairs.items()}
 
 
-def review(code, deliveries, *, training_scope=None, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False):
+def review(code, deliveries, *, training_scope=None, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False):
     """接收同一计划的一轮或多轮已核验回传。只输出汇总、来源摘要和费用，不回显原始记录。"""
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine)) <= 1, "04 §4：一次只能回看一份计划")
-    if refine:
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair)) <= 1, "04 §4：一次只能回看一份计划")
+    if weekpair:
+        plan = pwm_pilot.weekpair_proposal(code / "recipes")
+    elif refine:
         plan = pwm_pilot.refine_proposal(code / "recipes")
     elif contrast:
         plan = pwm_pilot.contrast_proposal(code / "recipes")
@@ -173,7 +181,14 @@ def review(code, deliveries, *, training_scope=None, grouping=False, windows=Fal
             "03 §4.2、04 §4：未完成、重复结算或跨计划、人群、步数发生变化")
     # 第二轮 N 减少了 64 个参数。分组对照全部沿用 N，单组也须匹配。
     excluded = set(pwm_pilot.BASELINES)
-    if volume:
+    if weekpair:
+        # 04 §4：只在分窗投影相同的两组内要求等容量，并核对新增参数是否可加。
+        n, av = sizes[pwm_pilot.WINDOW_PARENT], sizes[pwm_pilot.WEEKPAIR_PARENT]
+        d, vd = sizes["pwm_delta1"], sizes[pwm_pilot.WEEKPAIR_MAIN]
+        require(n < min(av, d) and d == sizes["pwm_level1"] and vd - av == d - n,
+                "04 §4：一周分窗或总量读出的参数量不匹配")
+        excluded.update((pwm_pilot.WEEKPAIR_PARENT, pwm_pilot.WINDOW_PARENT, "pwm_delta1", "pwm_level1"))
+    elif volume:
         excluded.add(pwm_pilot.VOLUME_PARENT)
     elif pool:
         excluded.add(pwm_pilot.POOL_PARENT)
@@ -202,6 +217,7 @@ if __name__ == "__main__":
     parser.add_argument("--feedback", type=Path, nargs="+", required=True, help="按轮次排序的服务回传")
     parser.add_argument("--training-scope", type=Path, help="1.6 执行端冻结的本批 training_only 对象")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--weekpair", action="store_true", help="单周分窗与总量读出配对")
     version.add_argument("--refine", action="store_true", help="复用因果层的二次字段交互")
     version.add_argument("--contrast", action="store_true", help="长期水平与短期突变注意力对照")
     version.add_argument("--paths", action="store_true", help="逐列时间编码与跨周注意力对照")
@@ -217,4 +233,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     print(canonical(review(args.code, [read(p) for p in args.feedback], grouping=args.grouping,
                     training_scope=read(args.training_scope) if args.training_scope else None,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair)).decode())
