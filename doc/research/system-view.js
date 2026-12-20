@@ -95,6 +95,7 @@ function windowPage(k){
  ${sysTabs('pwm/window-study',item)}
  <div class="linehead"><h2>${sysPrep(spec.prep)}</h2>${a('system-monitor/'+spec.key,'查看系统监控 →')}</div>
  <p>契约 ${safe(spec.version)} · ${code(spec.task)} · 训练截止周 ${weeks.map(w=>'W'+w).join('、')} · 预登记主候选 VD</p>
+ <p>${a(memoryPath(spec.key),'研究记忆 · 检索到的对照与实际采纳 →')}</p>
  ${sysQueue(item)}
  <p class="note">队列更新于 ${stamp(run.date)} 北京时间。在途包括数据准备和等待核账，测试查询 ${run.queries} 次。</p>
  ${contrasts}
@@ -156,14 +157,18 @@ function sysPlot(group,kind,report){
  <path d="M${left} ${y(k)} H${right}"/>`).join('')
  const traces=items.map(([label,get],j)=>{
    let prev=null
-   return `<g class="sys-line${j}">${rows.map(row=>{
-     const v=get(row)
-     if(v===null){prev=null;return ''}
-     const point=x(row[0])+' '+y(v)
-     const path=prev&&row[0]-prev.t<=report.step*1.5?`<path d="M${prev.point} L${point}"/>`:''
-     prev={t:row[0],point}
-     return path+`<circle cx="${x(row[0])}" cy="${y(v)}" r="2.7"><title>${time(row[0])} ${label} ${num(v,2)}${kind==='core'?'%':' 核'}</title></circle>`
-   }).join('')}</g>`
+   const trace=[],points=[],markers=systemMonitor.markers(rows,get)
+   rows.forEach((row,index)=>{
+     const value=get(row)
+     if(value===null){prev=null;return}
+     const xx=x(row[0]).toFixed(2),yy=y(value).toFixed(2)
+     const gap=prev===null||row[0]-prev>report.step*1.5
+     trace.push((gap?'M':'L')+xx+' '+yy)
+     // 孤立点只有移动指令，始终画出，断线处不连线。
+     if(gap||markers.has(index))points.push(`<circle cx="${xx}" cy="${yy}" r="${rows.length>96?'1.6':'2.7'}"><title>${sysClock(row[0])} ${label} ${num(value,2)}${kind==='core'?'%':' 核'}</title></circle>`)
+     prev=row[0]
+   })
+   return `<g class="sys-line${j}">${trace.length?'<path d="'+trace.join(' ')+'"/>':''}${points.join('')}</g>`
  }).reverse().join('')
  const title='节点 '+String.fromCharCode(65+i)+' · '+(kind==='core'?'NPU':'CPU')
  const plot=`<svg role="img" viewBox="0 0 ${w} ${h}" aria-label="${title} 随时间的变化">${grid}${traces}
@@ -185,6 +190,33 @@ function sysDiagnosis(r){
    (r.work<25?'优先对照数据暂存、逐批读取和 CPU 耗时。':'结合节点曲线核对供数与计算节奏。')+
    '仅凭采样无法定位具体瓶颈，25% 为观察提示值。')
 }
+// 只生成当前选择的明细段。切换段落复用核过的观测，无额外请求或设备访问。
+const sysChunk=48
+function sysReadings(rows,offset=0){
+ return table(['北京时间','进程数','占卡 / 可观测','AI Core','占用卡 AI Core','CPU 核秒','逻辑读 MiB','逻辑写 MiB'],
+   rows.slice(Math.max(0,rows.length-offset-sysChunk),rows.length-offset).reverse().map(x=>[
+     sysClock(x[0]),x[1],x[2]?x[3]+' / '+x[2]:'—',sysPct(x[2]?x[4]/x[2]:null),
+     sysPct(x[3]?x[5]/x[3]:null),x[10]?num(x[11]/1000,2):'—',x[10]?x[12]:'—',x[10]?x[13]:'—']))
+}
+function sysGroup(g,item,minutes,short){
+ const name='节点 '+String.fromCharCode(65+g.i)
+ const options=[]
+ if(g.n>sysChunk)for(let i=0;i<g.n;i+=sysChunk){
+   const start=g.rows[Math.max(0,g.n-i-sysChunk)][0],end=g.rows[g.n-i-1][0]
+   options.push(`<option value="${i}">${sysClock(start)} 至 ${sysClock(end)}</option>`)
+ }
+ const picker=options.length?`<label class="sys-range">${name}明细时段
+   <select data-samples="${g.i}" data-key="${item.spec.key}" data-range="${short?-1:minutes}">${options.join('')}</select></label>`:''
+ return details(name+' · '+g.n+' 个采样点',g.n?picker+'<div class="sys-values">'+sysReadings(g.rows)+'</div>':sub('未覆盖'))
+}
+function sysChange(menu){
+ const item=sysItem(menu.dataset.key),i=Number(menu.dataset.samples),range=Number(menu.dataset.range)
+ if(!item||!Number.isInteger(i)||!item.b.pools[i]||![-1,0,30].includes(range))return
+ const r=systemMonitor.report(item.b,item.spec,Math.max(0,range),i,range<0)
+ const rows=r.groups[0].rows, offset=Number(menu.value)
+ if(offset<0||offset>=rows.length||offset%sysChunk!==0)return
+ menu.closest('details').querySelector('.sys-values').innerHTML=sysReadings(rows,offset)
+}
 function sysObservations(item,range){
  const {spec,b,regular,diag}=item
  const short=range==='diagnostic'||(!range&&!regular&&diag)
@@ -204,10 +236,7 @@ function sysObservations(item,range){
    g.latest?g.latest[1]+' 个':'—',g.latest?.[2]?g.latest[3]+' / '+g.latest[2]:'—',
    sysFraction(g.own,g.seen),sysPct(g.own?g.work/g.own:null),
    g.cpu!==null?sysDuration(g.cpu):'—',g.read===null?'—':num(g.read/1024,2),g.write===null?'—':num(g.write/1024,2)])
- const points=r.groups.map(g=>details('节点 '+String.fromCharCode(65+g.i)+' · '+g.n+' 个采样点',g.n?table(
-   ['北京时间','进程数','占卡 / 可观测','AI Core','占用卡 AI Core','CPU 核秒','逻辑读 MiB','逻辑写 MiB'],
-   g.rows.slice().reverse().map(x=>[sysClock(x[0]),x[1],x[2]?x[3]+' / '+x[2]:'—',sysPct(x[2]?x[4]/x[2]:null),
-   sysPct(x[3]?x[5]/x[3]:null),x[10]?num(x[11]/1000,2):'—',x[10]?x[12]:'—',x[10]?x[13]:'—'])):sub('未覆盖'))).join('')
+ const points=r.groups.map(g=>sysGroup(g,item,minutes,short)).join('')
  return `<div class="linehead"><h2>计算资源</h2>${filters}</div>
  <p class="sys-stamp">${sysClock(r.start)} 至 ${sysClock(r.end)} · 北京时间 ·
  ${short?'已结束的短时诊断，每 15 秒一次，与常规样本分开':'每 '+r.step/60+' 分钟一次，断线不补采'} · 仅代表采样时段</p>

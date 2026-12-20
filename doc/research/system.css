@@ -88,3 +88,6 @@
  .sys>.top p{font-size:14px}
  .sys .linehead h2{font-size:22px}
 }
+.sys-range{display:flex;align-items:center;flex-wrap:wrap;gap:9px;color:var(--soft);font-size:14px;margin-top:12px}
+.sys-range select{font:inherit;color:var(--ink);max-width:100%;min-width:0;padding:6px 9px;border-radius:7px;border:1px solid var(--fine);background:var(--paper)}
+.sys-values{min-width:0;max-width:100%}

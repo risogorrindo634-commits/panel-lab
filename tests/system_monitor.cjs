@@ -121,3 +121,26 @@ test('过期不允许提前清空、篡改仍有效的点、补回跨界 CPU 或
  expired.batches[0].phases[0]=first.batches[0].phases[0]
  await assert.rejects(check(sign(expired),first))
 })
+
+test('长曲线标记在分段内保留极值和真实的零，不把缺测当成零',()=>{
+ const values=Array.from({length:2016},()=>[8])
+ values[1]=[null]
+ values[3]=[100]
+ values[4]=[0]
+ values[1800]=[72]
+ const dots=monitor.markers(values,r=>r[0])
+ assert(dots.size<=96)
+ assert(!dots.has(1)&&dots.has(3)&&dots.has(4)&&dots.has(1800))
+ assert.deepEqual([...monitor.markers([[null],[null]],r=>r[0])],[])
+ assert.deepEqual([...monitor.markers([[0],[1],[3]],r=>r[0])],[0,1,2])
+})
+
+test('七天完整聚合独立于表格页数及图中标记数量',()=>{
+ const streams=Array.from({length:2},()=>Array.from({length:2016},(_,i)=>point(t+300*i,i?300000:0)))
+ const result=monitor.report({pools:streams},spec)
+ assert.equal(result.seen,32256)
+ assert.equal(result.coverage,1)
+ assert.equal(result.cpu,2*2015*900)
+ assert.equal(result.read,2*2015*512)
+ assert.equal(result.groups[0].n,2016)
+})

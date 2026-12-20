@@ -378,8 +378,13 @@ def build(source: Path, study: Path, progress: Path, out: Path, check: bool = Fa
     definitions = system_monitor.catalog(source)
     token = b"/*__SYSTEM_MONITOR__*/"
     require(files["viewer.js"].count(token) == 1, "系统监控入口不唯一")
+    # 现场摘要只核对离线登记。浏览器只需要允许公开的配对键，不能把检索原件发上网。
+    from tools.research_memory import window_links
+    # 旧版没有窗口摘录，不能强求它包含后来的五窗研究记忆。
+    links = encode([window_links(source, s) for s in definitions["studies"]] if system else []).rstrip()
+    require(b"<" not in links and b"&" not in links, "多窗研究记忆含非公开字段")
     resources = (b"const systemCatalog=" + encode(definitions).rstrip() + b";",
-                 read(source / "system.js"), read(source / "system-view.js"))
+                 b"const windowMemory=" + links + b";", read(source / "system.js"), read(source / "system-view.js"))
     files["viewer.js"] = files["viewer.js"].replace(token, b"\n".join(resources))
     files["study.css"] += b"\n" + read(source / "system.css")
     # 代码与记录各自版本化。页面更新时若脚本版本不再兼容，提示完整刷新。

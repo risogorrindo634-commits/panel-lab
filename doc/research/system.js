@@ -154,10 +154,26 @@ const systemMonitor=(()=>{
    for(const g of groups)g.expected=result.end?Math.max(g.n,1+Math.round((result.end-result.start)/step)):0
    return {groups,step,...result}
  }
+ // 07§5.4。长曲线保留全部折线坐标，按相邻区段的极值限制可交互圆点数。
+ function markers(rows,get,limit=96){
+   const indices=new Set()
+   const width=Math.max(1,Math.ceil(rows.length/Math.floor(limit/2)))
+   for(let start=0;start<rows.length;start+=width){
+     let lo=-1,hi=-1
+     for(let i=start;i<Math.min(start+width,rows.length);i++){
+       const value=get(rows[i])
+       if(!Number.isFinite(value))continue
+       if(lo<0||value<get(rows[lo]))lo=i
+       if(hi<0||value>=get(rows[hi]))hi=i
+     }
+     if(lo>=0){indices.add(lo);indices.add(hi)}
+   }
+   return indices
+ }
  function queue(progress){
    const q={settled:0,failed:0,reserved:0,started:0,queued:0,cost:0}
    for(const row of progress.rows){q[row.state]++;q.cost+=row.card_hours??0}
    return q
  }
- return {series,stats,combine,report,queue,validate,payload,audit,visible,week}
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week}
 })()

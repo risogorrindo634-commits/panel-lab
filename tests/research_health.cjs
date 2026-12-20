@@ -278,3 +278,26 @@ test('研究记忆只选择当前快照已核验的旧记录',()=>{
  assert.equal(retrieve([first]).target.key,'a')
  assert.equal(retrieve([]).target,undefined)
 })
+
+test('采用声明、完成复验和原始检索独立，未核验结果不参与比较',()=>{
+ const js=fs.readFileSync(path.resolve(__dirname,'../doc/research/memory-view.js'),'utf8')
+ const seeds=[17,29,43]
+ const use=vm.runInNewContext(js+';memoryUse',{seeds,tip:s=>s,sub:s=>s,a:k=>k,healthTitle:r=>r,safe:s=>s,
+   signed:x=>x.toFixed(3),table:(_,rows)=>JSON.stringify(rows)})
+ const spec={memory:{use:null}}, run={verified:false,stop:false}
+ const evidence=new Map([['base','原登记']]), labels={a:'候选',b:'对照'}
+ const render=()=>use(spec,run,evidence,labels)
+ assert.match(render(),/未登记采纳/)
+ spec.memory.use=[]
+ assert.match(render(),/明确登记未采用/)
+ spec.memory.use=[['base','a','b']]
+ assert.match(render(),/等待整批核验/)
+ run.stop=true
+ assert.match(render(),/技术中止/)
+ run.stop=false
+ run.rows=seeds.flatMap((s,i)=>[
+   {seed:s,arm:'a',val_auc:[.55,.5,.6][i],val_ap:.3},{seed:s,arm:'b',val_auc:.5,val_ap:.4}])
+ assert.doesNotMatch(render(),/0\.050/)
+ run.verified=true
+ assert.match(render(),/已按登记完成复验.+0\.050.+-0\.100/)
+})
