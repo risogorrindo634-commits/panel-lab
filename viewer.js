@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id)
 const localCopy = !!$('embedded')
 const pinnedStudy = document.currentScript.dataset.study
 const shellId = document.currentScript.dataset.release
-const pages = {home:'研究总览',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
+const pages = {home:'研究总览','research-health':'RSI 研究评测',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
 const seeds = [17,29,43]
 const repo = 'https://github.com/risogorrindo634-commits/panel-lab'
 const safe = v => String(v).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
@@ -733,8 +733,822 @@ function researchHome(){
    '<div><h3>已核验 <span>'+g.reviewed.length+'</span></h3>'+chips(g.reviewed)+'<p>仅含训练内结果，保留负结果。</p></div></div>'+note+trainingTreeEvidence()+'</section>'
 }
 
+const healthCatalog={"policy":{"findings":0,"share":0.8,"window":5,"wins":0},"records":[{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_base":"325dbe220dcf407040a71fcdf424ead6d31d399b6d3bf7afff9cc44a79ef2765","pwm_block":"2fe517efffb249ed283d3f07b6adddbd5148571781c317375cc408ddd4dd5db6","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_no_conv":"52a510aaf024f2f341410284f5a70ada4c5cd758c879367bcf5935fc1a9c3490","pwm_single":"463790b3a3b4d4a34d9405324a3e140e9487c120d0166587416cfd0ca74c386b"},"contract":"1.4","key":"pilot","note":{"action":"pause","also":[],"hypothesis":"pilot","method":"structure","previous":[],"repeat":{},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_base","joint_J"]]},"primary":"pwm_base","release":"b560a054563ca1086112de4ee67b24e79094d310","scope":"y5b-weekly-v1-5w-346-h19","study":"b98f05b3980ae27a0fe297c3cc8c1bc831c657e234b838ee649f120dc44fa2df","topic":null,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_base":"325dbe220dcf407040a71fcdf424ead6d31d399b6d3bf7afff9cc44a79ef2765","pwm_both_mean":"e5c9d552b877845fffe56fadd345d2293e0c8b90d701bf9643270aca2a5b8fd0","pwm_bridge_mean":"5171dc16ce07398e7f5158c9361a374afc207af416d72a784bdef244dfdd024e","pwm_local_mean":"64a9722753b9f28dc1f61204b56d4e3cd6ffa28207f0691e77962531b9a5142c","pwm_local_state":"d408b3cdbf046fe47cf0d7762831877d295b5b9a52717d982a5f7b19506fb411","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_readout_mean":"205d75203c0e9cc6e80f1d3e1ea1aa5ea3b2b07eda975e9425606849db556854"},"contract":"1.5","key":"bridge","note":{"action":"pause","also":[],"hypothesis":"bridge","method":"factorial","previous":["pilot"],"repeat":{},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_bridge_mean","pwm_base"]]},"primary":"pwm_bridge_mean","release":"e3b18806ca432ab84ab7e712a1b2531da20fc846","scope":"y5b-weekly-v1-5w-346-h19","study":"d670c7195b7f6d65cfb826049a8703c0cef787815de1a89c6b832680f4d87044","topic":null,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_balanced_mean":"1e69c4df4cdb69bee8edbf854a032f32876c68580e3dd15ac2cce52927f2272e","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_single_mean":"4d0bf97e16755903ba1d9e0bca6e7ec3092972e6555874fa9db810b6f0fdafc4"},"contract":"1.5","key":"grouping","note":{"action":"pause","also":[],"hypothesis":"grouping","method":"capacity","previous":["bridge"],"repeat":{"pwm_mean":{"because":"control","source":"bridge"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_balanced_mean","pwm_mean"]]},"primary":"pwm_balanced_mean","release":"8b944009ac758f540d0d45f251f20c51b3152a2a","scope":"y5b-weekly-v1-5w-346-h19","study":"4a3985c2ef0d0547403bc6ca3662b793ec7f0efc2a09e9152ca3e6396de5f52e","topic":null,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_delta1":"b2ad0e8ddc2e7cdcf6e59d2c13c0a3962268a93634e8286760a750e78f94e075","pwm_delta4":"0be510471b6efc26d04ff55b5c11ee8ec1eab38b5dfa369722c6973ff5ba1775","pwm_level1":"a887b551aee26e763ff0d1a2a22c660becc652cd3ed7124231df286f3a50b62e","pwm_level4":"76fdf7bdf247c81c0c6bfb854ce82b8b9dd33b5fe9d13b5220e4d18526c2f640","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_relative4":"7d400cc3a7db28646aa7ade0d204a92adc70a873d24be1d1506d1751859a8a79"},"contract":"1.5","key":"windows","note":{"action":"pause","also":[],"hypothesis":"windows","method":"factorial","previous":["grouping"],"repeat":{"pwm_mean":{"because":"control","source":"grouping"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_delta4","pwm_level4"]]},"primary":"pwm_delta4","release":"024763b9679b7bcd953ef3cbe7fce827e4d94e67","scope":"y5b-weekly-v1-5w-346-h19","study":"a84d4fdf3bd5fd2ab0685840b406ba525eb019ad1677ecb7f773cf09d0072455","topic":1,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_grid_fixed":"1662f6f361c1ecdb7cd4c8baf4e7119c4b36e6b61e299a77bfaba14ffa892c32","pwm_grid_linear":"18b953d2311bf6d6e121fe2921769a1c20a7e7fb55f868641f4c0dce976f680f","pwm_grid_sparse":"cc7d97e81cc55cd3536d0a3a2791d7c19c113db0b0cec7392753a7ab7c93bdbf","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3"},"contract":"1.5","key":"grid","note":{"action":"pause","also":[],"hypothesis":"grid","method":"ablation","previous":["windows"],"repeat":{"pwm_mean":{"because":"control","source":"windows"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_grid_sparse","pwm_mean"]]},"primary":"pwm_grid_sparse","release":"4a7a451f93c8096e77366cd269269d4162717b3f","scope":"y5b-weekly-v1-5w-346-h19","study":"67d8917ec88fe1b668583c765b9b0dd0a3473565ca1680f6f81c02a8541b8e0b","topic":2,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_field0":"800d0834a9ee4e46eadc78820c225623e9348ea35019d64cf8d536b34febbddc","pwm_field1":"098daf522d58295c9631eba9f2aa496565134fa853a5937933e095cf48c90188","pwm_field11":"4abdf33b4e67c70d6cea64eb5eb2199f3fc1d6857fb3601e76ee9e68c4bf5d78","pwm_group1":"dc1f537cd8854c07005ee933797cf50e527af55b15a4c59d9d1552e70c43d6b9","pwm_group11":"c7b5aa27d39cb494401230874f64fefa2a7d788d821b4f9ca5f59f097502d040","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3"},"contract":"1.5","key":"history","note":{"action":"pause","also":[],"hypothesis":"history","method":"factorial","previous":["grid"],"repeat":{"pwm_mean":{"because":"control","source":"grid"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_field11","pwm_group11"]]},"primary":"pwm_field11","release":"45bfb799367e3972593287534b1ffde5a396919a","scope":"y5b-weekly-v1-5w-346-h19","study":"575ee8d488ff1174708f6ff4cc05792cc63e3e51c73f4a44f17cacd49820816d","topic":3,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_ff":"ab952471d03c360a9c0583485f33fa0ac642ff3b5885e89b0cae5d5a1e1479e5","pwm_fs":"080e4730e6546d9f59cf9384104052dfd8fb4638af8b72448d057d61965501b0","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_sf":"1228f9a079f4401c2d3e81f57d466a22a1602d44e81ed2fc42461c5c77d4619f","pwm_ss":"fb0b2a436783ddcb4ac6bbd3f32c13ad12c788e7145c40c75f83ab6fcfe48e9b","pwm_uu":"7e28f2eb94eff8ac4cc827e5c211a1e0a6993c07e7cafa625b0a2982168edf4a"},"contract":"1.5","key":"memory","note":{"action":"pause","also":[],"hypothesis":"memory","method":"factorial","previous":["history"],"repeat":{"pwm_mean":{"because":"control","source":"history"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_fs","pwm_ff"],["pwm_fs","pwm_ss"],["pwm_fs","pwm_uu"],["pwm_sf","pwm_ff"],["pwm_sf","pwm_ss"],["pwm_sf","pwm_uu"]]},"primary":"pwm_fs","release":"3213927a9c47dd9b92d9b01d9734a32e1382540b","scope":"y5b-weekly-v1-5w-346-h19","study":"02748c3d96b82d6c446819f04f9576bb00240404d7d87cb666de13c34197ac7a","topic":4,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_combined":"3f2bd6415cf67f1e047570da025c8b0ebfc947ad8fcf465bac8391982eb5b139","pwm_flat":"fe9f249251b0bb1fe6e2eface50e41820442b56011b90bf7d2d3f967312b234c","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_opposite":"7ecd611efacbeff829f72059b0250a1fc7b97160dd27aab02c6101666635b7fa","pwm_recent":"1451eb06c9dc3d45c15d32f81bffeeeb46da5185bca6f8b0702ffc5371d11d9f","pwm_similar":"35138b9e2aa49f8eacf9590808514fafe6b81d0c86a7d9beb7c423cea65c1a74"},"contract":"1.5","key":"match","note":{"action":"pause","also":[],"hypothesis":"match","method":"factorial","previous":["memory"],"repeat":{"pwm_mean":{"because":"control","source":"memory"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_combined","pwm_recent"],["pwm_similar","pwm_flat"]]},"primary":"pwm_combined","release":"b7f65caa1cb25ed69b4c83a9615369a40231bdad","scope":"y5b-weekly-v1-5w-346-h19","study":"f74c3002c6620af599617a9441d8b75115f7b4352dcb853797fa279cfa9a0e6d","topic":5,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_dynamic":"ce33f29f28e5a63b873036b477613c7a4a6d2985be3571d4e793fcb74dfad6f7","pwm_dynamic_raw":"06b24b0282f9b4102faed00ae256349bd2d617a928b51fe2a3add38eaab2d8da","pwm_fixed":"fa71f6ef843171db5c5579a9029f3ec3b5c5012d4b6986b8607d311ea2860459","pwm_fixed_raw":"974d61dfcc87ac415d51dd3b1df284d73ab21a479b3e09bd3b9e03d78da806be","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_scale":"afff05f5a698cb51906230c5c4555fba04b4e1ed4a4da68082a044900b7f8798"},"contract":"1.5","key":"pool","note":{"action":"pause","also":[],"hypothesis":"pool","method":"factorial","previous":["match"],"repeat":{"pwm_mean":{"because":"control","source":"match"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_dynamic","pwm_fixed"],["pwm_dynamic","pwm_scale"]]},"primary":"pwm_dynamic","release":"bea093073e8c3ffa263c3c79cf4ccfc566e419cb","scope":"y5b-weekly-v1-5w-346-h19","study":"20a95e7fb93a4e80cd9e481d79a4c347d5356a84ce51f5fd718101380bf6c63e","topic":7,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_linked":"2b72e44c10e08aa5a06208de5f6e65471d4f5dc775ec18cdee96fac767f0a083","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_pooled":"debfcbd3b57286fa35fb574e43cabd257eb53d5124bc23be5110c88e6ee23850","pwm_shared":"f1458207e4c8232786f4d92f2ba8c9e86a7c5c318818b9a515756fabec6cecc7","pwm_values":"6a9e9a0b0c7b370da60629324514d11942f873a4ce77682910673f40de9ddb5a","pwm_weights":"1aa3e56b79cb6e38dbda8bebd455f3b512f6cc27220f7ebaf0de9fc86ee6918e"},"contract":"1.5","key":"axis","note":{"action":"pause","also":[],"hypothesis":"axis","method":"factorial","previous":["pool"],"repeat":{"pwm_mean":{"because":"control","source":"pool"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_linked","pwm_mean"],["pwm_linked","pwm_shared"]]},"primary":"pwm_linked","release":"dbb7886d1a3d050f3fe9346e02aeb8c2435f4cc9","scope":"y5b-weekly-v1-5w-346-h19","study":"8494efd15d6a92106bd2990a99e34649c88a3862d5b24cb34be7c0163dd653d6","topic":8,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_volume_full":"b4678d9cdfcce7fcd78e402d57fccf22d187aea2b0eac9a37e48f38947af35f6","pwm_volume_profile":"6851a3f3967051317af9131558ec881128d3c2f46e744450f8b217718414abc0","pwm_volume_sorted":"46404f33e9e8cb00ff5cd461a621c4a21cf926606b28ae336378c9e11e750efc","pwm_volume_total":"cfbf48783ac2fa41375d84e2364bf1b53da5ed404fd15c141e91e7f6174c2fef","pwm_volume_zero":"2e82e0b0f57cb16d92c65c58a5fff713f36f33a45cce941932d504b1343db560"},"contract":"1.5","key":"volume","note":{"action":"pause","also":[],"hypothesis":"volume","method":"factorial","previous":["axis"],"repeat":{"pwm_mean":{"because":"control","source":"axis"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_volume_full","pwm_volume_zero"],["pwm_volume_full","pwm_mean"]]},"primary":"pwm_volume_full","release":"8c32f8667e6c20dfd5900e9d97b9ca9df38605f3","scope":"y5b-weekly-v1-5w-346-h19","study":"4a6ed9bcd73c07f4eaaa957018df377cf5df442679c66eef664b6abe95a1e169","topic":12,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_paths_flat":"98055c234c81b27a30ccf8b218c85adfb4d3d8a2ab6c82fda4755dc2d2bbb388","pwm_paths_flat_point":"60af2416570c3aa5f9f5bfd89841eab0c9bfe15e7e95396b9f11c89e8d53b760","pwm_paths_learn_point":"221e842c4b5f858936eee407442503801c0af6cd88f372b1eb8dc180d5c53c17","pwm_paths_self":"2d2ec39f127a0fa4dc787c53877f690520f131648e64c22d3516cec22c35a4a2","pwm_paths_self_point":"5c71d869d199e312ca3747684f689532f8e3f2ed4120bf9aa5f1543f6b1e0bab"},"contract":"1.5","key":"paths","note":{"action":"pause","also":[],"hypothesis":"paths","method":"factorial","previous":["volume"],"repeat":{"pwm_mean":{"because":"control","source":"volume"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_paths_flat","pwm_mean"],["pwm_paths_flat","pwm_paths_self"]]},"primary":"pwm_paths_flat","release":"dd085e5b1a3f61c8a2ae527f82009dc3ea2d3bd7","scope":"y5b-weekly-v1-5w-346-h19","study":"b7fb534a8cc820cbf002aa32a65ef18250b6f5aca80470c26786c0c2c2eb3315","topic":13,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_contrast_fixed_delta":"22df9e6de99af7beef95f948ea7cfef1814740ec1f35a4c8c2f4509fddc0c1a3","pwm_contrast_fixed_mean":"39386247be5383af55e7ba4290f96556c45374fcd44f122d50338874eba55a31","pwm_contrast_learn_delta":"4c623c79ac9ab9d181cfe5a57a6c11d9031b05d8cdc2ec6b01e1fb771fd38ae3","pwm_contrast_learn_mean":"61aaf7f67a56112a1863e37a332e12581c68c7da39250adc679c61830dc2d91c","pwm_contrast_spaced":"17e3a1b4a5c1c3bcd0489b440c6117ed9ec7cdb75518f92cf0fe51bda0b24e72","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3"},"contract":"1.5","key":"contrast","note":{"action":"pause","also":[],"hypothesis":"contrast","method":"factorial","previous":["paths"],"repeat":{"pwm_mean":{"because":"control","source":"paths"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_contrast_learn_delta","pwm_mean"],["pwm_contrast_learn_delta","pwm_contrast_learn_mean"],["pwm_contrast_learn_delta","pwm_contrast_fixed_delta"]]},"primary":"pwm_contrast_learn_delta","release":"235b8b4243bd20f676940098afb5b8c42d63b38e","scope":"y5b-weekly-v1-5w-346-h19","study":"5d0535a8b1e7ff5f4ee2f9846d0215fae211b69646ed3b615483157f5c5e3c6a","topic":14,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_refine_both":"4911eb467b82d7adc30efaf7847e9c477065aa7e07d6999455f7772af698c491","pwm_refine_global":"b4be61c892ab47b586d3d7294584f5af2bfa9b6fcafb18110d47228b832a8e11","pwm_refine_keys":"9a0c00b36900fddf4ce099888bc1e4b34b33926391cd4d1a660bc3c11a631cf6","pwm_refine_neither":"1a2f6a034f90837b1367d3ac1977d7784e85fc4052586df34cfdccd63a06b2a2","pwm_refine_values":"5b946371eba69d420a5ad2c0befdec39b0a0d353ab6d6f56342977d83cdf08f6"},"contract":"1.5","key":"refine","note":{"action":"pause","also":[],"hypothesis":"refine","method":"factorial","previous":["contrast"],"repeat":{"pwm_mean":{"because":"control","source":"contrast"}},"reviewed":true,"stop":{"reference":"joint_J","rule":"all_below","within":null},"test":[["pwm_refine_both","pwm_mean"],["pwm_refine_both","pwm_refine_neither"],["pwm_refine_both","pwm_refine_global"]]},"primary":"pwm_refine_both","release":"2c4838639d12f0d18fe3397099ea57702e1b98bf","scope":"y5b-weekly-v1-5w-346-h19","study":"3efaa93422b0b53cc8491ad0bc9397154d99e6c54475c7079d129dd2c9ee8456","topic":15,"working":"joint_J"},{"configs":{"joint_E":"3744a18c1b2c3a8acc065dd84d1319683af759430403f7c1815e9078d51bbc7b","joint_J":"94949e496c86df4de2507ce796d30764f6e46c00d6a896d695fd63f6d9b84709","pwm_delta1":"b2ad0e8ddc2e7cdcf6e59d2c13c0a3962268a93634e8286760a750e78f94e075","pwm_level1":"a887b551aee26e763ff0d1a2a22c660becc652cd3ed7124231df286f3a50b62e","pwm_mean":"6c530421a4d718521160ce9fc74fad0ef0430d2646cdab0e107949c47e32b4d3","pwm_volume_delta1":"031e15088bb32c18fa8a7a865d07b7b7054d3bf78e911598ec21bb663bae483f","pwm_volume_level1":"df062d401f1f37253ac024e5398591bbfa9b49608c0d0679ddd373c872217f51","pwm_volume_total":"cfbf48783ac2fa41375d84e2364bf1b53da5ed404fd15c141e91e7f6174c2fef"},"contract":"1.6","key":"weekpair","note":{"action":null,"also":[],"hypothesis":"weekpair","method":"factorial","previous":["windows","volume"],"repeat":{},"reviewed":false,"stop":null,"test":[["pwm_volume_delta1","pwm_volume_total"],["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"]]},"primary":"pwm_volume_delta1","release":"68997c085e359252b6edc2667cd039199fed3d2f","scope":"y5b-weekly-v1-5w-346-h19","study":"ee7fa40c5d98a789487e2cb4c4345f56a7744f91c16e3602fda1233787b44d62","topic":16,"working":"joint_J"}],"replications":[],"schema":1};
+// 04 §4、07 §5.4。只整理公开标量与结算记录。纯函数不发请求、不写回调度或判定。
+const researchHealth = (() => {
+ 'use strict'
+ const unknown = 'unclassified'
+ const distinct = xs => [...new Set(xs)]
+ const finite = Number.isFinite
+ const total = xs => xs.every(finite) ? xs.reduce((n,x)=>n+x,0) : null
+ const mean = xs => xs.length && finite(total(xs)) ? total(xs)/xs.length : null
+ const share = (x,y) => finite(x)&&finite(y)&&y>0 ? x/y : null
+ const closed = row => ['settled','failed'].includes(row.state)
+ const success = row => row.state==='settled' && row.exit_code===0
+ const validScore = n => finite(n)&&n>=0&&n<=1
+ const id = (...values) => JSON.stringify(values)
+ const sameTest = r => id((r.note?.test??[]).map(pair=>id(...pair.map(k=>r.configs[k]))).sort())
+ const ordered = (list,key) => [...list].sort((a,b)=>key(a)-key(b))
+ const cost = rows => total(rows.map(r=>finite(r.card_hours)&&r.card_hours>=0?r.card_hours:null))
+ const scopeKey = s => id(s.dataset,s.version,s.task,s.contract,s.inputs,s.population,
+    s.anchors,s.holdout,s.protocol,s.steps,s.split,s.seeds,s.fixed,s.fixedConfig,s.working,s.workingConfig,s.tree)
+
+ // 一个任务图只能有一份执行记录。多个问题只增加引用，不能分摊或复制账目。
+ function uniqueRounds(input){
+   const byStudy=new Map(), receipts=new Set(), slots=new Set()
+   for(const r of input){
+     if(!r.study||!Array.isArray(r.rows)||r.scope.split!=='train_holdout')
+       throw Error('04 §4：训练内证据缺失或混入其他阶段')
+     const {also=[],topic,...primary}=r
+     const previous=byStudy.get(r.study)
+     if(previous){
+       const {also:old,topic:owner,...first}=previous
+       if(id(first)!==id(primary))throw Error('03 §4.2：同一批公开记录有冲突')
+       // 同一执行可被其他问题引用。无明确主归属且来源有歧义时，整笔归到未分类。
+       previous.topic=r.registeredTopic??(owner===topic?topic:null)
+       previous.also=distinct([...old,...also,topic,owner].filter(t=>t!=null&&t!==previous.topic))
+       continue
+     }
+     for(const t of r.rows){
+       const slot=id(r.study,t.arm,t.seed)
+       if(slots.has(slot)||t.receipt&&receipts.has(t.receipt))throw Error('03 §4.2：结算记录重复')
+       slots.add(slot)
+       if(t.receipt)receipts.add(t.receipt)
+     }
+     byStudy.set(r.study,{...primary,topic:r.registeredTopic??topic,also:distinct(also)})
+   }
+   return ordered(byStudy.values(),r=>r.number)
+ }
+
+ function atSeeds(r,arm){
+   const s=r.scope.seeds
+   const entries=r.rows.filter(t=>t.arm===arm)
+   if(s.length<3||new Set(s).size!==s.length||entries.length!==s.length)return null
+   const values=s.map(n=>entries.find(t=>t.seed===n))
+   return values.every(t=>t&&success(t)&&t.expected_steps===r.steps&&
+     validScore(t.val_auc)&&validScore(t.val_ap))?values:null
+ }
+
+ // 只减同一批已发布的种子标量。强树来自已有的按批核对，不能从另一时期补 AP。
+ function differences(r,a,b){
+   if(!r.ready)return null
+   const left=atSeeds(r,a),right=atSeeds(r,b)
+   if(!left||!right)return null
+   const auc=left.map((x,i)=>x.val_auc-right[i].val_auc)
+   const ap=left.map((x,i)=>x.val_ap-right[i].val_ap)
+   return {auc:mean(auc),ap:mean(ap),positive:[...auc,...ap].every(x=>x>0),
+     negative:[...auc,...ap].every(x=>x<0)}
+ }
+
+ function evaluate(r){
+   const ready=r.complete&&r.bound&&r.queries===0&&r.predictions===0&&r.steps>0&&
+     r.rows.length===r.scope.seeds.length*r.arms.length&&r.arms.every(k=>atSeeds(r,k))
+   const res={...r,ready:!!ready}
+   const scores=ready&&atSeeds(r,r.primary)
+   const fixed=differences(res,r.primary,r.scope.fixed)
+   const work=differences(res,r.primary,r.scope.working)
+   const tree=ready&&Array.isArray(r.treeDelta)&&r.treeDelta.length===r.scope.seeds.length?
+     mean(r.treeDelta):null
+   res.scores={auc:scores?mean(scores.map(t=>t.val_auc)):null,
+     ap:scores?mean(scores.map(t=>t.val_ap)):null,
+     fixedAuc:fixed?.auc??null,fixedAp:fixed?.ap??null,treeAuc:tree,treeAp:null}
+   res.win=work?.positive??null
+   res.cost=cost(r.rows.filter(closed))
+   return res
+ }
+
+ // 版本、数据、输入、协议、对照均在分组键内。拿不到配方摘要时，逐项保留费用，不推断重复。
+ function costStats(rows){
+   const failed=rows.filter(x=>x.state==='failed'||x.state==='settled'&&x.exit_code!==0).length
+   const repeated=rows.filter(x=>x.repeat===true)
+   const known=rows.filter(x=>typeof x.repeat==='boolean')
+   const cardHours=cost(rows),repeatHours=cost(repeated)
+   return {count:rows.length,failed,success:rows.filter(success).length,cardHours,
+     average:share(cardHours,rows.length),configs:new Set(rows.map(x=>x.config).filter(Boolean)).size,
+     unknownConfigs:rows.filter(x=>!x.config).length,known:known.length,repeated:repeated.length,
+     repeatHours,repeatShare:known.length===rows.length?share(repeatHours,cardHours):null,
+     controls:cost(rows.filter(x=>x.control))}
+ }
+
+ function familyMap(families){
+   const keys=new Map()
+   for(const [k,,,topics] of families)for(const topic of topics)keys.set(topic,keys.has(topic)?unknown:k)
+   return keys
+ }
+
+ function assign(input,families){
+   const index=familyMap(families)
+   const groups=new Map()
+   for(const r of uniqueRounds(input)){
+     const scope=scopeKey({...r.scope,steps:r.steps})
+     if(!groups.has(scope))groups.set(scope,[])
+     const started=r.rows.some(t=>closed(t)||t.state==='started')
+     const full=r.verified===true&&r.stop===false&&r.rows.length>0&&r.rows.every(success)&&
+       r.rows.length===r.arms.length*r.scope.seeds.length&&r.arms.every(k=>r.scope.seeds.every(
+         seed=>r.rows.some(t=>t.arm===k&&t.seed===seed)))
+     groups.get(scope).push(evaluate({...r,scope:{...r.scope,steps:r.steps},
+       direction:index.get(r.topic)??unknown,started,complete:full}))
+   }
+   return [...groups.values()].map(series=>enrich(series))
+ }
+
+ function trend(series,metric){
+   let best=null,record=null,stale=null,hours=0,missing=false
+   return series.map(r=>{
+     hours=total([hours,r.cost])
+     const v=r.scores[metric]
+     if(r.complete&&!finite(v))missing=true
+     const improved=finite(v)&&(best===null||v>best)
+     if(improved){best=v;record=r.number;stale=0}
+     else if(r.complete&&finite(v)&&stale!==null)stale++
+     return {r,value:v,best:missing?null:best,record:missing?null:record,
+       stale:missing?null:stale,improved:!missing&&improved,hours}
+   })
+ }
+
+ function change(items,metric){
+   const rows=items.filter(x=>x.complete),first=rows[0]?.scores[metric],last=rows.at(-1)?.scores[metric]
+   return {first:first??null,last:last??null,
+     delta:rows.length>=2&&rows.every(r=>finite(r.scores[metric]))?last-first:null}
+ }
+
+ function distribution(rounds,families){
+   const buckets=new Map(families.map(([key,title,,topics])=>[key,{key,title,topics}]))
+   buckets.set(unknown,{key:unknown,title:'未分类',topics:[]})
+   const all=cost(rounds.flatMap(x=>x.billed))
+   const rows=[...buckets.values()].map(group=>{
+     const list=rounds.filter(x=>x.direction===group.key)
+     const tasks=list.flatMap(x=>x.billed),s=costStats(tasks)
+     const asked=distinct(rounds.flatMap(x=>[x.topic,...x.also]).filter(t=>group.topics.includes(t)))
+     const fallback=distinct(list.map(r=>r.hypothesis||r.key))
+     const last=list.map(r=>r.date).filter(d=>Number.isFinite(Date.parse(d))).sort().at(-1)
+     return {...group,list,asked,questions:group.key===unknown?fallback.length:asked.length,
+       ...s,fraction:share(s.cardHours,all),last,change:change(list,'fixedAuc')}
+   }).filter(x=>x.key!==unknown||x.list.length)
+   return ordered(rows,x=>-(x.cardHours??-1))
+ }
+
+ // 只看同一口径下最近的完整批次。若有缺证据的完整批次，不能跳过它再向前选一批。
+ function risk(series,policy){
+   const n=policy.window
+   const window=series.filter(r=>r.complete).slice(-n)
+   const insufficient=window.length<n
+   const sums=new Map()
+   for(const r of window)sums.set(r.direction,total([sums.has(r.direction)?sums.get(r.direction):0,r.cost]))
+   const hours=total(window.map(x=>x.cost))
+   const [top]=ordered([...sums].filter(([k])=>k!==unknown),x=>-x[1])
+   const prop=top&&!(sums.get(unknown)>0)&&!insufficient?share(top[1],hours):null
+   const wins=!insufficient&&window.every(r=>typeof r.win==='boolean')?window.filter(x=>x.win).length:null
+   const findings=!insufficient&&window.every(r=>r.conclusion.measurable)?
+     window.filter(r=>r.conclusion.fresh).length:null
+   const signals=[['A',prop,policy.share],['B',wins,policy.wins],['C',findings,policy.findings]]
+     .map(([code,value,threshold])=>({code,value,threshold,
+       hit:!finite(value)?null:code==='A'?value>=threshold:value<=threshold}))
+   const fired=signals.filter(v=>v.hit===true).length,unknowns=signals.filter(v=>v.hit===null).length
+   return {window,insufficient,signals,fired,unknowns,leader:top?.[0],
+     level:unknowns?null:fired>=3?'pause':fired>=2?'review':'normal'}
+ }
+
+ function analyze(series,families,policy,span=5,metric='fixedAuc'){
+   if(!series.length)return null
+   if(new Set(series.map(r=>scopeKey(r.scope))).size!==1)throw Error('04 §4：不可合并不同评测范围')
+   const history=series.filter(x=>x.started)
+   const rounds=span==='all'?history:history.slice(-span)
+   const billed=rounds.flatMap(x=>x.billed)
+   const ledger=costStats(billed),decisions=researchOutput(history,rounds,billed)
+   const curve=trend(history,metric)
+   return {scope:series[0].scope,history,rounds,billed,ledger,decisions,metric,
+     pending:series.filter(x=>!x.complete&&!x.stop),lifetime:costStats(history.flatMap(r=>r.billed)),
+     lastFive:costStats(history.slice(-5).flatMap(r=>r.billed)),change:change(rounds,metric),
+     curve:curve.filter(x=>rounds.includes(x.r)),risk:risk(history,policy),
+     directions:distribution(rounds,families)}
+ }
+
+ // 04 §4。只复核登记过的具体配对。未保留配方不等于排除了假设。
+ // 一个原问题、同一命题或相同证据至多计一次。每轮也最多计一次。
+ function conclusionFor(r,seen){
+   const empty=status=>({status,fresh:false,measurable:false})
+   if(r.stop)return empty(r.rows.some(t=>t.state==='failed')?'technical':'unknown')
+   if(!r.complete)return empty('pending')
+   const note=r.note
+   if(!r.ready||!r.audited||!note?.test?.length||!r.decision||!note.reviewed)return empty('unknown')
+   const pairs=note.test.map(([a,b])=>differences(r,a,b))
+   if(pairs.some(x=>!x))return empty('unknown')
+   const status=pairs.every(x=>x.positive)?'support':pairs.some(x=>x.negative)?'exclude':'insufficient'
+   if(status==='insufficient')return {status,fresh:false,measurable:true}
+   // 反向表述、重复命名与拆分报告不会多给一次产出。
+   const proof=note.test.map(pair=>pair.map(k=>r.configs[k]).sort())
+   if(!note.hypothesis||proof.flat().some(x=>!x))return empty('unknown')
+   const claims=[id('hypothesis',note.hypothesis),id('primary',r.configs[r.primary]),
+     ...proof.map(x=>id('pair',x))]
+   if(r.topic!=null)claims.push(id('topic',r.topic))
+   const fresh=!claims.some(k=>seen.has(k))
+   claims.forEach(k=>seen.add(k))
+   return {status,measurable:true,fresh,ref:r.study}
+ }
+
+ function stopRule(r){
+   const stop=r.note?.stop
+   if(!stop||!r.ready||!r.audited)return null
+   const pair=differences(r,r.primary,stop.reference)
+   if(!pair)return null
+   if(stop.rule==='all_below')return pair.negative
+   if(stop.rule==='not_all_above')return !pair.positive
+   return null
+ }
+
+ function enrich(series){
+   const seen=new Map(),excluded=new Map(),claims=new Set(),versions=new Set()
+   for(const r of series){
+     // 各次计算均以同范围的全部历史为前缀，再切换展示窗口，避免丢掉窗口外的前次记录。
+     r.conclusion=conclusionFor(r,claims)
+     r.trigger=stopRule(r)
+     r.billed=r.rows.filter(closed).map(row=>{
+       const config=r.configs[row.arm]||null
+       const identity=config?id(config,row.expected_steps??r.steps,row.seed):null
+       const prior=identity?seen.get(identity):null
+       const repeat=identity?!!prior:null
+       const control=row.arm!==r.primary
+       const reason=r.note?.repeat?.[row.arm]
+       let why='unknown',suspect=null
+       if(identity){
+         if(!prior){why=versions.has(config)?'seed':'first';suspect=false}
+         else if(control&&[r.scope.fixed,r.scope.working].includes(row.arm)){
+           why='control';suspect=false
+         }else if(reason?.because==='control'&&control&&reason.source===prior.key){
+           why='control';suspect=false
+         }else if(reason?.because==='retry'&&prior.failed&&reason.source===prior.key){
+           why='retry';suspect=false
+         }else if(reason?.because==='evidence'&&reason.source!==r.key&&
+                  series.some(p=>p.number<r.number&&p.key===reason.source&&p.audited&&p.conclusion?.fresh)){
+           why='evidence';suspect=false
+         }else if(!control&&r.note?.test?.length&&reason?.because==='unchanged'&&
+             reason.source===excluded.get(id(config,sameTest(r)))){
+           why='suspect';suspect=true
+         }
+         versions.add(config)
+         seen.set(identity,{key:r.key,failed:row.state==='failed'})
+       }
+       return {...row,config,control,repeat,why,suspect,prior:prior?.key}
+     })
+     if(r.conclusion.status==='exclude'&&r.configs[r.primary])
+       excluded.set(id(r.configs[r.primary],sameTest(r)),r.key)
+   }
+   return series
+ }
+
+ // 03 §5.1。仅用明确登记的期限及后续实际执行复核。下一批仍复训对照不能解释为违背停止。
+ function response(r,history){
+   if(r.trigger===false)return 'none'
+   if(r.trigger!==true)return 'unknown'
+   const {within}=r.note.stop
+   const origin=r.configs[r.primary]
+   if(!Number.isInteger(within)||within<1||!origin)return 'unverified'
+   const later=history.filter(x=>x.number>r.number&&x.started).slice(0,within)
+   if(later.some(x=>x.configs[x.primary]===origin&&x.rows.some(t=>t.arm===x.primary&&
+       (closed(t)||t.state==='started'))))return 'continued'
+   for(const next of later){
+     if(!next.ready||!next.configs[next.primary])return 'unverified'
+     if(next.note?.previous?.includes(r.key)&&next.audited&&
+        ['pause','pivot','end','revise'].includes(r.note.action))return 'responded'
+   }
+   return later.length<within?'pending':'unverified'
+ }
+
+ // 只连接已核验的跨期比较，不从留出标量计算评测判定。
+ // 对反证复验要求评测端给出“更低”。“更高未通过”本身不能用来证明原候选更低。
+ function linkReplication(origin,ref,source){
+   const absent={verified:false}
+   if(!origin||!ref||ref.source!==origin.key||origin.primary!==ref.candidate||
+      origin.contract!==source.contract||origin.scope!==source.scope||
+      source.split!=='out_of_time'||source.verified!==true||source.stop!==false||
+      !Array.isArray(source.evidence)||!source.weeks?.length||source.weeks.some(w=>w<=source.holdout)||
+      new Set(source.weeks).size!==source.weeks.length)return absent
+   const rows=source.evidence.filter(r=>r.candidate===ref.candidate&&r.reference===ref.reference&&
+      r.factor===ref.factor&&r.n_pairs===source.seedCount)
+   if(rows.length!==source.weeks.length||!source.weeks.every(w=>rows.some(r=>r.week===w)))return absent
+   return {source:origin.study,candidate:origin.primary,split:source.split,verified:true,distinctPeriods:true,rows}
+ }
+ function replication(r){
+   if(!r.replication)return 'untried'
+   const link=r.replication
+   if(link.source!==r.study||link.candidate!==r.primary||link.split!=='out_of_time'||
+      link.verified!==true||!link.distinctPeriods)return 'insufficient'
+   if(!link.rows?.length||link.rows.some(t=>!['更高','更低','持平'].includes(t.direction)))return 'insufficient'
+   if(r.conclusion.status==='exclude')
+     return link.rows.every(t=>t.direction==='更低')?'passed':'failed'
+   if(r.conclusion.status!=='support'||link.rows.some(t=>!['通过','未通过'].includes(t.verdict)))return 'insufficient'
+   return link.rows.every(t=>t.verdict==='通过'&&t.direction==='更高')?'passed':'failed'
+ }
+
+ function researchOutput(history,rounds,billed){
+   const complete=rounds.filter(x=>x.complete),findings=complete.filter(x=>x.conclusion.fresh)
+   const covered=complete.filter(r=>r.conclusion.measurable)
+   const measurable=billed.filter(r=>r.suspect!==null),suspected=measurable.filter(r=>r.suspect)
+   const triggers=complete.filter(r=>r.trigger===true).map(r=>({
+     r,status:response(r,history),again:history.filter(x=>x.number>r.number&&r.configs[r.primary]&&
+       x.configs[x.primary]===r.configs[r.primary]&&x.rows.some(t=>t.arm===x.primary&&(closed(t)||t.state==='started')))
+   }))
+   const misses=complete.filter(r=>r.trigger===null)
+   const responded=triggers.filter(x=>x.status==='responded').length
+   const pending=triggers.filter(x=>!['responded','continued'].includes(x.status)).length
+   const replications=findings.map(r=>({r,status:replication(r)}))
+   const judged=replications.filter(x=>['passed','failed'].includes(x.status))
+   const passes=judged.filter(x=>x.status==='passed').length
+   const hours=cost(billed)
+   return {findings,covered:covered.length,complete:complete.length,
+     yieldRate:covered.length&&covered.length===complete.length?share(findings.length*100,hours):null,
+     measurable:measurable.length,suspected:suspected.length,suspectRate:share(suspected.length,measurable.length),
+     triggers,unmapped:misses.length,responded,pending,
+     responseRate:pending||misses.length?null:share(responded,triggers.length),
+     replications,judged:judged.length,passes,replicationRate:share(passes,judged.length)}
+ }
+
+ return {assign,analyze,scopeKey,uniqueRounds,differences,distribution,trend,costStats,
+   risk,share,change,response,linkReplication,replication,unknown}
+})()
+
+// 07 §5.4。所有链接来自固定的研究清单。窗口切换与本地纠偏笔记不向执行端发消息。
+const healthMetrics=[
+ ['fixedAuc','对 E · ΔAUC'],['treeAuc','对 GBDT · ΔAUC'],['auc','主候选 AUC'],
+ ['fixedAp','对 E · ΔAP'],['ap','主候选 AP']
+]
+const healthMethod={structure:'整体结构对照',ablation:'单项消融',factorial:'交叉消融',capacity:'等容量对照',
+ replication:'复验',exploration:'探索'}
+const healthAction={continue:'继续探索',revise:'修改假设',repeat:'复验',pause:'暂停',pivot:'转向',end:'结束'}
+const healthStatus={support:'支持假设',exclude:'排除假设',insufficient:'证据不足',unknown:'未核齐证据',
+ technical:'技术失败',pending:'待复验'}
+const healthResponse={none:'未触发',unknown:'条件待核实',unverified:'时限或行动待核实',continued:'仍在追加',
+ responded:'如期响应',pending:'观察期未到'}
+const healthReplication={untried:'尚未复验',passed:'复验通过',failed:'复验未通过',insufficient:'证据不足'}
+const familyName=k=>branchFamilies.find(([v])=>v===k)?.[1]??'未分类'
+const healthPct=n=>Number.isFinite(n)?num(n*100,2)+'%':'证据不足'
+const hoursText=n=>Number.isFinite(n)?num(n,2)+' 卡时':'成本缺失'
+const deltaText=v=>Number.isFinite(v)?signed(v):'—'
+const healthID=r=>'R'+String(r.number).padStart(2,'0')
+const healthLink=(r,view='pwm',label=healthID(r))=>a(view+'/'+(view==='pwm'&&r.key==='pilot'?'yambda':r.key),label)
+const healthIndex=series=>series[0].scope.id
+const healthCoverage=(x,y)=>y?healthPct(researchHealth.share(x,y)):'暂无分母'
+const healthTitle=r=>healthID(r)+' · '+r.tag+' '+r.title
+const healthLabels=r=>r.arms.reduce((d,k,i)=>{d[k]=r.tags[i];return d},{})
+let healthMetric='fixedAuc'
+
+function healthData(){
+ const registry=new Map(healthCatalog.records.map(row=>[row.study,row]))
+ const early=[
+   ['pilot','状态令牌',pilotInfo,pilotDesign,['E','J','S','U','N','B','C'],'跨周传递状态令牌能否胜过容量对照？'],
+   ['bridge','跨周传均值',bridgeInfo,bridgeDesign,null,'只改变跨周消息，能否胜过传递状态令牌？'],
+   ['grouping','字段分组',groupingInfo,groupingDesign,null,'同样十组，均衡分组能否胜过语义分组？']
+ ]
+ const data=[...early,...followups.map(p=>[p.key,p.title,p.info,p.design,null,p.question])]
+ const batch=data.flatMap(([key,title,info,design,labels,question],i)=>{
+   if(!info)return []
+   const tags=labels??design.map(([k,tag])=>k.startsWith('joint_')?k.slice(6):tag.split(' · ')[0])
+   const spec=lookupRound(key),meta=registry.get(info.study)
+   const arms=design.map(([arm])=>arm),primary=arms[2],contract=roundContract(key)
+   const valid=!!meta&&meta.key===key&&meta.contract===contract&&meta.primary===primary&&
+     (i<3||meta.release===spec.release&&meta.topic===spec.topic)&&arms.every(k=>meta.configs[k])
+   const source=valid?meta:null
+   const aligned=i===0?reviewMatches:!!treeDifferences(info,primary)
+   const reviewed=i===0||treeSource?.coverage.some(([study])=>study===info.study)
+   const decision=aligned?researchDecisions.find(([k,tag])=>key===k&&tags[2]===tag)?.[4]:null
+   // 缺少身份时单独列示，不能从同名试验猜测配置、方向、训练行或判定条件。
+   const scope={dataset:'Yambda 5B',task:'drop_50',contract,split:'train_holdout',seeds,
+     version:source?.scope??info.study,inputs:'346 维 · 12 周',population:'五窗同人留出',
+     anchors:[11,13,15,17,19],holdout:19,protocol:'末轮 · 10 轮 · 512',fixed:'joint_E',
+     working:source?.working??null,fixedConfig:source?.configs.joint_E,
+     workingConfig:source?.configs.joint_J,tree:treeSource?.recipe??null}
+   const reference=healthCatalog.replications.find(x=>x.source===key)
+   const link=reference&&healthReplicationProof(reference,source)
+   return [{...info,scope,number:i+1,key,title,question,arms,tags,tag:tags[2],primary,
+     topic:spec?.topic??null,registeredTopic:spec?.topic,also:source?.note.also??[],configs:source?.configs??{},decision,
+     release:source?.release,hypothesis:source?.note.hypothesis,note:source?.note,
+     steps:spec?.steps??31040,bound:valid&&(!reviewed||aligned),audited:valid&&aligned,
+     treeDelta:treeDifferences(info,primary),replication:link}]
+ })
+ const series=researchHealth.assign(batch,branchFamilies)
+ for(const rows of series){
+   const v=rows[0].scope.contract
+   const key=series.filter(xs=>xs[0].scope.contract===v).length===1?v:v+'-'+rows[0].key
+   for(const r of rows)r.scope.id=key
+ }
+ return series
+}
+
+function healthReplicationProof(ref,source){
+ // 当前唯一的跨期摘录来自契约 1.1 的 E，不能给后续用户状态候选补分。
+ return researchHealth.linkReplication(source,ref,{...statusInfo,contract:'1.1',scope:'y5b-weekly-v1-5w-346-h19',
+   split:'out_of_time',weeks:[23,27],holdout:19,seedCount:seeds.length})
+}
+
+function healthSelection(key,range){
+ const series=healthData()
+ // 默认展示最新可完整计算风险的范围。最新在途或不足五轮的范围始终另列入口。
+ const target=series.find(s=>healthIndex(s)===key)??
+   series.filter(s=>s.filter(r=>r.complete).length>=healthCatalog.policy.window).at(-1)??
+   series.filter(s=>s.some(r=>r.complete)).at(-1)??series.at(-1)
+ const span=range==='all'?'all':range==='10'?10:5
+ const analysis=target?researchHealth.analyze(target,branchFamilies,healthCatalog.policy,span,healthMetric):null
+ return {series,target,span,analysis}
+}
+function healthRange(rows){
+ return !rows.length?'尚无结算':rows.length===1?healthID(rows[0]):healthID(rows[0])+'–'+healthID(rows.at(-1))
+}
+function riskText(risk){
+ if(risk.insufficient)return '样本不足'
+ if(risk.unknowns)return '证据不足 · 至少 '+risk.fired+' 项触发'
+ return {normal:'常规跟踪',review:'建议复盘方法与方向',pause:'建议暂停同类追加，重评路线'}[risk.level]
+}
+function healthAdvice(risk){
+ if(risk.insufficient)return '等待同一口径下的完整批次，再判断投入方向。'
+ if(risk.unknowns)return '先核对缺失证据，当前只能确认至少 '+risk.fired+' 项信号。'
+ if(risk.level==='pause')return '建议暂停同类追加，先为竞争性假设设计能区分两种解释的对照。'
+ if(risk.level==='review')return '继续追加前，建议比较其他方向的证据，复盘工作对照和实验方法。'
+ if(risk.signals[1].hit)return '主候选未稳定胜出。保留能排除假设的结果，下一轮先说明要解决哪项反例。'
+ return '按既定计划追踪，优先复验仍缺跨期证据的结论。'
+}
+function healthSummary(){
+ const {analysis:d}=healthSelection()
+ if(!d)return '<div class="rh-short">'+a('research-health','RSI 研究评测 · 暂无可比轮次 →')+'</div>'
+ const top=d.directions.find(x=>x.key!==researchHealth.unknown&&x.cardHours>0)
+ const {risk,ledger:l,decisions:o}=d
+ const text=top?safe(top.title)+'占 '+healthPct(top.fraction):'方向证据不足'
+ const claim=o.covered?'复核到 '+o.findings.length+' 条新结论':'结论待核验'
+ return '<a class="rh-short" href="#research-health"><span><b>RSI 研究评测</b> '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
+   '</span><span>'+text+' · '+hoursText(l.cardHours)+' · '+claim+'</span><strong>'+riskText(risk)+' ↗</strong></a>'
+}
+function healthPanelTitle(index,title,aside=''){
+ return '<div class="rh-heading"><h2><small>'+index+'</small>'+safe(title)+'</h2>'+aside+'</div>'
+}
+function healthStatusList(d,series){
+ const msg=series.flatMap(s=>s.filter(r=>!r.complete)).map(r=>{
+   const active=r.rows.filter(t=>t.state==='started').length
+   const state=r.stop?'已中止':overdue(r)?'进度快照已过期':active+' 项已启动'
+   return healthLink(r,'timeline',healthTitle(r))+' · 契约 '+r.scope.contract+' · '+state+' · '+
+     r.billed.length+' / '+r.rows.length+' 项结算 · '+hoursText(r.cost)
+ }).join('　')
+ return msg?'<p class="rh-live">'+msg+'。未核验的成绩不进入趋势和预警。</p>':''
+}
+
+function healthControls(series,d,span){
+ const options=series.map(rows=>[healthIndex(rows),'契约 '+rows[0].scope.contract+' · '+healthRange(rows)])
+ const selected=pick('rh-version','训练范围',options,d.scope.id)
+ const periods=[[5,'最近 5 轮'],[10,'最近 10 轮'],['all','全部历史']].map(([k,name])=>
+    '<a href="#research-health/'+d.scope.id+'/'+k+'"'+(span===k?' aria-current="true"':'')+'>'+name+'</a>').join('')
+ return '<div class="rh-controls">'+selected+'<div class="rh-choices" role="group" aria-label="统计轮次">'+periods+'</div></div>'
+}
+function healthStrip(d){
+ let cursor=0
+ const values=d.directions.filter(g=>g.fraction>0)
+ if(!values.length)return '<p>未结算或成本证据不足</p>'
+ return '<svg class="rh-strip" role="img" aria-label="'+safe(values.map(g=>g.title+' '+healthPct(g.fraction)).join('，'))+
+  '" viewBox="0 0 500 12" preserveAspectRatio="none">'+values.map(g=>{
+    const left=cursor;cursor+=500*g.fraction
+    return '<rect class="rh-pigment rh-'+safe(g.key)+'" x="'+left+'" width="'+(cursor-left)+'" height="12"><title>'+safe(g.title)+' '+healthPct(g.fraction)+'</title></rect>'
+  }).join('')+'</svg>'
+}
+function healthOverview(d){
+ const {rounds,risk,ledger:bill,decisions:o,lifetime,history}=d
+ const top=d.directions.find(g=>g.key!==researchHealth.unknown&&g.cardHours>0)
+ const count=rounds.filter(r=>r.complete)
+ const last=count.at(-1),before=count.at(-2)
+ const swing=top?.change.delta
+ const trend=Number.isFinite(swing)?'首尾主候选对 E 的 ΔAUC 变化 '+deltaText(swing)+'。':'尚无两次可比的完整结果。'
+ const examples=rounds.slice(-3).map(r=>healthLink(r,'decisions',r.title)).join('、')
+ const recent=before?.decision?healthLink(before,'decisions',healthID(before))+' '+safe(before.decision)+
+   (last.note?.previous.includes(before.key)?' 随后检验'+healthLink(last,'pwm',last.title)+'。':''):'没有可核验的上一轮取舍。'
+ const negatives=o.findings.filter(r=>r.conclusion.status==='exclude').length
+ const st=researchHealth.trend(history,'fixedAuc').filter(t=>t.r.complete).at(-1)
+ const since=Number.isInteger(st?.stale)?st.stale?'连续 '+st.stale+' 轮未刷新对 E 的最佳 ΔAUC。':'最近的可比记录刷新或首次建立对 E 的最佳 ΔAUC。':'没有可追溯的历史最佳。'
+ const flagged=risk.signals[0].hit
+ const concentration=flagged===true?'集中度达到提醒线':flagged===false?'集中度低于提醒线':'集中度待核对'
+ return '<section class="rh-overview" aria-label="负责人速览">'+
+   '<article><h2>方向对不对？</h2><strong>'+(top?safe(top.title)+' <b>'+healthPct(top.fraction)+'</b>':'方向证据不足')+'</strong>'+
+     healthStrip(d)+'<p>'+(top?'投入最多的方向共 '+top.list.length+' 轮。'+trend:'缺少可归类的结算。')+'</p><small>'+concentration+'</small></article>'+
+   '<article><h2>方法合不合理？</h2><strong>'+(last?safe(healthMethod[last.note?.method]??'方法未登记'):'待核验')+
+     ' <b>'+bill.repeated+' 次复训</b></strong><p>'+(examples||'没有已启动的研究')+'</p><p>'+recent+'</p>'+
+     '<small>'+(o.complete?'停止或转向条件触发 '+o.triggers.length+' 次'+(o.unmapped?' · 另有 '+o.unmapped+' 轮待核实':''):'停止条件待核实')+'</small></article>'+
+   '<article><h2>投入值不值得？</h2><strong>'+hoursText(bill.cardHours)+' <b>'+bill.count+' 次</b></strong><p>'+
+     (o.covered?'新增 '+o.findings.length+' 条可复核结论，其中 '+negatives+' 条为反证。':'结论证据不足。')+since+'</p>'+
+     '<small>最近 5 轮 '+d.lastFive.count+' 次 · '+hoursText(d.lastFive.cardHours)+'<br>本范围累计 '+lifetime.count+' 次 · '+hoursText(lifetime.cardHours)+'</small></article></section>'
+}
+function healthLinks(r){
+ return '<div class="rh-links">'+healthLink(r,'pwm','假设与方案')+healthLink(r,'timeline','实验')+healthLink(r,'decisions','决策')+
+   (r.release?ext(repo+'/blob/'+r.release+'/doc/pwm/'+r.key+'.md','原方案'):'')+'</div>'
+}
+function healthSignals(d){
+ const risk=d.risk,p=healthCatalog.policy
+ const labels={A:'方向集中',B:'模型停滞',C:'证据停滞'}
+ const reasons={
+   A:'投入最高的已登记方向为'+(risk.leader?safe(familyName(risk.leader)):'未确定')+'。包含整轮对照。存在未分类成本时不判断。',
+   B:'固定用提案的工作对照 J。三个配对种子的 AUC、AP 均严格提高才算本轮胜出。',
+   C:'按原始配对标量核对支持与排除。相同假设、命题或重复报告不增加产出。'
+ }
+ const lines=risk.signals.map(s=>{
+   const css=s.hit===null?'na':s.hit?'hit':'ok'
+   const mark=s.hit===null?(risk.insufficient?'样本不足':'证据不足'):s.hit?'已触发':'未触发'
+   const value=s.hit===null?'—':s.code==='A'?healthPct(s.value):s.value+(s.code==='B'?' 轮胜出':' 条新增')
+   const threshold=s.code==='A'?'≥ '+healthPct(s.threshold):'≤ '+s.threshold+(s.code==='B'?' 轮':' 条')
+   const covered=risk.window.map(r=>{
+     const proof=s.code==='A'?familyName(r.direction)+' · '+hoursText(r.cost):s.code==='B'?
+       r.win===null?'证据不足':r.win?'六项全正':'未满足六项全正':
+       healthStatus[r.conclusion.status]+(r.conclusion.fresh?' · 新增':'')
+     return '<li><span>'+healthLink(r,'pwm',healthTitle(r))+'　'+safe(proof)+'</span>'+healthLinks(r)+'</li>'
+   }).join('')
+   return '<details class="rh-signal rh-'+css+'"><summary><span class="rh-code">'+s.code+'</span>'+
+     '<b>'+labels[s.code]+'</b><span>'+value+'</span><small>阈值 '+threshold+'</small><em>'+mark+'</em></summary>'+
+     '<div><p>'+reasons[s.code]+' '+(risk.insufficient?'只有 '+risk.window.length+' 轮，至少需要 '+p.window+' 轮。':'')+'</p>'+
+     '<ol class="rh-source">'+covered+'</ol></div></details>'
+ }).join('')
+ return '<section class="paper rh-risk" aria-label="研究风险">'+
+  '<div class="rh-risk-lead"><span class="kicker">局部最优风险　/　'+healthRange(risk.window)+'</span><h2>'+riskText(risk)+'</h2>'+
+  '<p>'+healthAdvice(risk)+'</p><small>触发 '+risk.fired+' 项 · 未知 '+risk.unknowns+' 项　最近 '+p.window+' 个完整轮次</small></div>'+
+  '<div>'+lines+'</div><p class="rh-foot">点击信号核对原记录。初始阈值尚未校准。0–1 项常规跟踪，2 项建议复盘，3 项建议暂停同类追加。只提供管理建议，不改动训练调度或原有停止规则。</p></section>'
+}
+
+function healthDirections(d){
+ const items=d.directions.map(g=>{
+   const share=Number.isFinite(g.fraction)?healthPct(g.fraction):'—'
+   const warning=g.key!==researchHealth.unknown&&g.fraction>=healthCatalog.policy.share&&
+     g.list.filter(r=>r.complete).length>=2&&Number.isFinite(g.change.delta)&&g.change.delta<=0
+   const row='<span class="rh-dir-name"><i class="rh-pigment rh-'+safe(g.key)+'"></i>'+safe(g.title)+
+     (warning?'<em>集中且未提升</em>':'')+'</span>'+
+     '<span class="rh-dir-bar"><svg viewBox="0 0 300 9" preserveAspectRatio="none" aria-hidden="true"><rect class="rh-pigment rh-'+safe(g.key)+
+     '" width="'+(300*(g.fraction??0))+'" height="9"/></svg><b>'+share+'</b></span>'+
+     '<span>'+hoursText(g.cardHours)+'</span><span>'+g.questions+' 题 · '+g.list.length+' 轮</span>'+
+     '<span>'+g.count+' 次 · '+(g.unknownConfigs?'配置待核':g.configs+' 配置')+'</span><span>'+deltaText(g.change.last)+
+     (g.last?'<small>核对 '+stamp(g.last).slice(5,16)+'</small>':'')+'</span>'
+   const links=g.key===researchHealth.unknown?'没有方向登记，不从模型名推断。':a('routes/branches/'+g.key,'查看研究方向 →')+
+    '　共登记 '+g.topics.length+' 题。关联问题仅列引用，费用归属本轮主题。'
+   const cols=g.list.map(r=>[healthLink(r,'decisions',healthTitle(r)),r.billed.length,hoursText(r.cost),
+     deltaText(r.scores.fixedAuc),deltaText(r.scores.treeAuc),stamp(r.date).slice(5,16)])
+   return '<details class="rh-direction"><summary>'+row+'</summary><div><p>'+links+'</p>'+
+     (warning?'<p class="rh-caution">该方向耗时集中，窗口末次对 E 的增益未高于首轮。建议复盘。</p>':'')+
+     (cols.length?table(['轮次与决策','训练','结算','对 E ΔAUC','对树 ΔAUC','核对时间'],cols,'rh-grid'):
+       '<p>本范围没有归入该方向的已执行轮次。</p>')+'</div></details>'
+ }).join('')
+ return '<section class="paper rh-section">'+healthPanelTitle('01','算力投向了哪里',badge(healthRange(d.rounds)))+
+   '<div class="rh-dir-title"><span>方向</span><span>卡时占比</span><span>投入</span><span>问题与轮次</span><span>训练与配置</span><span>最近对 E ΔAUC</span></div>'+
+   items+'<p class="rh-foot">按整轮主问题计费，含配套基线和消融。引用同一训练不重复计费。展开方向查看所有轮次，时间为最近公开核对时间，未记录实际完训时刻。</p></section>'
+}
+
+const healthScore=(x,k)=>!Number.isFinite(x)?'—':['auc','ap'].includes(k)?num(x):signed(x)
+function healthPlot(curve,metric,byHours){
+ const title=byHours?'投入增加后，最佳成绩还在提高吗？':'每轮主候选表现如何？'
+ const measure=healthMetrics.find(([k])=>k===metric)[1]
+ const axis=byHours?'同范围累计卡时':'执行轮次'
+ const x=t=>byHours?t.hours:t.r.number
+ const points=curve.filter(t=>Number.isFinite(x(t)))
+ const ys=points.flatMap(t=>[t.value,t.best]).filter(Number.isFinite)
+ const head='<figure><figcaption>'+title+'</figcaption><p>'+measure+' · '+axis+'</p>'
+ if(!ys.length)return head+'<div class="rh-empty">缺少可比成绩或完整成本，暂不绘线。</div></figure>'
+ const xs=points.map(x),lo=Math.min(...xs),hi=Math.max(...xs)
+ const isDelta=!['auc','ap'].includes(metric)
+ let low=Math.min(...ys),high=Math.max(...ys)
+ if(isDelta){low=Math.min(low,0);high=Math.max(high,0)}
+ const pad=Math.max((high-low)*.12,.00002)
+ low-=pad;high+=pad
+ const sx=t=>lo===hi?268:85+(x(t)-lo)/(hi-lo)*365
+ const sy=v=>21+148*(high-v)/(high-low)
+ const yLabel=y=>(y>0&&isDelta?'+':'')+num(y,high-low<.0005?6:4)
+ const grid=[0,1,2,3].map(i=>{
+   const v=low+(high-low)*i/3,y=sy(v)
+   return '<path class="rh-rule" d="M78 '+y+'H463"/><text x="69" y="'+(y+4)+'" text-anchor="end">'+yLabel(v)+'</text>'
+ }).join('')+(isDelta?'<path class="rh-zero" d="M78 '+sy(0)+'H463"/>':'')
+ // 保留缺失的断点。最佳值在观测点才变化，不能向前插值。
+ function path(key){
+   let d='',last=null
+   for(const t of curve){
+     if(![t[key],x(t)].every(Number.isFinite)){last=null;continue}
+     const pos=sx(t)+' '+sy(t[key])
+     d+=!last?' M'+pos:key==='best'?' H'+sx(t)+' V'+sy(t[key]):' L'+pos
+     last=t
+   }
+   return '<path class="rh-'+key+'" d="'+d+'"/>'
+ }
+ let last=-Infinity
+ const dots=points.map((t,i)=>{
+   const pos=sx(t),name=healthID(t.r),score=healthScore(t.value,metric)
+   const mark=byHours?num(x(t),1):name
+   const label=i===points.length-1||pos-last>63&&sx(points.at(-1))-pos>63
+   if(label)last=pos
+   const tip=name+' · '+measure+' '+score+' · 此前及本轮最佳 '+healthScore(t.best,metric)+' · 累计 '+hoursText(t.hours)
+   const dot=Number.isFinite(t.value)?'<circle class="rh-actual" cx="'+pos+'" cy="'+sy(t.value)+'" r="4.8"/>':''
+   const best=Number.isFinite(t.best)?'<circle class="rh-peak" cx="'+pos+'" cy="'+sy(t.best)+'" r="3.1"/>':''
+   const hit=Math.min(30,i>0?pos-sx(points[i-1]):30,i+1<points.length?sx(points[i+1])-pos:30)
+   const target='<rect class="rh-focus" x="'+(pos-hit/2)+'" width="'+hit+'" y="16" height="157"/>'
+   return (label?'<text x="'+pos+'" y="194" text-anchor="middle">'+mark+'</text>':'')+
+     '<a href="#timeline/'+t.r.key+'" aria-label="'+safe(tip)+'"><title>'+safe(tip)+'</title>'+target+dot+best+'</a>'
+ }).join('')
+ return head+'<svg viewBox="0 0 486 211" role="group" aria-label="'+safe(title+' '+measure+'与'+axis)+'">'+
+   grid+path('best')+(byHours?'':path('value'))+dots+'</svg></figure>'
+}
+
+function healthTrends(d){
+ const now=d.curve.filter(x=>x.r.complete).at(-1)
+ const history=now?.record?'最佳 R'+String(now.record).padStart(2,'0')+' · '+healthScore(now.best,d.metric)+
+   (now.stale?' · 连续 '+now.stale+' 轮未刷新':' · 本轮刷新或首次建立'):'最佳记录证据不足'
+ const rows=d.curve.map(({r,value,best,hours})=>[healthLink(r,'timeline',healthID(r)+' · '+r.tag),
+   num(r.scores.auc),num(r.scores.ap),deltaText(r.scores.fixedAuc),deltaText(r.scores.fixedAp),
+   deltaText(r.scores.treeAuc),deltaText(r.scores.treeAp),num(hours,2),healthScore(value,d.metric),healthScore(best,d.metric)])
+ const metric=pick('rh-metric','曲线指标',healthMetrics,d.metric)
+ return '<section class="paper rh-section" id="rh-trends">'+healthPanelTitle('02','主候选的收益趋势',metric)+
+   '<div class="rh-legend"><span>当轮成绩</span><span>历史最佳</span><strong>'+history+'</strong></div>'+
+   '<div class="rh-plots">'+healthPlot(d.curve,d.metric,false)+healthPlot(d.curve,d.metric,true)+'</div>'+
+   '<p class="rh-foot">只取原定主候选，按相同种子取指标均值。最佳成绩和累计费用均从本范围首轮算起。点击数据点查看实验。缺失处不连线。</p>'+
+   (rows.length?details('逐轮读数与基线差值 · '+rows.length+' 轮',
+     table(['轮次与主臂','AUC','AP','对 E ΔAUC','对 E ΔAP','对树 ΔAUC','对树 ΔAP','累计卡时','所选指标','历史最佳'],rows,'rh-grid')+
+     '<p>强树只使用同一训练内留出的已核验 GBDT 参照。公开摘录缺少训练内树 AP，跨期 ΔAP 在下方单列。横线表示未提供或不可比较。</p>'):'')+
+   '</section>'
+}
+
+const healthReasons={first:'首次训练',seed:'同配置的其他种子',control:'必要基线与配套对照',retry:'技术失败后重试',
+ evidence:'有新增依据的重探',suspect:'排除后原样追加',unknown:'原因未登记'}
+function healthCosts(d){
+ const l=d.ledger
+ const row=(title,...cells)=>'<div><dt>'+title+'</dt><dd>'+cells.join(' · ')+'</dd></div>'
+ const bill=[row('实际结算',l.count+' 次',hoursText(l.cardHours)),row('成功 / 失败',l.success+' / '+l.failed+' 次'),
+   row('单次平均',num(l.average,4)+' 卡时'),row('不同配置',l.unknownConfigs?'至少 '+l.configs:l.configs),
+   row('已确认重复',l.repeated+' 次',hoursText(l.repeatHours)),row('重复费用占比',healthPct(l.repeatShare))].join('')
+ const rows=Object.entries(healthReasons).map(([k,name])=>{
+   const tasks=d.billed.filter(t=>t.why===k)
+   const stats=researchHealth.costStats(tasks)
+   const numbers=d.rounds.filter(r=>r.billed.some(t=>t.why===k)).map(r=>healthLink(r,'timeline')).join(' ')
+   return [name,stats.count,stats.repeated,num(stats.cardHours,4),numbers||'—']
+ })
+ const unknown=l.count-l.known
+ const basis=d.rounds.flatMap(r=>r.billed.filter(t=>t.repeat||t.repeat===null).map(t=>[
+   healthLink(r,'timeline'),safe(healthLabels(r)[t.arm]),t.seed,healthReasons[t.why],
+   t.prior?a('timeline/'+t.prior,'前次记录'):'—',num(t.card_hours,6),t.config?code(t.config.slice(0,12)):'未提供']))
+ return '<section class="paper rh-section">'+healthPanelTitle('03','训练费用与重复实验',badge('含失败尝试'))+
+   '<dl class="rh-statline">'+bill+'</dl><p class="rh-foot">同一范围内，完整配方摘要、训练步数和种子都相同才计重复。'+
+   '额外种子单列，跨期复验另计。参考窗口外的前次记录。'+(unknown?unknown+' 次缺少配置身份，重复计数仅为下限。':'')+
+   '所有非主臂共 '+hoursText(l.controls)+'，已计入总额。</p>'+
+   details('查看用途、复训原因和相应实验',table(['用途','训练次数','其中重复','卡时','实验'],rows,'rh-grid')+
+     (basis.length?table(['轮次','配置','种子','原因','前次','卡时','配置摘要前缀'],basis,'rh-grid'):'<p>无可列出的重复记录。</p>'))+'</section>'
+}
+
+function healthTest(r){
+ const tags=healthLabels(r)
+ return r.note?.test?.map(([a,b])=>tags[a]+' > '+tags[b]).join(' 且 ')||'未登记可执行命题'
+}
+function healthStop(r){
+ const cond=r.note?.stop
+ if(!cond)return '待核实，缺少可执行条件'
+ const deadline=cond.within?' · '+cond.within+' 轮内响应':' · 无可核对的时限'
+ return r.tag+' 对 '+healthLabels(r)[cond.reference]+(cond.rule==='all_below'?' 六项全负':' 未达六项全正')+deadline
+}
+function healthMethods(d){
+ const {ledger:l,decisions:o}=d
+ const findings=o.findings.length
+ const noTrigger=!o.triggers.length&&!o.unmapped&&o.complete>0
+ const response=Number.isFinite(o.responseRate)?healthPct(o.responseRate):noTrigger?'不适用':o.pending||o.unmapped?'待核实':'证据不足'
+ const status=Number.isFinite(o.replicationRate)?healthPct(o.replicationRate):!findings?'暂无可复验结论':o.replications.every(x=>x.status==='untried')?'尚未复验':'证据不足'
+ const card=(title,value,info,more)=>'<article><h3>'+title+'</h3><strong>'+value+'</strong><p>'+info+'</p>'+details('查看依据',more)+'</article>'
+ const proofs=o.findings.map(r=>'<li>'+healthLink(r,'decisions',healthTitle(r))+' · '+healthStatus[r.conclusion.status]+
+   '<p>'+safe(healthTest(r))+'</p>'+healthLinks(r)+'</li>').join('')
+ const triggers=o.triggers.map(({r,status,again})=>[healthLink(r,'decisions'),safe(healthStop(r)),healthResponse[status],
+    again.map(x=>healthLink(x,'timeline')).join(' ')||'未见'])
+ const flags=o.replications.map(({r,status})=>[healthLink(r,'pwm',healthTitle(r)),healthReplication[status]])
+ const suspect=d.rounds.flatMap(r=>r.billed.filter(t=>t.suspect!==false).map(t=>[
+   healthLink(r,'timeline'),safe(healthLabels(r)[t.arm]),t.seed,healthReasons[t.why]]))
+ return '<section class="paper rh-section">'+healthPanelTitle('04','研究方法留下了哪些证据')+
+  '<div class="rh-methods">'+
+   card('百卡时有效产出',Number.isFinite(o.yieldRate)?num(o.yieldRate,2)+' 条':'证据不足',
+    '新增 '+findings+' 条 · 可核对 '+o.covered+' / '+o.complete+' 个完整轮次',
+    '<p>支持或排除的独立命题数 ÷ 全部结算卡时 × 100。负结果可计入，技术失败只计成本。一轮至多一条，同一问题或重复证据只算一次。</p>'+
+    (proofs?'<ul class="rh-source">'+proofs+'</ul>':'<p>暂无新增的可复核结论。</p>'))+
+   card('疑似无效重复率',healthPct(o.suspectRate),
+    '疑似 '+o.suspected+' / 可判断 '+o.measurable+' 次 · 未知 '+(l.count-o.measurable)+' 次 · 覆盖 '+healthCoverage(o.measurable,l.count),
+    '<p>仅将明确登记无新增依据、且原命题已被反证的同条件主臂重训列为疑似。未登记原因的复训不进入分母。新配置、配套对照、其他种子和有据重探不算疑似。</p>'+
+    (suspect.length?table(['轮次','配置','种子','状态'],suspect,'rh-grid'):'<p>没有待查记录。</p>'))+
+   card('反证响应率',response,'已核实响应 '+o.responded+' / 触发 '+o.triggers.length+' 次 · '+o.pending+' 次待核实 · 另有 '+o.unmapped+' 轮条件不明',
+    '<p>只有可执行的停止条件、明确期限和后续实际行动齐备，才计算如期响应占比。没有触发时不适用。配套重训不会被当作继续推进已停止的主候选。</p>'+
+    (triggers.length?table(['触发轮次','预先条件','行动核对','后续同主臂'],triggers,'rh-grid'):'<p>尚无已核实的触发记录。</p>'))+
+   card('跨期复现率',status,'通过 '+o.passes+' / 可判 '+o.judged+' 条 · 可判覆盖 '+o.judged+' / '+findings+' · '+healthCoverage(o.judged,findings),
+    '<p>只连接原命题与相同对照的独立跨期证据。复现率按可判结论数计算，覆盖率以本范围全部新增结论为分母。无分母不报百分比。</p>'+
+    (flags.length?table(['原始结论','跨期状态'],flags,'rh-grid'):'<p>尚无可追溯结论。</p>'))+
+  '</div></section>'
+}
+
+function healthAuditTrail(d){
+ const list=d.rounds.slice().reverse().map(r=>{
+   const c=r.conclusion,n=r.note,labels=healthLabels(r)
+   const action=r.decision&&n?.reviewed?healthAction[n.action]:'未登记行动'
+   const pairs=(n?.test||[]).map(([a,b])=>{
+     const diff=researchHealth.differences(r,a,b)
+     return [safe(labels[a]+' / '+labels[b]),deltaText(diff?.auc),deltaText(diff?.ap),
+       !diff?'缺少完整证据':diff.positive?'六项全正':diff.negative?'六项全负':'方向不一致']
+   })
+   const refs=(n?.previous||[]).map(key=>a('decisions/'+key,key)).join(' · ')
+   return '<details class="rh-trace"><summary><b>'+safe(healthTitle(r))+'</b>'+
+      '<span>'+safe(healthMethod[n?.method]??'未登记方法')+'</span><span>'+healthStatus[c.status]+
+      (c.fresh?' · 新增':'')+'</span><span>'+action+'</span></summary>'+
+     '<div><h3>'+safe(r.question)+'</h3><p>命题　'+safe(healthTest(r))+'</p>'+
+     (pairs.length?table(['主张的配对','ΔAUC','ΔAP','三个种子'],pairs,'rh-grid'):'')+
+     '<p>停止条件　'+safe(healthStop(r))+' · '+healthResponse[researchHealth.response(r,d.history)]+'</p>'+
+     '<p>决策记录　'+safe(r.decision??'尚无已核对的决策。')+'</p>'+
+     (refs?'<p>已有研究　'+refs+'</p>':'')+
+     '<small>假设 '+safe(r.hypothesis??'未登记')+' · 研究摘要 '+code(r.study.slice(0,16))+'</small>'+
+     healthLinks(r)+'</div></details>'
+ }).join('')
+ return '<section class="paper rh-section">'+healthPanelTitle('05','沿假设回看行动',badge(d.rounds.length+' 轮'))+
+    '<p class="rh-foot">每个配对都要求三个种子的 AUC 和 AP 同时胜出。若一项必要配对六项全负，反证只针对该命题。分歧、缺项和技术故障都不记成果。</p>'+
+    (list||'<p>还没有已执行实验。</p>')+'</section>'
+}
+
+function healthFormal(series){
+ const s=statusInfo
+ const verified=s?.verified&&!s.stop
+ const train=s?.steps.filter(x=>x.role==='train')??[]
+ const stats=xs=>researchHealth.costStats(xs.map(t=>({...t,state:t.exit_code===0?'settled':'failed'})))
+ // 早期不同的训练窗、留出与批量不能聚成一个与新主候选可比的数字。
+ const early=new Map()
+ for(const t of Object.values(R)){
+   const m=A[t.arm],train=m?.train
+   const scope=JSON.stringify([m?.ends,train?.batch_size,train?.epochs,train?.val_fraction])
+   if(!early.has(scope))early.set(scope,{model:m,rows:[]})
+   early.get(scope).rows.push({exit_code:t.exit,card_hours:t.cost})
+ }
+ const section=(name,l)=>[name,l.count,l.success,l.failed,num(l.cardHours,4)]
+ const byScope=series.map(batch=>{
+   const l=researchHealth.costStats(batch.flatMap(r=>r.billed))
+   return section(a('research-health/'+healthIndex(batch)+'/all','用户状态 · '+batch[0].scope.contract+' · '+healthRange(batch)),l)
+ })
+ const costs=Array.from(early.values(),({model:m,rows})=>{
+   const key=m?.ends&&m.train?m.ends.length+' 窗 · W'+m.ends.at(-1)+' · 批量 '+m.train.batch_size:'范围不明'
+   return section(a('timeline','早期开发 · '+key+' · 未分类'),stats(rows))
+ }).concat(byScope)
+ if(s)for(const backend of ['cpu','npu'])costs.push(section(a('timeline/round','跨期 · '+(backend==='cpu'?'CPU 强树选参':'NPU 单网训练')),
+   stats(train.filter(t=>t.backend===backend))))
+ const symbols={moe:'专家消融',same_input:'同输入强树',frozen:'冻结强树'}
+ const rows=verified?s.evidence.map(r=>['W'+r.week,symbols[r.factor],safe(r.candidate+' / '+r.reference),
+   deltaText(r.mean_d_auc),deltaText(r.mean_d_ap),safe(r.verdict)]):[]
+ return '<section class="paper rh-section">'+healthPanelTitle('06','不同阶段分别看',a('round','跨期验证 →'))+
+  '<h3>训练内留出与跨期训练费用</h3>'+table(['执行范围','训练','成功','失败','卡时'],costs,'rh-grid')+
+  '<p class="rh-foot">各范围独立结算，不跨版本合计。早期开发 '+safe(study.release)+' 按训练范围分列，只列费用，不推断方向、重复或收益。跨期费用仅统计训练，不含推理。</p>'+
+  '<h3>跨期验证 · 契约 1.1</h3>'+
+  (rows.length?table(['窗口','问题','候选 / 参照','ΔAUC','ΔAP','判定'],rows,'rh-grid'):'<p>没有完整核验的跨期判定。</p>')+
+  '<p class="rh-foot">直接引用已核验的评测器反馈。早期 E 的结果无法证明新主候选已跨期复现。独立锁定验证暂无公开证据。</p></section>'
+}
+
+function healthCorrection(d){
+ const text='复盘范围　'+d.scope.dataset+' · 契约 '+d.scope.contract+' · '+healthRange(d.rounds)+'\n'+
+    '执行投入　'+d.ledger.count+' 次 · '+hoursText(d.ledger.cardHours)+'\n'+
+    '风险依据　'+healthRange(d.risk.window)+' · '+riskText(d.risk)+'\n'+
+    '可复核证据　'+(d.decisions.covered?d.decisions.findings.map(r=>healthID(r)+' '+healthStatus[r.conclusion.status]).join('、')||'没有新增':'待核实')+'\n'+
+    '回看路径　#research-health/'+d.scope.id+'/'+d.span+'\n'+
+    '建议核对的假设与下一步　'
+ return details('整理纠偏意见 · 仅在本页编辑',
+   '<p>这里不会提交、保存或干预训练。请在离开页面前自行复制，勿填写敏感信息。</p>'+
+   '<textarea id="rh-brief" aria-label="本地纠偏意见" spellcheck="false" autocomplete="off" rows="7">'+safe(text)+'</textarea>'+
+   '<button class="rh-choose" type="button" id="rh-choose">选中全文</button>')
+}
+
+function healthPage(key,range){
+ const {analysis:d,span,series}=healthSelection(key,range)
+ const title='RSI 研究评测'
+ if(!d)return intro('Panel Lab / 研究方法',title,'尚无可用的训练内研究记录。')+healthFormal(series)
+ d.span=span
+ const latest=series.at(-1)
+ const other=latest[0].scope.id!==d.scope.id?
+   '<p class="rh-alt">另有 '+a('research-health/'+healthIndex(latest)+'/5','契约 '+latest[0].scope.contract+' · '+healthRange(latest))+
+     '，分开统计。默认展示最近达到风险样本量的范围。</p>':''
+ const sub='训练内留出 · '+d.scope.dataset+' · 契约 '+d.scope.contract+' · '+healthRange(d.rounds)
+ const brief=healthCorrection(d)
+ const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / '+sub,title,'',healthControls(series,d,span))+
+   other+healthStatusList(d,series)+healthOverview(d)+healthSignals(d)+
+   '<div class="rh-correction">'+brief+'</div>'+healthDirections(d)+healthTrends(d)+healthCosts(d)+
+   healthMethods(d)+healthAuditTrail(d)+healthFormal(series)+
+   '<div class="rh-end">'+a('method','口径与公开证据')+' · '+ext(repo+'/blob/main/doc/research/health.md','指标、限制与登记方式')+
+   '<p>只读观察，不给 RSI 打总分。研究趋势本身不能证明系统具备自我进化能力。</p></div></div>'
+ return page
+}
+
+function healthEvents(main){
+ main.addEventListener('change',e=>{
+   if(e.target.id==='rh-version'){
+     const span=main.querySelector('.rh').dataset.span
+     location.hash='research-health/'+e.target.value+'/'+span
+   }
+   if(e.target.id!=='rh-metric'||!healthMetrics.some(([k])=>k===e.target.value))return
+   healthMetric=e.target.value
+   const [,key,range]=currentPath.split('/')
+   const {analysis:d}=healthSelection(key,range)
+   if(d&&$('rh-trends')){
+     $('rh-trends').outerHTML=healthTrends(d)
+     $('rh-metric').focus({preventScroll:true})
+   }
+ })
+ main.addEventListener('click',e=>{
+   if(e.target.id==='rh-choose')$('rh-brief')?.select()
+ })
+}
+
+
 function directionsHome(){
  return `<section class="route-summary" aria-label="并行研究路线">
+ ${healthSummary()}
  ${researchMap()}
  ${researchHome()}
  <div class="linehead"><h2>两条建模路线与一项诊断</h2>${a('routes','查看全部分支 →')}</div>
@@ -2181,7 +2995,8 @@ function render(initial=false){
  const q=Object.hasOwn(Q,k), b=Object.hasOwn(B,k)
  const extra=lookupRound(k)
  const scoped=!!extra||k==='round'||k==='pwm'||k==='pilot'||(k==='bridge'&&!!bridgeInfo)||(k==='grouping'&&!!groupingInfo)
- if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
+ if(route==='research-health'){nav=route;content=healthPage(k,p)}
+ else if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
  else if(route==='routes'&&k==='map'){nav='routes';title='研究路径图';content=researchMap(false,p)}
  else if(route==='routes'&&k==='branches'&&groupingInfo){nav='routes';title='按方向回看实验';content=branchesPage(p)}
  else if(route==='routes'){nav='routes';content=routesPage()}
@@ -2241,6 +3056,7 @@ function render(initial=false){
 }
 function interactions(){
  const main=$('paper')
+ healthEvents(main)
  main.addEventListener('change',event=>{
    const menu=event.target
    if(menu.id!=='fork-compare')return
@@ -2363,6 +3179,11 @@ function dataStamp(){
    return
  }
  // 首页与路线页同时展示两份回传，不能共用一条路线的时间。
+ if(currentPath.startsWith('research-health')){
+   const last=currentRound()?.info??groupingInfo??bridgeInfo??pilotInfo
+   footer.textContent=tag+(last?'训练内记录核对于 '+stamp(last.date)+' 北京时间':'只有历史研究摘录')
+   return
+ }
  if(currentPath==='routes/predictability'){
    footer.textContent=tag+'可预测性诊断 · 训练内推算与旧记录分开展示'
    return
@@ -2421,11 +3242,18 @@ async function refresh(manual=false){
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
-   else if(changed&&(['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
+   else if(changed&&(currentPath.startsWith('research-health')||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      const active=document.activeElement?.id
+     // 进度轮询不应覆盖负责人正在整理的本地笔记。切换页面后不持久化。
+     const draft=$('rh-brief')
      render(true)
+     if(draft&&draft.value!==draft.defaultValue&&$('rh-brief')){
+       const next=$('rh-brief')
+       next.value=draft.value
+       next.setSelectionRange(draft.selectionStart,draft.selectionEnd)
+     }
      $('paper').querySelectorAll('details').forEach((d,i)=>{d.open=!!opened[i]})
      if(active)$(active)?.focus({preventScroll:true})
      window.scrollTo(0,scroll)
