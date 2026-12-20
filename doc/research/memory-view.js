@@ -60,13 +60,51 @@ function memoryUse(spec,runs,checked,labels){
    const base=checked.get(key)
    const link=a(memoryPath(key),healthTitle(base))
    const name=safe(labels[left]+' − '+labels[right])
-   if(!runs.verified)return [link,name,runs.stop?'技术中止':'已登记 · 等待整批核验','—','—']
+   if(!runs.verified||runs.stop)return [link,name,runs.stop?'技术中止':'已登记 · 等待整批核验','—','—']
    const paired=seeds.map(s=>[left,right].map(arm=>runs.rows.find(r=>r.arm===arm&&r.seed===s)))
    const avg=k=>paired.reduce((v,[l,r])=>v+l[k]-r[k],0)/paired.length
    return [link,name,'已按登记完成复验',signed(avg('val_auc')),signed(avg('val_ap'))]
  })
  return table(['来源','复验配对','核对状态','本批 ΔAUC','本批 ΔAP'],line)+
    sub('仅列提案阶段明确采用的配对。执行完成只表示按计划做了对照，不能据此认定假设成立。')
+}
+
+// 04 §4。只回看同一数据集、末期、任务与发布版本的更早排布。
+// 各批在本批内相减，不能把另一批的配对当成本批用过的历史依据。
+function previousLayout(spec,definitions,get){
+ const i=definitions.studies.indexOf(spec)
+ if(i<1||!spec.memory?.use?.length)return null
+ const [dataset,,weeks]=definitions.preparations[spec.prep]
+ for(let j=i-1;j>=0;j--){
+   const old=definitions.studies[j]
+   const [data,,ends]=definitions.preparations[old.prep]
+   if(data!==dataset||ends.at(-1)!==weeks.at(-1)||
+      !['version','release','design','primary','task'].every(k=>old[k]===spec[k]))continue
+   const entry=get(old.key)
+   // 证据缺口不能跳过，以免展示更早且无关的方向。
+   if(!entry?.run.verified||entry.run.stop||entry.run.study!==old.study||!old.audit)return null
+   return entry
+ }
+ return null
+}
+
+function memoryDirections(rows,left,right){
+ const values=seeds.map(s=>[left,right].map(arm=>rows.find(r=>r.seed===s&&r.arm===arm)))
+ const directions=k=>values.map(([l,r])=>l[k]>r[k]?'+':l[k]<r[k]?'−':'0').join(' ')
+ return directions('val_auc')+' / '+directions('val_ap')
+}
+
+function priorEvidence(spec,run,labels){
+ const prior=previousLayout(spec,systemCatalog,sysItem)
+ if(!prior)return ''
+ const link=a('pwm/window-study/'+prior.spec.key,sysPrep(prior.spec.prep))
+ const rows=spec.memory.use.map(([,left,right])=>[
+   safe(labels[left]+' − '+labels[right]),memoryDirections(prior.run.rows,left,right),
+   run.stop?'技术中止':run.verified?memoryDirections(run.rows,left,right):'待核验'])
+ return '<h3>上一排布的对照方向</h3><p>回看 '+link+'。每组先看 AUC，再看 AP，依次列出种子 '+
+   seeds.join('、')+'。正号表示左侧较高，负号表示较低，0 表示持平。</p>'+
+   table(['本次选用','上一排布','本次排布'],rows)+
+   sub('仅在各批内部配对。训练行与步数随窗口改变，方向相同也不能证明跨期复现。')
 }
 
 function windowRecall(item){
@@ -94,7 +132,7 @@ function windowRecall(item){
    '<p>检索按提案的配置和对照匹配，下面的结论来自各自原始轮次，不计为这个窗口的新发现。</p>'+
    '<div class="rm-sources">'+hits+'</div></section>'+
    '<section class="paper rh-section rm-lead">'+healthPanelTitle('02','这次实际采用了什么',a('pwm/window-study/'+spec.key,'查看执行矩阵 →'))+
-   memoryUse(spec,run,byKey,labels)+'<p class="rh-foot">'+status+' · '+
+   memoryUse(spec,run,byKey,labels)+priorEvidence(spec,run,labels)+'<p class="rh-foot">'+status+' · '+
    a('decisions/window-study/'+spec.key,'核对研究取舍')+'　'+a('system-monitor/'+spec.key,'系统监控')+'</p>'+
    details('核对检索和提案','<p>检索摘要 '+code(note.retrieval)+'</p><p>提案摘要 '+code(spec.proposal)+'</p>'+
    ext(repo+'/blob/main/doc/research/memory.md','登记与核对方法'))+'</section></div>'

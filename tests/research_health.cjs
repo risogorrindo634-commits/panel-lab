@@ -301,3 +301,63 @@ test('采用声明、完成复验和原始检索独立，未核验结果不参�
  run.verified=true
  assert.match(render(),/已按登记完成复验.+0\.050.+-0\.100/)
 })
+
+test('多窗只回看登记在先的同任务排布，别的域、末周或版本不混入',()=>{
+ const js=fs.readFileSync(path.resolve(__dirname,'../doc/research/memory-view.js'),'utf8')
+ const seeds=[17,29,43]
+ const rows=seeds.flatMap((s,i)=>[
+   {seed:s,arm:'x',val_auc:[.55,.5,.4][i],val_ap:.3},{seed:s,arm:'y',val_auc:.5,val_ap:.4}]).reverse()
+ const create=(key,prep)=>({key,prep,release:'v1',version:'1.6',design:'group',primary:'x',
+   task:'drop',study:key,audit:'ok',memory:{use:[['origin','x','y']]}})
+ const old=create('prior',0),now=create('now',1),future=create('future',2)
+ const catalog={studies:[old,now,future],preparations:[['a','dense',[1,2,3]],['a','recent',[2,3]],['a','later',[3]]]}
+ const batch={spec:old,run:{study:'prior',verified:true,stop:false,rows}}
+ const calls=[]
+ const get=k=>{calls.push(k);return batch}
+ const tools=vm.runInNewContext(js+';({previousLayout,memoryDirections,priorEvidence})',{
+   seeds,systemCatalog:catalog,sysItem:get,a:k=>k,sysPrep:()=>'',safe:v=>v,sub:v=>v,
+   table:(_,data)=>JSON.stringify(data)})
+ const prior=()=>tools.previousLayout(now,catalog,get)
+ assert.equal(tools.previousLayout(old,catalog,get),null)
+ assert.equal(prior(),batch)
+ assert.deepEqual(calls,['prior'])
+ assert.equal(tools.memoryDirections(rows,'x','y'),'+ 0 − / − − −')
+ const render=run=>tools.priorEvidence(now,run,{x:'候选',y:'对照'})
+ assert.match(render({verified:false}),/待核验/)
+ assert.match(render({verified:true,stop:true}),/技术中止/)
+ assert.equal((render({verified:true,rows}).match(/\+ 0 −/g)||[]).length,2)
+ for(const fix of [{task:'other'},{release:'other'},{version:'1.5'},{design:'other'},{audit:null}]){
+   catalog.studies[0]={...old,...fix}
+   assert.equal(prior(),null)
+ }
+ catalog.studies[0]=old
+ for(const prep of [['b','dense',[1,2,3]],['a','dense',[1,2]]]){
+   catalog.preparations[0]=prep
+   assert.equal(prior(),null)
+ }
+ catalog.preparations[0]=['a','dense',[1,2,3]]
+ for(const change of [{stop:true},{verified:false},{study:'future'}]){
+   assert.equal(tools.previousLayout(now,catalog,()=>({run:{...batch.run,...change}})),null)
+ }
+ now.memory.use=null
+ assert.equal(prior(),null)
+})
+
+test('评测页单列窗口实验，不从未采纳或没有结算推断成本与结果',()=>{
+ const js=fs.readFileSync(path.resolve(__dirname,'../doc/research/health-view.js'),'utf8')
+ const definitions=[{key:'large',prep:0,version:'v',memory:{use:null}},{key:'small',prep:1,version:'v',memory:{use:[]}}]
+ const samples=[{settled:3,failed:1,cost:1.2},{settled:0,failed:0,cost:0}]
+ const data={batches:[]}
+ const context={systemCatalog:{studies:definitions},monitorData:data,
+   sysItem:key=>{const spec=definitions.find(t=>t.key===key);return {spec,q:samples[spec.prep],run:{rows:[1,2,3,4]}}},
+   a:(k,n)=>n,sysPrep:i=>'窗口'+i,sysState:()=>'',safe:t=>t,num:n=>n.toFixed(3),memoryPath:k=>k,
+   table:(_,rows)=>JSON.stringify(rows)}
+ const render=vm.runInNewContext(js.slice(js.indexOf('function healthWindows('),js.indexOf('function healthPage('))+';healthWindows',context)
+ assert.equal(render(),'')
+ data.batches.push({})
+ assert.match(render(),/4 \/ 4.+1\.200.+未登记/)
+ assert.doesNotMatch(render(),/窗口1/)
+ data.batches.push({})
+ assert.match(render(),/窗口1.+0 \/ 4.+—.+0 组.+窗口0/)
+ assert.doesNotMatch(render(),/0\.000/)
+})

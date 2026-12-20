@@ -135,3 +135,9 @@ Yambda 跨期进度在独立的核对端从已知研究计划提取，不把别�
 总览把用户状态演化问题分成[字段表示](https://risogorrindo634-commits.github.io/panel-lab/#routes/branches/field)、[行为轨迹](https://risogorrindo634-commits.github.io/panel-lab/#routes/branches/trajectory)、[跨周记忆](https://risogorrindo634-commits.github.io/panel-lab/#routes/branches/time)和[任务信号](https://risogorrindo634-commits.github.io/panel-lab/#routes/branches/target)。这是研究问题的分类。每项只按最新一轮计进度，保留该问题下每轮的假设、反例、实验与决策入口。前面三轮的结构验证仍可在研究路线页回看。
 
 每轮对 GBDT 的差值固定取事先约定的主候选，对照沿用逐轮核对过的训练留出。没有对齐回执时保留空缺。首组消融反映单项设计影响，不能用它替代对强树的差值。两者都不能用作跨期判定。
+
+## 换窗后的对照
+
+从 [九窗配对结果](https://risogorrindo634-commits.github.io/panel-lab/#pwm/window-study/y9) 和 [第十六轮研究记录](../pwm/yambda-16.md) 进入。每个已核验的批次列出八个固定配置、配对对照与差中之差。不同窗口有各自的任务矩阵摘要，配方相同不等于训练行相同。强树对照未重新对齐前不展示对树差值。
+
+研究评测页的“独立窗口实验”列出每批结算、历史对照采纳和决策链接。三窗复验采用的两组对照在本批结果产生前登记。没有采纳记录的批次保留“未登记”。在途批次不显示新成绩。窗口实验不混入五窗的风险、方向占比或复现统计。
