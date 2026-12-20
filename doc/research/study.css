@@ -781,3 +781,59 @@ footer a:hover{color:var(--rust)}
 .tx-model-grid small{margin-top:4px}.tx-model-grid .links{margin-top:auto}
 @media(max-width:860px){.tx-model-grid{grid-template-columns:1fr;gap:0}.tx-results dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:590px){.tx-verdict{padding:13px 14px}.tx-results dt,.tx-results small{font-size:12px}.tx-results dl{gap:15px 8px}}
+
+/* 04 §3–4。把训练内树参照放在单网消融之前。差值与其适用时段保持在一起。 */
+p.tree-line,.last-result p.tree-line{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 10px;margin:8px 0;color:var(--ink);font:500 15px/1.5 var(--sans)}
+p.tree-line strong{color:var(--rust);font:500 clamp(20px,2.4vw,28px)/1.35 var(--mono);letter-spacing:-.03em}
+p.tree-line span,.tree-wait{font:14px/1.65 var(--sans);color:var(--soft)}
+.last-result p.tree-line{border-bottom:1px solid var(--fine);margin:0;padding-bottom:10px}
+.tree-raw{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:20px 0}
+.tree-raw span{display:block;color:var(--soft);font:14px/1.5 var(--sans)}
+.tree-raw b{font:500 clamp(16px,2vw,23px)/1.6 var(--mono)}
+.tree-guide code{overflow-wrap:anywhere;white-space:normal}
+.tree-pairs tbody td{font:14px/1.65 var(--mono)}
+.tree-pairs td:nth-child(3),.primary-list td:nth-child(4){color:var(--rust)}
+.tree-pairs td:not(:first-child),.tree-pairs th:not(:first-child){text-align:right}
+@media(max-width:820px){
+ .tree-raw{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .primary-list tbody tr{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .primary-list tbody td:first-child{grid-column:1;white-space:normal}
+ .primary-list td:last-child{text-align:left}
+ .tree-pairs :is(table,tbody){display:block}
+ .tree-pairs thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap}
+ .tree-pairs tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 4px;padding:12px 0;border-top:1px solid var(--fine)}
+ .tree-pairs tbody td{padding:0;border:0;font-size:clamp(11.5px,2.6vw,14px);white-space:nowrap;text-align:left}
+ .tree-pairs td::before{content:attr(data-heading);display:block;font:12px/1.7 var(--sans);color:var(--soft)}
+}
+
+/* 04 §4。首页按问题归类，两条总路线保留各自的任务进度。 */
+.question-index{margin:0 0 24px;padding:0 0 22px;border-bottom:1px solid var(--fine)}
+.question-index .linehead{margin-bottom:17px}
+.question-columns{display:grid;grid-template-columns:.94fr 1.15fr 1.15fr;gap:24px}
+.question-columns>div{min-width:0}
+.question-columns>div+div{padding-left:23px;border-left:1px solid var(--fine)}
+.question-columns h3{margin:0 0 10px;font:600 16px/1.5 var(--sans)}
+.question-columns h3 span{margin-left:5px;color:var(--rust);font:500 15px var(--mono)}
+.question-tags{display:flex;gap:6px;flex-wrap:wrap}
+.question-tag{display:inline-flex;align-items:baseline;gap:5px;padding:4px 8px;font-size:14px;line-height:1.55;border-radius:6px;background:var(--shade);color:var(--ink)}
+.question-tag small{color:var(--soft);font:12px var(--mono)}
+.question-now{line-height:1.8;font-size:14px}
+.question-now .question-tag{margin-right:10px;background:var(--warm);color:var(--rust)}
+.question-now+.question-now,.question-now+h3{margin-top:12px}
+.question-columns>div:last-child .question-tag{background:var(--sage);color:var(--fern)}
+.question-tag:hover,.question-tag:focus-visible{text-decoration:underline;text-underline-offset:3px}
+.question-columns p,.question-last p{margin:8px 0 3px;color:var(--soft);font:14px/1.7 var(--sans)}
+.question-last{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;padding:12px 16px;margin-top:18px;border:1px solid var(--fine);border-radius:9px;background:var(--paper);font:14px/1.7 var(--sans)}
+.question-last p{margin:0;font-variant-numeric:tabular-nums}
+.question-last b{color:var(--ink)}
+.agenda-item.focused{outline:2px solid var(--copper);outline-offset:3px}
+@media(max-width:990px){
+ .question-columns{grid-template-columns:repeat(2,minmax(0,1fr));gap:17px}
+ .question-columns>div:first-child{grid-column:1/-1}
+ .question-columns>div:nth-child(2){border:none;padding:0}
+}
+@media(max-width:610px){
+ .question-columns{grid-template-columns:1fr}
+ .question-columns>div+div{padding-left:0;border:0}
+ .question-tag{font-size:14px}
+}

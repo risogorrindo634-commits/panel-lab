@@ -245,7 +245,7 @@ def _validate_training(pilot, study, arms):
 
 
 # 07 §5.4：发布脚本只认已复核的研究问题、配方顺序和任务图，不接受执行端的自由文本。
-PLAN_DIGEST = "dba1ef9f4f2e8eb5d55fa7de9c5162332a011cbb910263c57703ed0956de5c06"
+PLAN_DIGEST = "e5ece675f98ef628b2127130ddf03dd9e00455d5db6979302225cb6a1de0b990"
 
 
 def _plans(raw):
@@ -275,6 +275,40 @@ def _plans(raw):
         require(plan["contrasts"] and all(len(keys) in (2, 4) and set(keys) <= labels
                                          for keys in plan["contrasts"]), "配对关系与方案不符")
     return plans
+
+
+# 04 §3–4、07 §5.4。只记录已核过训练窗、评估人群、选参回传和指标实现的公开摘要。
+# 每轮绑定整批公开的配方名、种子、回执、AUC 与 AP。补录不改变预登记选优条件。
+# 只绑定当时复核的两轮，不跟随其他来源的进度数据切换。
+TREE_INITIAL = (BRIDGE_STUDY, GROUPING_STUDY)
+TREE_DIGEST = "124eab7a06f4ab8b91718a03aa65831c30d0db6f21cfb6766391a00c3e5484af"
+
+
+def _tree_reference(raw, plans):
+    require(digest(raw) == TREE_DIGEST, "强树留出摘要不匹配")
+    item = json.loads(raw, object_pairs_hook=_unique)
+    exact(item, "anchor name seeds scores recipe reports graph release coverage")
+    require(item["name"] == "qualified_statistics_63" and type(item["anchor"]) is int
+            and item["anchor"] == 19, "只允许已核对的第 19 周强树")
+    require(item["seeds"] == list(SEEDS) and all(type(s) is int for s in item["seeds"])
+            and type(item["scores"]) is list and len(item["scores"]) == len(SEEDS), "强树种子未配齐")
+    for score in item["scores"]:
+        numeric(score, 0, 1)
+    for key in ("recipe", "reports", "graph", "release"):
+        size = 40 if key == "release" else 64
+        require(type(item[key]) is str and re.fullmatch("[a-f0-9]{%d}" % size, item[key]),
+                "强树选参证据不完整")
+    studies = [*TREE_INITIAL, *(p["study"] for p in plans)]
+    aligned = item["coverage"]
+    require(type(aligned) is list and 0 < len(aligned) <= len(studies), "没有已对齐的训练轮次或超出登记范围")
+    seen = set(studies)
+    for i, row in enumerate(aligned):
+        require(type(row) is list and len(row) == 2 and row[0] == studies[i], "强树对照轮次不连续")
+        checksum = row[1]
+        require(type(checksum) is str and re.fullmatch("[a-f0-9]{64}", checksum) and checksum not in seen,
+                "强树对照缺少整批摘要或复用了其他轮次")
+        seen.add(checksum)
+    return item
 
 
 def validate_followup(run, plan, history):
@@ -309,6 +343,10 @@ def build(source: Path, study: Path, progress: Path, out: Path, check: bool = Fa
     marker = b"/*__ROUNDS__*/[]"
     require(files["viewer.js"].count(marker) == 1, "研究清单占位符无效")
     files["viewer.js"] = files["viewer.js"].replace(marker, encode(plans).rstrip())
+    reference = _tree_reference(read(source / "tree-reference.json"), plans)
+    tree_marker = b"/*__TREE__*/null"
+    require(files["viewer.js"].count(tree_marker) == 1, "强树留出占位符无效")
+    files["viewer.js"] = files["viewer.js"].replace(tree_marker, encode(reference).rstrip())
     # 代码与记录各自版本化。页面更新时若脚本版本不再兼容，提示完整刷新。
     build_id = digest(encode({k: digest(v) for k, v in files.items()}))[:16]
     require(files["index.html"].count(b"__REV__") == 3, "资源版本占位符无效")

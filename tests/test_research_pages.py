@@ -772,3 +772,83 @@ def test_attention_results_are_bound_to_the_axis_reports_and_not_the_selected_we
     assert "if(t.id==='tx-mode')$('tx-results').innerHTML=attentionMetric(lookupRound('axis'),t.value)" in js
     assert "Qwen4-35B-A3B/blob/main/config.json" in js and "Qwen2-7B/blob/main/config.json" in js
     assert "https://huggingface.co/blog/qwen4" in js and "没有参加这次 Yambda 训练" in js
+
+
+def test_strong_tree_holdout_is_only_paired_after_verification():
+    """04 §3–4。对照只来自原先选参聚合。同名模型、错配轮次、未通过核验的整批都不能借分。"""
+    from rsi import first_round
+    from rsi.schema import digest
+
+    root, plans = _follow_plan()
+    raw = pages.read(root / "tree-reference.json")
+    ref = pages._tree_reference(raw, plans)
+    assert ref["recipe"] == digest(first_round.tree_recipe("qualified_statistics", 63))
+    assert ref["anchor"] == 19 and ref["seeds"] == [17, 29, 43]
+    assert ref["scores"] == [0.7362249030321703, 0.7361360910589215, 0.7363034765230972]
+    with pytest.raises(ValueError, match="强树留出摘要"):
+        pages._tree_reference(raw + b" ", plans)
+    js = pages.read(root / "viewer.js").decode()
+    checks = js.split("function treeEligible(info){", 1)[1].split("function treeSummary(", 1)[0]
+    for test in ("verified===true", "stop===false", "queries===0", "predictions===0",
+                 "info.study!==pair[0]", "await checksum(key)===pair[1]", "proof.key!==treeKey(info)",
+                 "r.seed!==seeds[i]", "r.val_auc-treeSource.scores[i]"):
+        assert test in checks
+    assert "treeSummary(info,arms[mode],mode)" in js and "treeSummary(run,arm,tag)" in js
+
+
+@pytest.mark.parametrize("case", ["date", "arm", "missing", "reorder", "fraction", "outlier", "flag",
+                                  "extra", "secret", "wrong", "duplicate", "recycle", "empty", "beyond"])
+def test_tree_reference_rejects_changes_even_when_rehashed(monkeypatch, case):
+    """07 §5.4。独立于文件摘要检查字段、种子顺序、范围及整批绑定。"""
+    root, plans = _follow_plan()
+    item = json.loads((root / "tree-reference.json").read_bytes())
+    rows = item["coverage"]
+    if case == "date":
+        item["anchor"] = 23
+    elif case == "arm":
+        item["name"] = "qualified_statistics_31"
+    elif case == "missing":
+        item["scores"].pop()
+    elif case == "reorder":
+        item["seeds"].reverse()
+    elif case == "fraction":
+        item["seeds"][0] = 17.0
+    elif case == "outlier":
+        item["scores"][0] = 1.01
+    elif case == "flag":
+        item["scores"][0] = True
+    elif case == "extra":
+        item["predictions"] = []
+    elif case == "secret":
+        item["reports"] = "a" * 63 + "/"
+    elif case == "wrong":
+        rows.reverse()
+    elif case == "duplicate":
+        rows[1][1] = rows[0][1]
+    elif case == "recycle":
+        rows[0][1] = rows[0][0]
+    elif case == "empty":
+        rows.clear()
+    elif case == "beyond":
+        rows.extend([rows[-1]] * (len(plans) + 3))
+    raw = pages.encode(item)
+    monkeypatch.setattr(pages, "TREE_DIGEST", pages.digest(raw))
+    with pytest.raises(ValueError):
+        pages._tree_reference(raw, plans)
+
+
+def test_home_topics_show_the_latest_run_only_and_link_to_unexecuted_hypotheses():
+    """04 §4。计划、已开工、停发和核验分列。重复研究同一问题不能抬高首页的问题数。"""
+    root, plans = _follow_plan()
+    js = pages.read(root / "viewer.js").decode()
+    body = js.split("function researchTopics(){", 1)[1].split("function directionsHome(){", 1)[0]
+    assert "followups.filter(x=>x.topic===id).at(-1)" in body
+    assert "!r?'pending':r.info.stop?'stopped':r.info.verified?'reviewed':'active'" in body
+    # 提案跳到原始问题，已经开工的实验跳到同一项登记。
+    assert "x.r?x.r.key:'agenda/'+x.id" in body
+    assert "g.reviewed[0]?.r" in body and "treeDifferences(latest.info,arm)" in body
+    assert "hypothesis-" in js and "content=agendaPage(p)" in js
+    assert "currentPath.startsWith('pwm/agenda/')" in js
+    route = js.split("function directionsHome(){", 1)[1].split("const treeSource=", 1)[0]
+    assert route.index("researchHome()") < route.index('class="path-grid"')
+    assert [p["topic"] for p in plans[:8]] == [1, 2, 3, 4, 5, 7, 8, 12]
