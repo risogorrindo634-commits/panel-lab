@@ -58,14 +58,14 @@ const researchBenchmark=(()=>{
  }
 
  // 换窗会变更训练行、步数和可见范围。每种方案独立成组，绝不继承五窗强树。
- function windowStudy(spec,prep,run,means){
+ function windowStudy(spec,prep,run,means,mechanism){
    const [dataset,layout,weeks]=prep
    if(layout==='capacity'||!run||spec.study!==run.study)return null
    const main=means?.find(x=>x.arm===spec.primary),e=means?.find(x=>x.arm==='joint_E')
    const ok=training(run)&&!!spec.audit&&scores(main)&&scores(e)&&means.every(scores)&&
      new Set(means.map(x=>x.arm)).size===means.length
    const label=({dense:'连续',disjoint_targets:'错开目标周',recent:'最近'})[layout]||'单独登记'
-   const name=label+' · '+weeks.length+' 窗'+(spec.design==='rhythm'?' · 个人波动':'')
+   const name=label+' · '+weeks.length+' 窗'+(mechanism?' · '+mechanism:'')
    const point={id:spec.key,study:spec.study,name,candidate:spec.primary,tag:main?.tag||spec.primary,
      date:run.date,route:'timeline/window-study/'+spec.key,decision:'decisions/window-study/'+spec.key,
      metrics:ok?{auc:main.auc,ap:main.ap}:null,

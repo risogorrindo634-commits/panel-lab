@@ -41,14 +41,38 @@ function sysPrep(i){
  return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对'})[mode]
 }
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
-const windowTitle=spec=>sysPrep(spec.prep)+(spec.design==='rhythm'?' · 个人波动':'')
+// 04 §4。只对已登记的配对给出开发建议。旁支和交互项用于解释，不能倒选主候选。
+const windowMechanisms={
+ rhythm:{label:'个人波动',candidate:'R',checks:['AV','C','U','L'],
+   question:'相同幅度的活跃下降，对平时稳定和波动大的用户是否意义不同？',
+   intro:'保留总量输入，分开检验个人参照点和缩放。',
+   method:'以个人过去四周均值为参照，按波动缩放偏差。',
+   controls:'总量 AV、关闭偏差 C、不缩放 U 和上周参照 L'},
+ cadence:{label:'回访间隔',candidate:'RT',checks:['AV','RD','RG','RB'],
+   question:'用户多久回来一次，能否帮助判断这次等待是否异常？',
+   intro:'把历史回访间隔和本次已等待天数分开检验。',
+   method:'用有效日注意力同时建模已完成的回访间隔和当前等待。',
+   controls:'总量 AV、保留日序 RD、仅历史间隔 RG 和仅等待偏置 RB'},
+ projection:{label:'字段组投影',candidate:'ZL',checks:['AV','ZG','ZR'],
+   question:'保留每列偏差的正负方向，投回原组能否比错置或全局平均更有效？',
+   intro:'在压缩字段前保留变化方向，检验组别是否重要。',
+   method:'将逐列偏差按正负方向分别投影到原字段组。绝对偏差只用于解释。',
+   controls:'总量 AV、均值广播 ZG 和循环错置 ZR'},
+ weekalign:{label:'周内对齐',candidate:'PS',checks:['AV','PX','PA','BS'],
+   question:'比较不同周的同一天，能否比查看全部历史日更好地识别变化？',
+   intro:'用最近四周每天的行为，查询此前八周同一相对日的位置。',
+   method:'只关注同一周内位置，保留有效零值。另查对齐是否依赖行为次数。',
+   controls:'总量 AV、逐周错位 PX、不限位置 PA 和只看活跃与周龄 BS'}
+}
+const windowMechanism=spec=>windowMechanisms[spec.design]
+const windowTitle=spec=>sysPrep(spec.prep)+(windowMechanism(spec)?' · '+windowMechanism(spec).label:'')
 const windowCapacity=spec=>systemCatalog.preparations[spec.prep][1]==='capacity'
 const windowOrigin=spec=>windowCapacity(spec)?
- ext(repo+'/blob/43ba2f0d3b5d3877b77273251eb6d7e53102ab6c/rsi/window_capacity.py','容量核对口径 →'):spec.design==='rhythm'?
- ext(repo+'/blob/'+spec.release+'/doc/pwm/rhythm.md','个人波动假设与反例 →'):a('pwm/weekpair','原五窗证据')
+ ext(repo+'/blob/43ba2f0d3b5d3877b77273251eb6d7e53102ab6c/rsi/window_capacity.py','容量核对口径 →'):windowMechanism(spec)?
+ ext(repo+'/blob/'+spec.release+'/doc/pwm/'+spec.design+'.md',windowMechanism(spec).label+'假设与反例 →'):a('pwm/weekpair','原五窗证据')
 const windowQuestion=spec=>windowCapacity(spec)?
- '保留全部用户和十二周历史，单窗训练能否在两小时内完成预登记步数？':spec.design==='rhythm'?
- '相同幅度的活跃下降，对平时稳定和波动大的用户是否意义不同？':'窗口改变后，VD 相对 AV 的差分收益是否稳定？'
+ '保留全部用户和十二周历史，单窗训练能否在两小时内完成预登记步数？':
+ windowMechanism(spec)?.question||'窗口改变后，VD 相对 AV 的差分收益是否稳定？'
 function sysItem(key){
  if(!monitorData?.batches.length)return null
  const list=monitorData.batches
@@ -99,17 +123,27 @@ function windowMain(item){
    return `<p><strong>全人群单窗已完成，每次 ${run.rows[0].expected_steps} 步。</strong>
      最慢一项结算 ${num(max,4)} 卡时。此批只核对执行规模，不选模型、不参与选窗。</p>`
  }
- const design=windowPlan(spec).design
- if(spec.design==='rhythm'){
-   const checks=['AV','C','U','L','E','J']
-   const rows=pairedRows({info:run,design,contrasts:checks.map(k=>['R',k])})
+ const plan=windowPlan(spec),design=plan.design
+ const mechanism=windowMechanism(spec)
+ if(mechanism){
+   const {candidate}=mechanism
+   const checks=[...mechanism.checks,'E','J']
+   // 只在主候选与每个对照都明确登记过时给建议。阶段不明、交互和反向差值都不能补位。
+   if(!design.some(([arm,label])=>arm===spec.primary&&label===candidate)||
+     !checks.every(k=>plan.contrasts.some(p=>p.length===2&&p[0]===candidate&&p[1]===k)))return ''
+   const rows=pairedRows({info:run,design,contrasts:checks.map(k=>[candidate,k])})
    const missed=checks.filter((_,i)=>rows[i*2][6]!=='全部提高')
-   const unmet=missed.filter(k=>!['E','J'].includes(k))
+   const unmet=missed.filter(k=>mechanism.checks.includes(k))
    const action=unmet.length?'停止加深这个组合。未稳定胜过 '+unmet.join('、')+'。':
-     missed.length?'保留工作对照。机制检验通过，未稳定胜过 '+missed.join('、')+'。':'建议换范围复验。六组对照均稳定提高。'
-   return `<p><strong>${action}</strong> 主候选 R 对总量 AV 的平均 ΔAUC ${rows[0][5]}、ΔAP ${rows[1][5]}，对主力 E 的平均 ΔAUC ${rows[8][5]}、ΔAP ${rows[9][5]}。</p>
-   <p>每组均要求三个种子的 AUC 和 AP 全部严格提高。结论只覆盖本次训练内留出，未判定跨期和强树差距。</p>`
+     missed.length?'保留工作对照。机制检验通过，未稳定胜过 '+missed.join('、')+'。':'建议换范围复验。全部预登记主对照均稳定提高。'
+   const delta=k=>{
+     const i=2*checks.indexOf(k)
+     return '平均 ΔAUC '+rows[i][5]+'、ΔAP '+rows[i+1][5]
+   }
+   return `<p><strong>${action}</strong> 主候选 ${candidate} 对总量 AV 的${delta('AV')}，对主力 E 的${delta('E')}，对工作对照 J 的${delta('J')}。</p>
+   <p>每组均要求三个种子的 AUC 和 AP 全部严格提高。结论只覆盖本次训练内留出，未判定跨期和强树差距。${spec.design==='projection'?'缺少同范围强树证据，不能采纳该模型。':''}</p>`
  }
+ if(spec.design!=='weekpair')return ''
  const contrasts=[['VD','AV'],['AV','N'],['D1','A1']]
  const rows=pairedRows({info:run,design,contrasts})
  return `<p>有效总量上增加差分，VD 对 AV 平均 ΔAUC ${rows[0][5]}、ΔAP ${rows[1][5]}，六项${rows[0][6]}。总量读出 AV 对组均值 N 六项${rows[2][6]}。单周差分 D1 对两周水平 A1 六项${rows[4][6]}。</p>
@@ -342,16 +376,16 @@ function windowDecision(key){
    <h2>只核对时限与成本</h2><p>保留全部用户和同样的观测长度。单窗实测不能代替多个窗口联合训练，未参与模型选择、复验统计或排名。</p>
    ${sysQueue(item)}${windowMain(item)}<p>${windowOrigin(spec)}　${a('timeline/window-study/'+spec.key,'逐项结算 →')}　${a('system-monitor/'+spec.key,'系统监控 →')}</p></section>`
  const design=windowPlan(spec).design
- const rhythm=spec.design==='rhythm'
+ const mechanism=windowMechanism(spec)
  // 只链接实际选出的同一份准备记录。缺少已完成的前序批次时不推断窗口依据。
  const chosen=systemCatalog.selections?.find(group=>group.members.every(k=>sysItem(k)?.run.verified)
    && group.members.some(k=>sysItem(k).spec.prep===spec.prep
      && systemCatalog.preparations[spec.prep][1]===group.decision.selected))
  const prior=chosen?a('decisions/window-study/'+chosen.members.at(-1),'选窗依据 →'):''
- const introText=rhythm?'保留总量输入，分开检验个人参照点和缩放。':
+ const introText=mechanism?mechanism.intro:
    '保持模型和种子配对，改变合法训练窗口。复验差分信号能否在新的监督范围内保留贡献。'
- const hypothesis=rhythm?`<p>${windowQuestion(spec)}主候选 R 以个人过去四周均值为参照，按波动缩放偏差。</p>
-   <p>先看 R 对总量 AV、关闭偏差 C、不缩放 U 和上周参照 L。任一配对有一个种子的一项指标未提高，停止加深该组合。四组均通过后，再检查能否稳定胜过 E 和 J。交互项只用于解释。</p>
+ const hypothesis=mechanism?`<p>${windowQuestion(spec)}主候选 ${mechanism.candidate} ${mechanism.method}</p>
+   <p>先看 ${mechanism.candidate} 对${mechanism.controls}。任一配对有一个种子的一项指标未提高，停止加深该组合。机制对照均通过后，再检查能否稳定胜过 E 和 J。交互项只用于解释。</p>
    <p>${windowOrigin(spec)}　${prior}</p>`:
    `<p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
    <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>`

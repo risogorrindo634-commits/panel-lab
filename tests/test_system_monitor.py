@@ -519,13 +519,31 @@ def test_window_choice_excludes_invalid_sets(bad):
         monitor._verify_decisions(data, definitions)
 
 
+def test_registered_window_designs_match_their_own_predeclarations():
+    """04 §4。新窗口可以有多条研究分支，每条只能显示此前登记的比较。"""
+    from tools.research_records import _proposal
+
+    catalog = monitor.catalog(SOURCE)
+    for definition in catalog["designs"]:
+        key = definition["key"]
+        plan = _proposal(SOURCE.parents[1], key)
+        names = {arm: label for arm, label, _ in definition["design"]}
+        assert len(names) == len(set(names.values())) == len(definition["design"])
+        assert list(names) == list(plan["pair"]) == plan["classes"]["order"]
+        assert definition["primary"] == plan["goal"]["primary"]
+        pairs = plan["classes"]["contrasts"]
+        assert [[names[a], names[b]] for a, b in pairs.values()] == definition["contrasts"][:-1]
+        assert definition["contrasts"][-1] == definition["contrasts"][0] + definition["contrasts"][1]
+        assert any(row["design"] == key for row in catalog["studies"])
+
+
 def test_independent_design_preserves_the_five_window_history():
     """04 §4。只从冻结提案复核臂顺序和交互，不能把新方案插入五窗历史。"""
     from tools.research_records import _proposal
     from tools.research_memory import window_links
 
     packet, catalog, plans, history = _case()
-    extra, = catalog["designs"]
+    extra = next(d for d in catalog["designs"] if d["key"] == "rhythm")
     spec = next(s for s in catalog["studies"] if s["design"] == extra["key"])
     plan = _proposal(SOURCE.parents[1], "rhythm")
     tags = {arm: name for arm, name, _ in extra["design"]}
@@ -555,11 +573,11 @@ def test_independent_design_preserves_the_five_window_history():
         monitor.validate(packet, catalog, plans, history)
 
 
-@pytest.mark.parametrize("bad", ["primary", "design", "order", "contrast", "external", "missing"])
+@pytest.mark.parametrize("bad", ["primary", "design", "order", "contrast", "external", "missing", "duplicate", "unbound", "unknown", "wrong_type"])
 def test_registered_design_is_bound_to_the_question(monkeypatch, tmp_path, bad):
     catalog = monitor.catalog(SOURCE)
     spec = next(s for s in catalog["studies"] if s["design"] == "rhythm")
-    design, = catalog["designs"]
+    design = next(d for d in catalog["designs"] if d["key"] == "rhythm")
     if bad == "primary":
         spec["primary"] = "pwm_lag_plain"
     elif bad == "design":
@@ -572,6 +590,14 @@ def test_registered_design_is_bound_to_the_question(monkeypatch, tmp_path, bad):
         design["source"] = "不应出现的外部字段"
     elif bad == "missing":
         catalog.pop("designs")
+    elif bad == "duplicate":
+        catalog["designs"].append(design)
+    elif bad == "unbound":
+        catalog["studies"].remove(spec)
+    elif bad == "unknown":
+        design["key"] = spec["design"] = "unknown"
+    elif bad == "wrong_type":
+        design["key"] = []
     raw = pages.encode(catalog)
     monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
     (tmp_path/"window-studies.json").write_bytes(raw)

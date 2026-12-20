@@ -353,7 +353,7 @@ test('评测页单列窗口实验，不从未采纳或没有结算推断成本�
    a:(k,n)=>n,sysPrep:i=>'窗口'+i,sysState:()=>'',safe:t=>t,num:n=>n.toFixed(3),memoryPath:k=>k,
    table:(_,rows)=>JSON.stringify(rows)}
  const system=fs.readFileSync(path.resolve(__dirname,'../doc/research/system-view.js'),'utf8')
- const title=system.slice(system.indexOf('const windowTitle='),system.indexOf('const windowOrigin='))
+ const title=system.slice(system.indexOf('const windowMechanisms='),system.indexOf('const windowOrigin='))
  const render=vm.runInNewContext(title+js.slice(js.indexOf('function healthWindows('),js.indexOf('function healthPage('))+';healthWindows',context)
  assert.equal(render(),'')
  data.batches.push({})
