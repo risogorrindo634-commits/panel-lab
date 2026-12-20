@@ -135,10 +135,28 @@ class ColumnPlan:
         return cls(**payload)  # type: ignore[arg-type]
 
 
-def check_activity(meta, task, mode, daily_encoder=False):
+# 01 §5。以冻结的列标识和语义组共同识别完整日块，列在张量中的位置由面板清单决定。
+DAY_GROUP = "周内日序列"
+DAY_COLUMNS = tuple(f"c_{i:03}" for i in range(56, 77))
+
+
+def return_indices(plan):
+    """01 §5。三路依次为行为数、有效行为数、时长。仅投影第二路的七天。"""
+    names = [n for n, g in zip(plan.numeric, plan.numeric_group_ids, strict=True) if plan.groups[g] == DAY_GROUP]
+    if (plan.n_periods != 12 or sorted(names) != list(DAY_COLUMNS)
+            or len(set(plan.numeric)) != len(plan.numeric)):
+        raise ModelError("01 §5、§9：回访间隔缺少可核对的十二周日序列")
+    return tuple(plan.numeric.index(n) for n in DAY_COLUMNS[7:14])
+
+
+def check_activity(meta, task, mode, daily_encoder=False, *, return_days=False):
     """历史桥数据沿用原语义。新训练视图须明确声明有效次数，不按列号猜测。"""
     from panel_io.bridge import is_training_view
 
+    if return_days and (mode != "qualified" or daily_encoder or sorted(
+            (c.name, c.kind, c.transform) for c in meta.columns if c.group == DAY_GROUP
+    ) != [(n, "numeric", "log1p") for n in DAY_COLUMNS]):
+        raise ModelError("01 §5、§9：回访间隔要求完整日序列组及对数计数")
     if daily_encoder and (
         mode != "qualified" or meta.dataset != "yambda_500m"
         or len(meta.columns) != 85

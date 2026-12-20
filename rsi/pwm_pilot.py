@@ -539,6 +539,28 @@ def rhythm_proposal(directory):
     return _matched(old, RHYTHM_MAIN, RHYTHM_PARENT, main, RHYTHM_CONTROLS, contrasts)
 
 
+CADENCE_PARENT = WEEKPAIR_PARENT
+CADENCE_MAIN = "pwm_return_both"
+CADENCE_CONTROLS = {"pwm_return_" + k: dict(pwm_return=k) for k in ("duration", "risk", "days", "bag")}
+
+
+def cadence_proposal(directory):
+    """04 §4。回到总量基线。分别检验周内日序、已结束的间隔、与仍在延续的间隔比较。"""
+    old = weekpair_proposal(directory)
+    base = old["pair"][CADENCE_PARENT]
+    require(base["model"] == dict(old["pair"]["pwm_mean"]["model"], activity="qualified", pwm_volume="total")
+            and base["train"] == old["pair"]["joint_J"]["train"] == old["pair"]["joint_E"]["train"],
+            "04 §4：回访读出要求同配方的总量父项、主力和工作对照")
+    duration, risk, days, bag = CADENCE_CONTROLS
+    contrasts = dict(side_with=[CADENCE_MAIN, duration], side_alone=[risk, days],
+                     length_with=[CADENCE_MAIN, risk], length_alone=[duration, days],
+                     timing=[days, bag], daily=[days, CADENCE_PARENT], bag=[bag, CADENCE_PARENT],
+                     intervals=[CADENCE_MAIN, days], original=[CADENCE_MAIN, CADENCE_PARENT],
+                     capacity=[CADENCE_MAIN, "joint_J"], incumbent=[CADENCE_MAIN, "joint_E"])
+    main = dict(base["model"], pwm_return="both")
+    return _matched(old, CADENCE_MAIN, CADENCE_PARENT, main, CADENCE_CONTROLS, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return rhythm_proposal(code / "recipes")
+    return cadence_proposal(code / "recipes")

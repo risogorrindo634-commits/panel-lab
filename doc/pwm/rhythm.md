@@ -42,7 +42,7 @@
 ## 复核入口
 
 ```bash
-python3 -m doc.pwm.pilot --recipes recipes
+python3 -m doc.pwm.pilot --recipes recipes --rhythm
 python3 -m doc.pwm.pilot --recipes recipes --weekpair
 python3 -m pytest tests/test_pwm_rhythm.py tests/test_pwm_weekpair.py tests/test_m9_device_pool.py tests/test_research_memory.py
 python3 -m doc.pwm.bridge_probe --recipes recipes --arm pwm_local_scaled --rhythm

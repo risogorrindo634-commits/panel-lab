@@ -14,7 +14,7 @@ from panel_io.meta import PanelMeta
 from panel_io.synth import SynthConfig, make_panel
 from panel_io.views import manifest, view_digest
 from rsi import pwm_pilot, schema, window_search
-from model.errors import TrainError
+from model.errors import ModelError, TrainError
 from rsi.first_round import _grid
 from tools.mandate import apply
 from train import _check_anchors
@@ -40,24 +40,29 @@ def candidate(last=23):
     return window_search.schedules(coverage(last))["choices"]["dense"]
 
 
-def training_export(base, evidence):
+def training_export(base, evidence, *, with_days=False):
     """只生成训练投影，不需要测试库、推理视图、判定窗或锁定资料。"""
     root = base/"export"
+    # 01 §5：只有声明完整三路七日序列的合成视图才能检验回访读出。其余小面板保留原状。
+    width = 77 if with_days else 8
+    counts = {0, 1, 2} | set(range(56, width))
     rows = []
     for end in evidence["train_ends"]:
         name = f"W{end}"
         dataset, task = evidence["dataset"], evidence["task"]
         data = make_panel(SynthConfig(n_users=40, anchor=name, feature_start=end-11, dataset=dataset,
-                                     contract_version="1.1", tasks=(task,), n_numeric=8, n_static_numeric=0,
+                                     contract_version="1.1", tasks=(task,), n_numeric=width, n_static_numeric=0,
                                      n_static_enum=0, n_enum=0, n_hist=0))
         data.labels = data.labels.loc[data.labels.split == "train"].copy()
         data.eval_users.clear()
-        for col in ["c_000", "c_001", "c_002"]:
+        for i in sorted(counts):
+            col = f"c_{i:03}"
             data.features[col] = data.features[col].abs()
         meta = dict(contract_version="1.6", schema_version="panel-2", dataset=dataset, anchor=name,
                     period_unit="week", n_periods=12, feature_start=end-11, feature_end=end,
-                    static=[], columns=[dict(name=f"c_{i:03}", kind="numeric", group="有效次数" if i == 2 else "反馈",
-                                             transform="log1p" if i < 3 else "none") for i in range(8)],
+                    static=[], columns=[dict(name=f"c_{i:03}", kind="numeric",
+                                             group="周内日序列" if i >= 56 else "有效次数" if i == 2 else "反馈",
+                                             transform="log1p" if i in counts else "none") for i in range(width)],
                     tasks=[dict(name=task, label_start=end+1, label_end=end+4, available_at=end+4)])
         data.meta_json = meta
         folder = root/"views"/name
@@ -153,10 +158,23 @@ def test_reject_before_first_view(tmp_path, monkeypatch, reason):
         freeze.freeze(source, tmp_path/"snapshot", names, settings, training_only=True)
 
 
+def test_return_entry_rejects_views_without_seven_daily_counts(tmp_path):
+    """01 §5：不把未声明日序列的公开视图降级为周级训练。"""
+    evidence = candidate(15)
+    source, names, _ = training_export(tmp_path, evidence)
+    plan = pwm_pilot.for_training_windows(
+        pwm_pilot.cadence_proposal(ROOT/"recipes"), training_scope.from_evidence(evidence))
+    recipe = tmp_path/"return.json"
+    schema.save(recipe, plan["pair"]["pwm_return_both"])
+    with pytest.raises(ModelError, match="完整日序列"):
+        train.main(["--panel", str(Path(source["export"])/"views"/names[0]), "--recipe", str(recipe),
+                    "--seed", "17", "--out", str(tmp_path/"unexpected"), "--task", "drop_50", "--quiet"])
+
+
 def test_nine_anchors_reach_real_training_entry(tmp_path):
     """实际调用 train，合成数据只验证训练入口、留出和逐窗记账。"""
     evidence = candidate()
-    source, names, _ = training_export(tmp_path, evidence)
+    source, names, _ = training_export(tmp_path, evidence, with_days=True)
     plan = pwm_training.proposal(ROOT, scope=training_scope.from_evidence(evidence))
     args = []
     for name in names:
