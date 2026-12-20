@@ -121,7 +121,7 @@ function windowPage(k){
  <p>${a(memoryPath(spec.key),'研究记忆 · 检索到的对照与实际采纳 →')}</p>
  ${sysQueue(item)}
  <p class="note">队列更新于 ${stamp(run.date)} 北京时间。在途包括数据准备和等待核账，测试查询 ${run.queries} 次。</p>
- ${windowMain(item)}${contrasts}
+ ${windowMain(item)}${windowSelection(k)}${contrasts}
  <div class="linehead"><h2>逐种子记录</h2>${a('pwm/weekpair','五窗实验设计 →')}</div>
  ${table(['配置',...seeds.map(s=>'种子 '+s+(run.verified?' · AUC / AP':'')),'结算卡时'],matrix)}
  ${details('登记与核对依据',`<p>代码 ${ext(repo+'/tree/'+spec.release,spec.release.slice(0,10))}</p>
@@ -281,6 +281,21 @@ function systemPage(k,range){
  </section>`
 }
 
+function windowSelection(key){
+ const item=systemMonitor.selection(monitorData,systemCatalog,key)
+ if(!item)return ''
+ const {rows,sha}=item, winner=rows.find(r=>r.chosen)
+ const cell=(r,n)=>r.kind==='dense'?'参照':n+' / '+r.n
+ const summary=winner.kind==='dense'?'没有缩窗方案在所有配对上同时提高 AUC 和 AP。':'多个方案均满足时，优先保留训练窗口较少的方案。'
+ const lines=rows.map(r=>[a('pwm/window-study/'+r.key,sysPrep(r.prep)),r.steps.toLocaleString('zh-CN'),
+   num(r.hours,3),cell(r,r.auc),cell(r,r.ap),cell(r,r.both),r.chosen?badge('保留','good'):badge('不采用','warn')])
+ return `<h2>下一轮用哪个窗口</h2>
+ <p><strong>保留 ${sysPrep(winner.prep)}</strong>。${summary}仅用于下一轮训练内研究。</p>
+ ${table(['监督排布','每次更新步数','总卡时','AUC 提高','AP 提高','两项均提高','处置'],lines)}
+ ${sub('相对连续窗，逐模型、逐种子看同一末窗留出。两项都须严格提高，平手也不算通过。监督行数与更新步数一起改变，不能单独归因于窗口重叠。')}
+ ${details('查看选窗依据',`<p>执行侧的完整选窗结果摘要 ${code(sha)}。只有全部方案的模型、种子、配方、末窗留出人群对齐并完成核验后才采用。保留训练内证据，未查询测试集。</p>
+ ${ext(repo+'/blob/main/rsi/window_search.py','查看选窗程序')}`)}`
+}
 function windowDecision(key){
  const {spec,run,q}=sysItem(key)
  const design=plans.find(x=>x.key===spec.design).design
@@ -293,6 +308,7 @@ function windowDecision(key){
  <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>
  <p>本批提案摘要 ${code(spec.proposal)} · 种子 ${seeds.join('、')}</p>
  ${windowMain({spec,run})}
- ${details('展开执行证据与限制',summary+sub('仅记录执行端已核验的训练内留出结果。决策记录尚未回传时不从页面推断继续或停止。'))}
+ ${windowSelection(key)}
+ ${details('展开执行证据与限制',summary+sub('只记录执行端已核验的训练内留出结果。选窗决定不改变正式判定、晋级或设备调度。'))}
  <p>${a('timeline/window-study/'+spec.key,'查看这一批的逐项记录 →')}　${a('system-monitor/'+spec.key,'系统监控 →')}</p></section>`
 }

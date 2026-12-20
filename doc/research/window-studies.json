@@ -150,7 +150,7 @@
       "task": "drop_50",
       "design": "weekpair",
       "primary": "pwm_volume_delta1",
-      "audit": null,
+      "audit": "81bc2089b160f392a95351fe5aba5d642c3eb04ed6891dcf31feb7c8a29dc963",
       "diagnostic_until": 0,
       "memory": {
         "retrieval": "53fdf4ff35e2f912fca402c0ab75332fb16eb5daad0c2345c3c51c4290d350a5",
@@ -168,6 +168,25 @@
         ],
         "visible": 15
       }
+    }
+  ],
+  "selections": [
+    {
+      "members": [
+        "y9",
+        "y3",
+        "y4"
+      ],
+      "decision": {
+        "better_than_dense": [],
+        "feedback_sha256": "9557c8c4ddc4f499e8a1b88d1726912ce8c2c2c4d6f305ffcfd69f2b4a9117e7",
+        "missing": [],
+        "next_trial": null,
+        "registrable": false,
+        "selected": "dense",
+        "training_authorized": false
+      },
+      "sha256": "56ea93d838492e41607215694ec6fb50183a54bf146d94352b9d9fbaf6d675c8"
     }
   ]
 }

@@ -449,3 +449,71 @@ def test_capacity_not_an_alias_of_an_existing_layout(tmp_path, monkeypatch):
     monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
     with pytest.raises(ValueError):
         monitor.catalog(tmp_path)
+
+
+def _window_choice():
+    """人工摘录。两个缩窗方案都严格提高，正式选择器按已登记的窗数取较短者。"""
+    modes = ["dense", "disjoint_targets", "recent"]
+    windows = [[1, 2, 3, 4, 5], [1, 5], [3, 4, 5]]
+    specs = [dict(key=k, prep=i, task="drop_50", version="1.6", design="weekpair", primary="main",
+                  release="a"*40, audit=str(i)*64) for i, k in enumerate(modes)]
+    choice = dict(selected=modes[1], better_than_dense=modes[1:], feedback_sha256="b"*64,
+                  missing=[], next_trial=None, training_authorized=False, registrable=False)
+    s = dict(members=modes, decision=choice, sha256=pages.digest(pages.encode(choice).rstrip(b"\n")))
+    definitions = dict(preparations=[["yambda_5b", k, w] for k, w in zip(modes, windows, strict=True)],
+                       studies=specs, selections=[s])
+    batches = [dict(progress=dict(verified=True, rows=[dict(arm="main", seed=seed,
+                    val_auc=0.5+i/10, val_ap=0.25+i/10) for seed in [17, 29, 43]])) for i in range(3)]
+    return dict(batches=batches), definitions
+
+
+def test_choice_requires_verified_rows_and_uses_frozen_rule():
+    data, definitions = _window_choice()
+    monitor._approved_sets(definitions)
+    monitor._verify_decisions(data, definitions)
+    # 哪怕 AUC、AP 均值都更好，一个平手也不能通过。旧快照不带入尚未核验的新决策。
+    data["batches"][1]["progress"]["rows"][1]["val_ap"] = 0.25
+    with pytest.raises(ValueError):
+        monitor._verify_decisions(data, definitions)
+    monitor._verify_decisions(dict(batches=data["batches"][:2]), definitions)
+    data["batches"][2]["progress"]["verified"] = False
+    monitor._verify_decisions(data, definitions)
+
+
+@pytest.mark.parametrize("bad", ["digest", "approval", "extra", "partial", "same", "capacity",
+                                 "release", "domain", "last", "member", "audit", "order", "winner"])
+def test_window_choice_excludes_invalid_sets(bad):
+    data, definitions = _window_choice()
+    group = definitions["selections"][0]
+    result = group["decision"]
+    if bad == "digest":
+        group["sha256"] = "0"*64
+    if bad == "approval":
+        result["training_authorized"] = True
+    if bad == "extra":
+        result["raw"] = True
+    if bad == "partial":
+        group["members"].pop()
+    if bad == "same":
+        definitions["selections"].append(group.copy())
+    if bad == "capacity":
+        definitions["preparations"][1][1] = "capacity"
+    if bad == "release":
+        definitions["studies"][2]["release"] = "c"*40
+    if bad == "domain":
+        definitions["preparations"][1][0] = "vk_lsvd"
+    if bad == "last":
+        definitions["preparations"][1][2][-1] = 4
+    if bad == "member":
+        group["members"][2] = "missing"
+    if bad == "audit":
+        definitions["studies"][1]["audit"] = None
+    if bad == "order":
+        group["members"].reverse()
+    if bad == "winner":
+        result["selected"] = "recent"
+    if bad != "digest":
+        group["sha256"] = pages.digest(pages.encode(result).rstrip(b"\n"))
+    with pytest.raises(ValueError):
+        monitor._approved_sets(definitions)
+        monitor._verify_decisions(data, definitions)
