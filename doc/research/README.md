@@ -2,7 +2,7 @@
 
 [查看研究页](https://risogorrindo634-commits.github.io/panel-lab/) · [并行问题](https://risogorrindo634-commits.github.io/panel-lab/#lineage) · [决策回放](https://risogorrindo634-commits.github.io/panel-lab/#decisions/20) · [研究路线](https://risogorrindo634-commits.github.io/panel-lab/#routes) · [Yambda 跨期验证](https://risogorrindo634-commits.github.io/panel-lab/#round)
 
-[用户状态演化模型](https://risogorrindo634-commits.github.io/panel-lab/#pwm) 沿用 PWM（Panel World Model）作为研究代号。契约 1.5 的[近期水平与变化](https://risogorrindo634-commits.github.io/panel-lab/#pwm/windows)、[字段分组](https://risogorrindo634-commits.github.io/panel-lab/#pwm/grouping)与[组均值和跨周传递](https://risogorrindo634-commits.github.io/panel-lab/#pwm/bridge)、契约 1.4 的[首轮五窗训练](https://risogorrindo634-commits.github.io/panel-lab/#pwm/yambda)和契约 1.3 的[合成验证](https://risogorrindo634-commits.github.io/panel-lab/#pwm/bundle)分开展示。`pwm-summary.json` 只保留经复核的指标、成本和摘要引用。构建时核对固定摘要后将其嵌入入口页，不计入真实数据统计。事后诊断及 H8、H7 待检验解释见[研究记录](https://github.com/risogorrindo634-commits/panel-lab/blob/ab5a82e89c89d5084b00f30569aa099f60cd470f/doc/pwm/round-01.md)。
+[用户状态演化模型](https://risogorrindo634-commits.github.io/panel-lab/#pwm) 沿用 PWM（Panel World Model）作为研究代号。契约 1.6 的[总量与单周变化](https://risogorrindo634-commits.github.io/panel-lab/#pwm/weekpair)、契约 1.5 的[近期水平与变化](https://risogorrindo634-commits.github.io/panel-lab/#pwm/windows)、[字段分组](https://risogorrindo634-commits.github.io/panel-lab/#pwm/grouping)与[组均值和跨周传递](https://risogorrindo634-commits.github.io/panel-lab/#pwm/bridge)、契约 1.4 的[首轮五窗训练](https://risogorrindo634-commits.github.io/panel-lab/#pwm/yambda)和契约 1.3 的[合成验证](https://risogorrindo634-commits.github.io/panel-lab/#pwm/bundle)分开展示。`pwm-summary.json` 只保留经复核的指标、成本和摘要引用。构建时核对固定摘要后将其嵌入入口页，不计入真实数据统计。事后诊断及 H8、H7 待检验解释见[研究记录](https://github.com/risogorrindo634-commits/panel-lab/blob/ab5a82e89c89d5084b00f30569aa099f60cd470f/doc/pwm/round-01.md)。
 
 用公开数据上的 Yambda 5B 首批消融演示如何复核研究过程。主干保存静态页源文件和校验器。独立的 [Pages 分支](https://github.com/risogorrindo634-commits/panel-lab/tree/public-pages) 只放七个可公开的文件。它不参与研究安装、外网档签发、预算审批或版本切换。
 
@@ -81,7 +81,7 @@ python3 -m tools.research_pages --source doc/research --study "$PUBLIC"/study-*.
 [初始选参方案](https://github.com/risogorrindo634-commits/panel-lab/blob/cd12bdfc2ca3cf931eb4b86916941d8c63e221cc/rsi/first_round.py#L47-L68)在 Yambda 5B 上用 4 个特征族、2 种叶子数和 3 个种子训练 LightGBM。每个模型训练 300 轮，不早停。根据第 19 周留出 AUC 的三种子均值选出 `qualified_statistics_63`。原问题的两种强树口径选中了同一配方，复用一次结果，不能当作两组独立证据。这份树参照来自选参运行，未与后续每个单网同批复训。
 
 - 总览分开列出各轮预先指定的主候选、计入消融后的不同配置，以及三个配对种子均高于强树的配置。只统计核对过强树摘要的轮次。E、J 单列。按首次出现的名称与轮次计数，同名同种子的指标、参数量或步数不一致时暂停汇总。均值为正与三次都为正是两个条件，都不能代替正式挑战。
-- 公开的 [tree-reference.json](tree-reference.json) 只含 3 个标量、种子、原运行和对齐所需的摘要。第 19 周五窗对照只在已复核的契约 1.5 轮次展示。核对项包括原选参提名、24 项回执绑定、五个训练视图、监督与留出人群、训练和验证行数、配对种子及评测器指标实现。有效范围是 1,587,995 条监督训练记录和 110,258 名留出用户。输入或数据版本变化时须按 04 §3 另建对照。
+- 公开的 [tree-reference.json](tree-reference.json) 只含 3 个标量、种子、原运行和对齐所需的摘要。第 19 周五窗对照只在已复核的对应轮次展示。核对项包括原选参提名、24 项回执绑定、五个训练视图、监督与留出人群、训练和验证行数、配对种子及评测器指标实现。有效范围是 1,587,995 条监督训练记录和 110,258 名留出用户。输入或数据版本变化时须按 04 §3 另建对照。
 - 每项 `coverage` 依次记录任务图摘要和该轮公开行摘要。从第二轮开始，按原始行序提取每行的 `[arm, seed, receipt, val_auc, val_ap]`。对所得数组用浏览器 `JSON.stringify` 紧凑序列化，按 UTF-8 计算 SHA-256。整批未核验、存在测试查询或推理、换回执、顺序变化及未补录轮次均不展示对树差值。摘要用于识别公开记录变化，不能代替执行服务验签。
 - 只对已有的 AUC 做同种子相减，取三个差值的平均。面板中的目标距离为 0.200 减去训练内平均差，仅说明数量级。第 19 周反复用于开发，树也在该周选参。补录时不重写原轮次的主候选、取舍或停止条件。第 23、27 周和独立锁定仍须各自完成两项强树比较，并满足 02、04 的全部要求。
 
@@ -89,11 +89,11 @@ python3 -m tools.research_pages --source doc/research --study "$PUBLIC"/study-*.
 
 [首页](https://risogorrindo634-commits.github.io/panel-lab/)先列用户状态演化的具体问题，再列两条总路线。每个问题按最近一次任务图归类。已核验只说明训练内证据齐全，负结果同样计入。卡片上的数字是问题编号，和执行轮次分开。点击待验证的问题可直达研究依据和停止条件，例如[跨周差分](https://risogorrindo634-commits.github.io/panel-lab/#pwm/agenda/14)。下一项表示研究优先级，只有进度记录对应的批次才已进入执行流程。
 
-[基准说明](https://risogorrindo634-commits.github.io/panel-lab/#pwm/baseline-guide)列出 E 和 J 的原配方、选定依据及契约 1.5 历轮复训读数。可按轮次选择，种子 17、29、43 各自配对。差值为 E 减 J。切换到缺失、停止或未核验的轮次不展示分数。E 和 J 都是神经网络。与强树的正式判定使用另一条评测流程。
+[基准说明](https://risogorrindo634-commits.github.io/panel-lab/#pwm/baseline-guide)列出 E 和 J 的原配方、选定依据及对应版本的逐轮复训读数。可按轮次选择，种子 17、29、43 各自配对。差值为 E 减 J。切换到缺失、停止或未核验的轮次不展示分数。E 和 J 都是神经网络。与强树的正式判定使用另一条评测流程。
 
 [方向与进度](https://risogorrindo634-commits.github.io/panel-lab/#pwm/agenda)将问题、反例和验证进度放在一起。取舍沿用每轮登记时排在首位的配对对照。该对照按相同种子相减，取三个差值的平均。每轮主候选与 E 的差距另列，避免从控制组里挑最高分来展示。下一轮启动后，页面引用下一轮提案中已冻结的选型理由。仪表只读，不在网页中改变候选。
 
-五窗累计从契约 1.5 的第二轮开始，涵盖当前快照中的训练内实验。结算成功、失败与核验轮数分列。卡时包含失败的开销，不含待派发和在途预留。契约 1.4 首轮和跨期实验各自保留原记录，不加进该合计。
+五窗累计从契约 1.5 的第二轮开始，按各轮执行版本分别显示，保留原契约口径。结算成功、失败与核验轮数分列。卡时包含失败的开销，不含待派发和在途预留。契约 1.4 首轮和跨期实验各自保留原记录，不加进该合计。
 
 ## 第四轮及后续实验
 

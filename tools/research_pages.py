@@ -246,7 +246,7 @@ def _validate_training(pilot, study, arms):
 
 
 # 07 §5.4：发布脚本只认已复核的研究问题、配方顺序和任务图，不接受执行端的自由文本。
-PLAN_DIGEST = "5ba60d0b060b9575f810a37c633a5aeb4f50e7ad47b36dfe7383968717b2fbb9"
+PLAN_DIGEST = "833ab6575fc2e764fc62485609e248bdf85eb3ba03bafa1eaaf0a1bd5542ea70"
 
 
 def _plans(raw):
@@ -255,11 +255,13 @@ def _plans(raw):
     require(type(plans) is list, "研究问题清单格式错误")
     seen = {PILOT_STUDY, BRIDGE_STUDY, GROUPING_STUDY, "pilot", "bridge", "grouping", "agenda", "transformer"}
     for plan in plans:
-        exact(plan, "key topic study release steps title question summary prior design contrasts criteria")
+        exact(plan, "key topic study release contract steps title question summary prior design contrasts criteria")
         for field, pattern in (("key", r"[a-z][a-z0-9_]*"), ("study", r"[0-9a-f]{64}"), ("release", r"[0-9a-f]{40}")):
             v = plan[field]
             require(type(v) is str and re.fullmatch(pattern, v) and v not in seen, "路线、任务图或发布版本重复或无效")
             seen.add(v)
+        # 00§7：展示执行版本。不能从当前页面版本或上传日期反推，旧轮次也不得追认。
+        require(plan["contract"] in ("1.5", "1.6"), "训练回传的契约版本未登记")
         numeric(plan["topic"], 1, TOPIC_COUNT, integer=True)
         numeric(plan["steps"], 1, 2**53 - 1, integer=True)
         names, labels = set(), set()
