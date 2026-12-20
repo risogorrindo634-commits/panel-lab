@@ -44,6 +44,10 @@ def _paired(rows, contrasts, seeds):
         pairs["axis_interaction"] = {
             k: [a - b for a, b in zip(pairs["own_keys"][k], pairs["mean_keys"][k], strict=True)]
             for k in ("val_auc", "val_ap")}
+    if "refresh_with" in contrasts:
+        pairs["refine_interaction"] = {
+            k: [a - b for a, b in zip(pairs["refresh_with"][k], pairs["refresh_alone"][k], strict=True)]
+            for k in ("val_auc", "val_ap")}
     if "learned_sign" in contrasts:
         pairs["contrast_interaction"] = {
             k: [a - b for a, b in zip(pairs["learned_sign"][k], pairs["fixed_sign"][k], strict=True)]
@@ -60,10 +64,12 @@ def _paired(rows, contrasts, seeds):
             for name, measures in pairs.items()}
 
 
-def review(code, deliveries, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False):
+def review(code, deliveries, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False):
     """接收同一计划的一轮或多轮已核验回传。只输出汇总、来源摘要和费用，不回显原始记录。"""
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast)) <= 1, "04 §4：一次只能回看一份计划")
-    if contrast:
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine)) <= 1, "04 §4：一次只能回看一份计划")
+    if refine:
+        plan = pwm_pilot.refine_proposal(code / "recipes")
+    elif contrast:
         plan = pwm_pilot.contrast_proposal(code / "recipes")
     elif paths:
         plan = pwm_pilot.paths_proposal(code / "recipes")
@@ -168,7 +174,7 @@ def review(code, deliveries, *, grouping=False, windows=False, grid=False, histo
         excluded.add(pwm_pilot.GRID_LINEAR)
     elif windows:
         excluded.add(pwm_pilot.WINDOW_PARENT)
-    elif not (grouping or axis or paths or contrast):
+    elif not (grouping or axis or paths or contrast or refine):
         excluded.add("pwm_mean")
     require(len({sizes[arm] for arm in classes["order"] if arm not in excluded}) == 1,
             "04 §4：匹配组的参数量不同，停止单因素归因")
@@ -182,6 +188,7 @@ if __name__ == "__main__":
     parser.add_argument("--code", type=Path, required=True, help="对应计划的只读代码目录")
     parser.add_argument("--feedback", type=Path, nargs="+", required=True, help="按轮次排序的服务回传")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--refine", action="store_true", help="复用因果层的二次字段交互")
     version.add_argument("--contrast", action="store_true", help="长期水平与短期突变注意力对照")
     version.add_argument("--paths", action="store_true", help="逐列时间编码与跨周注意力对照")
     version.add_argument("--volume", action="store_true", help="锚点计数读出对照")
@@ -195,4 +202,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="仅核对字段分组对照的回传")
     args = parser.parse_args()
     print(canonical(review(args.code, [read(p) for p in args.feedback], grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine)).decode())
