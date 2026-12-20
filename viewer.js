@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id)
 const localCopy = !!$('embedded')
 const pinnedStudy = document.currentScript.dataset.study
 const shellId = document.currentScript.dataset.release
-const pages = {home:'研究总览','research-health':'RSI 研究评测',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
+const pages = {home:'研究总览','research-health':'RSI 研究评测','system-monitor':'系统监控',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
 const seeds = [17,29,43]
 const repo = 'https://github.com/risogorrindo634-commits/panel-lab'
 const safe = v => String(v).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
@@ -12,7 +12,8 @@ const num = (v,n=6) => Number.isFinite(v) ? v.toFixed(n) : '—'
 const idB = id => 'B'+String(id).padStart(2,'0')
 const time = (t,n=8) => new Date((t+28800)*1000).toISOString().slice(11,11+n)
 const stamp = s => new Date(Date.parse(s)+28800000).toISOString().slice(0,19).replace('T',' ')
-const a = (route,txt,cl='') => `<a class="${cl}" href="#${safe(route)}">${safe(txt)}</a>`
+const publicPath=key=>/^(timeline|decisions|lineage)(\/|$)/.test(key)?'process/'+key:key
+const a = (route,txt,cl='') => `<a class="${cl}" href="#${safe(publicPath(route))}">${safe(txt)}</a>`
 const ext = (url,txt) => `<a href="${safe(url)}" target="_blank" rel="noopener noreferrer">${safe(txt)} ↗</a>`
 const badge = (txt,cl='') => `<span class="badge ${cl}">${safe(txt)}</span>`
 const arrow = '<span class="go" aria-hidden="true">↗</span>'
@@ -83,7 +84,7 @@ function sound(){
    <path stroke="#b7512d" stroke-width="1.35" d="M84 38h8m-4-4v8M439 26h8m-4-4v8M296 218h8m-4-4v8"/></svg>`
 }
 function facts(rows){
- return `<div class="stats">${rows.map(([n,title,url])=>`<a href="#${url}"><strong>${n}</strong><span>${safe(title)}</span></a>`).join('')}</div>`
+ return `<div class="stats">${rows.map(([n,title,url])=>`<a href="#${publicPath(url)}"><strong>${n}</strong><span>${safe(title)}</span></a>`).join('')}</div>`
 }
 function home(){
  const trials=Object.values(R), ok=trials.filter(r=>!r.exit).length
@@ -102,7 +103,7 @@ function home(){
  ${sub('问题按原计划事后归类。不同问题可以复用同一对照。')}
  </div><div id="focus" class="focus" aria-live="polite">${feature(Q[selected])}</div></section>
  <section class="readmore"><h2>沿着证据回看</h2><div class="reads">
- ${[['18','一轮和两轮，是两条并行的假设','L2 尚未结清，L3 就已按原计划登记。'],['20','AUC 上升，为什么仍保留简单方案？','逐个种子核对 AP，回看事前的取舍标准。'],['13','加宽没有奏效，反例来自哪里？','两种读序下检验容量假设，保留不同意见。']].map(([id,title,text])=>`<a href="#decisions/${id}"><span class="id">B${id} ${arrow}</span><h3>${title}</h3><p>${text}</p></a>`).join('')}
+ ${[['18','一轮和两轮，是两条并行的假设','L2 尚未结清，L3 就已按原计划登记。'],['20','AUC 上升，为什么仍保留简单方案？','逐个种子核对 AP，回看事前的取舍标准。'],['13','加宽没有奏效，反例来自哪里？','两种读序下检验容量假设，保留不同意见。']].map(([id,title,text])=>`<a href="#process/decisions/${id}"><span class="id">B${id} ${arrow}</span><h3>${title}</h3><p>${text}</p></a>`).join('')}
  </div></section>`
 }
 function blip(t){
@@ -256,7 +257,7 @@ function lineage(){
    const y=42+h*i
    const spans=intervals.map(([l,r])=>`<rect rx="5" x="${xTime(l)}" y="${y+21}" width="${xTime(r)-xTime(l)}" height="11">
     <title>${time(l)}–${time(r)}</title></rect>`).join('')
-   return `<a href="#lineage/${q.id}" aria-label="${q.id} ${safe(q.short)}">
+   return `<a href="#process/lineage/${q.id}" aria-label="${q.id} ${safe(q.short)}">
     <rect class="row-bg" x="1" y="${y+1}" width="1140" height="${h-2}" rx="6"/>
     <text x="10" y="${y+31}" class="tid">${q.id}</text><text x="58" y="${y+31}">${safe(q.short)}</text>
     <g class="activity">${spans}</g></a>`
@@ -295,7 +296,7 @@ function timeline(id){
      return `<rect class="${t.exit?'failed':'strip'}" rx="1.5" x="${x(t.at)}" y="${n*5}" width="${w}" height="4"/>`
    }).join('')
    const h=Math.max(38,tracks.length*5+13),mid=y+h/2
-   const row=`<a href="#timeline/${v.id}" aria-label="${idB(v.id)} ${safe(v.title)}，${range(v)}" class="${b&&b.id===v.id?'current':''}">
+   const row=`<a href="#process/timeline/${v.id}" aria-label="${idB(v.id)} ${safe(v.title)}，${range(v)}" class="${b&&b.id===v.id?'current':''}">
    <rect class="row-bg" x="1" y="${y+1}" width="1142" height="${h-2}" rx="7"/>
    <text x="10" y="${mid+5}" class="tid">${idB(v.id)}</text>
    <text x="58" y="${mid+5}">${safe(v.title)}</text>
@@ -401,6 +402,7 @@ function pilotNext(){
  return a('pwm/bridge','第二轮拟训练 27 次，尚无真实训练回传 →')
 }
 function routeProgress(pwm){
+ if(pwm&&monitorData?.batches.length)return windowProgress()
  if(pwm&&currentRound())return followProgress(currentRound())
  if(pwm&&groupingInfo)return groupingProgress()
  if(pwm&&bridgeInfo)return bridgeProgress()
@@ -1432,7 +1434,7 @@ function healthPlot(curve,metric,byHours){
    const hit=Math.min(30,i>0?pos-sx(points[i-1]):30,i+1<points.length?sx(points[i+1])-pos:30)
    const target='<rect class="rh-focus" x="'+(pos-hit/2)+'" width="'+hit+'" y="16" height="157"/>'
    return (label?'<text x="'+pos+'" y="194" text-anchor="middle">'+mark+'</text>':'')+
-     '<a href="#timeline/'+t.r.key+'" aria-label="'+safe(tip)+'"><title>'+safe(tip)+'</title>'+target+dot+best+'</a>'
+     '<a href="#process/timeline/'+t.r.key+'" aria-label="'+safe(tip)+'"><title>'+safe(tip)+'</title>'+target+dot+best+'</a>'
  }).join('')
  return head+'<svg viewBox="0 0 486 211" role="group" aria-label="'+safe(title+' '+measure+'与'+axis)+'">'+
    grid+path('best')+(byHours?'':path('value'))+dots+'</svg></figure>'
@@ -1642,15 +1644,388 @@ function healthEvents(main){
  })
 }
 
+const systemCatalog={"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]]],"studies":[{"audit":null,"design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"}]};
+// 07§5.4。只统计离线摘录中实际可观测的卡和实际覆盖的进程区间，不补零。
+const systemMonitor=(()=>{
+ const assert=ok=>{if(!ok)throw Error('系统观测与登记、时间或历史不符')}
+ const exact=(obj,keys)=>assert(obj&&typeof obj==='object'&&!Array.isArray(obj)&&
+   Object.keys(obj).sort().join(' ')===keys.split(' ').sort().join(' '))
+ const list=(xs,n)=>assert(Array.isArray(xs)&&xs.length===n)
+ const count=(x,limit=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=0&&x<=limit
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+ const ratio=(a,b)=>b>0?a/b:null
+ function series(rows,capacity,step,start,end,old=[]){
+   assert(Array.isArray(rows)&&rows.length<=5760&&rows.length>=old.length)
+   let last
+   for(const [k,row] of rows.entries()){
+     list(row,14)
+     const [t,train,seen,own,load,inside,busy,used,total,ms,tracked,cpu,read,write]=row
+     assert(row.every(x=>count(x))&&t>=start&&t<=end&&(!last||t-last[0]>=step-2)&&(k>=old.length||same(row,old[k])))
+     assert(own<=train&&train<=capacity&&own<=seen&&seen<=capacity&&busy<=own)
+     assert(busy<=inside&&inside<=busy*100&&load>=inside&&load-inside<=(seen-own)*100)
+     assert(used<=total&&total<=own*1024*1024&&(!own===!total))
+     assert(ms?last&&Math.abs(t-last[0]-ms/1000)<2&&ms>=step*1000-2000&&ms<=step*1500&&
+       tracked<=Math.min(train,last[1]):!tracked)
+     assert(cpu<=ms*4096&&Math.max(read,write)<=2**30&&(tracked||!cpu&&!read&&!write))
+     last=row
+   }
+ }
+ function audit(rows){
+   return rows.map(r=>{
+     const bytes=new Uint8Array(24), view=new DataView(bytes.buffer)
+     ;[r.card_hours,r.val_auc,r.val_ap].forEach((x,i)=>view.setFloat64(8*i,x))
+     return [r.arm,r.seed,r.receipt,r.expected_steps,r.parameters,r.peak_bytes,
+       Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')]
+   })
+ }
+ function payload(data){
+   return [data.at,data.preparations,data.batches.map(b=>[b.progress.study,b.pools,b.phases])]
+ }
+ async function validate(data,old,definitions,plans,history,checkTraining,sha){
+   if(data===undefined){assert(!old);return}
+   exact(data,'schema at preparations batches digest')
+   assert(data.schema===1&&count(data.at,4102444800)&&data.at>0&&data.at>=(old?.at??0))
+   list(data.preparations,definitions.preparations.length)
+   data.preparations.forEach((p,i)=>{
+     const was=old?.preparations[i]
+     if(p===null){assert(!was);return}
+     list(p,4)
+     const [start,until,status,cpu]=p
+     assert(count(start,until)&&start>0&&count(until,data.at)&&['done','running','failed'].includes(status))
+     assert(cpu===null||count(cpu,(until-start+1)*4096))
+     if(was)assert(start===was[0]&&until>=was[1]&&(was[2]==='running'||same(was,p)))
+   })
+   assert(Array.isArray(data.batches)&&data.batches.length<=definitions.studies.length&&
+     data.batches.length>=(old?.batches.length??0))
+   const prior=history.slice()
+   if(data.batches.length)assert(history.length===plans.length+3&&history.every(x=>x?.verified))
+   for(const [i,b] of data.batches.entries()){
+     exact(b,'progress pools phases')
+     const spec=definitions.studies[i], run=b.progress, was=old?.batches[i]
+     const design=plans.find(p=>p.key===spec.design).design
+     assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
+     checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows))
+     if(was){
+       const order={queued:0,reserved:1,started:2,settled:3,failed:3}
+       assert(!was.progress.stop||run.stop)
+       assert(was.progress.rows.every((r,k)=>order[r.state]<=order[run.rows[k].state]))
+     }
+     const end=Date.parse(run.date)/1000,prep=data.preparations[spec.prep]
+     assert(prep?.[2]==='done'&&end>=prep[1]&&end<=data.at&&new Date(end*1000).toISOString().replace('.000','')===run.date)
+     if(run.verified)assert(await sha(JSON.stringify(audit(run.rows)))===spec.audit)
+     list(b.pools,spec.pools.length)
+     b.pools.forEach((rows,j)=>{
+       const cut=spec.diagnostic_until, oldRows=was?.pools[j]??[]
+       assert(Array.isArray(rows)&&rows.length>=oldRows.length&&oldRows.every((x,k)=>same(x,rows[k])))
+       const index=rows.filter(r=>r[0]<=cut).length
+       series(rows.slice(0,index),spec.pools[j],15,prep[1],Math.min(end,cut))
+       series(rows.slice(index),spec.pools[j],spec.interval,Math.max(prep[1],cut+1),end)
+     })
+     list(b.phases,run.rows.length)
+     b.phases.forEach((row,k)=>{
+       if(was?.phases[k])assert(same(row,was.phases[k]))
+       if(row!==null){
+         list(row,5)
+         const sum=row.reduce((s,a)=>s+a,0)
+         assert(run.rows[k].state==='settled'&&row.every(x=>count(x,7200000))&&sum>0&&
+           sum<=run.rows[k].card_hours*3600000+10)
+       }
+     })
+     prior.push(run)
+   }
+   assert(await sha(JSON.stringify(payload(data)))===data.digest)
+   return data
+ }
+ function stats(rows,cap,step){
+   const n=rows.length
+   const sum=idx=>rows.reduce((a,r)=>a+r[idx],0)
+   const seen=sum(2), own=sum(3), duration=sum(9)/1000
+   const span=n?rows.at(-1)[0]-rows[0][0]:0
+   const available=rows.reduce((s,r,i)=>s+(r[9]?Math.max(r[1],rows[i-1]?.[1]??0):0),0)
+   const expected=n?Math.max(n,1+Math.round(span/step)):0
+   return {n,expected,span,cap,seen,own,duration,coverage:ratio(seen,expected*cap),
+     load:sum(4),work:sum(5),used:sum(7),total:sum(8),active:sum(6),
+     linked:sum(10),possible:available,cpu:sum(10)?sum(11)/1000:null,
+     read:sum(10)?sum(12):null,write:sum(10)?sum(13):null,
+     latest:rows.at(-1),start:rows[0]?.[0],end:rows.at(-1)?.[0]}
+ }
+ function combine(parts,step=300){
+   const sum=k=>parts.reduce((v,p)=>v+(p[k]??0),0)
+   const own=sum('own'), seen=sum('seen'), linked=sum('linked')
+   const ends=parts.filter(p=>p.n).map(p=>p.end), starts=parts.filter(p=>p.n).map(p=>p.start)
+   // 一个节点断线不能缩短该节点的应采区间。多机时共用整个观测跨度。
+   const span=ends.length?Math.max(...ends)-Math.min(...starts):0
+   const ticks=ends.length?Math.max(1+Math.round(span/step),...parts.map(p=>p.n)):0
+   const expected=ticks*sum('cap')
+   return {load:ratio(sum('load'),seen),work:ratio(sum('work'),own),occupancy:ratio(own,seen),
+     active:ratio(sum('active'),own),memory:ratio(sum('used'),sum('total')),seen,own,
+     cpu:linked?sum('cpu'):null,read:linked?sum('read'):null,write:linked?sum('write'):null,
+     linked,possible:sum('possible'),coverage:ratio(seen,expected),
+     start:starts.length?Math.min(...starts):null,end:ends.length?Math.max(...ends):null}
+ }
+ function report(batch,spec,minutes=0,pool=-1,diagnostic=false){
+   const step=diagnostic?15:spec.interval
+   const streams=batch.pools.map(s=>s.filter(r=>(r[0]<=spec.diagnostic_until)===diagnostic))
+   const latest=Math.max(0,...streams.map(s=>s.at(-1)?.[0]??0))
+   const cutoff=minutes?latest-minutes*60:0
+   const groups=streams.flatMap((series,i)=>{
+     if(pool!==-1&&pool!==i)return []
+     const rows=series.filter(r=>r[0]>=cutoff).map((r,k)=>k?r:r.slice(0,9).concat([0,0,0,0,0]))
+     return [{i,rows,...stats(rows,spec.pools[i],step)}]
+   })
+   const result=combine(groups,step)
+   for(const g of groups)g.expected=result.end?Math.max(g.n,1+Math.round((result.end-result.start)/step)):0
+   return {groups,step,...result}
+ }
+ function queue(progress){
+   const q={settled:0,failed:0,reserved:0,started:0,queued:0,cost:0}
+   for(const row of progress.rows){q[row.state]++;q.cost+=row.card_hours??0}
+   return q
+ }
+ return {series,stats,combine,report,queue,validate,payload,audit}
+})()
+
+// 07§5.4。观测不驱动调度。卡时、累计 CPU 时间和设备采样分别展示。
+let monitorData
+const sysClock=t=>Number.isInteger(t)?stamp(new Date(t*1000).toISOString()).slice(5):'—'
+const sysPct=x=>Number.isFinite(x)?num(x,2)+'%':'—'
+const sysFraction=(x,n)=>n?sysPct(100*x/n):'—'
+const sysDataset=k=>({yambda_5b:'Yambda 5B',vk_lsvd:'VK-LSVD'})[k]
+function sysDuration(n){
+ if(!Number.isFinite(n))return '未采集'
+ if(n<60)return num(n,1)+' 秒'
+ const t=Math.round(n)
+ return [t>=3600?Math.floor(t/3600)+' 小时':'',Math.floor(t/60)%60+' 分',t%60+' 秒'].filter(Boolean).join(' ')
+}
+function sysPrep(i){
+ const [dataset,mode,weeks]=systemCatalog.preparations[i]
+ return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期'})[mode]
+}
+function sysItem(key){
+ if(!monitorData?.batches.length)return null
+ const list=monitorData.batches
+ const i=key?systemCatalog.studies.findIndex(t=>t.key===key):list.length-1
+ if(!list[i])return null
+ const spec=systemCatalog.studies[i], b=list[i]
+ const diag=b.pools.some(s=>s.some(x=>x[0]<=spec.diagnostic_until))
+ const regular=b.pools.some(s=>s.some(x=>x[0]>spec.diagnostic_until))
+ return {spec,b,diag,regular,run:b.progress,q:systemMonitor.queue(b.progress)}
+}
+function sysTabs(kind,item){
+ return `<div class="sys-tabs" aria-label="已登记的不同窗口">${monitorData.batches.map((_,i)=>{
+   const s=systemCatalog.studies[i]
+   return `<a href="#${kind}/${s.key}"${s===item.spec?' aria-current="page"':''}>${sysPrep(s.prep)}</a>`
+ }).join('')}</div>`
+}
+function sysState(run){
+ return badge(run.stop?'执行停止':run.verified?'整批核验完成':overdue(run)?'快照已过 2 小时':'进度快照',
+    run.stop?'bad':run.verified?'good':'warn')
+}
+function sysQueue(item){
+ const {run,q}=item
+ const completed=q.settled+q.failed
+ return `<div class="sys-queue">${sysState(run)}
+   <span>排队 <b>${q.queued}</b></span><span>预留 <b>${q.reserved}</b></span>
+   <span>在途 <b>${q.started}</b></span><span>结算 <b>${completed} / ${run.rows.length}</b></span>
+   <span>失败 <b>${q.failed}</b></span><span>已结算 <b>${completed?num(q.cost,3):'—'}</b> 卡时</span></div>`
+}
+function windowProgress(){
+ const item=sysItem(),{spec,run,q}=item
+ return `<div class="route-progress"><div class="route-meta">${sysState(run)}<span>测试查询 ${run.queries} 次</span>
+ <time datetime="${safe(run.date)}">${routeClock(run)} 北京时间</time></div>
+ ${progressLine(sysPrep(spec.prep)+'已结算',q.settled+q.failed,run.rows.length)}
+ <p>窗口改变后，VD 相对 AV 的差分收益是否稳定？在途 ${q.started} 项，排队 ${q.queued} 项。比较只在本批训练内留出进行。</p>
+ <p>${a('pwm/window-study/'+spec.key,'窗口复验 →')}　${a('system-monitor/'+spec.key,'系统监控')}　${a('pwm/weekpair','原五窗证据')}</p></div>`
+}
+function windowPage(k){
+ const item=sysItem(k)
+ if(!item)return intro('用户状态演化模型','窗口复验','当前快照尚未收录这个窗口。'+a('pwm/weekpair','查看原五窗证据'))
+ const {spec,run}=item
+ const weeks=systemCatalog.preparations[spec.prep][2]
+ const design=plans.find(x=>x.key===spec.design).design
+ const matrix=design.map(([arm,label,desc])=>{
+   const rows=run.rows.filter(r=>r.arm===arm)
+   return [`<b>${safe(label)}</b> · ${safe(desc)}`,...rows.map(r=>run.verified?
+     num(r.val_auc)+' / '+num(r.val_ap):pilotState[r.state]),
+     rows.some(r=>r.card_hours!=null)?num(rows.reduce((s,r)=>s+(r.card_hours??0),0),3):'—']
+ })
+ const base='窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。原五窗强树未在这个窗口范围重建，暂不报告对树收益。'
+ const contrasts=run.verified?windowPairs(run,design,spec):tip('只显示执行进度',
+   '完整回传核验前不展示任何单次指标。失败尝试的结算卡时计入成本。')
+ return `<section class="sys">${intro('用户状态演化模型 · 训练内留出','窗口复验',base)}
+ ${sysTabs('pwm/window-study',item)}
+ <div class="linehead"><h2>${sysPrep(spec.prep)}</h2>${a('system-monitor/'+spec.key,'查看系统监控 →')}</div>
+ <p>契约 ${safe(spec.version)} · ${code(spec.task)} · 训练截止周 ${weeks.map(w=>'W'+w).join('、')} · 预登记主候选 VD</p>
+ ${sysQueue(item)}
+ <p class="note">队列更新于 ${stamp(run.date)} 北京时间。在途包括数据准备和等待核账，测试查询 ${run.queries} 次。</p>
+ ${contrasts}
+ <div class="linehead"><h2>逐种子记录</h2>${a('pwm/weekpair','五窗实验设计 →')}</div>
+ ${table(['配置',...seeds.map(s=>'种子 '+s+(run.verified?' · AUC / AP':'')),'结算卡时'],matrix)}
+ ${details('登记与核对依据',`<p>代码 ${ext(repo+'/tree/'+spec.release,spec.release.slice(0,10))}</p>
+ <p>提案摘要 ${code(spec.proposal)}</p><p>任务图摘要 ${code(run.study)}</p>`)}
+ </section>`
+}
+function windowPairs(run,design,spec){
+ const primary=run.rows.filter(x=>x.arm===spec.primary)
+ const summary=design.filter(([arm])=>arm!==spec.primary).map(([arm,label])=>{
+   const rows=run.rows.filter(x=>x.arm===arm)
+   const diff=(name,i)=>primary[i][name]-rows[i][name]
+   const mean=name=>seeds.reduce((s,_,i)=>s+diff(name,i),0)/seeds.length
+   return ['VD 对 '+safe(label),...seeds.map((_,i)=>signed(diff('val_auc',i))),signed(mean('val_auc')),signed(mean('val_ap'))]
+ })
+ return `<h2>主候选与配对对照</h2>${sub('只汇总同批已核验的种子差值。没有时间外或锁定判定。')}
+ ${table(['配置',...seeds.map(s=>s+' · ΔAUC'),'平均 ΔAUC','平均 ΔAP'],summary)}`
+}
+function systemTeaser(){
+ const item=sysItem()
+ if(!item)return ''
+ const r=systemMonitor.report(item.b,item.spec,0,-1,!item.regular)
+ return `<a class="sys-teaser" href="#system-monitor"><b>系统监控</b>
+ <span>${sysPrep(item.spec.prep)} · ${item.q.started} 项在途 / ${item.q.queued} 项排队</span>
+ <span>${r.end?sysClock(r.end)+' 前'+(item.regular?'常规':'短时')+'采样 · AI Core 均值 '+sysPct(r.load):'无设备读数'}</span>
+ <b>查看详情 ↗</b></a>`
+}
+function sysPrepTable(){
+ const labels={done:'完成',running:'仍在准备',failed:'已失败'}
+ const rows=monitorData.preparations.flatMap((x,i)=>{
+   if(!x)return []
+   const [from,to,state,cpu]=x
+   return [[sysPrep(i),labels[state],sysClock(from),sysClock(to)+(state==='running'?' 采样':''),sysDuration(to-from),sysDuration(cpu)]]
+ })
+ return `<div class="linehead"><h2>数据处理耗时</h2><span class="id">训练前 · 独立作业</span></div>
+ ${sub('从准备作业启动到退出或采样时为止，包含读取、校验、转换与导出。各作业可能同时运行。准备完成不代表已训练。')}
+ ${rows.length?table(['数据与窗口','快照状态','开始','截止','已用墙钟','已观测 CPU 核时长'],rows):sub('暂无准备作业摘要。')}`
+}
+function sysPhases(b){
+ const phases=b.phases.filter(Boolean)
+ if(!phases.length)return tip('训练内部阶段尚未计时',
+   '已发布的记录缺少输入初始化、数据暂存、归一化、设备初始化和训练循环的分段报告。不能用占卡时长倒推这些阶段。')
+ const labels=['输入初始化','数据暂存','归一化','设备初始化','训练循环']
+ return `<h3>训练内部分段</h3>${sub('只统计已回传的 '+phases.length+' / '+b.progress.rows.length+' 项，每段为一次训练的平均墙钟耗时。')}
+ ${table(['阶段','平均耗时'],labels.map((k,i)=>[k,sysDuration(phases.reduce((v,p)=>v+p[i],0)/phases.length/1000)]))}`
+}
+function sysPlot(group,kind,report){
+ const {i,rows}=group,w=404,h=138,left=44,right=388,base=108,top=12
+ const start=report.start,end=report.end
+ const x=t=>left+(right-left)*(end>start?(t-start)/(end-start):0.5)
+ const items=kind==='core'?
+   [['设备利用率',r=>r[2]?r[4]/r[2]:null],['本轮占卡率',r=>r[2]?100*r[3]/r[2]:null]]:
+   [['平均占用 CPU 核数',r=>r[9]&&r[10]?r[11]/r[9]:null]]
+ const max=kind==='core'?100:Math.max(1,...rows.map(r=>Math.ceil(items[0][1](r)??0)))
+ const y=v=>base-(base-top)*v/max
+ const grid=[0,max/2,max].map(k=>`<text x="36" y="${y(k)+4}" text-anchor="end">${k}${kind==='core'?'%':''}</text>
+ <path d="M${left} ${y(k)} H${right}"/>`).join('')
+ const traces=items.map(([label,get],j)=>{
+   let prev=null
+   return `<g class="sys-line${j}">${rows.map(row=>{
+     const v=get(row)
+     if(v===null){prev=null;return ''}
+     const point=x(row[0])+' '+y(v)
+     const path=prev&&row[0]-prev.t<=report.step*1.5?`<path d="M${prev.point} L${point}"/>`:''
+     prev={t:row[0],point}
+     return path+`<circle cx="${x(row[0])}" cy="${y(v)}" r="2.7"><title>${time(row[0])} ${label} ${num(v,2)}${kind==='core'?'%':' 核'}</title></circle>`
+   }).join('')}</g>`
+ }).reverse().join('')
+ const title='节点 '+String.fromCharCode(65+i)+' · '+(kind==='core'?'NPU':'CPU')
+ const plot=`<svg role="img" viewBox="0 0 ${w} ${h}" aria-label="${title} 随时间的变化">${grid}${traces}
+ <text x="${left}" y="131">${time(start)}</text>${end>start?`<text x="${right}" y="131" text-anchor="end">${time(end)}</text>`:''}</svg>`
+ return `<figure><figcaption>${title}<span>${kind==='core'?
+   sysPct(group.seen?group.load/group.seen:null)+' 平均利用率':
+   group.cpu!==null&&group.duration?num(group.cpu/group.duration,2)+' 核均值':'无成对读数'}</span></figcaption>
+ ${rows.some(r=>items[0][1](r)!==null)?plot:sub('缺少该节点的有效读数。')}</figure>`
+}
+
+const sysCard=(title,value,note)=>`<article><h3>${title}</h3><strong>${value}</strong><p>${note}</p></article>`
+function sysDiagnosis(r){
+ if(!r.seen)return tip('设备观测不足','没有可计算的读数。无法判断空闲或阻塞。')
+ if(!r.own)return tip('没有采到本轮占卡','先核对队列、数据准备和设备初始化。无法据此判定任务已暂停。')
+ const idle=r.groups.filter(g=>g.seen&&!g.own)
+ const note=idle.length?'有 '+idle.length+' 个节点在这段时间没有采到本轮进程占卡。':''
+ return tip('排查建议',note+'可观测卡中本轮占卡率为 '+sysFraction(r.own,r.seen)+
+   '，有本轮进程的卡平均利用率为 '+sysPct(r.work)+'。'+
+   (r.work<25?'优先对照数据暂存、逐批读取和 CPU 耗时。':'结合节点曲线核对供数与计算节奏。')+
+   '仅凭采样无法定位具体瓶颈，25% 为观察提示值。')
+}
+function sysObservations(item,range){
+ const {spec,b,regular,diag}=item
+ const short=range==='diagnostic'||(!range&&!regular&&diag)
+ const minutes=range==='30'?30:0
+ const r=systemMonitor.report(b,spec,minutes,-1,short)
+ const filters=`<div class="sys-tabs" aria-label="观测时段">${[
+   ...(regular?[['all','常规采样'],['30','末 30 分钟']]:[]),...(diag?[['diagnostic','短时诊断']]:[])
+ ].map(([k,t])=>`<a href="#system-monitor/${spec.key}/${k}"${(short?k==='diagnostic':minutes?k==='30':k==='all')?' aria-current="page"':''}>${t}</a>`).join('')}</div>`
+ if(!r.end)return filters+tip('暂无设备观测','本段没有发布采样点。任务已启动也不能据此推断 NPU 利用率。')
+ const cards=`<div class="sys-kpi">
+ ${sysCard('AI Core 平均利用率',sysPct(r.load),r.seen+' 个有效卡次，含空闲卡')}
+ ${sysCard('本轮占卡率',sysFraction(r.own,r.seen),'本轮占用卡的 AI Core 均值 '+sysPct(r.work))}
+ ${sysCard('训练 CPU 时间',r.cpu===null?'—':num(r.cpu/60,1)+' 核分','用户态与内核态 · 匹配 '+r.linked+' / '+r.possible+' 个进程区间')}
+ ${sysCard('设备采样覆盖',r.coverage===null?'不完整':sysPct(r.coverage*100),'本轮占用卡的 HBM 使用率 '+(r.memory===null?'—':sysPct(100*r.memory)))}
+ </div>`
+ const summary=r.groups.map(g=>['节点 '+String.fromCharCode(65+g.i),g.n+' / '+g.expected,
+   g.latest?g.latest[1]+' 个':'—',g.latest?.[2]?g.latest[3]+' / '+g.latest[2]:'—',
+   sysFraction(g.own,g.seen),sysPct(g.own?g.work/g.own:null),
+   g.cpu!==null?sysDuration(g.cpu):'—',g.read===null?'—':num(g.read/1024,2),g.write===null?'—':num(g.write/1024,2)])
+ const points=r.groups.map(g=>details('节点 '+String.fromCharCode(65+g.i)+' · '+g.n+' 个采样点',g.n?table(
+   ['北京时间','进程数','占卡 / 可观测','AI Core','占用卡 AI Core','CPU 核秒','逻辑读 MiB','逻辑写 MiB'],
+   g.rows.slice().reverse().map(x=>[time(x[0]),x[1],x[2]?x[3]+' / '+x[2]:'—',sysPct(x[2]?x[4]/x[2]:null),
+   sysPct(x[3]?x[5]/x[3]:null),x[10]?num(x[11]/1000,2):'—',x[10]?x[12]:'—',x[10]?x[13]:'—'])):sub('未覆盖'))).join('')
+ return `<div class="linehead"><h2>计算资源</h2>${filters}</div>
+ <p class="sys-stamp">${sysClock(r.start)} 至 ${sysClock(r.end)} · 北京时间 ·
+ ${short?'已结束的短时诊断，每 15 秒一次，与常规样本分开':'每 '+r.step/60+' 分钟一次，断线不补采'} · 仅代表采样时段</p>
+ ${cards}${sysDiagnosis(r)}
+ <div class="linehead"><h2>设备与供数节奏</h2>
+ <div class="sys-legend"><span>AI Core / CPU</span><span>本轮占卡率</span></div></div>
+ <div class="sys-charts">${['core','cpu'].flatMap(k=>r.groups.map(group=>sysPlot(group,k,r))).join('')}</div>
+ ${sub('按节点分组。NPU 曲线采用设备计数，CPU 曲线采用相邻读数之间的平均占用核数。缺测留空。')}
+ ${table(['采样节点','观测点 / 预计','末次训练进程','末次占卡','平均占卡率','占用卡 AI Core','CPU 核时长','逻辑读 GiB','逻辑写 GiB'],summary)}
+ ${sub('逻辑读写含缓存和进程内其他文件操作，不能直接代表物理磁盘或网络吞吐。HBM 含设备运行环境开销。')}
+ ${points}`
+}
+function systemPage(k,range){
+ const item=sysItem(k)
+ const head=intro('运行观察 · 只读快照','系统监控',
+   '队列、训练进程与设备计算分别统计。页面只读取已公开快照，刷新不会访问训练机器。')
+ const missing=tip('未收录这段观测','未采样的历史保留为空。'+(k?'可返回最新批次。':'卡时不能反推出实际利用率。'))
+ if(!monitorData||!item)return head+missing+(monitorData?sysPrepTable():'')+(k?a('system-monitor','返回系统监控'):'')
+ const {run,spec}=item
+ return `<section class="sys">${head}${sysTabs('system-monitor',item)}
+ <div class="linehead"><h2>训练队列</h2>${a('pwm/window-study/'+spec.key,'查看逐项进度 →')}</div>
+ ${sysQueue(item)}
+ ${sub('队列核对于 '+stamp(run.date)+' 北京时间。在途含数据准备、设备初始化和等待结算，设备观测有独立时间范围。')}
+ ${sysObservations(item,range)}
+ ${sysPrepTable()}${sysPhases(item.b)}
+ ${details('指标定义与边界',`<p>每张卡的一次有效读数计一个卡次。实际利用率为驱动报告的 AI Core 百分比之和除以可观测卡次。本轮占卡要求该卡上有本轮训练进程。其他作业占用、设备异常及未读取的卡均不进分母。</p>
+ <p>设备采样覆盖按共同观测时段的预计卡次计算，无法涵盖采样开始以前或结束以后的时间。CPU 仅计区间两端身份一致的训练进程，不含其间退出或新进入的进程。前置作业单列。核时长可因多核并行而高于墙钟时长。</p>
+ <p>仅对同一窗口内的样本汇总。监控与正式计费、模型效果、停发和晋级判定相互独立。</p>
+ <p>快照摘要 ${code(monitorData.digest)}</p>${ext(repo+'/blob/main/doc/research/system.md','采样和核验方法')}`)}
+ </section>`
+}
+
+function windowDecision(key){
+ const {spec,run,q}=sysItem(key)
+ const design=plans.find(x=>x.key===spec.design).design
+ const summary=run.verified?windowPairs(run,design,spec):tip(run.stop?'执行已停止':'等待整批证据',
+   '已结算 '+(q.settled+q.failed)+' 项，失败 '+q.failed+' 项。完整指标核对之前不据此取舍。')
+ return `<section class="sys">${intro('窗口复验 · '+sysPrep(spec.prep),'决策回放',
+   '保持模型和种子配对，改变合法训练窗口。复验差分信号能否在新的监督范围内保留贡献。')}
+ <h2>当时的问题</h2>
+ <p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
+ <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>
+ <p>本批提案摘要 ${code(spec.proposal)} · 种子 ${seeds.join('、')}</p>
+ ${details('展开执行证据与限制',summary+sub('仅记录执行端已核验的训练内留出结果。决策记录尚未回传时不从页面推断继续或停止。'))}
+ <p>${a('timeline/window-study/'+spec.key,'查看这一批的逐项记录 →')}　${a('system-monitor/'+spec.key,'系统监控 →')}</p></section>`
+}
+
 
 function directionsHome(){
  return `<section class="route-summary" aria-label="并行研究路线">
  ${healthSummary()}
+ ${systemTeaser()}
  ${researchMap()}
  ${researchHome()}
  <div class="linehead"><h2>两条建模路线与一项诊断</h2>${a('routes','查看全部分支 →')}</div>
  <div class="path-grid">${[false,true].map(pwm=>`<article class="route-brief">
- <h3><a href="#${pwm?(currentRound()?'pwm/'+currentRound().key:groupingInfo?'pwm/grouping':bridgeInfo?'pwm/bridge':'pwm'):'round'}"><span class="path-id">${pwm?'02':'01'}</span>
+ <h3><a href="#${pwm?(monitorData?.batches.length?'pwm/window-study':currentRound()?'pwm/'+currentRound().key:groupingInfo?'pwm/grouping':bridgeInfo?'pwm/bridge':'pwm'):'round'}"><span class="path-id">${pwm?'02':'01'}</span>
  ${pwm?'用户状态演化模型':'Yambda 单网与强树'}${arrow}</a></h3>
  ${routeProgress(pwm)}</article>`).join('')}</div>${questionRoom()}${agendaLink()}</section>`
 }
@@ -2498,12 +2873,19 @@ function agendaPage(focus){
 
 const backToRoutes=(area,tag)=>`<div class="crumb">${a('routes','← 研究路线')}<span>/</span>${safe(area)}<span>/</span>${safe(tag)}</div>`
 const sequenceName={explore:'Yambda · 训练探索',round:'Yambda · 跨期验证',pwm:'用户状态演化 · 合成验证',pilot:'用户状态演化 · 第一轮',bridge:'用户状态演化 · 第二轮',grouping:'用户状态演化 · 第三轮'}
-function selectSeries(tab,current='explore'){
+function selectSeries(tab,current='explore',batchId=null){
  const options=Object.entries(sequenceName).filter(([k])=>(k!=='pilot'||pilotInfo)&&(k!=='bridge'||bridgeInfo)&&(k!=='grouping'||groupingInfo)).map(([k,v])=>[k==='explore'?tab:tab+'/'+k,v])
  options.push(...followups.map(r=>[tab+'/'+r.key,'用户状态演化 · '+roundName(r)]))
- return `<div class="area-switch">${a('routes','← 研究路线')}${pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)}</div>`
+ for(const [i] of (monitorData?.batches??[]).entries()){
+   const spec=systemCatalog.studies[i]
+   options.push([tab+'/window-study/'+spec.key,'窗口复验 · '+sysPrep(spec.prep)])
+ }
+ const suffix=current==='explore'?(batchId?'/'+batchId:''):'/'+current
+ const modes=[['timeline','实验时间线'],['decisions','决策回放']].map(([name,label])=>
+   `<a href="#${safe(publicPath(name+suffix))}"${tab===name?' aria-current="page"':''}>${label}</a>`).join('')
+ return `<div class="area-switch"><div class="process-tabs" role="group" aria-label="研究过程视图">${modes}</div>${pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)}</div>`
 }
-const way=(url,name,desc,state='')=>`<a class="way" href="#${url}">
+const way=(url,name,desc,state='')=>`<a class="way" href="#${publicPath(url)}">
  <span><strong>${safe(name)}</strong>${state}</span><p>${safe(desc)}</p>${arrow}</a>`
 const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py'
 function routesPage(){
@@ -3085,7 +3467,12 @@ function focusTopic(){
  $('focus').innerHTML=feature(Q[selected])
 }
 function render(initial=false){
- const here=location.hash.slice(1)||'home'
+ const raw=location.hash.slice(1)||'home'
+ const newest=sysItem()
+ const focusSeries=newest?'window-study/'+newest.spec.key:currentRound()?.key||
+   (groupingInfo?'grouping':bridgeInfo?'bridge':pilotInfo?'pilot':'')
+ const here=raw==='process'?(focusSeries?'timeline/'+focusSeries:'timeline'):
+   raw.startsWith('process/')?raw.slice('process/'.length):raw
  if(here==='paper'){$('paper').focus();return}
  const [route,k,p]=here.split('/')
  let nav='home',content,title
@@ -3093,20 +3480,28 @@ function render(initial=false){
  const extra=lookupRound(k)
  const scoped=!!extra||k==='round'||k==='pwm'||k==='pilot'||(k==='bridge'&&!!bridgeInfo)||(k==='grouping'&&!!groupingInfo)
  if(route==='research-health'){nav=route;content=healthPage(k,p)}
+ else if(route==='system-monitor'){nav=route;content=systemPage(k,p)}
+ else if(route==='pwm'&&k==='window-study'){nav='routes';title='用户状态演化模型 · 窗口复验';content=windowPage(p)}
  else if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
  else if(route==='routes'&&k==='map'){nav='routes';title='研究路径图';content=researchMap(false,p)}
  else if(route==='routes'&&k==='branches'&&groupingInfo){nav='routes';title='按方向回看实验';content=branchesPage(p)}
  else if(route==='routes'){nav='routes';content=routesPage()}
+ else if((route==='timeline'||route==='decisions')&&k==='window-study'&&sysItem(p)){
+   nav=route
+   const spec=sysItem(p).spec
+   title=pages[route]+' · '+sysPrep(spec.prep)
+   content=selectSeries(route,'window-study/'+spec.key)+(route==='timeline'?windowPage(spec.key):windowDecision(spec.key))
+ }
  else if(route==='timeline'){
    nav='timeline'
    if(scoped)title='实验时间线 · '+(extra?roundName(extra):sequenceName[k])
-   content=scoped?stageHistory(k):selectSeries('timeline')+timeline(b?Number(k):null)
+   content=scoped?stageHistory(k):selectSeries('timeline','explore',b?Number(k):null)+timeline(b?Number(k):null)
  }
  else if(route==='lineage'){nav='timeline';title='并行假设';content=selectSeries('timeline')+lineage()}
  else if(route==='decisions'){
    nav='decisions'
    if(scoped)title='决策回放 · '+(extra?roundName(extra):sequenceName[k])
-   content=scoped?reasonHistory(k):selectSeries('decisions')+decisions(b?Number(k):20)
+   content=scoped?reasonHistory(k):selectSeries('decisions','explore',b?Number(k):20)+decisions(b?Number(k):20)
  }
  else if(route==='round'){nav='routes';title='Yambda 跨期验证';content=round()}
  else if(route==='pwm'&&(extra||(!k&&currentRound()))){nav='routes';const r=extra||currentRound();title='用户状态演化模型 · '+roundName(r);content=followPage(r)}
@@ -3129,7 +3524,15 @@ function render(initial=false){
  currentPath=here
  document.title=(title||pages[nav])+' · Panel Lab'
  document.querySelectorAll('nav a').forEach(el=>{
-    if(nav===el.dataset.page)el.setAttribute('aria-current','page')
+    const active=nav==='timeline'||nav==='decisions'
+    if(el.dataset.page==='process'){
+      const target=k==='window-study'&&sysItem(p)?'window-study/'+sysItem(p).spec.key:
+        route==='system-monitor'&&sysItem(k)?'window-study/'+sysItem(k).spec.key:
+        route==='pwm'&&extra?k:route==='round'?'round':route==='pwm'&&k==='yambda'?'pilot':
+        route==='pwm'&&['bridge','grouping'].includes(k)?k:''
+      el.href='#'+(active?publicPath(here):target?'process/timeline/'+target:'process')
+    }
+    if((active?'process':nav)===el.dataset.page)el.setAttribute('aria-current','page')
     else el.removeAttribute('aria-current')
  })
  const root=$('paper')
@@ -3224,10 +3627,10 @@ function interactions(){
      $('tx-view').innerHTML=temporalMap($('tx-mode').value,Number($('tx-week').value),Number($('tx-group').value))
    }
    if(t.id==='reference-picker')location.hash='pwm/baseline-guide'+(t.value?'/'+t.value:'')
-   if(t.id==='series-picker')location.hash=t.value
+   if(t.id==='series-picker')location.hash=publicPath(t.value)
    if(t.id==='compare')location.hash='question/'+selected+'/'+t.value
-   if(t.id==='decide-pick')location.hash='decisions/'+t.value
-   if(t.id==='timeline-pick')location.hash='timeline/'+t.value
+   if(t.id==='decide-pick')location.hash='process/decisions/'+t.value
+   if(t.id==='timeline-pick')location.hash='process/timeline/'+t.value
  })
  main.addEventListener('input',({target:t})=>{
    if(t.id==='query'||t.id==='errors'){
@@ -3262,6 +3665,10 @@ async function checksum(raw){
 function dataStamp(){
  const tag=localCopy?'离线快照 · ':''
  const footer=$('stamp')
+ if(currentPath.startsWith('system-monitor')||/^(pwm|timeline|decisions)\/window-study/.test(currentPath)){
+   footer.textContent=tag+(monitorData?'系统快照核对于 '+stamp(new Date(monitorData.at*1000).toISOString())+' 北京时间':'当前版本未收录设备遥测')
+   return
+ }
  const r=['pwm','pwm/agenda'].includes(currentPath)?currentRound():roundPath(currentPath)
  if(r){
    footer.textContent=tag+r.number+'核对于 '+stamp(r.info.date)+' 北京时间'+(overdue(r.info)?' · 快照超过 2 小时':'')
@@ -3317,11 +3724,14 @@ async function refresh(manual=false){
    const grouping=next.grouping
    checkGrouping(grouping,bridge,pilot,groupingInfo)
    const latest=checkFollowups(next.followups===undefined?[]:next.followups,pilot,bridge,grouping)
+   const resources=await systemMonitor.validate(next.system,monitorData,systemCatalog,plans,
+     [pilot,bridge,grouping,...latest.map(r=>r.info)],checkTraining,checksum)
+   const telemetryChanged=JSON.stringify(resources)!==JSON.stringify(monitorData)
    const checkedReview=await matchesReview(pilot)
    const aligned=await checkedTreeRuns([bridge,grouping,...latest.map(item=>item.info)])
    const pilotChanged=JSON.stringify(pilot)!==JSON.stringify(pilotInfo)||JSON.stringify(bridge)!==JSON.stringify(bridgeInfo)||
      JSON.stringify(grouping)!==JSON.stringify(groupingInfo)||JSON.stringify(latest)!==JSON.stringify(followups)
-   const start=!study, changed=pilotChanged||JSON.stringify(next.formal)!==JSON.stringify(statusInfo)||revision!==next.study
+   const start=!study, changed=telemetryChanged||pilotChanged||JSON.stringify(next.formal)!==JSON.stringify(statusInfo)||revision!==next.study
    if(revision!==next.study){
      const path='study-'+next.study+'.json'
      const raw=localCopy?embedded.raw:await getText(path)
@@ -3336,10 +3746,12 @@ async function refresh(manual=false){
    bridgeInfo=bridge
    groupingInfo=grouping
    followups=latest
+   monitorData=resources
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
-   else if(changed&&(currentPath.startsWith('research-health')||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
+   else if(changed&&(currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
+     /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||(telemetryChanged&&currentPath==='home')||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      const active=document.activeElement?.id
