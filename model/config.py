@@ -148,6 +148,8 @@ class ModelConfig:
     pwm_volume: str = "off"
     # 04 §4：沿用 AV，仅在末端读出比较完整日间隔与仍在持续的等待。
     pwm_return: str = "off"
+    # 04 §4：增量通过同期令牌和因果骨干，不建立到任务头的捷径。
+    pwm_field_projection: str = "off"
     # 04 §4：按完整的时间路径检查额外的列内历史与周间传递，关闭时沿用原操作。
     pwm_paths: str = "off"
     # 04 §4：分解式跨周注意力中，半数头保留原来的水平，半数头比较两个互斥时段。
@@ -186,6 +188,16 @@ class ModelConfig:
                     or self.use_shortcut or self.pwm_volume not in ("off", "full")
                     or any(v != "off" for v in (self.pwm_window, self.pwm_change, self.pwm_match, self.pwm_memory))))):
             raise ConfigError("04 §4：时间通路消融需要因果组均值、非平凡逐列卷积且无其他历史编码")
+        if (self.pwm_field_projection not in ("off", "local", "shared", "magnitude", "magnitude_shared", "rotated")
+                or (self.pwm_field_projection != "off" and (
+                    self.pwm != "factored" or self.pwm_state or not self.pwm_causal or self.use_shortcut
+                    or type(self.n_layers) is not int or self.n_layers != 1 or self.pwm_grouping != "semantic"
+                    or self.pwm_volume != "total" or self.pwm_grid != "default"
+                    or self.pwm_bridge_mean or self.pwm_readout_mean or self.pwm_span != 0
+                    or any(v != "off" for v in (self.pwm_window, self.pwm_axis, self.pwm_paths, self.pwm_contrast,
+                                                self.pwm_refine, self.pwm_change, self.pwm_match, self.pwm_memory,
+                                                self.pwm_pool, self.pwm_return))))):
+            raise ConfigError("04 §4：逐列投影只接受总量读出、原语义组与单层因果骨干")
         if self.pwm_return not in ("off", "both", "duration", "risk", "days", "bag") or (
                 self.pwm_return != "off" and (
                     self.pwm_volume != "total" or self.pwm_grouping != "semantic"
@@ -270,6 +282,8 @@ class ModelConfig:
             out.pop("pwm_contrast")
         if self.pwm_paths == "off":
             out.pop("pwm_paths")
+        if self.pwm_field_projection == "off":
+            out.pop("pwm_field_projection")
         if self.pwm_return == "off":
             out.pop("pwm_return")
         if self.pwm_volume == "off":

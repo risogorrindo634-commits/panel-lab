@@ -24,6 +24,12 @@ MAIN, BASE = plans.CADENCE_MAIN, plans.CADENCE_PARENT
 MODES = ("both", "duration", "risk", "days", "bag")
 
 
+@pytest.fixture(autouse=True)
+def _cadence(monkeypatch):
+    """04 §4。复算已发布的原回访方案，不转用新投影的候选。"""
+    monkeypatch.setattr(plans, "proposal", lambda code: plans.cadence_proposal(code / "recipes"))
+
+
 def _example():
     _, layout = pilot._geometry()
     daily = torch.zeros(5, 84)
@@ -130,7 +136,7 @@ def test_day_order_ablation_is_actually_invariant_within_week():
 def test_scope_budget_family_signature_and_memory():
     p = pwm_training.proposal(ROOT)
     old = plans.rhythm_proposal(ROOT / "recipes")
-    preview = pilot.proposal(ROOT / "recipes")
+    preview = pilot.proposal(ROOT / "recipes", cadence=True)
     assert preview["protocol"]["goal"] == p["goal"] and preview["protocol"]["classes"] == p["classes"]
     assert not preview["training_authorized"] and not preview["registrable"]
     assert preview["pilot"]["trials"] == 24 and p["goal"]["primary"] == MAIN

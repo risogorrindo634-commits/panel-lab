@@ -246,6 +246,40 @@ class _WithinGroup(nn.Module):
         return values / weights.clamp_min(1e-6)
 
 
+class _FieldProjection(nn.Module):
+    """04 §4：给每个数值列一个独立的投影方向。仅向同期字段组提供增量，不直达任务头。"""
+
+    def __init__(self, assignments, groups, cfg):
+        super().__init__()
+        self.mode = cfg.pwm_field_projection
+        self.groups = groups
+        if len(set(assignments)) < 2:
+            raise ModelError("01 §6、04 §4：逐列投影至少需要两个非空数值组")
+        # 01 §5：传入的是按不透明列标识和组名排序后的数值列分组。枚举与历史标签只走原编码器。
+        # 组内平方根缩放，防止列数多的组自然得到更长的向量。空组的全部系数保持为零。
+        mask = nn.functional.one_hot(torch.tensor(assignments), num_classes=groups).float()
+        scale = mask.sum(0).clamp_min(1).rsqrt()
+        self.register_buffer("routing", mask * scale, persistent=False)
+        # 全零起步，保留原配方的初始化与随机数流。各列的输入和梯度本身不同。
+        self.weight = nn.Parameter(torch.zeros(len(assignments), cfg.d_model))
+
+    def forward(self, normalized, present):
+        """按组展开权重矩阵，不物化整个批次的列 × 模型宽度张量。"""
+        # 01 §6、§9：仅用当期可见数值。出席仍由原通道单独表示，绝对值只影响附加投影。
+        z = torch.where(present > 0, normalized.clamp(-8, 8), 0.)
+        if self.mode in ("magnitude", "magnitude_shared"):
+            z = z.abs()
+        # 03 §4.1：分块只影响大容量的列令牌。这里复用规范化标量，避免预先展开到每人每列 64 维。
+        w = self.routing.unsqueeze(-1) * self.weight.unsqueeze(1)
+        y = (z @ w.flatten(1)).reshape(*z.shape[:2], self.groups, self.weight.shape[1])
+        if self.mode in ("shared", "magnitude_shared"):
+            return y.mean(dim=2, keepdim=True).expand_as(y)
+        if self.mode == "rotated":
+            # 同一个全局均值与完全相同的分组向量，只打乱它们和现有令牌的对应。
+            return torch.cat((y[:, :, -1:], y[:, :, :-1]), dim=2)
+        return y
+
+
 class PwmMixer(DomainMixer):
     """保留到同期注意力之前的组令牌，形状为 (B, P, G, D)。"""
 
@@ -276,6 +310,8 @@ class PwmMixer(DomainMixer):
         self.cell = nn.Sequential(nn.Linear(cfg.d_col, cfg.d_col), nn.GELU())
         self.out = nn.Linear(cfg.d_col, cfg.d_model)
         self.presence = nn.Linear(1, cfg.d_model, bias=False)
+        self.field_projection = (_FieldProjection(self.assignments[:self.plan.n_numeric], self.groups, cfg)
+                                 if cfg.pwm_field_projection != "off" else None)
         self.window = _WindowEmbedding(self.plan, cfg) if cfg.pwm_span else None
         self.change = _ColumnChange(self.plan, cfg) if cfg.pwm_change != "off" else None
         self.memory = _ScaleMemory(self.plan, cfg) if cfg.pwm_memory != "off" else None
@@ -325,6 +361,8 @@ class PwmMixer(DomainMixer):
             record.update(version=12, contrast=c.pwm_contrast, recent_weeks=4)
         if c.pwm_refine != "off":
             record.update(version=13, refine=c.pwm_refine, shared_passes=2)
+        if self.field_projection is not None:
+            record.update(version=15, field_projection=c.pwm_field_projection)
         if c.pwm_return != "off":
             record.update(version=14, return_days=c.pwm_return)
         return record
@@ -403,7 +441,10 @@ class PwmMixer(DomainMixer):
             means = self.memory(means, batch.present)
         if self.match is not None:
             means = self.match(means, batch.present)
-        return self.out(means) + self.presence(batch.present).unsqueeze(2)
+        tokens = self.out(means) + self.presence(batch.present).unsqueeze(2)
+        if self.field_projection is not None:
+            tokens = tokens + self.field_projection(normalized, batch.present)
+        return tokens
 
 class _TemporalContrast(nn.Module):
     """04 §4：保留一半前缀头。另一半头用同一份打分分别归一化近期和其余前缀。"""
