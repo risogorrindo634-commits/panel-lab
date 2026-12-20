@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id)
 const localCopy = !!$('embedded')
 const pinnedStudy = document.currentScript.dataset.study
 const shellId = document.currentScript.dataset.release
-const pages = {home:'研究总览','research-health':'RSI 研究评测','system-monitor':'系统监控',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
+const pages = {home:'研究总览','research-health':'RSI 研究评测',benchmark:'基准评测','system-monitor':'系统监控',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
 const seeds = [17,29,43]
 const repo = 'https://github.com/risogorrindo634-commits/panel-lab'
 const safe = v => String(v).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
@@ -22,7 +22,7 @@ const sub = s => `<p class="note">${s}</p>`
 const chips = elems => `<div class="chips">${elems.join('')}</div>`
 const details = (title,body,open=false) => `<details${open?' open':''}><summary>${safe(title)}</summary>${body}</details>`
 const table = (labels,rows,cl='') => {
- const compact=cl==='tree-pairs'||cl==='primary-list'||cl==='all-arms'||cl==='mechanism-pairs'||cl==='reference-table'
+ const compact=cl==='tree-pairs'||cl==='primary-list'||cl==='all-arms'||cl==='mechanism-pairs'||cl==='reference-table'||cl==='bm-table'
  const heading=i=>compact?` data-heading="${safe(labels[i])}"`:''
  const heads=labels.map(t=>`<th scope="col">${safe(t)}</th>`).join('')
  const body=rows.map(cells=>`<tr>${cells.map((t,i)=>`<td${heading(i)}>${t}</td>`).join('')}</tr>`).join('')
@@ -2236,6 +2236,336 @@ function windowDecision(key){
  <p>${a('timeline/window-study/'+spec.key,'查看这一批的逐项记录 →')}　${a('system-monitor/'+spec.key,'系统监控 →')}</p></section>`
 }
 
+const benchmarkCatalog={"datasets":{"vk_lsvd":"VK-LSVD","yambda_5b":"Yambda 5B"},"reports":[],"schema":1};
+// 02 §3、04 §1、07 §5.4。只排列已核验的公开指标。判定按原报告逐期、逐对照保留。
+const researchBenchmark=(()=>{
+ 'use strict'
+ const roles=['frozen','same_input']
+ const phases=['out_of_time','train_holdout','locked']
+ const target=0.200
+ const unit=x=>Number.isFinite(x)&&x>=0&&x<=1
+ const diff=x=>Number.isFinite(x)&&Math.abs(x)<=1
+ const scores=x=>!!x&&unit(x.auc)&&unit(x.ap)
+ const usable=x=>x?.verified===true&&x.stop===false
+ const training=x=>usable(x)&&x.queries===0&&x.predictions===0
+ const tie=x=>x.contrasts.frozen.reference===x.contrasts.same_input.reference
+ const gap=contrast=>diff(contrast?.mean_d_auc)?target-contrast.mean_d_auc:null
+ const base='yambda_5b'
+
+ // 原跨期摘要只含配对差。专家消融与强树是不同问题，不能充当第三份树证据。
+ function historical(x){
+   if(!usable(x)||!Array.isArray(x.evidence)||x.evidence.length!==6)return null
+   const periods=[]
+   for(const anchor of [23,27]){
+     const contrasts={}
+     for(const role of roles){
+       const found=x.evidence.filter(z=>z.week===anchor&&z.factor===role)
+       const p=found[0]
+       if(found.length!==1||p.candidate!=='joint_E'||p.n_pairs!==3||
+         !p.reference||!diff(p.mean_d_auc)||!diff(p.mean_d_ap)||!p.verdict||!p.direction)return null
+       contrasts[role]=p
+     }
+     periods.push({anchor,metrics:null,contrasts})
+   }
+   return {id:'e',dataset:base,task:'drop_50',contract:'1.1',phase:'out_of_time',
+     candidate:'joint_E',seed_count:3,date:x.date,periods,route:'round'}
+ }
+
+ // 先按研究评测中含人群、特征和配方的完整比较键分组。即使展示名相同也不并线。
+ function history(series,scopeKey){
+   return series.flatMap(rows=>{
+     if(!rows.length)return []
+     const s=rows[0].scope
+     if(s.dataset!=='Yambda 5B'||s.split!=='train_holdout'||s.task!=='drop_50')return []
+     const key=scopeKey(s)
+     if(!rows.every(r=>scopeKey(r.scope)===key)||new Set(rows.map(r=>r.study)).size!==rows.length)return []
+     const points=rows.map(r=>{
+       const ok=training(r)&&r.ready===true&&r.complete===true&&r.bound===true&&
+         !!r.primary&&r.arms[2]===r.primary&&scores(r.scores)
+       return {id:r.key,study:r.study,name:r.title,candidate:r.primary,tag:r.tag,number:r.number,
+         date:r.date,route:'timeline/'+r.key,decision:'decisions/'+r.key,
+         metrics:ok?{auc:r.scores.auc,ap:r.scores.ap}:null,
+         fixed:ok&&diff(r.scores.fixedAuc)&&diff(r.scores.fixedAp)?
+           {auc:r.scores.fixedAuc,ap:r.scores.fixedAp}:null,
+         tree:ok&&r.audited===true&&diff(r.scores.treeAuc)?r.scores.treeAuc:null,
+         steps:r.steps,reason:ok?'':r.stop?'已停止':r.verified?'身份或指标待核对':'待整批核验'}
+     })
+     return [{id:'series-'+s.id,dataset:base,phase:'train_holdout',task:s.task,contract:s.contract,
+       name:'五窗 · 第 '+rows[0].number+'–'+rows.at(-1).number+' 轮',weeks:s.anchors,
+       seed_count:s.seeds.length,holdout:s.holdout,points,date:points.at(-1).date}]
+   })
+ }
+
+ // 换窗会变更训练行、步数和可见范围。每种方案独立成组，绝不继承五窗强树。
+ function windowStudy(spec,prep,run,means){
+   const [dataset,layout,weeks]=prep
+   if(layout==='capacity'||!run||spec.study!==run.study)return null
+   const main=means?.find(x=>x.arm===spec.primary),e=means?.find(x=>x.arm==='joint_E')
+   const ok=training(run)&&!!spec.audit&&scores(main)&&scores(e)&&means.every(scores)&&
+     new Set(means.map(x=>x.arm)).size===means.length
+   const label=({dense:'连续',disjoint_targets:'错开目标周',recent:'最近'})[layout]||'单独登记'
+   const name=label+' · '+weeks.length+' 窗'
+   const point={id:spec.key,study:spec.study,name,candidate:spec.primary,tag:main?.tag||spec.primary,
+     date:run.date,route:'timeline/window-study/'+spec.key,decision:'decisions/window-study/'+spec.key,
+     metrics:ok?{auc:main.auc,ap:main.ap}:null,
+     fixed:ok?{auc:main.auc-e.auc,ap:main.ap-e.ap}:null,tree:null,
+     steps:ok?run.rows[0].expected_steps:null,arms:ok?means:null,
+     reason:ok?'':run.stop?'已停止':'待整批核验'}
+   return {id:spec.key,dataset,task:spec.task,contract:spec.version,phase:'train_holdout',name,weeks,
+     holdout:weeks.at(-1),date:run.date,seed_count:3,points:[point]}
+ }
+
+ function assemble(catalog,previous,series,windows,preparations){
+   const all=new Map(Object.entries(catalog.datasets).map(([key,name])=>
+     [key,{key,name,groups:[],preparations:[]}]))
+   for(const entry of preparations){
+     if(!all.has(entry.dataset))all.set(entry.dataset,{key:entry.dataset,name:entry.dataset,groups:[],preparations:[]})
+     all.get(entry.dataset).preparations.push(entry)
+   }
+   const entries=[historical(previous),...catalog.reports.map(r=>({...r,id:'report-'+r.evidence})),
+     ...series,...windows]
+   const seen=new Set()
+   for(const r of entries.filter(Boolean)){
+     const d=all.get(r.dataset)
+     const k=JSON.stringify([r.dataset,r.phase,r.id])
+     if(!d||!phases.includes(r.phase)||seen.has(k))throw Error('07 §5.4 基准来源不明或重复')
+     seen.add(k)
+     d.groups.push(r)
+   }
+   for(const d of all.values())d.groups.sort((a,b)=>Date.parse(b.date)-Date.parse(a.date))
+   return [...all.values()]
+ }
+ function select(all,parts){
+   const [key,phase='out_of_time',group,anchor]=parts
+   const d=all.find(r=>r.key===(key??base))
+   if(!d||!phases.includes(phase)||parts.length>4)return null
+   const options=d.groups.filter(r=>r.phase===phase)
+   const chosen=group!==undefined?options.find(r=>r.id===group):
+     options.find(r=>!r.points||r.points.some(t=>t.metrics))??options[0]
+   if(group!==undefined&&!chosen)return null
+   const periods=chosen?.periods||[]
+   const period=anchor!==undefined?periods.find(p=>String(p.anchor)===anchor):periods.at(-1)
+   if(anchor!==undefined&&!period)return null
+   return {d,phase,options,chosen,period}
+ }
+ // 只给连续且同口径的已登记主候选画线。未完成、未对齐的轮次留白。
+ function segments(points,field){
+   const chunks=[]
+   let run=[]
+   for(const [i,t] of points.entries()){
+     const val=t.metrics?.[field]
+     if(unit(val))run.push({i,val})
+     else if(run.length){chunks.push(run);run=[]}
+   }
+   if(run.length)chunks.push(run)
+   return chunks
+ }
+ return {phases,roles,target,tie,gap,historical,history,windowStudy,assemble,select,segments}
+})()
+
+// 07 §5.4。首屏先给出证据所在阶段和对照，再展示可解释的差值。
+const bmLabel={out_of_time:'跨期验证',train_holdout:'训练内留出',locked:'独立锁定'}
+const bmRef={frozen:'冻结强树',same_input:'同输入强树'}
+const bmGoal='+'+num(researchBenchmark.target,3)
+const bmPct=x=>Number.isFinite(x)?num(100*x,2)+'%':'未公开'
+const bmArm=x=>x?.startsWith('joint_')?x.slice(6):x
+const bmTask=x=>x==='drop_50'?'未来四周活跃下降':x
+const bmLink=(key,title,active)=>`<a href="#${safe(key)}"${active?' aria-current="page"':''}>${safe(title)}</a>`
+const bmPath=(d,phase)=>'benchmark/'+d.key+'/'+phase
+const bmCite=report=>report.route?a(report.route,'查看原始比较 →'):
+ ext(repo+'/blob/main/doc/research/benchmark.json','公开汇总')
+function bmData(){
+ const preparations=systemCatalog.preparations.map(([dataset,mode,weeks],i)=>({
+   dataset,weeks,mode,state:monitorData?.preparations[i]?.[2]??null
+ }))
+ const windows=systemCatalog.studies.flatMap(spec=>{
+   const item=sysItem(spec.key),design=plans.find(p=>p.key===spec.design)?.design
+   if(!item||!design)return []
+   const means=item.run.verified&&!item.run.stop&&spec.audit?roundMeans({info:item.run,design}).map((v,i)=>({
+     arm:design[i][0],tag:bmArm(design[i][0]).length===1?bmArm(design[i][0]):v.k.split(' · ')[0],
+     auc:v.auc,ap:v.ap
+   })):[]
+   return [researchBenchmark.windowStudy(spec,systemCatalog.preparations[spec.prep],item.run,means)]
+ })
+ return researchBenchmark.assemble(benchmarkCatalog,statusInfo,
+   researchBenchmark.history(healthData(),researchHealth.scopeKey),windows,preparations)
+}
+function bmMetric(title,value,hint,tone=''){
+ return `<div class="bm-metric ${tone}"><span>${safe(title)}</span><strong${value==null?' class="bm-absent"':''}>${safe(value??'未公开')}</strong>
+   <small>${safe(hint)}</small></div>`
+}
+function bmSummary(metrics,delta){
+ const head=metrics?.top5
+ return `<div class="bm-metrics">${metrics?
+    bmMetric('AUC',num(metrics.auc),delta?'对冻结强树 '+signed(delta.mean_d_auc):'主候选 · 种子均值')+
+    bmMetric('AP',num(metrics.ap),delta?'对冻结强树 '+signed(delta.mean_d_ap):'精确率–召回率摘要'):
+    bmMetric('ΔAUC',signed(delta.mean_d_auc),'单网 − 冻结强树','bm-main')+
+    bmMetric('ΔAP',signed(delta.mean_d_ap),'单网 − 冻结强树')}
+    ${bmMetric('Lift@5%',head?num(head.lift,3)+'×':null,head?'人群正例率 '+bmPct(metrics.positive_rate):'需前 5% 精确率和正例率')}
+    </div>${head?`<p class="bm-foot">得分前 5% 的精确率 ${bmPct(head.precision)}，召回率 ${bmPct(head.recall)}。</p>`:''}`
+}
+function bmPinned(d,phase,group,period){
+ const base=bmPath(d,phase)+'/'+group.id+'/'
+ const r=period.contrasts,stamp=group.date.slice(0,10)
+ const info=researchBenchmark.tie(period)?'两个对照使用相同树配置，不重复计为独立证据。':'两种强树分别列示。'
+ const rows=researchBenchmark.roles.map(key=>{
+   const x=r[key],gap=researchBenchmark.gap(x)
+   const distance=gap===0?'恰好到线':gap>0?'还差 '+num(gap):'已超 '+num(-gap)
+   return ['<b>'+bmRef[key]+'</b><small>'+safe(x.reference)+'</small>',signed(x.mean_d_auc),
+     signed(x.mean_d_ap),distance,safe(x.direction)+' · '+safe(x.verdict)]
+ })
+ return `<div class="bm-panel">
+  <div class="bm-sub"><h2>单网 ${safe(bmArm(group.candidate))} 对强 GBDT</h2>
+   <div class="bm-tabs" role="group" aria-label="评测锚点">${group.periods.map(p=>
+     bmLink(base+p.anchor,'第 '+p.anchor+' 期',period===p)).join('')}</div>
+  </div>
+  <p class="bm-note">${safe(bmTask(group.task))}　·　契约 ${safe(group.contract)}　·　${group.seed_count} 对种子　·　${safe(stamp)}</p>
+  ${bmSummary(period.metrics,r.frozen)}
+  ${bmTarget(group,period,base)}
+ </div>
+ <div class="bm-sub"><h2>第 ${period.anchor} 期的两个对照</h2>${bmCite(group)}</div>
+ ${table(['对照','ΔAUC','ΔAP','距 '+bmGoal+' 线','评测器结论'],rows,'bm-table')}
+ <p class="bm-note">${safe(info)}${period.metrics?'':'历史报告仅公开逐期均差，绝对 AUC、AP 和置信区间未公开。'}</p>
+ ${group.evidence?details('核对报告范围',sub('比较范围摘要 '+code(group.scope)+'<br>公开证据摘要 '+code(group.evidence))):''}`
+}
+// 每期都显示原始差值和目标刻度，指针按真实距离定位。点估计不替代严格判定。
+function bmTarget(group,period,base){
+ const roles=researchBenchmark.roles
+ const values=group.periods.flatMap(p=>roles.map(k=>p.contrasts[k].mean_d_auc))
+ const floor=Math.min(0,...values),ceil=Math.max(researchBenchmark.target,...values)
+ const x=value=>5+(value-floor)/(ceil-floor)*990
+ const lines=group.periods.flatMap(p=>(researchBenchmark.tie(p)?roles.slice(0,1):roles).map(k=>{
+   const val=p.contrasts[k].mean_d_auc
+   const name='第 '+p.anchor+' 期'+(researchBenchmark.tie(p)?' · 双树':' · '+bmRef[k])
+   return `<a class="bm-gauge" href="#${safe(base+p.anchor)}"${period===p?' aria-current="true"':''}>
+     <span>${safe(name)}</span>
+     <svg viewBox="0 0 1000 24" preserveAspectRatio="none" aria-hidden="true">
+       <path class="bm-track" d="M5 12H995"/>
+       <path class="bm-fill" d="M${x(0)} 12H${x(val)}"/>
+       <path class="bm-tick" d="M${x(0)} 3V21M${x(researchBenchmark.target)} 1V23"/>
+       <path class="bm-pin" d="M${x(val)} 12h0.01"/>
+     </svg><b>${signed(val)}</b></a>`
+ }))
+ return `<div class="bm-axis"><strong>逐期 ΔAUC</strong><span>挑战线 ${bmGoal}</span></div>
+   ${lines.join('')}
+   <p class="bm-note">挑战要求跨期与独立锁定逐期通过，两项 ΔAUC 均须严格高于 ${bmGoal}。距离按点估计计算。</p>`
+}
+
+function bmSpark(points,key,label){
+ const chunks=researchBenchmark.segments(points,key)
+ const values=chunks.flat().map(d=>d.val)
+ if(!values.length)return ''
+ const lo=Math.min(...values),hi=Math.max(...values)
+ const x=i=>10+i/Math.max(1,points.length-1)*440
+ const y=v=>hi===lo?49:87-(v-lo)/(hi-lo)*76
+ const marks=chunks.map(part=>{
+   const path=part.map(({i,val})=>x(i)+','+y(val)).join(' ')
+   return `<polyline points="${path}"/>`+part.map(({i,val})=>
+     `<circle cx="${x(i)}" cy="${y(val)}" r="4"><title>第 ${points[i].number} 轮 · ${num(val)}</title></circle>`).join('')
+ }).join('')
+ const desc=points.map(p=>'第 '+p.number+' 轮 '+num(p.metrics?.[key])).join('，')
+ return `<div class="bm-spark"><div><b>${label}</b><span>${num(lo)} – ${num(hi)}</span></div>
+   <svg viewBox="0 0 460 98" role="img" aria-label="${safe(label+'，'+desc)}">
+    <path d="M10 11H450 M10 49H450 M10 87H450"/>${marks}
+   </svg><div><span>第 ${points[0].number} 轮</span><span>第 ${points.at(-1).number} 轮</span></div></div>`
+}
+function bmTraining(g){
+ const pts=g.points,latest=pts.at(-1),p=pts.filter(t=>t.metrics).at(-1)
+ const meta=`${safe(bmTask(g.task))}　·　契约 ${safe(g.contract)}　·　${g.seed_count} 个种子　·　第 ${g.holdout} 周留出`
+ const scope=sub('训练锚点为第 '+g.weeks.join('、')+' 周。每轮只取预登记主候选和固定末轮，平均种子指标。'+
+   '换窗会改变监督人群与步数，训练内留出不用于判定挑战。')
+ const name=t=>[t.number?'第 '+t.number+' 轮':null,t.tag,t.name].filter(Boolean).join(' · ')
+ if(!p)return `<div class="bm-panel"><h2>${safe(name(latest))}</h2><p class="bm-note">${meta}</p>
+   <p class="bm-wait">${safe(latest.reason)}，暂不展示局部成绩。</p>
+   ${a(latest.route,'查看实验进度 →')}${scope}</div>`
+ const r=p.metrics,first=pts.find(t=>t.metrics)
+ const compare=(field)=>signed(r[field]-first.metrics[field])
+ const delta=t=>t.fixed?signed(t.fixed.auc)+' / '+signed(t.fixed.ap):'—'
+ const tree=t=>Number.isFinite(t.tree)?signed(t.tree):'未配对'
+ const detail=p.arms?table(['单网','AUC','AP','配置编号'],p.arms.map(x=>[
+     safe(x.tag)+(x.arm===p.candidate?' '+badge('预登记主候选','good'):''),num(x.auc),num(x.ap),code(x.arm)
+   ]),'bm-table'):
+   table(['轮次与主候选','AUC','AP','对 E 的 ΔAUC / ΔAP','对树 ΔAUC','证据'],pts.map(t=>[
+     a(t.decision,'第 '+t.number+' 轮 · '+t.tag)+'<small>'+safe(t.name)+'</small>',
+     num(t.metrics?.auc),num(t.metrics?.ap),delta(t),tree(t),a(t.route,t.metrics?'记录 ↗':t.reason)
+   ]),'bm-table')
+ const watch=pts.length>1&&p!==first
+ return `<div class="bm-panel">
+  <div class="bm-sub"><h2>${safe(name(p))}</h2>${a(p.decision,'查看决策依据 →')}</div>
+  <p class="bm-note">${meta}　·　每次 ${p.steps.toLocaleString('zh-CN')} 步</p>
+  ${bmSummary(r)}
+  <div class="bm-baseline"><span>对固定单网 E 的 ΔAUC / ΔAP　<b>${delta(p)}</b></span>
+    <span>对同范围 GBDT 的 ΔAUC　<b>${tree(p)}</b></span></div>
+  ${p===latest?'':sub('本组最近一轮'+safe(latest.reason)+'，摘要保留上一轮核验结果。')}
+ </div>
+ ${watch?`<div class="bm-sub"><h2>同范围主候选的变化</h2></div>
+   <p class="bm-note">第 ${first.number} 轮至第 ${p.number} 轮，AUC 变化 ${compare('auc')}，AP 变化 ${compare('ap')}。两图各用自己的纵轴范围。</p>
+   <div class="bm-trends">${bmSpark(pts,'auc','AUC')}${bmSpark(pts,'ap','AP')}</div>`:''}
+ <div class="bm-sub"><h2>${p.arms?'同批单网明细':'逐轮基准记录'}</h2>${p.arms?a(p.route,'逐种子证据 →'):a('research-health/'+g.id.slice(7)+'/all','研究评测 →')}</div>
+ ${detail}${scope}
+ <p class="bm-note">E 为固定单网。强树差值仅在同范围配对核验后展示。缺少头部汇总和强树 AP 的轮次不补算。</p>`
+}
+function bmNone(d,phase){
+ const available=Object.keys(bmLabel).filter(k=>d.groups.some(r=>r.phase===k))
+ const message=phase==='locked'?'独立锁定结论只取已公开的独立评测。':
+   phase==='out_of_time'?'训练内表现不能替代跨期双树报告。':'窗口准备和训练中途的快照都不计作成绩。'
+ const prep={done:'准备完成',running:'准备中',failed:'准备失败'}
+ const tracks=d.preparations.map(t=>[
+   safe(({dense:'连续',recent:'最近',disjoint_targets:'错开目标周',capacity:'单窗容量核对'})[t.mode]??t.mode),
+   t.weeks.length+' 窗',safe(prep[t.state]??'暂无记录')])
+ return `<div class="bm-panel bm-wait"><h2>尚无${bmLabel[phase]}成绩</h2>
+   <p>${message}</p>${available.map(k=>a(bmPath(d,k),'查看'+bmLabel[k]+' →')).join('　')}</div>
+   ${tracks.length&&!d.groups.length?`<div class="bm-sub"><h2>数据准备</h2>${a('system-monitor','系统监控 →')}</div>
+   ${table(['排布','训练范围','快照状态'],tracks,'bm-table')}
+   ${sub('准备进度与评测分开记录。单窗容量核对不参与模型选优。')}`:''}`
+}
+
+function benchmarkPage(parts){
+ const all=bmData(),pickOne=researchBenchmark.select(all,parts)
+ if(!pickOne)return tip('未找到这份基准记录',a('benchmark','返回基准评测 →'))
+ const {d,phase,options,chosen:g,period}=pickOne
+ const base=bmPath(d,phase)
+ const dataset=pick('bm-dataset','数据集',all.map(x=>[bmPath(x,phase),x.name]),base)
+ const groups=options.length>1?pick('bm-scope',phase==='train_holdout'?'比较范围':'评测报告',
+   options.map(z=>[base+'/'+z.id,[z.name||z.candidate,'契约 '+z.contract,
+     z.task!=='drop_50'?z.task:null,!z.points?z.date:null,z.points&&!z.points.some(t=>t.metrics)?'待核验':null].filter(Boolean).join(' · ')]),
+   base+'/'+g.id):''
+ const nav=researchBenchmark.phases.map(k=>bmLink(bmPath(d,k),bmLabel[k],phase===k)).join('')
+ const guide=`<div class="bm-key">
+  <div><b>AUC</b><p>衡量正负样本的排序能力。Δ 为同一评测期内单网减对照，正数代表点估计更高。</p></div>
+  <div><b>AP 与 PR</b><p>用平均精确率 AP 概括精确率–召回率表现。完整 PR 曲线需要逐阈值数据，无法从 AP 还原。</p></div>
+  <div><b>Lift@5%</b><p>按预测分数排序，取前 5% 用户的精确率除以同一人群的正例率。不同人群的倍数不直接排名。</p></div></div>
+  ${sub('判定沿用评测器原文。缺失不记作零，合成样例不参与。'+a('method','查看口径与证据 →'))}`
+ return `<section class="bm">${intro('Benchmark · '+all.length+' 个公开数据集','基准评测',
+   '按数据集追踪纯单网的排序表现、头部覆盖与强树差距。',dataset)}
+   <div class="bm-bar"><div class="bm-tabs" role="group" aria-label="评测阶段">${nav}</div>${groups}</div>
+   ${!g?bmNone(d,phase):period?bmPinned(d,phase,g,period):bmTraining(g)}
+   ${bmCoverage(all,phase)}${details('如何阅读 AUC、AP 和 Lift@5%',guide)}
+ </section>`
+}
+
+// 每个数据集与任务取该阶段最新的完整公开结果。按登记顺序展示，不跨域排名。
+function bmCoverage(all,phase){
+ const list=all.flatMap(d=>{
+   const tasks=new Set(d.groups.filter(g=>g.phase===phase).map(g=>g.task))
+   if(!tasks.size)return [[a(bmPath(d,phase),d.name),'暂无报告','—','—','—','—','—']]
+   return [...tasks].map(task=>{
+     const group=d.groups.find(g=>g.task===task&&g.phase===phase&&(!g.points||g.points.some(p=>p.metrics)))
+     if(!group)return [a(bmPath(d,phase),d.name),'待整批核验','—','—','—','—','—']
+     const period=group.periods?.at(-1),point=group.points?.filter(p=>p.metrics).at(-1)
+     const metric=period?.metrics??point?.metrics,delta=period?.contrasts.frozen.mean_d_auc??point?.tree
+     const code=period?'第 '+period.anchor+' 期 · '+bmArm(group.candidate):group.name+' · '+point.tag
+     return [a(bmPath(d,phase)+'/'+group.id,d.name)+'<small>'+safe(bmTask(task))+'</small>',
+       safe(code),safe(group.contract),num(metric?.auc),num(metric?.ap),
+       metric?.top5?num(metric.top5.lift,3)+'×<small>正例率 '+bmPct(metric.positive_rate)+'</small>':'—',
+       Number.isFinite(delta)?signed(delta):'—']
+   })
+ })
+ return `<div class="bm-sub"><h2>各数据集 · ${bmLabel[phase]}</h2></div>
+ ${table(['数据集与任务','最近核验','契约','AUC','AP','Lift@5%',phase==='train_holdout'?'对树 ΔAUC':'对冻结树 ΔAUC'],list,'bm-table')}
+ ${sub('每个任务列出本阶段最近的完整记录，跨期报告取末期。不同数据集、人群或协议分开解读。横线表示证据缺失。')}`
+}
+
 
 function directionsHome(){
  return `<section class="route-summary" aria-label="并行研究路线">
@@ -3715,6 +4045,7 @@ function render(initial=false){
  const extra=lookupRound(k)
  const scoped=!!extra||k==='round'||k==='pwm'||k==='pilot'||(k==='bridge'&&!!bridgeInfo)||(k==='grouping'&&!!groupingInfo)
  if(route==='research-health'){nav=route;content=healthPage(k,p)}
+ else if(route==='benchmark'){nav=route;content=benchmarkPage(here.split('/').slice(1))}
  else if(route==='system-monitor'){nav=route;content=systemPage(k,p)}
  else if(route==='pwm'&&k==='next-full'){nav='routes';title='历史分布预训练';content=nextMethods()}
  else if(route==='pwm'&&k==='window-study'){nav='routes';title='用户状态演化模型 · 窗口复验';content=windowPage(p)}
@@ -3865,6 +4196,7 @@ function interactions(){
    }
    if(t.id==='reference-picker')location.hash='pwm/baseline-guide'+(t.value?'/'+t.value:'')
    if(t.id==='series-picker')location.hash=publicPath(t.value)
+   if(t.id==='bm-dataset'||t.id==='bm-scope')location.hash=t.value
    if(t.id==='compare')location.hash='question/'+selected+'/'+t.value
    if(t.id==='decide-pick')location.hash='process/decisions/'+t.value
    if(t.id==='timeline-pick')location.hash='process/timeline/'+t.value
@@ -3987,7 +4319,7 @@ async function refresh(manual=false){
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
-   else if(changed&&(currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
+   else if(changed&&(currentPath.startsWith('benchmark')||currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
      /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||(telemetryChanged&&currentPath==='home')||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
