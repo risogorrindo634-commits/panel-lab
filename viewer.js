@@ -1185,7 +1185,7 @@ function windowRecall(item){
  const {run,spec}=item
  const note=spec.memory,links=windowMemory[systemCatalog.studies.indexOf(spec)]
  const title=windowTitle(spec)
- const header=intro('研究方法 · 多窗训练内留出','研究记忆',
+ const header=intro('研究方法 · 训练内留出','研究记忆',
    '按真实提案找回五窗实验中的可复用对照。更换数据、窗口或输入时，原结论都要重新检验。',
    a('research-health','← RSI 研究评测'))
  const trail=sysTabs('research-health/memory',item)
@@ -1820,6 +1820,24 @@ const systemMonitor=(()=>{
    assert(found.length===1&&(!found[0].primary||found[0].primary===spec.primary))
    return found[0]
  }
+ // 04 §4。同一末窗可有新问题，只共享训练视图，不能把容量批次改称模型验证。
+ function studyWindow(definitions,spec){
+   const fields=definitions.preparations[spec.prep]
+   const i=definitions.studies.indexOf(spec)
+   assert(i>=0)
+   const prior=definitions.studies.slice(0,i).filter(s=>s.prep===spec.prep)
+   if(!Object.hasOwn(spec,'same_window_as')){
+     if(fields[1]==='capacity')assert(!prior.length&&spec.design==='weekpair'&&spec.memory===null)
+     return fields
+   }
+   const old=prior[0]
+   assert(fields[1]==='capacity'&&prior.length===1&&old.key===spec.same_window_as&&
+     old.design==='weekpair'&&old.memory===null&&old.audit&&old.audit!==spec.audit&&
+     old.version===spec.version&&old.task===spec.task&&
+     ['key','study','proposal'].every(k=>old[k]!==spec[k])&&
+     spec.design==='boundary'&&spec.primary==='pwm_boundary_half_step'&&same(spec.memory?.use,[]))
+   return [fields[0],'single',fields[2]]
+ }
  async function validate(data,old,definitions,plans,history,checkTraining,sha){
    if(data===undefined){assert(!old);return}
    exact(data,'schema at preparations batches digest')
@@ -1849,8 +1867,7 @@ const systemMonitor=(()=>{
      const spec=definitions.studies[i], run=b.progress, was=retained?.batches[i]
      const design=plan(definitions,plans,spec).design
      assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
-     const capacity=definitions.preparations[spec.prep][1]==='capacity'
-     if(capacity)assert(spec.design==='weekpair'&&spec.memory===null)
+     const capacity=studyWindow(definitions,spec)[1]==='capacity'
      checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity)
      if(was){
        const order={queued:0,reserved:1,started:2,settled:3,failed:3}
@@ -2003,7 +2020,7 @@ const systemMonitor=(()=>{
    if(!total)return null
    return {parts,before,total,count:rows.length,settled:batch.progress.rows.filter(r=>r.state==='settled').length}
  }
- return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan,timing}
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan,timing,studyWindow}
 })()
 
 // 07§5.4。观测不驱动调度。卡时、累计 CPU 时间和设备采样分别展示。
@@ -2044,9 +2061,9 @@ function sysDuration(n){
  const t=Math.round(n)
  return [t>=3600?Math.floor(t/3600)+' 小时':'',Math.floor(t/60)%60+' 分',t%60+' 秒'].filter(Boolean).join(' ')
 }
-function sysPrep(i){
- const [dataset,mode,weeks]=systemCatalog.preparations[i]
- return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对'})[mode]
+function sysPrep(i,spec){
+ const [dataset,mode,weeks]=spec?systemMonitor.studyWindow(systemCatalog,spec):systemCatalog.preparations[i]
+ return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对',single:'独立末窗'})[mode]
 }
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
 // 04 §4。只对已登记的配对给出开发建议。旁支和交互项用于解释，不能倒选主候选。
@@ -2070,11 +2087,16 @@ const windowMechanisms={
    question:'比较不同周的同一天，能否比查看全部历史日更好地识别变化？',
    intro:'用最近四周每天的行为，查询此前八周同一相对日的位置。',
    method:'只关注同一周内位置，保留有效零值。另查对齐是否依赖行为次数。',
-   controls:'总量 AV、逐周错位 PX、不限位置 PA 和只看活跃与周龄 BS'}
+   controls:'总量 AV、逐周错位 PX、不限位置 PA 和只看活跃与周龄 BS'},
+ boundary:{label:'减半界线',candidate:'TH',checks:['AV','TW','TC','LH'],
+   question:'最近四周总量相同的用户，过去跌破这次减半界线的经历能帮助预判未来的下降吗？',
+   intro:'区分历史四周总量、到界线的距离和是否严格越过界线。',
+   method:'把此前八周的五段四周总量分别与最近四周总量的一半比较。',
+   controls:'总量 AV、滑动总量 TW、去掉严格指示 TC 和改用原水平 LH'}
 }
 const windowMechanism=spec=>windowMechanisms[spec.design]
-const windowTitle=spec=>sysPrep(spec.prep)+(windowMechanism(spec)?' · '+windowMechanism(spec).label:'')
-const windowCapacity=spec=>systemCatalog.preparations[spec.prep][1]==='capacity'
+const windowTitle=spec=>sysPrep(spec.prep,spec)+(windowMechanism(spec)?' · '+windowMechanism(spec).label:'')
+const windowCapacity=spec=>systemMonitor.studyWindow(systemCatalog,spec)[1]==='capacity'
 const windowOrigin=spec=>windowCapacity(spec)?
  ext(repo+'/blob/43ba2f0d3b5d3877b77273251eb6d7e53102ab6c/rsi/window_capacity.py','容量核对口径 →'):windowMechanism(spec)?
  ext(repo+'/blob/'+spec.release+'/doc/pwm/'+spec.design+'.md',windowMechanism(spec).label+'假设与反例 →'):a('pwm/weekpair','原五窗证据')
@@ -2179,6 +2201,7 @@ function windowPage(k){
      rows.some(r=>r.card_hours!=null)?num(rows.reduce((s,r)=>s+(r.card_hours??0),0),3):'—']
  })
  const base=item.capacity?'本批只核对单窗训练的时限与成本，保留全人群、完整观测期和预登记步数。不发布模型分数。':
+   spec.same_window_as?'只复用全人群末窗的训练视图。另行登记并完整训练全部对照，容量核对成绩不参与比较。仅比较本批留出结果，不替代多窗选优或跨期强树判定。':
    '窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。当前快照缺少该范围的配对强树，暂不报告对树收益。'
  const contrasts=scored?windowPairs(run,design,spec):run.verified?'':tip('只显示执行进度',
    '完整回传核验前不展示任何单次指标。失败尝试的结算卡时计入成本。')
@@ -2496,7 +2519,7 @@ const researchBenchmark=(()=>{
    const main=means?.find(x=>x.arm===spec.primary),e=means?.find(x=>x.arm==='joint_E')
    const ok=training(run)&&!!spec.audit&&scores(main)&&scores(e)&&means.every(scores)&&
      new Set(means.map(x=>x.arm)).size===means.length
-   const label=({dense:'连续',disjoint_targets:'错开目标周',recent:'最近'})[layout]||'单独登记'
+   const label=({dense:'连续',disjoint_targets:'错开目标周',recent:'最近',single:'独立末窗'})[layout]||'单独登记'
    const name=label+' · '+weeks.length+' 窗'+(mechanism?' · '+mechanism:'')
    const point={id:spec.key,study:spec.study,name,candidate:spec.primary,tag:main?.tag||spec.primary,
      date:run.date,route:'timeline/window-study/'+spec.key,decision:'decisions/window-study/'+spec.key,
@@ -2578,7 +2601,7 @@ function bmData(){
      arm:design[i][0],tag:bmArm(design[i][0]).length===1?bmArm(design[i][0]):v.k.split(' · ')[0],
      auc:v.auc,ap:v.ap
    })):[]
-   return [researchBenchmark.windowStudy(spec,systemCatalog.preparations[spec.prep],item.run,means,windowMechanism(spec)?.label)]
+   return [researchBenchmark.windowStudy(spec,systemMonitor.studyWindow(systemCatalog,spec),item.run,means,windowMechanism(spec)?.label)]
  })
  return researchBenchmark.assemble(benchmarkCatalog,statusInfo,
    researchBenchmark.history(healthData(),researchHealth.scopeKey),windows,preparations)
