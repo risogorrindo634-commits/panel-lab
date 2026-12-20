@@ -1,0 +1,62 @@
+{
+  "arch": {
+    "d_model": 256,
+    "layers": 6,
+    "heads": 8,
+    "ffn_mult": 2.6667,
+    "dropout": 0.1,
+    "numeric": "ple",
+    "num_bins": 32,
+    "field_dim": 16,
+    "grouping": "prefix",
+    "max_group_size": 32,
+    "max_groups": 24,
+    "chunk_size": 16,
+    "value_target": "binned",
+    "max_horizon": 2,
+    "max_periods": 64,
+    "calendar": false,
+    "missing_value": -101,
+    "drop_columns": [],
+    "attention": "joint",
+    "label_embed": "linear",
+    "label_classes": 64,
+    "temporal_contrast": "none",
+    "zero_row_embed": false
+  },
+  "pretrain": {
+    "horizons": [
+      1,
+      2
+    ],
+    "w_value": 1,
+    "w_event": 1,
+    "w_horizon": 0.5,
+    "field_mask_prob": 0.15,
+    "w_mcm": 0.5,
+    "hl_gauss_sigma": 0.75,
+    "w_jepa": 0,
+    "sigreg_weight": 1,
+    "sigreg_projections": 64
+  },
+  "sft": {
+    "readout": "query",
+    "aux_pretrain_weight": 0.1,
+    "rank_weight": 0,
+    "init": "pretrained",
+    "supervision": "last",
+    "decomp_mode": "none",
+    "num_factors": 0,
+    "decomp_weight": 0.5,
+    "aux_cont_dim": 0,
+    "aux_cont_weight": 0.2,
+    "aux_cont_delta": 1,
+    "ple_adapt": "none"
+  },
+  "train": {
+    "layer_decay": 1,
+    "head_lr_mult": 1,
+    "bf16": false,
+    "step_chunks": 1
+  }
+}
