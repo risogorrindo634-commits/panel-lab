@@ -353,7 +353,7 @@ def _health_assets(source, files, plans):
 
 def build(source: Path, study: Path, progress: Path, out: Path, check: bool = False, *,
           pilot: Path | None = None, bridge: Path | None = None, grouping: Path | None = None,
-          followup: list[Path] | None = None):
+          followup: list[Path] | None = None, system: Path | None = None):
     """只写新目录，不递归复制任何输入。脚本和数据中都不能夹带额外文件。"""
     raw = read(study)
     checked_study(raw)
@@ -374,6 +374,14 @@ def build(source: Path, study: Path, progress: Path, out: Path, check: bool = Fa
     require(files["viewer.js"].count(tree_marker) == 1, "强树留出占位符无效")
     files["viewer.js"] = files["viewer.js"].replace(tree_marker, encode(reference).rstrip())
     _health_assets(source, files, plans)
+    from tools import system_monitor
+    definitions = system_monitor.catalog(source)
+    token = b"/*__SYSTEM_MONITOR__*/"
+    require(files["viewer.js"].count(token) == 1, "系统监控入口不唯一")
+    resources = (b"const systemCatalog=" + encode(definitions).rstrip() + b";",
+                 read(source / "system.js"), read(source / "system-view.js"))
+    files["viewer.js"] = files["viewer.js"].replace(token, b"\n".join(resources))
+    files["study.css"] += b"\n" + read(source / "system.css")
     # 代码与记录各自版本化。页面更新时若脚本版本不再兼容，提示完整刷新。
     build_id = digest(encode({k: digest(v) for k, v in files.items()}))[:16]
     require(files["index.html"].count(b"__REV__") == 3, "资源版本占位符无效")
@@ -403,7 +411,12 @@ def build(source: Path, study: Path, progress: Path, out: Path, check: bool = Fa
             validate_followup(run, plan, history)
             history.append(run)
             latest["followups"].append(run)
+    if system is not None:
+        runs = [latest.get(k) for k in ("pilot", "bridge", "grouping")] + latest.get("followups", [])
+        latest["system"] = system_monitor.validate(
+            json.loads(read(system), object_pairs_hook=_unique), definitions, plans, runs)
     files["latest.json"] = encode(latest)
+    require(len(files["latest.json"]) <= 2_000_000, "快照超限，请按完整批次归档")
     files[".nojekyll"] = b""
     if check:
         require(not out.is_symlink() and out.is_dir() and {p.name for p in out.iterdir()} == set(files),
@@ -425,6 +438,7 @@ def main():
     parser.add_argument("--bridge", type=Path, help="第二轮组均值与跨周传递，单独核验 27 项执行摘要")
     parser.add_argument("--grouping", type=Path, help="第三轮字段分组，单独核验 15 项执行摘要")
     parser.add_argument("--followup", action="append", type=Path, help="第四轮起按登记顺序重复指定训练摘录")
+    parser.add_argument("--system", type=Path, help="仅接收去标识化的设备抽样、数据准备和窗口进度聚合")
     parser.add_argument("--check", action="store_true", help="只读核对现有快照")
     print("静态页面版本", build(**vars(parser.parse_args())))
 

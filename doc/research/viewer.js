@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id)
 const localCopy = !!$('embedded')
 const pinnedStudy = document.currentScript.dataset.study
 const shellId = document.currentScript.dataset.release
-const pages = {home:'研究总览','research-health':'RSI 研究评测',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
+const pages = {home:'研究总览','research-health':'RSI 研究评测','system-monitor':'系统监控',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
 const seeds = [17,29,43]
 const repo = 'https://github.com/risogorrindo634-commits/panel-lab'
 const safe = v => String(v).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
@@ -12,7 +12,8 @@ const num = (v,n=6) => Number.isFinite(v) ? v.toFixed(n) : '—'
 const idB = id => 'B'+String(id).padStart(2,'0')
 const time = (t,n=8) => new Date((t+28800)*1000).toISOString().slice(11,11+n)
 const stamp = s => new Date(Date.parse(s)+28800000).toISOString().slice(0,19).replace('T',' ')
-const a = (route,txt,cl='') => `<a class="${cl}" href="#${safe(route)}">${safe(txt)}</a>`
+const publicPath=key=>/^(timeline|decisions|lineage)(\/|$)/.test(key)?'process/'+key:key
+const a = (route,txt,cl='') => `<a class="${cl}" href="#${safe(publicPath(route))}">${safe(txt)}</a>`
 const ext = (url,txt) => `<a href="${safe(url)}" target="_blank" rel="noopener noreferrer">${safe(txt)} ↗</a>`
 const badge = (txt,cl='') => `<span class="badge ${cl}">${safe(txt)}</span>`
 const arrow = '<span class="go" aria-hidden="true">↗</span>'
@@ -83,7 +84,7 @@ function sound(){
    <path stroke="#b7512d" stroke-width="1.35" d="M84 38h8m-4-4v8M439 26h8m-4-4v8M296 218h8m-4-4v8"/></svg>`
 }
 function facts(rows){
- return `<div class="stats">${rows.map(([n,title,url])=>`<a href="#${url}"><strong>${n}</strong><span>${safe(title)}</span></a>`).join('')}</div>`
+ return `<div class="stats">${rows.map(([n,title,url])=>`<a href="#${publicPath(url)}"><strong>${n}</strong><span>${safe(title)}</span></a>`).join('')}</div>`
 }
 function home(){
  const trials=Object.values(R), ok=trials.filter(r=>!r.exit).length
@@ -102,7 +103,7 @@ function home(){
  ${sub('问题按原计划事后归类。不同问题可以复用同一对照。')}
  </div><div id="focus" class="focus" aria-live="polite">${feature(Q[selected])}</div></section>
  <section class="readmore"><h2>沿着证据回看</h2><div class="reads">
- ${[['18','一轮和两轮，是两条并行的假设','L2 尚未结清，L3 就已按原计划登记。'],['20','AUC 上升，为什么仍保留简单方案？','逐个种子核对 AP，回看事前的取舍标准。'],['13','加宽没有奏效，反例来自哪里？','两种读序下检验容量假设，保留不同意见。']].map(([id,title,text])=>`<a href="#decisions/${id}"><span class="id">B${id} ${arrow}</span><h3>${title}</h3><p>${text}</p></a>`).join('')}
+ ${[['18','一轮和两轮，是两条并行的假设','L2 尚未结清，L3 就已按原计划登记。'],['20','AUC 上升，为什么仍保留简单方案？','逐个种子核对 AP，回看事前的取舍标准。'],['13','加宽没有奏效，反例来自哪里？','两种读序下检验容量假设，保留不同意见。']].map(([id,title,text])=>`<a href="#process/decisions/${id}"><span class="id">B${id} ${arrow}</span><h3>${title}</h3><p>${text}</p></a>`).join('')}
  </div></section>`
 }
 function blip(t){
@@ -256,7 +257,7 @@ function lineage(){
    const y=42+h*i
    const spans=intervals.map(([l,r])=>`<rect rx="5" x="${xTime(l)}" y="${y+21}" width="${xTime(r)-xTime(l)}" height="11">
     <title>${time(l)}–${time(r)}</title></rect>`).join('')
-   return `<a href="#lineage/${q.id}" aria-label="${q.id} ${safe(q.short)}">
+   return `<a href="#process/lineage/${q.id}" aria-label="${q.id} ${safe(q.short)}">
     <rect class="row-bg" x="1" y="${y+1}" width="1140" height="${h-2}" rx="6"/>
     <text x="10" y="${y+31}" class="tid">${q.id}</text><text x="58" y="${y+31}">${safe(q.short)}</text>
     <g class="activity">${spans}</g></a>`
@@ -295,7 +296,7 @@ function timeline(id){
      return `<rect class="${t.exit?'failed':'strip'}" rx="1.5" x="${x(t.at)}" y="${n*5}" width="${w}" height="4"/>`
    }).join('')
    const h=Math.max(38,tracks.length*5+13),mid=y+h/2
-   const row=`<a href="#timeline/${v.id}" aria-label="${idB(v.id)} ${safe(v.title)}，${range(v)}" class="${b&&b.id===v.id?'current':''}">
+   const row=`<a href="#process/timeline/${v.id}" aria-label="${idB(v.id)} ${safe(v.title)}，${range(v)}" class="${b&&b.id===v.id?'current':''}">
    <rect class="row-bg" x="1" y="${y+1}" width="1142" height="${h-2}" rx="7"/>
    <text x="10" y="${mid+5}" class="tid">${idB(v.id)}</text>
    <text x="58" y="${mid+5}">${safe(v.title)}</text>
@@ -401,6 +402,7 @@ function pilotNext(){
  return a('pwm/bridge','第二轮拟训练 27 次，尚无真实训练回传 →')
 }
 function routeProgress(pwm){
+ if(pwm&&monitorData?.batches.length)return windowProgress()
  if(pwm&&currentRound())return followProgress(currentRound())
  if(pwm&&groupingInfo)return groupingProgress()
  if(pwm&&bridgeInfo)return bridgeProgress()
@@ -735,15 +737,17 @@ function researchHome(){
 }
 
 /*__RESEARCH_HEALTH__*/
+/*__SYSTEM_MONITOR__*/
 
 function directionsHome(){
  return `<section class="route-summary" aria-label="并行研究路线">
  ${healthSummary()}
+ ${systemTeaser()}
  ${researchMap()}
  ${researchHome()}
  <div class="linehead"><h2>两条建模路线与一项诊断</h2>${a('routes','查看全部分支 →')}</div>
  <div class="path-grid">${[false,true].map(pwm=>`<article class="route-brief">
- <h3><a href="#${pwm?(currentRound()?'pwm/'+currentRound().key:groupingInfo?'pwm/grouping':bridgeInfo?'pwm/bridge':'pwm'):'round'}"><span class="path-id">${pwm?'02':'01'}</span>
+ <h3><a href="#${pwm?(monitorData?.batches.length?'pwm/window-study':currentRound()?'pwm/'+currentRound().key:groupingInfo?'pwm/grouping':bridgeInfo?'pwm/bridge':'pwm'):'round'}"><span class="path-id">${pwm?'02':'01'}</span>
  ${pwm?'用户状态演化模型':'Yambda 单网与强树'}${arrow}</a></h3>
  ${routeProgress(pwm)}</article>`).join('')}</div>${questionRoom()}${agendaLink()}</section>`
 }
@@ -1591,12 +1595,19 @@ function agendaPage(focus){
 
 const backToRoutes=(area,tag)=>`<div class="crumb">${a('routes','← 研究路线')}<span>/</span>${safe(area)}<span>/</span>${safe(tag)}</div>`
 const sequenceName={explore:'Yambda · 训练探索',round:'Yambda · 跨期验证',pwm:'用户状态演化 · 合成验证',pilot:'用户状态演化 · 第一轮',bridge:'用户状态演化 · 第二轮',grouping:'用户状态演化 · 第三轮'}
-function selectSeries(tab,current='explore'){
+function selectSeries(tab,current='explore',batchId=null){
  const options=Object.entries(sequenceName).filter(([k])=>(k!=='pilot'||pilotInfo)&&(k!=='bridge'||bridgeInfo)&&(k!=='grouping'||groupingInfo)).map(([k,v])=>[k==='explore'?tab:tab+'/'+k,v])
  options.push(...followups.map(r=>[tab+'/'+r.key,'用户状态演化 · '+roundName(r)]))
- return `<div class="area-switch">${a('routes','← 研究路线')}${pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)}</div>`
+ for(const [i] of (monitorData?.batches??[]).entries()){
+   const spec=systemCatalog.studies[i]
+   options.push([tab+'/window-study/'+spec.key,'窗口复验 · '+sysPrep(spec.prep)])
+ }
+ const suffix=current==='explore'?(batchId?'/'+batchId:''):'/'+current
+ const modes=[['timeline','实验时间线'],['decisions','决策回放']].map(([name,label])=>
+   `<a href="#${safe(publicPath(name+suffix))}"${tab===name?' aria-current="page"':''}>${label}</a>`).join('')
+ return `<div class="area-switch"><div class="process-tabs" role="group" aria-label="研究过程视图">${modes}</div>${pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)}</div>`
 }
-const way=(url,name,desc,state='')=>`<a class="way" href="#${url}">
+const way=(url,name,desc,state='')=>`<a class="way" href="#${publicPath(url)}">
  <span><strong>${safe(name)}</strong>${state}</span><p>${safe(desc)}</p>${arrow}</a>`
 const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py'
 function routesPage(){
@@ -2178,7 +2189,12 @@ function focusTopic(){
  $('focus').innerHTML=feature(Q[selected])
 }
 function render(initial=false){
- const here=location.hash.slice(1)||'home'
+ const raw=location.hash.slice(1)||'home'
+ const newest=sysItem()
+ const focusSeries=newest?'window-study/'+newest.spec.key:currentRound()?.key||
+   (groupingInfo?'grouping':bridgeInfo?'bridge':pilotInfo?'pilot':'')
+ const here=raw==='process'?(focusSeries?'timeline/'+focusSeries:'timeline'):
+   raw.startsWith('process/')?raw.slice('process/'.length):raw
  if(here==='paper'){$('paper').focus();return}
  const [route,k,p]=here.split('/')
  let nav='home',content,title
@@ -2186,20 +2202,28 @@ function render(initial=false){
  const extra=lookupRound(k)
  const scoped=!!extra||k==='round'||k==='pwm'||k==='pilot'||(k==='bridge'&&!!bridgeInfo)||(k==='grouping'&&!!groupingInfo)
  if(route==='research-health'){nav=route;content=healthPage(k,p)}
+ else if(route==='system-monitor'){nav=route;content=systemPage(k,p)}
+ else if(route==='pwm'&&k==='window-study'){nav='routes';title='用户状态演化模型 · 窗口复验';content=windowPage(p)}
  else if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
  else if(route==='routes'&&k==='map'){nav='routes';title='研究路径图';content=researchMap(false,p)}
  else if(route==='routes'&&k==='branches'&&groupingInfo){nav='routes';title='按方向回看实验';content=branchesPage(p)}
  else if(route==='routes'){nav='routes';content=routesPage()}
+ else if((route==='timeline'||route==='decisions')&&k==='window-study'&&sysItem(p)){
+   nav=route
+   const spec=sysItem(p).spec
+   title=pages[route]+' · '+sysPrep(spec.prep)
+   content=selectSeries(route,'window-study/'+spec.key)+(route==='timeline'?windowPage(spec.key):windowDecision(spec.key))
+ }
  else if(route==='timeline'){
    nav='timeline'
    if(scoped)title='实验时间线 · '+(extra?roundName(extra):sequenceName[k])
-   content=scoped?stageHistory(k):selectSeries('timeline')+timeline(b?Number(k):null)
+   content=scoped?stageHistory(k):selectSeries('timeline','explore',b?Number(k):null)+timeline(b?Number(k):null)
  }
  else if(route==='lineage'){nav='timeline';title='并行假设';content=selectSeries('timeline')+lineage()}
  else if(route==='decisions'){
    nav='decisions'
    if(scoped)title='决策回放 · '+(extra?roundName(extra):sequenceName[k])
-   content=scoped?reasonHistory(k):selectSeries('decisions')+decisions(b?Number(k):20)
+   content=scoped?reasonHistory(k):selectSeries('decisions','explore',b?Number(k):20)+decisions(b?Number(k):20)
  }
  else if(route==='round'){nav='routes';title='Yambda 跨期验证';content=round()}
  else if(route==='pwm'&&(extra||(!k&&currentRound()))){nav='routes';const r=extra||currentRound();title='用户状态演化模型 · '+roundName(r);content=followPage(r)}
@@ -2222,7 +2246,15 @@ function render(initial=false){
  currentPath=here
  document.title=(title||pages[nav])+' · Panel Lab'
  document.querySelectorAll('nav a').forEach(el=>{
-    if(nav===el.dataset.page)el.setAttribute('aria-current','page')
+    const active=nav==='timeline'||nav==='decisions'
+    if(el.dataset.page==='process'){
+      const target=k==='window-study'&&sysItem(p)?'window-study/'+sysItem(p).spec.key:
+        route==='system-monitor'&&sysItem(k)?'window-study/'+sysItem(k).spec.key:
+        route==='pwm'&&extra?k:route==='round'?'round':route==='pwm'&&k==='yambda'?'pilot':
+        route==='pwm'&&['bridge','grouping'].includes(k)?k:''
+      el.href='#'+(active?publicPath(here):target?'process/timeline/'+target:'process')
+    }
+    if((active?'process':nav)===el.dataset.page)el.setAttribute('aria-current','page')
     else el.removeAttribute('aria-current')
  })
  const root=$('paper')
@@ -2317,10 +2349,10 @@ function interactions(){
      $('tx-view').innerHTML=temporalMap($('tx-mode').value,Number($('tx-week').value),Number($('tx-group').value))
    }
    if(t.id==='reference-picker')location.hash='pwm/baseline-guide'+(t.value?'/'+t.value:'')
-   if(t.id==='series-picker')location.hash=t.value
+   if(t.id==='series-picker')location.hash=publicPath(t.value)
    if(t.id==='compare')location.hash='question/'+selected+'/'+t.value
-   if(t.id==='decide-pick')location.hash='decisions/'+t.value
-   if(t.id==='timeline-pick')location.hash='timeline/'+t.value
+   if(t.id==='decide-pick')location.hash='process/decisions/'+t.value
+   if(t.id==='timeline-pick')location.hash='process/timeline/'+t.value
  })
  main.addEventListener('input',({target:t})=>{
    if(t.id==='query'||t.id==='errors'){
@@ -2355,6 +2387,10 @@ async function checksum(raw){
 function dataStamp(){
  const tag=localCopy?'离线快照 · ':''
  const footer=$('stamp')
+ if(currentPath.startsWith('system-monitor')||/^(pwm|timeline|decisions)\/window-study/.test(currentPath)){
+   footer.textContent=tag+(monitorData?'系统快照核对于 '+stamp(new Date(monitorData.at*1000).toISOString())+' 北京时间':'当前版本未收录设备遥测')
+   return
+ }
  const r=['pwm','pwm/agenda'].includes(currentPath)?currentRound():roundPath(currentPath)
  if(r){
    footer.textContent=tag+r.number+'核对于 '+stamp(r.info.date)+' 北京时间'+(overdue(r.info)?' · 快照超过 2 小时':'')
@@ -2410,11 +2446,14 @@ async function refresh(manual=false){
    const grouping=next.grouping
    checkGrouping(grouping,bridge,pilot,groupingInfo)
    const latest=checkFollowups(next.followups===undefined?[]:next.followups,pilot,bridge,grouping)
+   const resources=await systemMonitor.validate(next.system,monitorData,systemCatalog,plans,
+     [pilot,bridge,grouping,...latest.map(r=>r.info)],checkTraining,checksum)
+   const telemetryChanged=JSON.stringify(resources)!==JSON.stringify(monitorData)
    const checkedReview=await matchesReview(pilot)
    const aligned=await checkedTreeRuns([bridge,grouping,...latest.map(item=>item.info)])
    const pilotChanged=JSON.stringify(pilot)!==JSON.stringify(pilotInfo)||JSON.stringify(bridge)!==JSON.stringify(bridgeInfo)||
      JSON.stringify(grouping)!==JSON.stringify(groupingInfo)||JSON.stringify(latest)!==JSON.stringify(followups)
-   const start=!study, changed=pilotChanged||JSON.stringify(next.formal)!==JSON.stringify(statusInfo)||revision!==next.study
+   const start=!study, changed=telemetryChanged||pilotChanged||JSON.stringify(next.formal)!==JSON.stringify(statusInfo)||revision!==next.study
    if(revision!==next.study){
      const path='study-'+next.study+'.json'
      const raw=localCopy?embedded.raw:await getText(path)
@@ -2429,10 +2468,12 @@ async function refresh(manual=false){
    bridgeInfo=bridge
    groupingInfo=grouping
    followups=latest
+   monitorData=resources
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
-   else if(changed&&(currentPath.startsWith('research-health')||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
+   else if(changed&&(currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
+     /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||(telemetryChanged&&currentPath==='home')||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      const active=document.activeElement?.id

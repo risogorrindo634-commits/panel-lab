@@ -1,0 +1,74 @@
+{
+  "preparations": [
+    [
+      "yambda_5b",
+      "dense",
+      [
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ]
+    ],
+    [
+      "vk_lsvd",
+      "dense",
+      [
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20
+      ]
+    ],
+    [
+      "yambda_5b",
+      "disjoint_targets",
+      [
+        11,
+        15,
+        19
+      ]
+    ],
+    [
+      "yambda_5b",
+      "recent",
+      [
+        16,
+        17,
+        18,
+        19
+      ]
+    ]
+  ],
+  "studies": [
+    {
+      "key": "y9",
+      "prep": 0,
+      "version": "1.6",
+      "release": "68997c085e359252b6edc2667cd039199fed3d2f",
+      "study": "188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2",
+      "proposal": "3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386",
+      "pools": [
+        8,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "weekpair",
+      "primary": "pwm_volume_delta1",
+      "audit": null,
+      "diagnostic_until": 1797764950
+    }
+  ]
+}

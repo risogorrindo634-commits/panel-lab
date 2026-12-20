@@ -39,7 +39,7 @@ def extract(source, publication, code=None):
     plans, specs, notes, proofs = _inputs(source)
     packet = json.loads(pages.read(publication), object_pairs_hook=pages._unique)
     _check(type(packet) is dict and set(packet) <= {
-        "schema", "shell", "study", "formal", "pilot", "bridge", "grouping", "followups"}
+        "schema", "shell", "study", "formal", "pilot", "bridge", "grouping", "followups", "system"}
         and type(packet.get("schema")) is int and packet["schema"] == 1 and packet.get("study") == pages.REVIEWED
         and re.fullmatch("[0-9a-f]{16}", str(packet.get("shell", ""))), "要求公开快照")
     pages.validate(packet["formal"])
@@ -47,6 +47,10 @@ def extract(source, publication, code=None):
     _check(type(more) is list and len(more) <= len(plans), "轮次未登记")
     first = [packet.get(k) for k in ("pilot", "bridge", "grouping")]
     runs = first + more
+    if "system" in packet:
+        # 07§5.4。资源样本与不同窗口的训练不进入五窗模型记忆。
+        from tools import system_monitor
+        system_monitor.validate(packet["system"], system_monitor.catalog(source), plans, runs)
     code = source.parents[1] if code is None else code
     anchor = records._proposal(code, "pilot")["pair"]["pwm_mean"]
     compact = []

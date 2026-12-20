@@ -1,16 +1,22 @@
 # 公开研究手记
 
-[查看研究页](https://risogorrindo634-commits.github.io/panel-lab/) · [并行问题](https://risogorrindo634-commits.github.io/panel-lab/#lineage) · [决策回放](https://risogorrindo634-commits.github.io/panel-lab/#decisions/20) · [研究路线](https://risogorrindo634-commits.github.io/panel-lab/#routes) · [Yambda 跨期验证](https://risogorrindo634-commits.github.io/panel-lab/#round)
+[查看研究页](https://risogorrindo634-commits.github.io/panel-lab/) · [并行问题](https://risogorrindo634-commits.github.io/panel-lab/#process/lineage) · [决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions/20) · [研究路线](https://risogorrindo634-commits.github.io/panel-lab/#routes) · [Yambda 跨期验证](https://risogorrindo634-commits.github.io/panel-lab/#round)
 
 [用户状态演化模型](https://risogorrindo634-commits.github.io/panel-lab/#pwm) 沿用 PWM（Panel World Model）作为研究代号。契约 1.6 的[总量与单周变化](https://risogorrindo634-commits.github.io/panel-lab/#pwm/weekpair)、契约 1.5 的[近期水平与变化](https://risogorrindo634-commits.github.io/panel-lab/#pwm/windows)、[字段分组](https://risogorrindo634-commits.github.io/panel-lab/#pwm/grouping)与[组均值和跨周传递](https://risogorrindo634-commits.github.io/panel-lab/#pwm/bridge)、契约 1.4 的[首轮五窗训练](https://risogorrindo634-commits.github.io/panel-lab/#pwm/yambda)和契约 1.3 的[合成验证](https://risogorrindo634-commits.github.io/panel-lab/#pwm/bundle)分开展示。`pwm-summary.json` 只保留经复核的指标、成本和摘要引用。构建时核对固定摘要后将其嵌入入口页，不计入真实数据统计。事后诊断及 H8、H7 待检验解释见[研究记录](https://github.com/risogorrindo634-commits/panel-lab/blob/ab5a82e89c89d5084b00f30569aa099f60cd470f/doc/pwm/round-01.md)。
 
 用公开数据上的 Yambda 5B 首批消融演示如何复核研究过程。主干保存静态页源文件和校验器。独立的 [Pages 分支](https://github.com/risogorrindo634-commits/panel-lab/tree/public-pages) 只放七个可公开的文件。它不参与研究安装、外网档签发、预算审批或版本切换。
 
+## 入口与监控
+
+主导航按研究总览、研究路线、[研究过程](https://risogorrindo634-commits.github.io/panel-lab/#process)、RSI 研究评测、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。研究过程默认打开最新可用批次。时间线和决策回放共用研究记录选择器，切换视图保留批次。
+
+[监控口径与低频采样](system.md)说明如何区分数据准备、训练进程、设备使用和结算成本。新窗口复验在 [窗口研究](https://risogorrindo634-commits.github.io/panel-lab/#pwm/window-study) 内查看，同一份进度也出现在研究过程。新窗口不加入原五窗曲线。
+
 ## RSI 研究评测
 
 [负责人速览](https://risogorrindo634-commits.github.io/panel-lab/#research-health)按同口径训练范围分开显示。打开[契约 1.5 最近五轮](https://risogorrindo634-commits.github.io/panel-lab/#research-health/1.5/5)，点开 A、B、C 查看投入、模型效果和可复核结论，再点回研究问题、实验或决策。管理建议和本地笔记不会改变研究任务。
 
-[指标与登记](health.md)说明可计算项、历史缺口、反例和后续记录流程。页面读取原有公开摘录、配对结果、计划和结算。新增的[公开索引](health-records.json)由研究 Agent 在整理研究手记时更新，不要求负责人逐轮填表。构建器把脚本、样式和核过摘要的索引打进现有资源，保留七文件发布方式以及旧深链接。
+[指标与登记](health.md)说明可计算项、历史缺口、反例和后续记录流程。页面读取原有公开摘录、配对结果、计划和结算。新增的[公开索引](health-records.json)由研究 Agent 在整理研究手记时更新，不要求负责人逐轮填表。构建器把脚本、样式和核过摘要的索引打进现有资源，保留七文件发布方式以及逐轮链接。
 
 [研究记忆回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory)分别列出上轮交接、按当时设计找回的历史对照、原登记引用和后来观察。见[检索规则与交接命令](memory.md)。
 
@@ -24,7 +30,7 @@
 
 - [任务可预测性](https://risogorrindo634-commits.github.io/panel-lab/#routes/predictability)单列为证据分析，没有训练队列。仅当已绑定轮次的训练内强树依据齐全，才用选参报告的三种子 AUC 均值 b 推算目标。严格领先 0.200 要求单网均值超过 b + 0.200。若 b < 0.800，至少要取得从 b 到满分这段距离的 0.200 / (1 − b) 以上，等号不够。若 b ≥ 0.800，严格领先已不可能。两档假设数值和早期诊断均不参加研究判定。
 - 顶部按阅读任务组织。研究路线页并列 Yambda 单网与强树、用户状态演化模型。真实训练探索和跨期验证分别立项，图中没有把二者串成自动晋级。保留 `#round` 和 `#pwm` 的详情链接。
-- 时间线和决策回放的“研究记录”可以在训练探索、跨期验证、PWM 合成验证与五窗训练间切换。跨期验证的[执行顺序](https://risogorrindo634-commits.github.io/panel-lab/#timeline/round)只列实际结算，路由[决策规则](https://risogorrindo634-commits.github.io/panel-lab/#decisions/round)只在回传核验后展示逐期结论。PWM 的[分支先后](https://risogorrindo634-commits.github.io/panel-lab/#timeline/pwm)和[两步回放](https://risogorrindo634-commits.github.io/panel-lab/#decisions/pwm)分开标明并发、未触发和事后提案。
+- 时间线和决策回放的“研究记录”可以在训练探索、跨期验证、PWM 合成验证与五窗训练间切换。跨期验证的[执行顺序](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline/round)只列实际结算，路由[决策规则](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions/round)只在回传核验后展示逐期结论。PWM 的[分支先后](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline/pwm)和[两步回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions/pwm)分开标明并发、未触发和事后提案。
 - 研究总览的数字只统计 Yambda 训练探索。按问题列出预期、观察、限制、决定和可能的反证。数值来自固定末轮报告，箭头使用原值方向。打开单次训练可反向查到所有引用。无成绩的失败尝试不能补零。
 - Yambda 训练探索的时间线按批次画实际尝试，按问题画新增配置运行区间的并集。相同配置可回答多个问题。批次序号表示登记顺序，横轴表示真实时间。
 - 训练探索的决策回放先显示计划中的科研原文摘录，以及立项时已有回执。后续结果默认折叠。明确引用需要原文和已完整结算的证据。此前缺少的记录无法从事后结果恢复。
@@ -41,7 +47,7 @@ python3 -c 'import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
 snapshot = json.loads(pathlib.Path(sys.argv[2]).read_bytes())
 for field, filename in (("formal", "progress.json"), ("pilot", "pilot.json"), ("bridge", "bridge.json"),
-                        ("grouping", "grouping.json")):
+                        ("grouping", "grouping.json"), ("system", "system.json")):
     if field in snapshot:
         (p / filename).write_text(json.dumps(snapshot[field], ensure_ascii=False), encoding="utf-8")
 for i, row in enumerate(snapshot.get("followups", [])):
@@ -55,6 +61,9 @@ if test -f "$SCRATCH/bridge.json"; then
 fi
 if test -f "$SCRATCH/grouping.json"; then
     set -- "$@" --grouping "$SCRATCH/grouping.json"
+fi
+if test -f "$SCRATCH/system.json"; then
+    set -- "$@" --system "$SCRATCH/system.json"
 fi
 for packet in "$SCRATCH"/next-*.json; do
     if test -f "$packet"; then
@@ -74,11 +83,11 @@ python3 -m tools.research_pages --source doc/research --study "$PUBLIC"/study-*.
 
 沿“研究路线 → 用户状态演化模型 → 第二轮”进入 [配对图](https://risogorrindo634-commits.github.io/panel-lab/#pwm/bridge)。五个问题分别展示一对状态模型和会削弱假设的观察。深链接保留选中的问题。配方、比较方向及双机人工张量检查对应[提案版本](https://github.com/risogorrindo634-commits/panel-lab/blob/f95fbb65559ea8869b545e4b4c1c3d203399a8bd/doc/pwm/bridge.md)。
 
-配对设计和执行证据分别来自预登记方案和[本轮实际交付](https://github.com/risogorrindo634-commits/panel-lab/commit/e3b18806ca432ab84ab7e712a1b2531da20fc846)。第二轮用独立任务图，含同批重训的 E、J 与七组状态模型，每组 3 个配对种子。[执行表](https://risogorrindo634-commits.github.io/panel-lab/#timeline/bridge)按配方与种子排列，[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#decisions/bridge)给出每个问题的可证伪条件。整批回传核验后才展示已有训练内指标的配对差及其均值。主比较 M − S 之外，同时报告扣除当周差异的 (M − S) − (Lm − Ls)。这些结果不作时间外判定。
+配对设计和执行证据分别来自预登记方案和[本轮实际交付](https://github.com/risogorrindo634-commits/panel-lab/commit/e3b18806ca432ab84ab7e712a1b2531da20fc846)。第二轮用独立任务图，含同批重训的 E、J 与七组状态模型，每组 3 个配对种子。[执行表](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline/bridge)按配方与种子排列，[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions/bridge)给出每个问题的可证伪条件。整批回传核验后才展示已有训练内指标的配对差及其均值。主比较 M − S 之外，同时报告扣除当周差异的 (M − S) − (Lm − Ls)。这些结果不作时间外判定。
 
 ## 第三轮 · 同样的网络如何分组
 
-[字段分组](https://risogorrindo634-commits.github.io/panel-lab/#pwm/grouping)比较 10 个均衡组 G、10 个语义组 N 和单组 U。同批重新训练 E 和 J。[交付版本](https://github.com/risogorrindo634-commits/panel-lab/commit/8b944009ac758f540d0d45f251f20c51b3152a2a)按[第二轮回顾](../pwm/yambda-02.md)引出的假设固定 5 个模型和 3 个种子。每根色条按字段数占比绘制分组，仅说明压缩方式，不能解释字段贡献。[执行表](https://risogorrindo634-commits.github.io/panel-lab/#timeline/grouping)与[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#decisions/grouping)保留同一轮次。配对差要等 15 项全部成功并验签。
+[字段分组](https://risogorrindo634-commits.github.io/panel-lab/#pwm/grouping)比较 10 个均衡组 G、10 个语义组 N 和单组 U。同批重新训练 E 和 J。[交付版本](https://github.com/risogorrindo634-commits/panel-lab/commit/8b944009ac758f540d0d45f251f20c51b3152a2a)按[第二轮回顾](../pwm/yambda-02.md)引出的假设固定 5 个模型和 3 个种子。每根色条按字段数占比绘制分组，仅说明压缩方式，不能解释字段贡献。[执行表](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline/grouping)与[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions/grouping)保留同一轮次。配对差要等 15 项全部成功并验签。
 
 [研究方向与停止条件](https://risogorrindo634-commits.github.io/panel-lab/#pwm/agenda)用同一条路线展示下一批问题。已经核验的任务进度来自执行快照，人工输入检查、研究提案和工程缺口不计入真实训练。每个问题列出反例与可追溯的调研来源。
 
