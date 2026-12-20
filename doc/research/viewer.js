@@ -539,13 +539,38 @@ function followPage(r,view='pwm'){
 }
 
 // 04 §4。固定每轮登记时的主候选，避免把事后挑出的最高分串成一条虚假的提升曲线。
-function evidenceTrail(){
- const lineage=[
-   ['yambda','1 · 状态令牌','S','pwm_base',pilotInfo],
+function primaryRounds(){
+ return [
    ['bridge','2 · 跨周传递','M','pwm_bridge_mean',bridgeInfo],
    ['grouping','3 · 字段分组','G','pwm_balanced_mean',groupingInfo],
    ...followups.map((r,i)=>[r.key,(i+4)+' · '+r.title,r.design[2][1],r.design[2][0],r.info])
  ]
+}
+
+// 04 §4。只展示原始精度下逐种子差值的方向。任何一项持平都不能记为同时提高。
+function seriesResult(){
+ const complete=primaryRounds().filter(([, , , ,run])=>run?.verified&&!run.stop)
+ if(!complete.length)return ''
+ const [key,title,tag,arm,run]=complete.at(-1)
+ const values=(info,name,field)=>seeds.map(seed=>info.rows.find(row=>row.seed===seed&&row.arm===name)[field])
+ const diff=(left,right)=>left.map((v,i)=>v-right[i])
+ const mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length
+ const higher=complete.filter(([, , ,candidate,info])=>['val_auc','val_ap'].every(field=>
+   diff(values(info,candidate,field),values(info,'joint_E',field)).every(d=>d>0)
+ )).length
+ const auc=values(run,arm,'val_auc')
+ const against=ref=>signed(mean(diff(auc,values(run,ref,'val_auc'))))
+ const item=(label,v)=>`<div><dt>${label}</dt><dd>${v}</dd></div>`
+ return `<aside class="last-result series-result" aria-label="最近一轮主候选" data-source="${safe(key)}">
+   <div><span>最近核验 · 训练内留出</span>${a('pwm/'+key,title+' →')}</div>
+   <dl>${item(safe(tag)+' · AUC',num(mean(auc)))}${item(safe(tag)+' · AP',num(mean(values(run,arm,'val_ap'))))}
+   ${item('相对 E · ΔAUC',against('joint_E'))}${item('相对 J · ΔAUC',against('joint_J'))}</dl>
+   <p>契约 1.5 已核验 ${complete.length} 轮。${higher?'有 '+higher+' 个':'尚无'}预登记主候选在三个种子的 AUC 和 AP 上都超过主网 E。各轮共用同一留出人群。E 和容量参照 J 都是单网，本路线尚未与强树做跨期比较。</p>
+ </aside>`
+}
+
+function evidenceTrail(){
+ const lineage=[['yambda','1 · 状态令牌','S','pwm_base',pilotInfo],...primaryRounds()]
  const rows=lineage.map(([key,title,tag,arm,run])=>{
    const closed=run.rows.filter(r=>r.state==='settled'||r.state==='failed')
    const diff=metric=>{
@@ -676,6 +701,7 @@ function agendaPage(){
  return `${backToRoutes('用户状态演化模型','研究方向')}
   <h1>用户状态演化的研究进展</h1>
   <p class="lead">用同一训练窗的配对结果选择下一次实验。工程检查和研究提案单独展示。</p>
+  ${seriesResult()}
   <section class="paper agenda-now"><div class="linehead"><h2>${recent?safe(roundName(recent)):'第三轮 · 字段分组'}</h2>${recent?roundBadge(recent):groupingBadge()}</div>
    <div class="agenda-amount"><strong class="agenda-count">${count} / ${g.rows.length}</strong><span>已结算</span>
    <time datetime="${safe(g.date)}">${routeClock(g)} 北京时间核对</time></div>
