@@ -189,13 +189,31 @@ function windowPage(k){
  <p>提案摘要 ${code(spec.proposal)}</p><p>任务图摘要 ${code(run.study)}</p>`)}
  </section>`
 }
+function sysLatest(s){
+ if(!s)return ''
+ const time=sysClock(s.start)+(s.start===s.end?'':' 至 '+sysClock(s.end))
+ const parts=[
+   ['busy','本轮有计算',s.active],['waiting','已占用，负载为零',s.own-s.active],
+   ['other','未见本轮占用',s.seen-s.own],['absent','缺少读数',s.unseen]]
+ // 块数对应计数。公开源没有物理卡号，不能按图上的位置追踪具体设备。
+ const bar=parts.map(([tag,,n])=>('<i class="'+tag+'"></i>').repeat(n)).join('')
+ const key=parts.map(([tag,label,n])=>`<span><i class="${tag}"></i>${label} <b>${s.seen||tag==='absent'?n:'—'}</b></span>`).join('')
+ const note=s.seen?`本轮占用 ${s.own} / ${s.seen} 张可观测卡。可观测卡 AI Core 均值 ${sysPct(s.load)}。`:'没有可判断的设备读数。'
+ const missing=s.unseen?' 缺测不计为空闲。':''
+ return `<section class="sys-latest" aria-label="末次设备采样">
+ <div class="sys-last-title"><b>末次采样</b><span>${time} · 北京时间</span></div>
+ <div class="sys-seats" aria-hidden="true">${bar}</div>
+ <div class="sys-key">${key}</div>
+ <p>${note} 已对齐 ${s.matched} / ${s.nodes} 个节点。${missing} 色块只表示数量。</p></section>`
+}
 function systemTeaser(){
  const item=sysItem()
  if(!item)return ''
- const r=systemMonitor.report(item.b,item.spec,0,-1,!item.regular)
+ const r=systemMonitor.report(item.b,item.spec,0,-1,!item.regular),s=r.latest
+ const occupancy=s?.seen?' · 占用 '+s.own+' / '+s.seen+' 张可观测卡'+(s.unseen?' · 部分缺测':''):''
  return `<a class="sys-teaser" href="#system-monitor"><b>系统监控</b>
  <span>${windowTitle(item.spec)} · ${item.q.started} 项在途 / ${item.q.queued} 项排队</span>
- <span>${r.end?sysClock(r.end)+' 前'+(item.regular?'常规':'短时')+'采样 · AI Core 均值 '+sysPct(r.load):'无设备读数'}</span>
+ <span>${r.end?sysClock(r.end)+' 末次'+(item.regular?'常规':'短时')+'采样'+occupancy+' · AI Core 均值 '+sysPct(s.load):'无设备读数'}</span>
  <b>查看详情 ↗</b></a>`
 }
 function sysPrepTable(){
@@ -323,7 +341,8 @@ function sysObservations(item,range){
    g.cpu!==null?sysDuration(g.cpu):'—',g.read===null?'—':num(g.read/1024,2),g.write===null?'—':num(g.write/1024,2)])
  const points=r.groups.map(g=>sysGroup(g,item,minutes,short)).join('')
  return `<div class="linehead"><h2>计算资源</h2>${filters}</div>
- <p class="sys-stamp">${sysClock(r.start)} 至 ${sysClock(r.end)} · 北京时间 ·
+ ${sysLatest(r.latest)}
+ <p class="sys-stamp">时段汇总 · ${sysClock(r.start)} 至 ${sysClock(r.end)} · 北京时间 ·
  ${short?'已结束的短时诊断，每 15 秒一次，与常规样本分开':'每 '+r.step/60+' 分钟一次，断线不补采'} · 仅代表采样时段</p>
  ${cards}${sysDiagnosis(r)}
  <div class="linehead"><h2>设备与供数节奏</h2>
@@ -348,6 +367,7 @@ function systemPage(k,range){
  ${sysObservations(item,range)}
  ${sysPrepTable()}${sysPhases(item.b)}
  ${details('指标定义与边界',`<p>每张卡的一次有效读数计一个卡次。实际利用率为驱动报告的 AI Core 百分比之和除以可观测卡次。本轮占卡要求该卡上有本轮训练进程。其他作业占用、设备异常及未读取的卡均不进分母。</p>
+ <p>末次采样只计最新时刻往前半个采样周期以内每个节点的最后一条。已占用且 AI Core 非零的卡计为有计算。缺测单列。时段均值包含此前有效的零负载样本。结束批次仍展示历史末次采样。</p>
  <p>设备采样覆盖按共同观测时段的预计卡次计算，无法涵盖采样开始以前或结束以后的时间。CPU 仅计区间两端身份一致的训练进程，不含其间退出或新进入的进程。前置作业单列。核时长可因多核并行而高于墙钟时长。</p>
  <p>仅对同一窗口内的样本汇总。监控与正式计费、模型效果、停发和晋级判定相互独立。</p>
  <p>系统快照按核对时间滚动，浏览器会继续隐藏满 7 天的读数。首个保留点不计跨界 CPU 和读写差量。原始公开快照摘要 ${code(monitorData.digest)}</p>${ext(repo+'/blob/main/doc/research/system.md','采样和核验方法')}`)}
