@@ -1755,7 +1755,7 @@ function healthEvents(main){
  })
 }
 
-const systemCatalog={"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]],["vk_lsvd","disjoint_targets",[12,16,20]],["vk_lsvd","recent",[17,18,19,20]],["vk_lsvd","capacity",[20]]],"studies":[{"audit":"74d7f100ec93662556d394790dfe00d02fcb7d0db0ba0cc90443ce395b2ac65e","design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","memory":{"retrieval":"549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f","use":null,"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"},{"audit":"30a187225dab124540ed178b20499892b0b1d05d473c6ec35263df6fc861ccc2","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y3","memory":{"retrieval":"8509ff6a4bc2f9bbaf10df69df2da46ab62de28f3a0806212f62abecf26ed3fe","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":2,"primary":"pwm_volume_delta1","proposal":"2323c9f58cc87ce3aa69d74f23d70e22d696c720b1543ed3b2694b4652447aed","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"3eaa2473dae6d809f58113b650686efb070543708de3a375875556af1ebc1448","task":"drop_50","version":"1.6"},{"audit":null,"design":"weekpair","diagnostic_until":0,"interval":300,"key":"y4","memory":{"retrieval":"53fdf4ff35e2f912fca402c0ab75332fb16eb5daad0c2345c3c51c4290d350a5","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":3,"primary":"pwm_volume_delta1","proposal":"7e8e2679bb10a6db1aec7cdf0c4fff23961338ee138ba65cf9d8a3c7e8aaab79","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"cca57a841a8b8df30184d4619e504a3e7898a6f3357e0023cfbf171315796393","task":"drop_50","version":"1.6"}]};
+const systemCatalog={"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]],["vk_lsvd","disjoint_targets",[12,16,20]],["vk_lsvd","recent",[17,18,19,20]],["vk_lsvd","capacity",[20]]],"selections":[{"decision":{"better_than_dense":[],"feedback_sha256":"9557c8c4ddc4f499e8a1b88d1726912ce8c2c2c4d6f305ffcfd69f2b4a9117e7","missing":[],"next_trial":null,"registrable":false,"selected":"dense","training_authorized":false},"members":["y9","y3","y4"],"sha256":"56ea93d838492e41607215694ec6fb50183a54bf146d94352b9d9fbaf6d675c8"}],"studies":[{"audit":"74d7f100ec93662556d394790dfe00d02fcb7d0db0ba0cc90443ce395b2ac65e","design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","memory":{"retrieval":"549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f","use":null,"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"},{"audit":"30a187225dab124540ed178b20499892b0b1d05d473c6ec35263df6fc861ccc2","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y3","memory":{"retrieval":"8509ff6a4bc2f9bbaf10df69df2da46ab62de28f3a0806212f62abecf26ed3fe","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":2,"primary":"pwm_volume_delta1","proposal":"2323c9f58cc87ce3aa69d74f23d70e22d696c720b1543ed3b2694b4652447aed","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"3eaa2473dae6d809f58113b650686efb070543708de3a375875556af1ebc1448","task":"drop_50","version":"1.6"},{"audit":"81bc2089b160f392a95351fe5aba5d642c3eb04ed6891dcf31feb7c8a29dc963","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y4","memory":{"retrieval":"53fdf4ff35e2f912fca402c0ab75332fb16eb5daad0c2345c3c51c4290d350a5","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":3,"primary":"pwm_volume_delta1","proposal":"7e8e2679bb10a6db1aec7cdf0c4fff23961338ee138ba65cf9d8a3c7e8aaab79","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"cca57a841a8b8df30184d4619e504a3e7898a6f3357e0023cfbf171315796393","task":"drop_50","version":"1.6"}]};
 const windowMemory=[{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3},{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3},{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3}];
 // 07§5.4。只统计离线摘录中实际可观测的卡和实际覆盖的进程区间，不补零。
 const systemMonitor=(()=>{
@@ -1870,6 +1870,7 @@ const systemMonitor=(()=>{
      prior.push(run)
    }
    assert(await sha(JSON.stringify(payload(data)))===data.digest)
+   for(const s of definitions.selections||[])selection(data,definitions,s.members[0])
    return data
  }
  function stats(rows,cap,step){
@@ -1934,7 +1935,38 @@ const systemMonitor=(()=>{
    for(const row of progress.rows){q[row.state]++;q.cost+=row.card_hours??0}
    return q
  }
- return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week}
+ // 04 §4。只读已经登记且各批都到齐的选择。展示回传指标的配对方向，不产生新的决定。
+ function selection(data,definitions,key){
+   const set=definitions.selections?.find(x=>x.members.includes(key))
+   if(!set||!data)return null
+   const rows=[],{decision}=set
+   let origin=null
+   for(const k of set.members){
+     const i=definitions.studies.findIndex(s=>s.key===k), spec=definitions.studies[i]
+     const run=data.batches[i]?.progress
+     if(!run?.verified||run.stop)return null
+     const [dataset,kind,weeks]=definitions.preparations[spec.prep]
+     assert(spec.audit&&run.study===spec.study&&kind!=='capacity')
+     const scope=[dataset,weeks.at(-1),spec.version,spec.release,spec.task,spec.design,spec.primary]
+     if(!origin){assert(kind==='dense');origin={scope,base:run.rows}}
+     const {base}=origin
+     assert(same(scope,origin.scope)&&run.rows.length>0&&run.rows.length===base.length)
+     let auc=0,ap=0,both=0
+     run.rows.forEach((r,j)=>{
+       const ref=base[j]
+       assert(r.arm===ref.arm&&r.seed===ref.seed&&r.parameters===ref.parameters)
+       const a=r.val_auc>ref.val_auc,b=r.val_ap>ref.val_ap
+       auc+=Number(a);ap+=Number(b);both+=Number(a&&b)
+     })
+     const n=run.rows.length
+     assert(decision.better_than_dense.includes(kind)===(both===n))
+     rows.push({key:k,prep:spec.prep,kind,auc,ap,both,n,hours:queue(run).cost,
+       chosen:kind===decision.selected,steps:run.rows[0].expected_steps})
+   }
+   assert(rows.filter(r=>r.chosen).length===1)
+   return {rows,sha:set.sha256}
+ }
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection}
 })()
 
 // 07§5.4。观测不驱动调度。卡时、累计 CPU 时间和设备采样分别展示。
@@ -2060,7 +2092,7 @@ function windowPage(k){
  <p>${a(memoryPath(spec.key),'研究记忆 · 检索到的对照与实际采纳 →')}</p>
  ${sysQueue(item)}
  <p class="note">队列更新于 ${stamp(run.date)} 北京时间。在途包括数据准备和等待核账，测试查询 ${run.queries} 次。</p>
- ${windowMain(item)}${contrasts}
+ ${windowMain(item)}${windowSelection(k)}${contrasts}
  <div class="linehead"><h2>逐种子记录</h2>${a('pwm/weekpair','五窗实验设计 →')}</div>
  ${table(['配置',...seeds.map(s=>'种子 '+s+(run.verified?' · AUC / AP':'')),'结算卡时'],matrix)}
  ${details('登记与核对依据',`<p>代码 ${ext(repo+'/tree/'+spec.release,spec.release.slice(0,10))}</p>
@@ -2220,6 +2252,21 @@ function systemPage(k,range){
  </section>`
 }
 
+function windowSelection(key){
+ const item=systemMonitor.selection(monitorData,systemCatalog,key)
+ if(!item)return ''
+ const {rows,sha}=item, winner=rows.find(r=>r.chosen)
+ const cell=(r,n)=>r.kind==='dense'?'参照':n+' / '+r.n
+ const summary=winner.kind==='dense'?'没有缩窗方案在所有配对上同时提高 AUC 和 AP。':'多个方案均满足时，优先保留训练窗口较少的方案。'
+ const lines=rows.map(r=>[a('pwm/window-study/'+r.key,sysPrep(r.prep)),r.steps.toLocaleString('zh-CN'),
+   num(r.hours,3),cell(r,r.auc),cell(r,r.ap),cell(r,r.both),r.chosen?badge('保留','good'):badge('不采用','warn')])
+ return `<h2>下一轮用哪个窗口</h2>
+ <p><strong>保留 ${sysPrep(winner.prep)}</strong>。${summary}仅用于下一轮训练内研究。</p>
+ ${table(['监督排布','每次更新步数','总卡时','AUC 提高','AP 提高','两项均提高','处置'],lines)}
+ ${sub('相对连续窗，逐模型、逐种子看同一末窗留出。两项都须严格提高，平手也不算通过。监督行数与更新步数一起改变，不能单独归因于窗口重叠。')}
+ ${details('查看选窗依据',`<p>执行侧的完整选窗结果摘要 ${code(sha)}。只有全部方案的模型、种子、配方、末窗留出人群对齐并完成核验后才采用。保留训练内证据，未查询测试集。</p>
+ ${ext(repo+'/blob/main/rsi/window_search.py','查看选窗程序')}`)}`
+}
 function windowDecision(key){
  const {spec,run,q}=sysItem(key)
  const design=plans.find(x=>x.key===spec.design).design
@@ -2232,7 +2279,8 @@ function windowDecision(key){
  <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>
  <p>本批提案摘要 ${code(spec.proposal)} · 种子 ${seeds.join('、')}</p>
  ${windowMain({spec,run})}
- ${details('展开执行证据与限制',summary+sub('仅记录执行端已核验的训练内留出结果。决策记录尚未回传时不从页面推断继续或停止。'))}
+ ${windowSelection(key)}
+ ${details('展开执行证据与限制',summary+sub('只记录执行端已核验的训练内留出结果。选窗决定不改变正式判定、晋级或设备调度。'))}
  <p>${a('timeline/window-study/'+spec.key,'查看这一批的逐项记录 →')}　${a('system-monitor/'+spec.key,'系统监控 →')}</p></section>`
 }
 
@@ -3376,14 +3424,15 @@ function transformerPage(){
 function nextMethods(){
  const path=repo+'/blob/1e03fd31ec869f7963dc7b1b5c0268b902e1e471/doc/pwm/'
  return '<section class="paper">'+intro('用户状态演化模型 / NEXT','历史分布预训练',
-   '这条分支只在合成数据上完成了实现核对。真实数据上的训练收益、跨期泛化和设备开销仍待验证。')+
+   '已在合成数据上核对实现，并在昇腾上测量骨干开销。真实数据上的训练收益和跨期泛化仍待验证。')+
    '<h2>01　预测未来字段能否改善下游任务？</h2>'+
    '<p>在观测窗内用每期的状态预测后续字段和事件，恢复被遮住的数值。用独立任务查询汇总历史。保持模型结构一致，分别比较随机初始化、预训练后微调、微调保留辅助目标。</p>'+
    '<p>合成留出中，随机初始化的损失低于无辅助的预训练对照。小样本不足以认定预训练有效。真实任务仍需在相同用户、截止时间和配对种子下与原单网、两套强树比较。</p>'+
    '<h2>02　跨期只传状态能否减少计算？</h2>'+
    '<p>同期各槽相互可见。只保留以往有效状态作为跨期信息通道，用受限联合图检查输出与梯度。合成探针发现长窗的注意力分数明显减少，短窗并未同步提速。</p>'+
-   '<p>下一步分别检查真实时长、峰值内存和配对成绩。若实际长度下节省有限且没有可复核收益，停止沿此结构扩大容量。</p>'+
+   '<p>两组昇腾测量的方向一致。分解图在 12 期、每期 12 槽时稍慢，在 64 期、每期 26 槽时，含反向的耗时和新增显存都更低。只测了单人合成输入的六层骨干。两种图能看到的历史不同，仍须比较真实任务上的配对成绩。</p>'+
    '<div class="links">'+ext(path+'next_full.md','机制、反例与实测')+ext(path+'next_full.json','基线配置')+
+   ext(repo+'/blob/main/doc/pwm/next-ascend.md','昇腾耗时、显存与数值核对')+
    a('pwm/agenda','查看同路线假设')+a('routes','研究路线')+'</div></section>'
 }
 function agendaPage(focus){
