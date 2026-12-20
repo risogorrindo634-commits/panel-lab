@@ -430,12 +430,66 @@ function researchTopics(){
    groups[state].push({id,name,title,r,stage})
  })
  groups.reviewed.sort((x,y)=>followups.indexOf(y.r)-followups.indexOf(x.r))
- // 12–16 包含任务读出、时间路径、两项 Transformer 机制和两条支线的交叉检验。顺序只表示研究优先级。
- const order=[12,13,14,15,16,9,10,11,6]
+ // 12–17 包含任务读出、时间路径、两项 Transformer 机制、交叉检验和逐列投影。顺序只表示研究优先级。
+ const order=[12,13,14,15,16,17,9,10,11,18,19,6]
  const rank=x=>order.includes(x.id)?order.indexOf(x.id):order.length+x.id
  groups.pending.sort((x,y)=>rank(x)-rank(y))
  return groups
 }
+// 04 §4。按研究问题归类，不改变批次先后和主候选。一个问题可用多轮验证，保留历次实验入口。
+const branchFamilies=[
+ ['field','字段表示','哪些字段被过早压缩？',[2,7,9,17]],
+ ['trajectory','行为轨迹','变化的大小、次序和个人习惯，哪个有用？',[1,3,10,11]],
+ ['time','跨周记忆','Transformer 需要记住哪些周？',[4,5,8,13,14,15,18]],
+ ['target','任务信号','预测下降过半，哪些历史信息最直接？',[6,12,16,19]]
+]
+function branchGroups(){
+ const items=new Map()
+ for(const [state,rows] of Object.entries(researchTopics()))for(const row of rows)items.set(row.id,{...row,state})
+ const ids=branchFamilies.flatMap(f=>f[3])
+ if(ids.length!==items.size||new Set(ids).size!==items.size||!ids.every(id=>items.has(id)))return []
+ return branchFamilies.map(([key,title,prompt,ids])=>({key,title,prompt,items:ids.map(id=>items.get(id))}))
+}
+function branchNav(focus=''){
+ const groups=branchGroups()
+ if(!groups.length)return ''
+ const links=groups.map(({key,title,items})=>{
+   const done=items.filter(x=>x.state==='reviewed').length
+   const selected=focus===key?' aria-current="page"':''
+   const steps=items.map(x=>'<i class="node-'+x.state+'"></i>').join('')
+   const extra=items.some(x=>x.state==='stopped')?' · 待核对':items.some(x=>x.state==='active')?' · 进行中':''
+   return '<a href="#routes/branches/'+key+'"'+selected+'><strong>'+title+' ↗</strong>'+
+    '<span aria-hidden="true">'+steps+'</span><small>'+done+' / '+items.length+' 已核验'+extra+'</small></a>'
+ })
+ return '<div role="navigation" class="branch-bar" aria-label="按方向回看研究问题">'+links.join('')+'</div>'
+}
+// 02 §6。只展示本轮主候选与同一训练内强树的已核验配对差。缺一份证据就停显，绝不拿 E 或 J 补。
+function branchEntry(r){
+ const link=a('pwm/'+r.key,r.number+' · '+r.title)
+ if(r.info.stop||!r.info.verified)return '<li>'+link+roundBadge(r)+a('timeline/'+r.key,'进度 →')+'</li>'
+ const [arm,name]=r.design[2], difference=treeDifferences(r.info,arm)
+ const delta=difference&&difference.every(Number.isFinite)?treeMean(difference):null
+ const score=delta===null?'<span>等待强树配对</span>':'<span class="branch-score" data-round="'+safe(r.key)+'">'+safe(name)+' 对 GBDT <b>'+signed(delta)+'</b></span>'
+ const [pair]=pairedRows(r)
+ return '<li>'+link+score+'<div>首组消融 '+pair[0]+' 的 ΔAUC 为 '+pair[5]+'。三个种子的 AUC 和 AP '+pair[6]+'。</div>'+
+   '<div class="links">'+a('decisions/'+r.key,'看决策')+a('timeline/'+r.key,'看逐次实验')+'</div></li>'
+}
+function branchesPage(focus){
+ const groups=branchGroups()
+ if(!groups.length)return agendaPage()
+ const selected=groups.find(g=>g.key===focus)||groups.find(g=>g.items.some(x=>x.state==='active'))||groups[0]
+ const blocks=selected.items.map(({id,name,title,r,stage})=>{
+   const path=followups.filter(x=>x.topic===id)
+   const rows=path.length?'<ul>'+path.map(branchEntry).join('')+'</ul>':'<p>还没有真实实验。'+safe(studies[id-1][5])+'</p>'
+   return '<article class="paper branch-item" data-proposal="'+id+'"><header><div>'+a('pwm/agenda/'+id,String(id).padStart(2,'0')+'　'+name+' ↗')+'</div>'+
+     (r?roundBadge(r):badge('待验证 · '+stage))+'</header><h2>'+safe(title)+'</h2><p>'+safe(studies[id-1][3])+'</p>'+
+     '<p><strong>怎样否定</strong>　'+safe(studies[id-1][4])+'</p>'+rows+'</article>'
+ }).join('')
+ return intro('用户状态演化   /   '+selected.title,selected.prompt,'按研究目的归纳四个方向。进度取每个问题的最近一轮，卡片保留历次结果。')+
+   branchNav(selected.key)+sub('数字均为第 19 周训练内留出、三个配对种子的均值。对 GBDT 的 ΔAUC 取预登记主候选，首组消融检验结构贡献。跨期挑战另行判定。')+
+   '<section class="branch-cards">'+blocks+'</section><div class="links">'+a('pwm/agenda','全部问题和来源')+a('pwm/baseline-guide','强树与单网基准')+a('routes','研究路线')+'</div>'
+}
+
 function researchHome(){
  if(!groupingInfo)return ''
  const g=researchTopics()
@@ -458,7 +512,7 @@ function researchHome(){
  const next=g.pending[0]
  const lead=next?'<p>下一项拟检验的问题是'+a('pwm/agenda/'+next.id,next.title)+'</p>':''
  return '<section class="question-index" aria-label="用户状态演化研究问题"><div class="linehead"><h2>用户状态演化 · '+studies.length+' 个研究问题</h2>'+a('pwm/agenda','全部假设与结果 →')+'</div>'+
-   '<div class="question-columns"><div><h3>执行与核验中 <span>'+g.active.length+'</span></h3>'+(current||'<p>暂无在途实验。</p>')+
+   branchNav()+'<div class="question-columns"><div><h3>执行与核验中 <span>'+g.active.length+'</span></h3>'+(current||'<p>暂无在途实验。</p>')+
    (g.stopped.length?'<h3>已停止 <span>'+g.stopped.length+'</span></h3>'+chips(g.stopped):'')+'</div>'+
    '<div><h3>待验证 <span>'+g.pending.length+'</span></h3>'+chips(g.pending)+lead+'</div>'+
    '<div><h3>已核验 <span>'+g.reviewed.length+'</span></h3>'+chips(g.reviewed)+'<p>仅含训练内结果，保留负结果。</p></div></div>'+note+trainingTreeEvidence()+'</section>'
@@ -467,11 +521,11 @@ function researchHome(){
 function directionsHome(){
  return `<section class="route-summary" aria-label="并行研究路线">
  ${researchHome()}
- <div class="linehead"><h2>两条研究路线</h2>${a('routes','查看全部分支 →')}</div>
+ <div class="linehead"><h2>两条建模路线与一项诊断</h2>${a('routes','查看全部分支 →')}</div>
  <div class="path-grid">${[false,true].map(pwm=>`<article class="route-brief">
  <h3><a href="#${pwm?(currentRound()?'pwm/'+currentRound().key:groupingInfo?'pwm/grouping':bridgeInfo?'pwm/bridge':'pwm'):'round'}"><span class="path-id">${pwm?'02':'01'}</span>
  ${pwm?'用户状态演化模型':'Yambda 单网与强树'}${arrow}</a></h3>
- ${routeProgress(pwm)}</article>`).join('')}</div>${agendaLink()}</section>`
+ ${routeProgress(pwm)}</article>`).join('')}</div>${questionRoom()}${agendaLink()}</section>`
 }
 // 07 §5.4。研究说明来自代码中已核对的清单，服务快照只能提供任务状态与完整的整批回传。
 const treeSource=/*__TREE__*/null
@@ -553,6 +607,54 @@ function trainingTreeEvidence(){
        '<ul class="tree-tally-list">'+data+'</ul>'):'')+
     sub('同一第 19 周留出反复用于选优。这里只统计已配齐强树依据的契约 1.5 轮次，不能替代跨期双树与独立锁定。')+'</section>'
 }
+// 04 §1：由同一训练留出的已核对均值推导必要条件。这里只读已出具的指标，不读标签或分数。
+function marginConditions(base){
+ if(!Number.isFinite(base)||base<0||base>1)return null
+ const room=1-base
+ return {base,room,line:base+.200,possible:base<.8,share:room > 0 ? .200/room : null}
+}
+function taskRoom(){
+ if(!trainingTreeTally())return null
+ return marginConditions(treeMean(treeSource.scores))
+}
+function questionRoom(){
+ const r=taskRoom()
+ const question=r&&r.possible?'从训练内强树出发，须跨过 '+num(r.line)+'。只有历史时能否做到？':'现有历史能否支持绝对提升 0.200 AUC？'
+ return '<aside class="room-note" aria-label="任务可预测性研究">'+
+   '<div><span>03</span><h3>'+a('routes/predictability','任务可预测性')+'</h3>'+badge('证据分析')+'</div>'+
+   '<p>'+question+'</p>'+a('routes/predictability','查看必要条件与反例 →')+'</aside>'
+}
+function roomExample(which){
+ const sample=which==='low'||which==='limit'
+ const r=sample?marginConditions(which==='low' ? .750 : .800):taskRoom()
+ if(!r)return '<p class="tree-wait">本次快照缺少已配对的训练留出参照，不推算目标线。</p>'
+ const label=sample?'假设情景 · 示意值':'第 19 周 · 训练内留出'
+ const mark=r.possible?'须严格超过':'严格超过已不可行'
+ const note=r.possible?'从强树到满分还有 '+num(r.room)+' AUC。要达标，必须弥补其中<b>超过 '+num(r.share*100,2)+'%</b> 的差距。':
+   'AUC 最大为 1。基准达到 0.800 后，即使满分也无法严格领先 0.200。'
+ return '<div class="room-score"><span>'+label+'</span><div class="room-points"><div><small>GBDT 均值</small><strong>'+num(r.base)+'</strong></div>'+
+   '<div aria-hidden="true">+ 0.200</div><div><small>'+mark+'</small><strong>'+num(r.line)+'</strong></div></div>'+
+   '<p>'+note+'</p></div>'
+}
+function predictabilityPage(){
+ const refs=repo+'/blob/b71ec4fc051b8d23501acef758fc0209144b8324/doc/'+encodeURIComponent('本轮进展.md')+'#L94-L97'
+ return intro('Panel Lab   /   03','任务可预测性','跨期比较检验模型能否胜出。这里先问，单靠已知历史，达到目标需要纠正多少排序？')+
+  '<section class="paper bound-study"><div class="linehead"><h2>强树留下多少提升空间？</h2>'+badge('目标推算 · 必要条件')+'</div>'+
+  '<div class="room-tabs" role="group" aria-label="选择强树均值情景">'+
+  ['已核对的留出','假设 0.750','假设 0.800'].map((label,i)=>'<button type="button" data-room="'+['actual','low','limit'][i]+'" aria-pressed="'+(i===0)+'">'+label+'</button>').join('')+
+  '</div><div id="room-example" aria-live="polite">'+roomExample('actual')+'</div>'+
+  '<p>把一位收听次数下降过半的用户和一位未下降过半的用户配成一对。前者分数更高记一对，同分记半对。提升 0.200 AUC 要求平均每百对净多排对 20 对以上，修正旧错时新增的错排也要扣掉。</p>'+
+  sub('用未舍入的三种子均值作推算，显示值有舍入。每个判定期和独立锁定期都要分别对两种强树达标。留出推算不能替代任何一期。')+
+  '<div class="links">'+a('pwm/baseline-guide','核对三种子强树来源')+a('round','看原主网的跨期结果')+'</div></section>'+
+  '<article class="paper bound-study"><h2>哪些证据能限制结论？</h2>'+
+  '<section><h3>旧模型的排序范围有局限</h3><p>早期记录把每个用户的名次限制在 42 个网络给出的最高与最低百分位之间。即使事后知道标签，也只能排到 AUC 0.866810。新结构可以把用户排到范围之外，不能用这个数字否定所有模型。</p></section>'+
+  '<section><h3>真实未来可以辅助诊断，不能用来预测</h3><p>旧记录把未来 14 天实际播放量档位交给条件模型，事后得到 0.941824。改用当时可预测的档位后是 0.738575。这说明必须单独验证中间状态能否从历史学到。</p></section>'+
+  sub('这两项分析引自'+ext(refs,'早期研究记录')+'。与当前五窗的样本和协议不同，未在本轮复核原始回执，不进入成绩表或选优。')+
+  '</article><article class="paper bound-study"><h2>接下来怎样证伪？</h2><p>先固定近期有效播放总量和读出，检查时序层是否能稳定提取个人水平之外的变化。再检验同样的变化量，在接近减半边界时是否需要不同的表达。两项都只允许使用截止日前的信息。</p>'+
+  '<p>如果匹配对照中 AUC 和 AP 不能逐种子同时改善，就暂停对应机制。即使所有当前方案都失败，也只能淘汰这些方案。要确定整个数据的可预测上限，还缺少覆盖所有合法输入的证据。</p>'+
+  '<div class="links">'+a('pwm/agenda','假设、分支与停止条件')+a('routes','返回研究路线')+'</div></article>'
+}
+
 function treeSummary(info,arm,tag){
  const delta=treeDifferences(info,arm)
  if(!delta)return '<p class="tree-wait">尚未配齐本轮强树留出证据，不显示差值。</p>'
@@ -931,7 +1033,22 @@ const studies=[
   '把计数总量读出和一周变化投影交叉。用相同参数量的两周水平投影，区分显式做差和多一条输入路径。六个状态模型都保留同一层因果 Transformer。',
   '组合 VD 的 AUC 对训练内强树须三次均提高。相对总量 AV、单周差分 D1、等参数两周水平组合 VA，三个种子的 AUC 和 AP 都提高才继续。否则保留 AV 作为本支复核参照。',
   '第 11 轮 AV 对基础结构 N 的平均 ΔAUC 为 +0.001162。第 4 轮 D1 对 N 为 +0.000781，但 D1 对两周水平 A1 的 AUC 和 AP 方向不一致。单项差值不能相加预测组合收益。',
-  'https://github.com/risogorrindo634-commits/panel-lab/blob/dd085e5b1a3f61c8a2ae527f82009dc3ea2d3bd7/doc/pwm/yambda-11.md','计数消融与训练内强树']
+  'https://github.com/risogorrindo634-commits/panel-lab/blob/dd085e5b1a3f61c8a2ae527f82009dc3ea2d3bd7/doc/pwm/yambda-11.md','计数消融与训练内强树'],
+ ['逐列投影','每个字段直接送进 Transformer，应该发给哪个组？','配对提案',
+  '为每列学习一条独立的投影方向。把增量加到原组令牌，与广播组均值、循环错位配对。再用偏离幅度替代带方向的数值，观察符号是否重要。',
+  '原组方案 ZL 的 AUC 须逐种子超过同口径训练内 GBDT，AUC 和 AP 还须逐种子超过原模型、广播 ZG 和错位 ZR，才保留原组方案。',
+  '第 11 轮 AV 在三个种子上都领先训练内强树，却都落后单网 J。J 的输入能按列直接投影，AV 先将组内数值压到共享的八个通道。其他机制也不同，不能用这次整网比较解释差距。',
+  'https://github.com/risogorrindo634-commits/panel-lab/blob/dd085e5b1a3f61c8a2ae527f82009dc3ea2d3bd7/model/pwm.py#L249','原组投影与分解式注意力'],
+ ['个人平均状态','总量已知，跨周层还需要传递平均状态吗？','结构提案',
+  '固定总量读出 AV。时间层按内容选择用户过去的周，再减去同一前缀内各周的平均值。对照只选当周、等权和改减当周，全部沿用相同的 Transformer 与读出。',
+  'HC 对训练内 GBDT 的 AUC 要三次提高，对 AV、当期偏差 HD 和只看当期 HI 的 AUC 和 AP 都要逐种子提高。若两项指标又都三次低于 J，仍保留 AV。',
+  '第 12 轮没有总量读出，等权和学习权重都没有一致优势。这里考察已经给出总量时，去掉平均水平能否帮助识别异常周。只研究一套可训练权重减一套固定权重。',
+  'https://arxiv.org/pdf/2306.17759#page=8','Shaped Transformer · 式 9'],
+ ['个人减半线','最近收听次数的一半，在个人历史中算高还是低？','读出提案',
+  '比较当前已知减半线与更早八周里五个四周窗口的总量。交叉检验减半线和原水平，只看方向或保留偏离幅度。另查整数等号是否有影响。缺席位置单独标注。',
+  'MH 的训练内 AUC 要三次高于 GBDT。还须在三个种子的 AUC 和 AP 上超过 AV、按原水平比较的 MF 和只看方向的 BH，且不能全面落后 J。',
+  '第 11 轮明确给出总量及变化有所帮助，但再加入完整的周内分布反而退步。五个历史窗口互相重叠，不能当成五条独立监督。读出只使用截至锚点的原有计数。',
+  'https://github.com/risogorrindo634-commits/panel-lab/blob/235b8b4243bd20f676940098afb5b8c42d63b38e/contracts/04_research_contract.md#2-纯单网与任务','主任务的严格减半定义']
 ]
 // 04 §4。前两批由早期专页展示。与后续的登记清单合并，复用逐种子配对，不按最高分筛选。
 const initialPairs={"bridge":[["M","S"],["Lm","Ls"],["M","S","Lm","Ls"],["M","Lm"],["S","Ls"],["R","S"],["B","M"],["B","R"],["N","B"]],"grouping":[["G","N"],["G","U"],["N","U"]]}
@@ -1214,7 +1331,7 @@ function agendaPage(focus){
  return `${backToRoutes('用户状态演化模型','研究方向')}
   <h1>用户状态演化的研究进展</h1>
   <p class="lead">目标是每个判定期与独立锁定期相对两种强树的 ΔAUC 都大于 0.200。下列第 19 周留出分数只用于开发。</p>
-  ${seriesResult()}
+  ${branchNav()}${seriesResult()}
   <div class="agenda-link">${a('pwm/baseline-guide','强树怎么选？单网基准 E 和 J 从哪来？')}${lookupRound('axis')?a('pwm/transformer','图解双轴 Transformer →'):''}<span>查配方来源和三个种子的复训结果</span></div>
   <section class="paper agenda-now"><div class="linehead"><h2>${recent?safe(roundName(recent)):'第三轮 · 字段分组'}</h2>${recent?roundBadge(recent):groupingBadge()}</div>
    <div class="agenda-amount"><strong class="agenda-count">${count} / ${g.rows.length}</strong><span>已结算</span>
@@ -1245,7 +1362,7 @@ const way=(url,name,desc,state='')=>`<a class="way" href="#${url}">
 const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py'
 function routesPage(){
  const s=statusInfo
- return intro('Panel Lab   /   RSI','研究路线','两条路线从不同角度研究用户行为预测。进入分支查看问题、对照和反例，或回到做决定的那一刻。')+
+ return intro('Panel Lab   /   RSI','研究路线','两条建模路线分别检验单网和用户状态模型。可预测性诊断单独分析现有数据能给出哪些证据。')+
  `<div class="path-grid">
   <article class="paper path-card">
    <header><span class="path-id">01</span>${badge('真实数据 · Yambda 5B','good')}</header>
@@ -1263,6 +1380,7 @@ function routesPage(){
    <header><span class="path-id">02</span>${bridgeInfo?badge('真实数据 · 契约 1.5','good'):pilotInfo?badge('真实数据 · 契约 1.4','good'):badge('合成数据 · 机制验证','warn')}</header>
    <h2>用户状态演化模型 <em>PWM</em></h2>
    ${routeProgress(true)}${agendaLink()}
+   ${groupingInfo?branchNav():''}
    <div class="ways">
     ${[...followups].reverse().map(r=>way('pwm/'+r.key,roundName(r),r.question,roundBadge(r))).join('')}
     ${groupingInfo?way('pwm/grouping','第三轮 · 字段分组','把 346 列按语义、均衡或单组聚合，用三个配对种子比较。',groupingBadge()):''}
@@ -1275,7 +1393,7 @@ function routesPage(){
    ${sub('五窗训练各轮分别核验。只有训练内结果，尚未做跨期强树比较。')}
    <div class="links">${currentRound()?roundLinks(currentRound()):groupingInfo?a('timeline/grouping','第三轮逐次记录')+a('decisions/grouping','决策规则'):bridgeInfo?a('timeline/bridge','第二轮逐次记录')+a('decisions/bridge','决策规则'):pilotInfo?a('timeline/pilot','逐次记录')+a('decisions/pilot','决策规则'):a('timeline/pwm','执行过程')}${a('pwm/bundle','合成证据')}${a('decisions/pwm','合成回放')}</div>
   </article>
- </div>`
+ </div>${questionRoom()}`
 }
 function runTable(s){
  return table(['序号','阶段','配置','种子','耗时 / 秒','卡时','状态'],s.steps.map((v,i)=>[
@@ -1827,7 +1945,9 @@ function render(initial=false){
  const q=Object.hasOwn(Q,k), b=Object.hasOwn(B,k)
  const extra=lookupRound(k)
  const scoped=!!extra||k==='round'||k==='pwm'||k==='pilot'||(k==='bridge'&&!!bridgeInfo)||(k==='grouping'&&!!groupingInfo)
- if(route==='routes'){nav='routes';content=routesPage()}
+ if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
+ else if(route==='routes'&&k==='branches'&&groupingInfo){nav='routes';title='按方向回看实验';content=branchesPage(p)}
+ else if(route==='routes'){nav='routes';content=routesPage()}
  else if(route==='timeline'){
    nav='timeline'
    if(scoped)title='实验时间线 · '+(extra?roundName(extra):sequenceName[k])
@@ -1888,6 +2008,12 @@ function interactions(){
    const btn=event.target.closest('button')
    if(!btn)return
    const oldFocus=btn.matches(':focus-visible')
+   if(btn.dataset.room){
+     const panel=btn.closest('.bound-study')
+     panel.querySelectorAll('button[data-room]').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)))
+     $('room-example').innerHTML=roomExample(btn.dataset.room)
+     return
+   }
    if(btn.dataset.trail){
      const scope=btn.closest('.paired-trail')
      scope.querySelectorAll('[data-trail]').forEach(b=>{
@@ -1985,6 +2111,10 @@ function dataStamp(){
    return
  }
  // 首页与路线页同时展示两份回传，不能共用一条路线的时间。
+ if(currentPath==='routes/predictability'){
+   footer.textContent=tag+'可预测性诊断 · 训练内推算与旧记录分开展示'
+   return
+ }
  if(document.querySelector('.route-summary')||currentPath==='routes'){
    footer.textContent=tag+'各路线按各自的证据时间更新'
    return
@@ -2039,7 +2169,7 @@ async function refresh(manual=false){
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
-   else if(changed&&(['routes','round','timeline/round','decisions/round'].includes(currentPath)||
+   else if(changed&&(['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      const active=document.activeElement?.id

@@ -22,7 +22,7 @@ REVIEWED = "e2275b200368decea51ba40d76c6aeeb46e2690465c85d9b6519bcefa6700dcf"
 # 纯合成验证另有一份可公开的聚合摘录，固定两期、三种子和两张卡。禁止把日志嵌入网页。
 PWM_REVIEWED = "fab063661d237f20c0e4b1b5c4526ce39831a884e5dc18e582f699759267a34c"
 SEEDS = (17, 29, 43)
-TOPIC_COUNT = 16
+TOPIC_COUNT = 19
 # 00§5.3：只展示本次实机重建的任务图，不能把合成卡或另一批训练的状态套上来。
 PILOT_STUDY = "b98f05b3980ae27a0fe297c3cc8c1bc831c657e234b838ee649f120dc44fa2df"
 PILOT_ARMS = ("joint_E", "joint_J", "pwm_base", "pwm_single", "pwm_mean", "pwm_block", "pwm_no_conv")
@@ -246,7 +246,7 @@ def _validate_training(pilot, study, arms):
 
 
 # 07 §5.4：发布脚本只认已复核的研究问题、配方顺序和任务图，不接受执行端的自由文本。
-PLAN_DIGEST = "055466734b7c52fe354b199368a8cd5a6f722fcf2dfdb8a04bab19af67ea4880"
+PLAN_DIGEST = "5ba60d0b060b9575f810a37c633a5aeb4f50e7ad47b36dfe7383968717b2fbb9"
 
 
 def _plans(raw):
@@ -282,7 +282,7 @@ def _plans(raw):
 # 每轮绑定整批公开的配方名、种子、回执、AUC 与 AP。补录不改变预登记选优条件。
 # 只绑定当时复核的两轮，不跟随其他来源的进度数据切换。
 TREE_INITIAL = (BRIDGE_STUDY, GROUPING_STUDY)
-TREE_DIGEST = "0ea7596123af41d2423b1a9dc95b02311d4f8fd824e7174a72c94bf3f9a27bf5"
+TREE_DIGEST = "5606d9433d3e93075e3a2cdc652869504b45f30c96475320b0ecae8e43b4ac0d"
 
 
 def _tree_reference(raw, plans):
