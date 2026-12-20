@@ -144,3 +144,35 @@ test('七天完整聚合独立于表格页数及图中标记数量',()=>{
  assert.equal(result.read,2*2015*512)
  assert.equal(result.groups[0].n,2016)
 })
+
+test('多窗汇总沿用预登记对照，步数和参数量只取新批次，整批核验前保持空白',()=>{
+ const vm=require('node:vm')
+ const read=name=>fs.readFileSync(path.join(__dirname,'../doc/research',name),'utf8')
+ const view=read('viewer.js'),system=read('system-view.js')
+ const plan=JSON.parse(read('rounds.json')).find(p=>p.key==='weekpair')
+ const seeds=[17,29,43]
+ const tables=[]
+ const code=view.slice(view.indexOf('function pairedRows('),view.indexOf('function previousResult('))+
+   system.slice(system.indexOf('function windowPairs('),system.indexOf('function windowProgress('))
+ const {windowMain,windowPairs}=vm.runInNewContext(code+';({windowMain,windowPairs})',{
+   sub:s=>s,safe:s=>s,num:v=>String(v),signed:x=>x.toFixed(6),plans:[plan],seeds,
+   table:(headers,rows)=>{tables.push(rows);return ''}
+ })
+ const run={rows:plan.design.flatMap(([arm],i)=>seeds.map((seed,j)=>({arm,seed,expected_steps:177,
+   parameters:2000+i,val_auc:0.5+(i+j)/100,val_ap:0.25+(i+j)/100,card_hours:.5,peak_bytes:2**30})))}
+ const spec={design:'weekpair',primary:'pwm_volume_delta1'}
+ assert.equal(windowPairs(run,plan.design,spec),'')
+ assert.equal(windowMain({run,spec}),'')
+ assert.equal(tables.length,0)
+ run.verified=true
+ assert.match(windowPairs(run,plan.design,spec),/177 步/)
+ assert.equal(tables[0].length,8)
+ assert.equal(tables[0][2][4],2002)
+ assert.equal(tables[1].length,plan.contrasts.length*2)
+ assert.equal(tables[1][0][5],'-0.010000')
+ assert.equal(tables[1][1][6],'全部降低')
+ assert.match(windowMain({run,spec}),/六项全部降低/)
+ assert.match(windowMain({run,spec}),/不能判断/)
+ run.stop=true
+ assert.equal(windowMain({run,spec}),'')
+})

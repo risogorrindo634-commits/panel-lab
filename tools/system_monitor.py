@@ -7,7 +7,7 @@ import time
 
 from tools import research_pages as pages
 
-CATALOG = "6f459d0715f0d72e9bfa296b5b2a53bf7c20b3872fdb1563a7d540536de743f6"
+CATALOG = "4c8fe8f120822f9bb719a0992713d95f2747d7e405eb80e1cd02ff229fdc9b39"
 BAD = "系统观测缺少证据或超出登记范围"
 # 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
 WEEK = 7 * 24 * 3600

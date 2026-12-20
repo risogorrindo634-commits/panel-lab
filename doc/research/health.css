@@ -204,3 +204,7 @@
 .rm-previous{padding:12px 16px;background:var(--shade);color:var(--soft);font-size:13px;border-radius:10px;line-height:1.65;margin-top:16px}
 .rm-previous p,.rm-previous b{color:var(--ink)}
 .rm-previous p{font-size:14px;margin-top:5px}
+
+.rh-window-note{margin:14px 0 22px;border-block:1px solid var(--fine);padding:14px 0;line-height:1.6}
+.rh-window-note summary{font-size:15px;color:var(--fern);cursor:pointer}
+.rh-window-note p{font-size:14px;color:var(--soft);margin:12px 0}

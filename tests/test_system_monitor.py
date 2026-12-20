@@ -386,3 +386,43 @@ def test_previous_snapshot_allows_only_a_valid_preparation_prefix():
     data["digest"] = monitor.checksum(data)
     with pytest.raises(ValueError):
         monitor.previous_snapshot(data, defs, plans, history)
+
+
+def test_two_window_batches_need_distinct_receipts_and_completed_prefix():
+    """04 §4、07 §5.4。同配方和种子可重复，不跨窗口借用回执、成绩或步数。"""
+    data, defs, plans, history = _case()
+    first = data["batches"][0]
+    second = copy.deepcopy(first)
+    # 不依赖公开清单里已有多少个批次。后一个窗口可以在前一批运行时先准备好。
+    one = defs["studies"][0]
+    two = dict(one, key="short", prep=2, study=pages.digest(b"short"), proposal=pages.digest(b"plan"),
+               audit=None, diagnostic_until=0, memory=None)
+    defs["studies"] = [one, two]
+    second["progress"]["study"] = two["study"]
+    second["progress"]["date"] = "2026-12-20T14:00:00Z"
+    second["pools"] = [[], []]
+    data["preparations"][2] = list(data["preparations"][0])
+    data["batches"].append(second)
+    data["digest"] = monitor.checksum(data)
+    with pytest.raises(ValueError):
+        monitor.validate(data, defs, plans, history)
+
+    def close(batch, spec, steps):
+        batch["progress"]["verified"] = True
+        for i, row in enumerate(batch["progress"]["rows"]):
+            fingerprint = pages.digest(f"{spec['study']}:{i}".encode())
+            row.update(state="settled", card_hours=0.5, exit_code=0, expected_steps=steps,
+                       parameters=123, val_auc=0.74, val_ap=0.52, peak_bytes=1024, receipt=fingerprint)
+        spec["audit"] = monitor.audit(batch["progress"]["rows"])
+
+    close(first, one, 90)
+    assert monitor.validate(data, defs, plans, history)
+    previous = copy.deepcopy(data)
+    close(second, two, 30)
+    assert monitor.validate(data, defs, plans, history)
+    monitor.check_progress(previous, data)
+    rows = second["progress"]["rows"]
+    rows[0]["receipt"] = first["progress"]["rows"][0]["receipt"]
+    two["audit"] = monitor.audit(rows)
+    with pytest.raises(ValueError):
+        monitor.validate(data, defs, plans, history)

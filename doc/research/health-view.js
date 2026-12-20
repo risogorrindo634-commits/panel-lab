@@ -435,6 +435,26 @@ function healthCorrection(d){
    '<button class="rh-choose" type="button" id="rh-choose">选中全文</button>')
 }
 
+// 在五窗的可比范围外提示新排布。仅用本批次结算，不进入旧范围的趋势和风险分母。
+function healthWindows(){
+ if(!monitorData?.batches.length)return ''
+ const list=monitorData.batches.map((_,i)=>sysItem(systemCatalog.studies[i].key)).reverse()
+ const latest=list[0]
+ const line=list.map(({run,spec,q})=>{
+   const n=q.settled+q.failed
+   const use=spec.memory?.use
+   const adopted=use?use.length+' 组':'未登记'
+   return [a('pwm/window-study/'+spec.key,sysPrep(spec.prep)),safe(spec.version),
+     sysState(run),n+' / '+run.rows.length,n?num(q.cost,3):'—',
+     a(memoryPath(spec.key),adopted+' →'),a('decisions/window-study/'+spec.key,'复盘')]
+ })
+ return '<details class="rh-window-note"><summary>另有 '+list.length+' 批独立窗口实验 · '+
+   sysPrep(latest.spec.prep)+' 已结算 '+(latest.q.settled+latest.q.failed)+' / '+latest.run.rows.length+
+   '</summary><p>以下各批的监督行不同，单独看本批的配对证据。卡时包含失败。采纳数只统计出结果前明确登记的历史对照。</p>'+
+   table(['研究范围','契约','进度','结算','卡时','记忆采纳','决策'],line,'rh-grid')+
+   '<p>这些批次未并入五窗趋势、成本或风险统计，换窗训练也不计作跨期复现。</p></details>'
+}
+
 function healthPage(key,range){
  if(key==='memory')return memoryPage(range)
  const {analysis:d,span,series}=healthSelection(key,range)
@@ -448,7 +468,7 @@ function healthPage(key,range){
  const sub='训练内留出 · '+d.scope.dataset+' · 契约 '+d.scope.contract+' · '+healthRange(d.rounds)
  const brief=healthCorrection(d)
  const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / '+sub,title,'',healthControls(series,d,span))+
-   other+healthStatusList(d,series)+healthOverview(d)+
+   other+healthWindows()+healthStatusList(d,series)+healthOverview(d)+
    '<a class="rm-entry" href="#research-health/memory"><b>研究记忆</b><span>回看一轮提案能参考哪些旧证据，之后怎样取舍</span><strong>按轮追溯 →</strong></a>'+
    healthSignals(d)+
    '<div class="rh-correction">'+brief+'</div>'+healthDirections(d)+healthTrends(d)+healthCosts(d)+

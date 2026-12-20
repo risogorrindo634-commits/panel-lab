@@ -86,12 +86,46 @@
       "task": "drop_50",
       "design": "weekpair",
       "primary": "pwm_volume_delta1",
-      "audit": null,
+      "audit": "74d7f100ec93662556d394790dfe00d02fcb7d0db0ba0cc90443ce395b2ac65e",
       "diagnostic_until": 1797764950,
       "memory": {
         "visible": 15,
         "retrieval": "549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f",
         "use": null
+      }
+    },
+    {
+      "key": "y3",
+      "prep": 2,
+      "version": "1.6",
+      "release": "68997c085e359252b6edc2667cd039199fed3d2f",
+      "study": "3eaa2473dae6d809f58113b650686efb070543708de3a375875556af1ebc1448",
+      "proposal": "2323c9f58cc87ce3aa69d74f23d70e22d696c720b1543ed3b2694b4652447aed",
+      "pools": [
+        8,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "weekpair",
+      "primary": "pwm_volume_delta1",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "retrieval": "8509ff6a4bc2f9bbaf10df69df2da46ab62de28f3a0806212f62abecf26ed3fe",
+        "use": [
+          [
+            "weekpair",
+            "pwm_volume_delta1",
+            "pwm_volume_total"
+          ],
+          [
+            "windows",
+            "pwm_delta1",
+            "pwm_level1"
+          ]
+        ],
+        "visible": 15
       }
     }
   ]

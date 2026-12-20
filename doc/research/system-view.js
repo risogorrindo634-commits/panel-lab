@@ -68,12 +68,35 @@ function sysQueue(item){
    <span>在途 <b>${q.started}</b></span><span>结算 <b>${completed} / ${run.rows.length}</b></span>
    <span>失败 <b>${q.failed}</b></span><span>已结算 <b>${completed?num(q.cost,3):'—'}</b> 卡时</span></div>`
 }
+// 04 §4。沿用冻结的配对与交互项，不给切换后的窗口借用老样本的步数、参数量或强树。
+function windowPairs(run,design,spec){
+ if(!run.verified||run.stop)return ''
+ const origin=plans.find(p=>p.key===spec.design)
+ const trial={info:run,design,contrasts:origin.contrasts}
+ const pairs=pairedRows(trial)
+ const means=roundMeans(trial).map(({k,desc,auc,ap,cost,peak},i)=>[
+   safe(k),safe(desc),num(auc),num(ap),run.rows.find(r=>r.arm===design[i][0]).parameters,
+   num(peak,2),num(cost,3)])
+ return `<h2>同批单网对照</h2>${sub('固定末轮，三次独立训练取指标均值。每次训练 '+run.rows[0].expected_steps+' 步。显存取三个种子中框架分配量的最大峰值。设备整体 HBM 占用见系统监控。')}
+ ${table(['配置','机制','AUC','AP','参数量','峰值 GiB','总卡时'],means)}
+ <h2>预登记的比较与交互</h2>${sub('每个种子单独比较，变化方向同时检查三个种子的 AUC 和 AP。所有差值都来自这个窗口组合。')}
+ ${table(['对照','指标',...seeds.map(s=>'种子 '+s),'平均差','六项方向'],pairs)}`
+}
+function windowMain(item){
+ const {run,spec}=item
+ if(!run.verified||run.stop)return ''
+ const design=plans.find(p=>p.key===spec.design).design
+ const contrasts=[['VD','AV'],['AV','N'],['D1','A1']]
+ const rows=pairedRows({info:run,design,contrasts})
+ return `<p>有效总量上增加差分，VD 对 AV 平均 ΔAUC ${rows[0][5]}、ΔAP ${rows[1][5]}，六项${rows[0][6]}。总量读出 AV 对组均值 N 六项${rows[2][6]}。单周差分 D1 对两周水平 A1 六项${rows[4][6]}。</p>
+ <p>同范围强树与跨期证据尚未齐备，不能判断 +0.200 挑战是否通过。</p>`
+}
 function windowProgress(){
  const item=sysItem(),{spec,run,q}=item
  return `<div class="route-progress"><div class="route-meta">${sysState(run)}<span>测试查询 ${run.queries} 次</span>
  <time datetime="${safe(run.date)}">${routeClock(run)} 北京时间</time></div>
  ${progressLine(sysPrep(spec.prep)+'已结算',q.settled+q.failed,run.rows.length)}
- <p>窗口改变后，VD 相对 AV 的差分收益是否稳定？在途 ${q.started} 项，排队 ${q.queued} 项。比较只在本批训练内留出进行。</p>
+ ${windowMain(item)||`<p>窗口改变后，VD 相对 AV 的差分收益是否稳定？在途 ${q.started} 项，排队 ${q.queued} 项。比较只在本批训练内留出进行。</p>`}
  <p>${a('pwm/window-study/'+spec.key,'窗口复验 →')}　${a('system-monitor/'+spec.key,'系统监控')}　${a('pwm/weekpair','原五窗证据')}</p></div>`
 }
 function windowPage(k){
@@ -88,7 +111,7 @@ function windowPage(k){
      num(r.val_auc)+' / '+num(r.val_ap):pilotState[r.state]),
      rows.some(r=>r.card_hours!=null)?num(rows.reduce((s,r)=>s+(r.card_hours??0),0),3):'—']
  })
- const base='窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。原五窗强树未在这个窗口范围重建，暂不报告对树收益。'
+ const base='窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。当前快照缺少该范围的配对强树，暂不报告对树收益。'
  const contrasts=run.verified?windowPairs(run,design,spec):tip('只显示执行进度',
    '完整回传核验前不展示任何单次指标。失败尝试的结算卡时计入成本。')
  return `<section class="sys">${intro('用户状态演化模型 · 训练内留出','窗口复验',base)}
@@ -98,23 +121,12 @@ function windowPage(k){
  <p>${a(memoryPath(spec.key),'研究记忆 · 检索到的对照与实际采纳 →')}</p>
  ${sysQueue(item)}
  <p class="note">队列更新于 ${stamp(run.date)} 北京时间。在途包括数据准备和等待核账，测试查询 ${run.queries} 次。</p>
- ${contrasts}
+ ${windowMain(item)}${contrasts}
  <div class="linehead"><h2>逐种子记录</h2>${a('pwm/weekpair','五窗实验设计 →')}</div>
  ${table(['配置',...seeds.map(s=>'种子 '+s+(run.verified?' · AUC / AP':'')),'结算卡时'],matrix)}
  ${details('登记与核对依据',`<p>代码 ${ext(repo+'/tree/'+spec.release,spec.release.slice(0,10))}</p>
  <p>提案摘要 ${code(spec.proposal)}</p><p>任务图摘要 ${code(run.study)}</p>`)}
  </section>`
-}
-function windowPairs(run,design,spec){
- const primary=run.rows.filter(x=>x.arm===spec.primary)
- const summary=design.filter(([arm])=>arm!==spec.primary).map(([arm,label])=>{
-   const rows=run.rows.filter(x=>x.arm===arm)
-   const diff=(name,i)=>primary[i][name]-rows[i][name]
-   const mean=name=>seeds.reduce((s,_,i)=>s+diff(name,i),0)/seeds.length
-   return ['VD 对 '+safe(label),...seeds.map((_,i)=>signed(diff('val_auc',i))),signed(mean('val_auc')),signed(mean('val_ap'))]
- })
- return `<h2>主候选与配对对照</h2>${sub('只汇总同批已核验的种子差值。没有时间外或锁定判定。')}
- ${table(['配置',...seeds.map(s=>s+' · ΔAUC'),'平均 ΔAUC','平均 ΔAP'],summary)}`
 }
 function systemTeaser(){
  const item=sysItem()
@@ -280,6 +292,7 @@ function windowDecision(key){
  <p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
  <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>
  <p>本批提案摘要 ${code(spec.proposal)} · 种子 ${seeds.join('、')}</p>
+ ${windowMain({spec,run})}
  ${details('展开执行证据与限制',summary+sub('仅记录执行端已核验的训练内留出结果。决策记录尚未回传时不从页面推断继续或停止。'))}
  <p>${a('timeline/window-study/'+spec.key,'查看这一批的逐项记录 →')}　${a('system-monitor/'+spec.key,'系统监控 →')}</p></section>`
 }
