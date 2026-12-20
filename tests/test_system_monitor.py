@@ -577,3 +577,65 @@ def test_registered_design_is_bound_to_the_question(monkeypatch, tmp_path, bad):
     (tmp_path/"window-studies.json").write_bytes(raw)
     with pytest.raises(ValueError):
         monitor.catalog(tmp_path)
+
+
+def _capacity_case():
+    data, defs, plans, history = _case()
+    defs.pop("selections", None)
+    spec, = defs["studies"][:1]
+    defs["studies"] = [spec]
+    spec["memory"] = None
+    spec["prep"] = next(i for i, (_, mode, _) in enumerate(defs["preparations"]) if mode == "capacity")
+    data["preparations"][spec["prep"]] = data["preparations"][0]
+    batch = data["batches"][0]
+    full = batch["progress"]
+    arms = tuple(row[0] for row in plans[-1]["design"])
+    full["verified"] = True
+    for i, row in enumerate(full["rows"]):
+        row.update(state="settled", card_hours=0.25, exit_code=0, val_auc=.5, val_ap=.4, expected_steps=12,
+                   parameters=50, peak_bytes=128, receipt=pages.digest(f"模拟容量{i}".encode()))
+    batch["progress"] = monitor.capacity_projection(full, spec["study"], arms)
+    spec["audit"] = monitor.audit(batch["progress"]["rows"], capacity=True)
+    data["digest"] = monitor.checksum(data)
+    return (data, defs, plans, history), full, arms
+
+
+def test_capacity_minimal_evidence():
+    args, full, arms = _capacity_case()
+    data, defs, _, _ = args
+    run = data["batches"][0]["progress"]
+    assert monitor.validate(*args)
+    assert all(set(row) == set("arm seed state card_hours exit_code expected_steps receipt".split())
+               for row in run["rows"])
+    assert all("val_auc" in r for r in full["rows"])
+    assert defs["studies"][0]["audit"] != monitor.audit(full["rows"])
+    for entry in (dict(extra="禁止发布"), dict(val_ap=None), dict(state="started")):
+        unsafe = copy.deepcopy(full)
+        unsafe["rows"][0].update(entry)
+        with pytest.raises(ValueError):
+            monitor.capacity_projection(unsafe, full["study"], arms)
+    with pytest.raises(ValueError):
+        pages._validate_training(run, run["study"], arms)
+    with pytest.raises(ValueError):
+        monitor.capacity_projection(full, "0"*64, arms)
+
+
+@pytest.mark.parametrize("bad", [
+    "val_auc", "val_ap", "parameters", "peak_bytes", "card_hours", "expected_steps", "receipt", "layout", "audit",
+])
+def test_capacity_excludes_scores_and_rejects_tampering(bad):
+    args, full, _ = _capacity_case()
+    data, defs, _, _ = args
+    spec = defs["studies"][0]
+    run = data["batches"][0]["progress"]
+    if bad == "layout":
+        spec["prep"] = 0
+    elif bad == "audit":
+        spec["audit"] = monitor.audit(full["rows"])
+    elif bad in ("val_auc", "val_ap", "parameters", "peak_bytes"):
+        run["rows"][0][bad] = full["rows"][0][bad]
+    else:
+        run["rows"][0][bad] = {"card_hours": .375, "expected_steps": 13, "receipt": "b"*64}[bad]
+    data["digest"] = monitor.checksum(data)
+    with pytest.raises(ValueError):
+        monitor.validate(*args)

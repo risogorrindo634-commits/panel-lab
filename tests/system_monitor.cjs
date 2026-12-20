@@ -253,3 +253,54 @@ test('五段按完整成功项汇总，分母为五段总耗时，过期则不�
  assert.equal(monitor.timing(monitor.visible({at:t,batches:[batch],preparations:[]},t+monitor.week).batches[0]),null)
  assert.deepEqual(phases[0],[1,2,0,1,6])
 })
+
+test('容量只认结算与步数，禁止露出分数、排名、配对结果或复用研究摘要',async()=>{
+ const vm=require('node:vm')
+ const read=name=>fs.readFileSync(path.join(__dirname,'../doc/research',name),'utf8')
+ const view=read('viewer.js'),system=read('system-view.js'),bm=read('benchmark-view.js')
+ const seeds=[17,29,43],study='b'.repeat(64)
+ const design=[['single','S','单网']]
+ const plans=[{key:'weekpair',design}]
+ const spec={key:'v',study,interval:300,diagnostic_until:0,pools:[8],design:'weekpair',prep:0,
+   primary:'single',task:'drop_50',proposal:hash('提案'),release:'f'.repeat(40),version:'1.6',memory:null}
+ const defs={preparations:[['vk_lsvd','capacity',[20]]],studies:[spec]}
+ const prior=Array.from({length:4},()=>({date:'2026-01-01T00:00:00Z',verified:true,rows:[]}))
+ const progress={date:new Date((t+700)*1000).toISOString().replace('.000',''),study,
+   verified:true,stop:false,queries:0,predictions:0,rows:seeds.map((seed,i)=>({
+     arm:'single',seed,state:'settled',card_hours:0.25,exit_code:0,expected_steps:12,receipt:hash(String(i))}))}
+ const raw={schema:1,at:t+800,preparations:[[t-80,t-60,'done',100]],
+   batches:[{progress,pools:[[]],phases:[null,null,null]}]}
+ raw.digest=hash(JSON.stringify(monitor.payload(raw)))
+ const proof=monitor.audit(progress.rows,true)
+ assert.deepEqual(proof[0],['capacity','single',17,hash('0'),12,'3fd0000000000000'])
+ spec.audit=hash(JSON.stringify(proof))
+ const code=view.slice(view.indexOf('function checkTraining('),view.indexOf('function checkBridge('))
+ const checkTraining=vm.runInNewContext(code+';checkTraining',{seeds,pilotState:{settled:'已结算'}})
+ const check=x=>monitor.validate(x,null,defs,plans,prior,checkTraining,hash)
+ assert.ok(await check(raw))
+ for(const field of [{val_auc:.6},{val_ap:.5},{parameters:42},{peak_bytes:75},{expected_steps:15},{card_hours:.2}]){
+   const copy=structuredClone(raw)
+   Object.assign(copy.batches[0].progress.rows[0],field)
+   await assert.rejects(check(copy))
+ }
+ defs.preparations[0][1]='dense'
+ await assert.rejects(check(raw))
+ defs.preparations[0][1]='capacity'
+ const ui=system.slice(system.indexOf('const windowPlan='),system.indexOf('function systemTeaser('))+
+   system.slice(system.indexOf('function windowDecision('))+
+   bm.slice(bm.indexOf('function bmData('),bm.indexOf('function bmMetric('))
+ const same=x=>x,link=(_,x)=>x
+ const {page,decision,benchmark}=vm.runInNewContext(ui+';({page:windowPage,decision:windowDecision,benchmark:bmData})',{
+   seeds,plans,systemMonitor:monitor,systemCatalog:defs,monitorData:raw,sysPrep:()=>'全人群末窗',
+   a:link,ext:link,badge:same,safe:same,code:same,num:(v,d)=>v.toFixed(d),stamp:same,
+   details:link,table:(x,y)=>JSON.stringify([x,y]),windowSelection:()=>'',intro:(...a)=>a.join(''),
+   repo:'项目',healthData:()=>[],benchmarkCatalog:{},statusInfo:{},researchHealth:{},
+   researchBenchmark:{assemble:(c,p,s,w)=>w,history:()=>[]}
+ })
+ const rendered=page('v')+decision('v')
+ assert.match(rendered,/12 步/)
+ assert.match(rendered,/种子 17 · 卡时/)
+ assert.match(rendered,/0.2500/)
+ assert.doesNotMatch(rendered,/AUC|ΔAP|预登记主候选|NaN|undefined/)
+ assert.equal(benchmark().length,0)
+})

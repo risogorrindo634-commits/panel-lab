@@ -1886,7 +1886,7 @@ const bridgeDesign=[
  ['pwm_local_state','Ls · 当周状态','时间注意力只访问本周 STATE。'],
  ['pwm_mean','N · 移除 STATE','跨周传递和读出都用组均值，少 64 个参数。']
 ]
-function checkTraining(info,parent,previous,expected,design,stage,earlier=[]){
+function checkTraining(info,parent,previous,expected,design,stage,earlier=[],capacity=false){
  if(!info){
    if(previous)throw Error('缺少'+stage+'快照')
    return
@@ -1900,8 +1900,8 @@ function checkTraining(info,parent,previous,expected,design,stage,earlier=[]){
  let live=0
  info.rows.forEach((r,i)=>{
    const closed=['settled','failed'].includes(r.state)
-   const allowed=['arm','seed','state',...(closed?['card_hours','exit_code']:[]),
-     ...(info.verified?['parameters','expected_steps','peak_bytes','receipt','val_auc','val_ap']:[])]
+   const evidence=capacity?['expected_steps','receipt']:['parameters','expected_steps','peak_bytes','receipt','val_auc','val_ap']
+   const allowed=['arm','seed','state',...(closed?['card_hours','exit_code']:[]),...(info.verified?evidence:[])]
    if(Object.keys(r).length!==allowed.length||allowed.some(k=>!Object.hasOwn(r,k)))throw Error(stage+'存在额外或缺失字段')
    if(!Object.hasOwn(pilotState,r.state)||r.arm!==design[Math.floor(i/seeds.length)][0]||r.seed!==seeds[i%seeds.length]||
       (closed&&(!Number.isInteger(r.exit_code)||!Number.isFinite(r.card_hours)||r.card_hours<0||r.card_hours>2||(r.state==='settled'&&r.card_hours===0)||
@@ -1909,8 +1909,8 @@ function checkTraining(info,parent,previous,expected,design,stage,earlier=[]){
    if(['started','reserved'].includes(r.state))live++
    if(info.verified){
      if(r.state!=='settled'||!/^[a-f0-9]{64}$/.test(r.receipt)||references.has(r.receipt)||
-        ![r.val_auc,r.val_ap].every(x=>Number.isFinite(x)&&x>=0&&x<=1)||
-        ![r.parameters,r.expected_steps,r.peak_bytes].every(x=>Number.isSafeInteger(x)&&x>0)||
+        !capacity&&![r.val_auc,r.val_ap].every(x=>Number.isFinite(x)&&x>=0&&x<=1)||
+        !(capacity?[r.expected_steps]:[r.parameters,r.expected_steps,r.peak_bytes]).every(x=>Number.isSafeInteger(x)&&x>0)||
         r.expected_steps!==info.rows[0].expected_steps)throw Error(stage+'回传不完整')
      references.add(r.receipt)
    }else if(['val_auc','val_ap','receipt','peak_bytes','expected_steps','parameters'].some(k=>Object.hasOwn(r,k)))throw Error(stage+'尚未核验')
