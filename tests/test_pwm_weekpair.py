@@ -9,7 +9,7 @@ torch = pytest.importorskip("torch", reason="03 §2：需验证两个输入通�
 from doc.pwm import pilot
 from doc.pwm.bridge_probe import _batch, _check, probe
 from doc.pwm.bridge_review import _paired, review
-from launcher import device_pool, pwm_training
+from launcher import device_pool
 from model.config import ModelConfig, parse_recipe
 from model.errors import ModelError
 from model.net import PanelNet, load_weights, save_model
@@ -24,8 +24,9 @@ D, A, N = "pwm_delta1", "pwm_level1", "pwm_mean"
 
 
 def test_crossed_pair_preserves_old_recipes_and_parameter_differences():
-    plan = pwm_training.proposal(ROOT)
-    q = pilot.proposal(DIR)
+    # 历史提案必须仍可原样复算。当前执行入口单独在活动波动试验中验证。
+    plan = plans.weekpair_proposal(DIR)
+    q = pilot.proposal(DIR, weekpair=True)
     assert q["protocol"]["goal"] == plan["goal"] and q["protocol"]["classes"] == plan["classes"]
     assert q["pilot"]["trials"] == 24 and q["pilot"]["test_queries"] == 0
     assert not q["training_authorized"] and not q["registrable"] and not q["promoted"]

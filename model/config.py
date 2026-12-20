@@ -24,6 +24,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+#: 04 §4。匹配活动读出的四个变化量对照和一个只保留波动背景的对照。
+RHYTHM_VIEWS = ("local_scaled", "local_plain", "lag_scaled", "lag_plain", "context")
+
 #: `train` 输出的文件名（03 §1）。
 CONFIG_FILE = "config.json"
 WEIGHTS_FILE = "model.safetensors"
@@ -181,7 +184,12 @@ class ModelConfig:
                     or self.use_shortcut or self.pwm_volume not in ("off", "full")
                     or any(v != "off" for v in (self.pwm_window, self.pwm_change, self.pwm_match, self.pwm_memory))))):
             raise ConfigError("04 §4：时间通路消融需要因果组均值、非平凡逐列卷积且无其他历史编码")
-        if (self.pwm_volume not in ("off", "full", "total", "profile", "zero", "sorted")
+        if self.pwm_volume in RHYTHM_VIEWS and (
+                self.pwm_window != "off" or self.pwm_change != "off" or self.pwm_memory != "off"
+                or self.pwm_match != "off" or self.pwm_axis != "off" or self.pwm_pool != "off"
+                or self.pwm_bridge_mean or self.pwm_readout_mean or self.pwm_grid != "default"):
+            raise ConfigError("04 §4：用户活动波动对照必须保留原组均值网络与输入")
+        if (self.pwm_volume not in ("off", "full", "total", "profile", "zero", "sorted", *RHYTHM_VIEWS)
                 or (self.pwm_volume != "off" and (
                     self.activity != "qualified" or self.pwm != "factored" or self.pwm_state
                     or not self.pwm_causal or self.use_shortcut or self.tasks not in ((), ("drop_50",))))):
