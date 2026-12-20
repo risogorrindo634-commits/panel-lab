@@ -587,7 +587,7 @@ function researchMap(landing=true,key=''){
  const item=showEarly?(Object.hasOwn(Q,choice)?Q[choice]:Q.H07||study.groups[0]):m.nodes.find(n=>n.code===choice)||m.latest
  if(!item)return ''
  const selected=showEarly?item.id:item.code
- const label=showEarly?'单网训练探索 · '+study.groups.length+' 个问题':'用户状态演化 · '+m.main.length+' 轮 · '+m.trials+' 次已结算训练'
+ const label=showEarly?'单网训练探索 · '+study.groups.length+' 个问题':'用户状态演化 · 五窗研究 · '+m.main.length+' 轮 · '+m.trials+' 次已结算训练'
  const tab=(name,t,pressed)=>`<button type="button" data-fork-tab="${name}" aria-pressed="${pressed}">${t}</button>`
  const diagram=showEarly?forkEarlyGrid(selected):pathDiagram(m,selected)+pathRows(m,selected)
  const info=showEarly?'原始研究问题按证据分组。同一配方可用于多项对照。':'实线表示已复用，虚线表示拟组合。× 只针对当前配方。'
@@ -709,6 +709,13 @@ function branchesPage(focus){
 }
 
 function researchHome(){
+ const latest=windowTrail()
+ const archive=fiveWindowQuestions()
+ if(!latest)return archive
+ return latest+(archive?'<details class="wt-history"><summary>早期五窗研究 · 问题、证据与待检验设想</summary>'+archive+'</details>':'')
+}
+
+function fiveWindowQuestions(){
  if(!groupingInfo)return ''
  const g=researchTopics()
  const tag=x=>'<a class="question-tag" data-hypothesis="'+x.id+'" href="#pwm/'+(x.r?x.r.key:'agenda/'+x.id)+'" title="'+safe(x.title)+'"><small>'+String(x.id).padStart(2,'0')+'</small>'+safe(x.name)+'</a>'
@@ -728,9 +735,9 @@ function researchHome(){
      a('timeline/'+r.key,r.number+' · '+n+' / '+r.info.rows.length+' 已结算 →')+'</div>'
  }).join('')
  const next=g.pending[0]
- const lead=next?'<p>下一项拟检验的问题是'+a('pwm/agenda/'+next.id,next.title)+'</p>':''
- return '<section class="question-index" aria-label="用户状态演化研究问题"><div class="linehead"><h2>用户状态演化 · '+studies.length+' 个研究问题</h2>'+a('pwm/agenda','全部假设与结果 →')+'</div>'+
-   branchNav()+'<div class="question-columns"><div><h3>执行与核验中 <span>'+g.active.length+'</span></h3>'+(current||'<p>暂无在途实验。</p>')+
+ const lead=next?'<p>五窗题库中排在前面的设想是'+a('pwm/agenda/'+next.id,next.title)+'</p>':''
+ return '<section class="question-index" aria-label="用户状态演化研究问题"><div class="linehead"><h2>五窗研究 · '+studies.length+' 个研究问题</h2>'+a('pwm/agenda','全部假设与结果 →')+'</div>'+
+   branchNav()+'<div class="question-columns"><div><h3>执行与核验中 <span>'+g.active.length+'</span></h3>'+(current||'<p>五窗范围内暂无在途实验。</p>')+
    (g.stopped.length?'<h3>已停止 <span>'+g.stopped.length+'</span></h3>'+chips(g.stopped):'')+'</div>'+
    '<div><h3>待验证 <span>'+g.pending.length+'</span></h3>'+chips(g.pending)+lead+'</div>'+
    '<div><h3>已核验 <span>'+g.reviewed.length+'</span></h3>'+chips(g.reviewed)+'<p>仅含训练内结果，保留负结果。</p></div></div>'+note+trainingTreeEvidence()+'</section>'
@@ -1364,7 +1371,7 @@ function healthSummary(){
  const {risk,ledger:l,decisions:o}=d
  const text=top?safe(top.title)+'占 '+healthPct(top.fraction):'方向证据不足'
  const claim=o.covered?'复核到 '+o.findings.length+' 条新结论':'结论待核验'
- return '<a class="rh-short" href="#research-health"><span><b>RSI 研究评测</b> '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
+ return '<a class="rh-short" href="#research-health"><span><b>RSI 研究评测</b> 五窗 · '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
    '</span><span>'+text+' · '+hoursText(l.cardHours)+' · '+claim+'</span><strong>'+riskText(risk)+' ↗</strong></a>'
 }
 function healthPanelTitle(index,title,aside=''){
@@ -1710,7 +1717,7 @@ function healthWindows(){
  })
  return '<details class="rh-window-note"><summary>另有 '+list.length+' 批独立窗口实验 · '+
    windowTitle(latest.spec)+' 已结算 '+(latest.q.settled+latest.q.failed)+' / '+latest.run.rows.length+
-   '</summary><p>以下各批的监督行不同，单独看本批的配对证据。卡时包含失败。采纳数只统计出结果前明确登记的历史对照。</p>'+
+   '</summary><p>按每批的窗口和输入核对配对证据。卡时包含失败。采纳数只统计出结果前明确登记的历史对照。</p>'+
    table(['研究范围','契约','进度','结算','卡时','记忆采纳','决策'],line,'rh-grid')+
    '<p>这些批次未并入五窗趋势、成本或风险统计，换窗训练也不计作跨期复现。</p></details>'
 }
@@ -2155,6 +2162,21 @@ function windowPairs(run,design,spec){
  <h2>预登记的比较与交互</h2>${sub('每个种子单独比较，变化方向同时检查三个种子的 AUC 和 AP。所有差值都来自这个窗口组合。')}
  ${table(['对照','指标',...seeds.map(s=>'种子 '+s),'平均差','六项方向'],pairs)}`
 }
+// 04 §4。总览和明细使用同一组预登记配对，不能用当前已结束的几项提前选优。
+function windowAdvice(item){
+ const {spec,run}=item,mechanism=windowMechanism(spec)
+ if(!run.verified||run.stop||item.capacity||!mechanism)return null
+ const plan=windowPlan(spec),design=plan.design
+ const {candidate}=mechanism
+ const checks=[...mechanism.checks,'E','J']
+ // 只在主候选与每个对照都明确登记过时给建议。阶段不明、交互和反向差值都不能补位。
+ if(!design.some(([arm,label])=>arm===spec.primary&&label===candidate)||
+   !checks.every(k=>plan.contrasts.some(p=>p.length===2&&p[0]===candidate&&p[1]===k)))return null
+ const rows=pairedRows({info:run,design,contrasts:checks.map(k=>[candidate,k])})
+ const missed=checks.filter((_,i)=>rows[i*2][6]!=='全部提高')
+ const unmet=missed.filter(k=>mechanism.checks.includes(k))
+ return {candidate,checks,rows,missed,unmet}
+}
 function windowMain(item){
  const {run,spec}=item
  if(!run.verified||run.stop)return ''
@@ -2166,14 +2188,9 @@ function windowMain(item){
  const plan=windowPlan(spec),design=plan.design
  const mechanism=windowMechanism(spec)
  if(mechanism){
-   const {candidate}=mechanism
-   const checks=[...mechanism.checks,'E','J']
-   // 只在主候选与每个对照都明确登记过时给建议。阶段不明、交互和反向差值都不能补位。
-   if(!design.some(([arm,label])=>arm===spec.primary&&label===candidate)||
-     !checks.every(k=>plan.contrasts.some(p=>p.length===2&&p[0]===candidate&&p[1]===k)))return ''
-   const rows=pairedRows({info:run,design,contrasts:checks.map(k=>[candidate,k])})
-   const missed=checks.filter((_,i)=>rows[i*2][6]!=='全部提高')
-   const unmet=missed.filter(k=>mechanism.checks.includes(k))
+   const advice=windowAdvice(item)
+   if(!advice)return ''
+   const {candidate,checks,rows,missed,unmet}=advice
    const action=unmet.length?'停止加深这个组合。未稳定胜过 '+unmet.join('、')+'。':
      missed.length?'保留工作对照。机制检验通过，未稳定胜过 '+missed.join('、')+'。':'建议换范围复验。全部预登记主对照均稳定提高。'
    const delta=k=>{
@@ -2189,6 +2206,63 @@ function windowMain(item){
  return `<p>有效总量上增加差分，VD 对 AV 平均 ΔAUC ${rows[0][5]}、ΔAP ${rows[1][5]}，六项${rows[0][6]}。总量读出 AV 对组均值 N 六项${rows[2][6]}。单周差分 D1 对两周水平 A1 六项${rows[4][6]}。</p>
  <p>同范围强树与跨期证据尚未齐备，不能判断 +0.200 挑战是否通过。</p>`
 }
+// 07 §5.4。登记的实验有固定范围。仅有设计说明时只能列为方法，不能宣称在排队。
+function windowOutcome(item){
+ const {spec,run,q}=item
+ if(run.stop)return ['halt','执行停止','已结算 '+(q.settled+q.failed)+' 项，失败 '+q.failed+' 项']
+ if(!run.verified){
+   const state=overdue(run)?'进度已过期':q.started?'执行中':q.reserved?'已预留':q.queued?'等待领取':'核验中'
+   return ['running',state,'已结算 '+(q.settled+q.failed)+' / '+run.rows.length+' 项']
+ }
+ if(item.capacity)return ['check','已核对容量','仅核对时限与成本']
+ if(!windowMechanism(spec)){
+   const set=systemMonitor.selection(monitorData,systemCatalog,spec.key)
+   const row=set?.rows.find(x=>x.key===spec.key)
+   if(!row)return ['check','已核验','尚无选窗结论']
+   return row.chosen?['keep','保留排布','用于后续训练对照']:['end','不采用排布','两项均改善 '+row.both+' / '+row.n+' 对']
+ }
+ const advice=windowAdvice(item)
+ if(!advice)return ['check','已核验','缺少主对照，暂不判断']
+ const {candidate,unmet,missed}=advice
+ if(unmet.length)return ['end','停止加深',candidate+' 未稳定胜过 '+unmet.join('、')]
+ if(missed.length)return ['check','保留对照',candidate+' 未稳定胜过 '+missed.join('、')]
+ return ['keep','建议复验',candidate+' 的配对均提高']
+}
+
+function windowTrail(){
+ if(!monitorData?.batches.length)return ''
+ const items=monitorData.batches.map((_,i)=>sysItem(systemCatalog.studies[i].key)).reverse()
+ const latest=items[0],{spec,run}=latest
+ const completed=items.filter(x=>x.run.verified&&!x.run.stop).length
+ const cards=items.map(item=>{
+   const {spec:s,capacity}=item
+   const [status,label,why]=windowOutcome(item)
+   const title=capacity?'全人群容量':windowMechanism(s)?.label||'训练窗口选择'
+   const mark=({end:'×',running:'●',halt:'!',check:'◇',keep:'✓'})[status]
+   const page=status==='running'?'timeline':'decisions'
+   return `<li class="wt-${status}"><a href="#${safe(publicPath(page+'/window-study/'+s.key))}">
+     <span><i aria-hidden="true">${mark}</i>${label}</span>
+     <strong>${safe(title)}</strong><small>${safe(sysPrep(s.prep,s))}</small>
+     <small>${safe(why)}</small></a></li>`
+ })
+ const efforts=new Set(items.map(x=>x.spec.design))
+ const ideas=Object.entries(windowMechanisms).filter(([name])=>!efforts.has(name))
+ const methods=ideas.length?`<div class="wt-ideas"><span>方法已实现 · 暂无公开执行记录</span>${
+   ideas.map(([name,m])=>ext(repo+'/blob/main/doc/pwm/'+name+'.md',m.label)).join('')}</div>`:''
+ const old=cards.slice(6)
+ return `<section class="window-trail" aria-label="用户状态演化的窗口实验">
+   <div class="linehead"><h2>用户状态演化 · 窗口实验</h2><span>${completed} / ${items.length} 批已核验</span></div>
+   <div class="wt-focus"><div>${sysState(run)}${a('pwm/window-study/'+spec.key,windowTitle(spec)+' →')}</div>
+   <p>${safe(windowQuestion(spec))}</p>
+   <div class="wt-facts"><time datetime="${safe(run.date)}">${routeClock(run)} 北京时间</time>
+   <span>契约 ${safe(spec.version)}</span><span>快照在途 ${latest.q.started} 项</span><span>排队 ${latest.q.queued} 项</span>
+   ${a('system-monitor/'+spec.key,'查看设备实测')}</div></div>
+   <ol class="wt-grid">${cards.slice(0,6).join('')}</ol>
+   ${old.length?'<details><summary>更早的 '+old.length+' 批窗口实验</summary><ol class="wt-grid">'+old.join('')+'</ol></details>':''}
+   <p class="wt-note">按登记顺序倒排。× 仅针对该方案及范围。点击查看逐项进度或决策依据。训练内比较不能替代跨期强树判定。</p>
+   ${methods}</section>`
+}
+
 function windowProgress(){
  const item=sysItem(),{spec,run,q}=item
  return `<div class="route-progress"><div class="route-meta">${sysState(run)}<span>测试查询 ${run.queries} 次</span>
@@ -2797,8 +2871,8 @@ function directionsHome(){
  return `<section class="route-summary" aria-label="并行研究路线">
  ${healthSummary()}
  ${systemTeaser()}
- ${researchMap()}
  ${researchHome()}
+ ${researchMap()}
  <div class="linehead"><h2>两条建模路线与一项诊断</h2>${a('routes','查看全部分支 →')}</div>
  <div class="path-grid">${[false,true].map(pwm=>`<article class="route-brief">
  <h3><a href="#${pwm?(monitorData?.batches.length?'pwm/window-study':currentRound()?'pwm/'+currentRound().key:groupingInfo?'pwm/grouping':bridgeInfo?'pwm/bridge':'pwm'):'round'}"><span class="path-id">${pwm?'02':'01'}</span>
@@ -3642,7 +3716,9 @@ function agendaPage(focus){
  return `${backToRoutes('用户状态演化模型','研究方向')}
   <h1>用户状态演化的研究进展</h1>
   <div class="links">${a('pwm/next-full','NEXT · 历史分布预训练与分解注意力（合成验证） →')}</div>
-  <p class="lead">目标是每个判定期与独立锁定期相对两种强树的 ΔAUC 都大于 0.200。下列第 19 周留出分数只用于开发。</p>
+  <p class="lead">目标是每个判定期与独立锁定期相对两种强树的 ΔAUC 都大于 0.200。训练内留出分数只用于开发。</p>
+  ${windowTrail()}
+  <h2>早期五窗研究</h2>
   ${branchNav()}${seriesResult()}
   <div class="agenda-link">${a('pwm/baseline-guide','强树怎么选？单网基准 E 和 J 从哪来？')}${lookupRound('axis')?a('pwm/transformer','图解双轴 Transformer →'):''}<span>查配方来源和三个种子的复训结果</span></div>
   <section class="paper agenda-now"><div class="linehead"><h2>${recent?safe(roundName(recent)):'第三轮 · 字段分组'}</h2>${recent?roundBadge(recent):groupingBadge()}</div>
@@ -3697,9 +3773,10 @@ function routesPage(){
    <div class="links">${a('lineage','并行假设')}${a('timeline/round','验证进度')}${a('decisions','决策回放')}</div>
   </article>
   <article class="paper path-card">
-   <header><span class="path-id">02</span>${bridgeInfo?badge('真实数据 · 契约 '+(currentRound()?.contract??'1.5'),'good'):pilotInfo?badge('真实数据 · 契约 1.4','good'):badge('合成数据 · 机制验证','warn')}</header>
+   <header><span class="path-id">02</span>${sysItem()?badge('真实数据 · 契约 '+sysItem().spec.version,'good'):bridgeInfo?badge('真实数据 · 契约 '+(currentRound()?.contract??'1.5'),'good'):pilotInfo?badge('真实数据 · 契约 1.4','good'):badge('合成数据 · 机制验证','warn')}</header>
    <h2>用户状态演化模型 <em>PWM</em></h2>
    ${routeProgress(true)}${agendaLink()}
+   ${sysItem()?'<h3>五窗历史和合成验证</h3>':''}
    ${groupingInfo?branchNav():''}
    <div class="ways">
     ${[...followups].reverse().map(r=>way('pwm/'+r.key,roundName(r),r.question,roundBadge(r))).join('')}
@@ -3712,7 +3789,7 @@ function routesPage(){
     ${pilotInfo?'':way('decisions/pwm','下一步怎样选','为什么先查末期捷径，再查状态写入？哪项观察能否定这些解释？',badge('待检验'))}
    </div>
    ${sub('五窗训练各轮分别核验。只有训练内结果，尚未做跨期强树比较。')}
-   <div class="links">${currentRound()?roundLinks(currentRound()):groupingInfo?a('timeline/grouping','第三轮逐次记录')+a('decisions/grouping','决策规则'):bridgeInfo?a('timeline/bridge','第二轮逐次记录')+a('decisions/bridge','决策规则'):pilotInfo?a('timeline/pilot','逐次记录')+a('decisions/pilot','决策规则'):a('timeline/pwm','执行过程')}${a('pwm/bundle','合成证据')}${a('decisions/pwm','合成回放')}</div>
+   <div class="links">${sysItem()?a('timeline/window-study/'+sysItem().spec.key,'最新批次记录')+a('decisions/window-study/'+sysItem().spec.key,'本批决策'):currentRound()?roundLinks(currentRound()):groupingInfo?a('timeline/grouping','第三轮逐次记录')+a('decisions/grouping','决策规则'):bridgeInfo?a('timeline/bridge','第二轮逐次记录')+a('decisions/bridge','决策规则'):pilotInfo?a('timeline/pilot','逐次记录')+a('decisions/pilot','决策规则'):a('timeline/pwm','执行过程')}${a('pwm/bundle','合成证据')}${a('decisions/pwm','合成回放')}</div>
   </article>
  </div>${questionRoom()}`
 }
