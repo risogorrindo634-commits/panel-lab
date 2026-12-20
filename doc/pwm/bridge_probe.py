@@ -93,6 +93,21 @@ def _check(net, other, batch):
     require(torch.isfinite(gradient).all().item() and (history == 0) == local
             and gradient[:, -1].abs().max().item() > 0, "04 §2：状态主体的历史通路与配方不符")
     checks = {}
+    if net.weekalign is not None:
+        layer = net.weekalign
+        with torch.no_grad():
+            _, valid = layer.features(batch.numeric, batch.present)
+            signal = layer(batch.numeric, batch.present)
+        # 04 §4。第零行全部缺席。第 5 行是出席但全零，不能把这一行也屏蔽。
+        mode = layer.mode
+        first = [w * 7 + (-(1 + w % 6) % 7 if mode in ("shift", "binary_shift") else 0)
+                 for w in range(8)]
+        expected = list(range(56)) if mode == "all" else first
+        require(not valid[0].any().item() and not signal[0].any().item()
+                and valid[5, 0].cpu().nonzero().flatten().tolist() == expected
+                and signal[5].abs().sum().item() > 0 and grads["weekalign.query.weight"].abs().sum().item() > 0,
+                "04 §4：周内对齐、出席掩码或查询梯度不符")
+        checks["aligned_keys"] = len(expected)
     if net.mix.field_projection is not None:
         # 04 §4：用相同输入与权重复算分组值，检验原组、均值和错位的分派。
         with torch.no_grad():
@@ -162,12 +177,14 @@ def _check(net, other, batch):
                 future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0)
 
 
-def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False):
+def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False):
     """两条路径同一初始化、同一输入。计时不含初始化和向主机复制。"""
     # 04 §4：只接受所选计划内的状态模型。历史配方名称不能替代本轮实物。
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection)) <= 1, "04 §4：一次只能检查一份计划")
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign)) <= 1, "04 §4：一次只能检查一份计划")
     if projection:
         pair = pwm_pilot.projection_proposal(directory)["pair"]
+    elif weekalign:
+        pair = pwm_pilot.weekalign_proposal(directory)["pair"]
     elif cadence:
         pair = pwm_pilot.cadence_proposal(directory)["pair"]
     elif rhythm:
@@ -234,7 +251,11 @@ def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=
     if net.returns is not None:
         with torch.random.fork_rng(devices=[]), torch.no_grad():
             net.returns.readout[-1].weight.normal_(std=.02)
-    sample = _cadence_batch if cadence else _batch
+    if net.weekalign is not None:
+        # 新增层初始为零。主动激活后再检验分块和梯度，避免把恒零误判为一致。
+        with torch.random.fork_rng(devices=[]), torch.no_grad():
+            net.weekalign.output.weight.normal_(std=.02)
+    sample = _cadence_batch if cadence or weekalign else _batch
     ref = sample(72, plan)
     ref = ref._replace(numeric=net.numeric_columns(ref.numeric))
     net.norm.fit_from_batches([ref])
@@ -294,6 +315,7 @@ if __name__ == "__main__":
     parser.add_argument("--recipes", type=Path, required=True)
     parser.add_argument("--arm", required=True, help="所选计划内的状态模型名称")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--weekalign", action="store_true", help="跨周同一日位注意力")
     version.add_argument("--projection", action="store_true", help="逐列投影与语义组对齐")
     version.add_argument("--cadence", action="store_true", help="日级回访间隔与截止日读出")
     version.add_argument("--rhythm", action="store_true", help="个人历史水平与波动尺度对照")
@@ -312,4 +334,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="核对分组对照，默认核对第二轮")
     args = parser.parse_args()
     print(canonical(probe(args.recipes, args.arm, grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign)).decode())

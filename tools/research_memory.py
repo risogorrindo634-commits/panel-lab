@@ -184,7 +184,7 @@ def _window_basis(source, spec, visible):
     history = history[:visible]
     _check([r["number"] for r in history] == list(range(1, visible+1)), "历史证据不连续")
     origin = next((r for r in history if r["key"] == spec["design"]), None)
-    if origin is None and spec["design"] in ("rhythm", "cadence", "projection"):
+    if origin is None and spec["design"] in ("rhythm", "cadence", "projection", "weekalign"):
         # 第一次换机制时只复算冻结的提案，不能把它放进既有研究历史或捏造结果。
         code = source.resolve().parents[1]
         draft = records._proposal(code, spec["design"])
@@ -235,7 +235,8 @@ def window_note(code, scope, proposal, use=None, *, historical_weekpair=False):
     # 04 §4。实际执行入口只选一份提案。旧版回放必须显式指明，不能按摘要试遍所有版本。
     main = pwm_pilot.WEEKPAIR_MAIN if historical_weekpair else pwm_pilot.proposal(code)["goal"]["primary"]
     names = {pwm_pilot.WEEKPAIR_MAIN: "weekpair", pwm_pilot.RHYTHM_MAIN: "rhythm",
-             pwm_pilot.CADENCE_MAIN: "cadence", pwm_pilot.PROJECTION_MAIN: "projection"}
+             pwm_pilot.CADENCE_MAIN: "cadence", pwm_pilot.PROJECTION_MAIN: "projection",
+             pwm_pilot.ALIGN_MAIN: "weekalign"}
     _check(main in names, "尚未登记该主候选的结构")
     name = names[main]
     plan = pwm_pilot.for_training_windows(records._proposal(code, name), scope)

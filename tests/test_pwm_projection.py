@@ -23,6 +23,12 @@ DIR = ROOT / "recipes"
 MODES = ("local", "shared", "magnitude", "magnitude_shared", "rotated")
 
 
+@pytest.fixture(autouse=True)
+def _projection(monkeypatch):
+    """04 §4。按原提案核验逐列投影，和新默认计划的实测分开。"""
+    monkeypatch.setattr(plans, "proposal", lambda code: plans.projection_proposal(code / "recipes"))
+
+
 def _recipe(mode):
     old = plans.weekpair_proposal(DIR)
     name = plans.WEEKPAIR_PARENT
@@ -120,7 +126,7 @@ def test_reject_uncontrolled_structural_changes(change):
 def test_proxy_and_launcher_bind_the_same_matrix(monkeypatch):
     parent = plans.WEEKPAIR_PARENT
     plan = pwm_training.proposal(ROOT)
-    q = pilot.proposal(DIR)
+    q = pilot.proposal(DIR, projection=True)
     prev = plans.weekpair_proposal(DIR)
     prefix = "pwm_projection_"
     pair = plan["pair"]
