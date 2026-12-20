@@ -11,6 +11,13 @@ CATALOG = "fec72f458bf1040f9b4381442c1d481e9062831e5f7a851f072cd9c510cfd2b3"
 BAD = "系统观测缺少证据或超出登记范围"
 # 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
 WEEK = 7 * 24 * 3600
+# 04 §4。分别冻结每个新问题的主候选、臂序和比较。允许先有方法，窗口登记只收实际执行的设计。
+WINDOW_DESIGNS = {
+    "rhythm": "c5c57a4686ee67043f908341cf2d1ea06a73a077a08a8d48bf91e9f2881b96a8",
+    "cadence": "a14d9a6062b5e5fb77a8ce49a0206b602c36c9fb47a4ecd378087343239e525c",
+    "projection": "f0d8ccad301aacf5c101445e62683a59d0d8f9f70be52aca3d17f9b5e481de65",
+    "weekalign": "a49a82f2950f103795c410eb8cbde12af4d030e52e51c69f328ebfdb84cb4e4c",
+}
 
 
 def _check(ok):
@@ -37,12 +44,13 @@ def catalog(source):
         " " + k for k in ("selections", "designs") if k in data))
     # 04 §4。首次在选窗后登记的机制不能塞进五窗历史。冻结臂名、顺序、预登记比较和说明。
     extra = data.get("designs", [])
-    _check(type(extra) is list and len(extra) <= 1)
+    _check(type(extra) is list and len(extra) <= len(WINDOW_DESIGNS))
     primary = {"weekpair": "pwm_volume_delta1"}
     for design in extra:
-        _check(pages.digest(pages.encode(design).rstrip(b"\n")) ==
-               "c5c57a4686ee67043f908341cf2d1ea06a73a077a08a8d48bf91e9f2881b96a8")
-        primary[design["key"]] = design["primary"]
+        _check(type(design) is dict and type(design.get("key")) is str)
+        key = design["key"]
+        _check(key not in primary and pages.digest(pages.encode(design).rstrip(b"\n")) == WINDOW_DESIGNS.get(key))
+        primary[key] = design["primary"]
     specs = data["studies"]
     for item in data["preparations"]:
         _array(item, 3)
@@ -88,6 +96,8 @@ def catalog(source):
             _sha(spec["audit"])
     for field in ("study", "key", "proposal"):
         _check(len({s[field] for s in specs}) == len(specs))
+    # 单独给方法开白名单不构成实验登记。没有执行批次的设计也不能出现在目录中。
+    _check(set(primary) - {"weekpair"} == {s["design"] for s in specs} - {"weekpair"})
     _approved_sets(data)
     return data
 

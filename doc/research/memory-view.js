@@ -55,7 +55,7 @@ function memoryArticle(hit){
 function memoryUse(spec,runs,checked,labels){
  const use=spec.memory.use
  if(use===null)return tip('未登记采纳情况','检索命中和配置相同都不能证明当时采用了建议。本轮不参与采纳统计。')
- if(!use.length)return sub(spec.design==='rhythm'?'过往总量与差分为问题提供了依据。本次改变了配对，未登记为原样复验。':'已明确登记未采用检索配对。')
+ if(!use.length)return sub('已明确登记未采用检索配对。检索结果可以启发新问题，但不算原样复验。')
  const line=use.map(([key,left,right])=>{
    const base=checked.get(key)
    const link=a(memoryPath(key),healthTitle(base))
@@ -121,7 +121,7 @@ function windowRecall(item){
  const byKey=new Map(records.map(r=>[r.key,r]))
  const known=byKey.get(spec.design)
  const back=known?a(memoryPath(spec.design),'查看原五窗提案 →'):windowOrigin(spec)
- if(!note||!links||records.length<note.visible||(!known&&spec.design!=='rhythm')||
+ if(!note||!links||records.length<note.visible||(!known&&!windowMechanism(spec))||
     !links.hits.every(x=>byKey.has(x.key)&&byKey.get(x.key).number<=note.visible)){
    return header+trail+tip('可核验证据不足','未能对齐提案、配对和旧依据。')+back
  }

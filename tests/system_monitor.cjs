@@ -7,6 +7,7 @@ const path=require('node:path')
 const hash=s=>require('node:crypto').createHash('sha256').update(s).digest('hex')
 const source=fs.readFileSync(path.join(__dirname,'../doc/research/system.js'),'utf8')
 const monitor=Function(source+'\nreturn systemMonitor')()
+const mechanismCode=system=>system.slice(system.indexOf('const windowMechanisms='),system.indexOf('const windowTitle='))
 const t=1797770000
 const spec={interval:300,diagnostic_until:t-10,pools:[8,8]}
 const point=(time,ms=0)=>[time,8,8,4,40,40,4,1024,2048,ms,ms?8:0,ms*3,ms?512:0,0]
@@ -154,7 +155,7 @@ test('多窗汇总沿用预登记对照，步数和参数量只取新批次，�
  const tables=[]
  const code=view.slice(view.indexOf('function pairedRows('),view.indexOf('function previousResult('))+
    system.slice(system.indexOf('function windowPairs('),system.indexOf('function windowProgress('))
- const {windowMain,windowPairs}=vm.runInNewContext(code+';({windowMain,windowPairs})',{
+ const {windowMain,windowPairs}=vm.runInNewContext(mechanismCode(system)+code+';({windowMain,windowPairs})',{
    sub:s=>s,safe:s=>s,num:v=>String(v),signed:x=>x.toFixed(6),windowPlan:spec=>monitor.plan({},[plan],spec),seeds,
    table:(headers,rows)=>{tables.push(rows);return ''}
  })
@@ -219,7 +220,7 @@ test('新设计只认冻结主候选，四个机制和两个主力都要按种�
  const seeds=[17,29,43]
  const code=view.slice(view.indexOf('function pairedRows('),view.indexOf('function previousResult('))+
    system.slice(system.indexOf('function windowPairs('),system.indexOf('function windowProgress('))
- const main=vm.runInNewContext(code+';windowMain',{
+ const main=vm.runInNewContext(mechanismCode(system)+code+';windowMain',{
    safe:s=>s,signed:x=>x.toFixed(6),windowPlan:s=>monitor.plan(defs,[],s),seeds
  })
  const run={rows:plan.design.flatMap(([arm])=>seeds.map(seed=>({arm,seed,
@@ -235,6 +236,43 @@ test('新设计只认冻结主候选，四个机制和两个主力都要按种�
  assert.doesNotMatch(main({run,spec}),/VD/)
  run.stop=true
  assert.equal(main({run,spec}),'')
+})
+
+test('回访、投影和对齐分别核对预先登记的比较，持平不能冒充进展',()=>{
+ const vm=require('node:vm')
+ const read=name=>fs.readFileSync(path.join(__dirname,'../doc/research',name),'utf8')
+ const view=read('viewer.js'),system=read('system-view.js')
+ const code=mechanismCode(system)+view.slice(view.indexOf('function pairedRows('),view.indexOf('function previousResult('))+
+   system.slice(system.indexOf('function windowPairs('),system.indexOf('function windowProgress('))
+ const seeds=[17,29,43],cases=[
+   ['cadence','RT',['AV','RD','RG','RB'],'RW'],
+   ['projection','ZL',['AV','ZG','ZR'],'ML'],
+   ['weekalign','PS',['AV','PX','PA','BS'],'BX']]
+ for(const [key,candidate,checks,extra] of cases){
+   const spec={design:key,primary:candidate}
+   const design=[candidate,...checks,'E','J',extra].map(k=>[k,k,k])
+   const plan={design,contrasts:[...checks,'E','J',extra].map(k=>[candidate,k])}
+   const main=vm.runInNewContext(code+';windowMain',{
+     safe:s=>s,signed:x=>x.toFixed(6),windowPlan:()=>plan,seeds
+   })
+   const rows=design.flatMap(([arm])=>seeds.map(seed=>({arm,seed,
+     val_auc:arm===extra ? .98 : arm===candidate ? .75 : arm==='E' ? .625 : .5,
+     val_ap:arm===candidate ? .875 : .5})))
+   const run={rows,verified:true},render=()=>main({run,spec})
+   assert.match(render(),/建议换范围复验/)
+   assert.match(render(),/主力 E 的平均 ΔAUC 0\.125000/)
+   if(key==='projection')assert.match(render(),/不能采纳/)
+   for(const arm of [...checks,'E','J']){
+     const row=rows.find(r=>r.arm===arm&&r.seed===43)
+     row.val_ap=.875
+     assert.match(render(),checks.includes(arm)?/停止加深/:/保留工作对照/)
+     assert.ok(render().includes('未稳定胜过 '+arm+'。'))
+     row.val_ap=.5
+   }
+   // 缺少直接对照时不能拿交互或更好的支线填补。
+   plan.contrasts[0].push('E','J')
+   assert.equal(render(),'')
+ }
 })
 
 test('五段按完整成功项汇总，分母为五段总耗时，过期则不显示',()=>{
