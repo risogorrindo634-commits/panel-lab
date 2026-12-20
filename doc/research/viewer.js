@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id)
 const localCopy = !!$('embedded')
 const pinnedStudy = document.currentScript.dataset.study
 const shellId = document.currentScript.dataset.release
-const pages = {home:'研究总览','research-health':'RSI 研究评测','system-monitor':'系统监控',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
+const pages = {home:'研究总览','research-health':'RSI 研究评测',benchmark:'基准评测','system-monitor':'系统监控',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
 const seeds = [17,29,43]
 const repo = 'https://github.com/risogorrindo634-commits/panel-lab'
 const safe = v => String(v).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
@@ -22,7 +22,7 @@ const sub = s => `<p class="note">${s}</p>`
 const chips = elems => `<div class="chips">${elems.join('')}</div>`
 const details = (title,body,open=false) => `<details${open?' open':''}><summary>${safe(title)}</summary>${body}</details>`
 const table = (labels,rows,cl='') => {
- const compact=cl==='tree-pairs'||cl==='primary-list'||cl==='all-arms'||cl==='mechanism-pairs'||cl==='reference-table'
+ const compact=cl==='tree-pairs'||cl==='primary-list'||cl==='all-arms'||cl==='mechanism-pairs'||cl==='reference-table'||cl==='bm-table'
  const heading=i=>compact?` data-heading="${safe(labels[i])}"`:''
  const heads=labels.map(t=>`<th scope="col">${safe(t)}</th>`).join('')
  const body=rows.map(cells=>`<tr>${cells.map((t,i)=>`<td${heading(i)}>${t}</td>`).join('')}</tr>`).join('')
@@ -738,6 +738,7 @@ function researchHome(){
 
 /*__RESEARCH_HEALTH__*/
 /*__SYSTEM_MONITOR__*/
+/*__BENCHMARK__*/
 
 function directionsHome(){
  return `<section class="route-summary" aria-label="并行研究路线">
@@ -2217,6 +2218,7 @@ function render(initial=false){
  const extra=lookupRound(k)
  const scoped=!!extra||k==='round'||k==='pwm'||k==='pilot'||(k==='bridge'&&!!bridgeInfo)||(k==='grouping'&&!!groupingInfo)
  if(route==='research-health'){nav=route;content=healthPage(k,p)}
+ else if(route==='benchmark'){nav=route;content=benchmarkPage(here.split('/').slice(1))}
  else if(route==='system-monitor'){nav=route;content=systemPage(k,p)}
  else if(route==='pwm'&&k==='next-full'){nav='routes';title='历史分布预训练';content=nextMethods()}
  else if(route==='pwm'&&k==='window-study'){nav='routes';title='用户状态演化模型 · 窗口复验';content=windowPage(p)}
@@ -2367,6 +2369,7 @@ function interactions(){
    }
    if(t.id==='reference-picker')location.hash='pwm/baseline-guide'+(t.value?'/'+t.value:'')
    if(t.id==='series-picker')location.hash=publicPath(t.value)
+   if(t.id==='bm-dataset'||t.id==='bm-scope')location.hash=t.value
    if(t.id==='compare')location.hash='question/'+selected+'/'+t.value
    if(t.id==='decide-pick')location.hash='process/decisions/'+t.value
    if(t.id==='timeline-pick')location.hash='process/timeline/'+t.value
@@ -2489,7 +2492,7 @@ async function refresh(manual=false){
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
-   else if(changed&&(currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
+   else if(changed&&(currentPath.startsWith('benchmark')||currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
      /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||(telemetryChanged&&currentPath==='home')||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)

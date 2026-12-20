@@ -164,11 +164,6 @@
  nav{padding-top:5px;gap:4px}
  nav a{height:44px;font-size:12px}
 }
-@media(max-width:374px){
- nav{display:grid;grid-template-columns:repeat(6,1fr);height:auto;gap:0;padding-block:6px}
- nav a{grid-column:span 2;justify-content:center;font-size:13px;height:34px}
- nav a:nth-child(n+4){grid-column:span 3}
-}
 
 .rh-focus{fill:transparent}
 .rh-plots a:hover .rh-focus,.rh-plots a:focus-visible .rh-focus{fill:#b7673a10}
