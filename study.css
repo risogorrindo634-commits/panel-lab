@@ -837,3 +837,17 @@ p.tree-line span,.tree-wait{font:14px/1.65 var(--sans);color:var(--soft)}
  .question-columns>div+div{padding-left:0;border:0}
  .question-tag{font-size:14px}
 }
+
+.tree-tally{padding:16px 0 0;margin-top:16px;border-top:1px solid var(--fine)}
+.tree-tally .linehead{margin-bottom:8px;flex-wrap:wrap;gap:6px}
+.tree-tally h3{font:600 17px/1.6 var(--sans);margin:0}
+.tree-tally p{margin:5px 0;font:15px/1.7 var(--sans)}
+.tree-tally details{margin:10px 0}
+.tree-tally-list{list-style:none;margin:8px 0;padding:0;font:14px/1.6 var(--sans)}
+.tree-tally-list li{display:grid;grid-template-columns:1.2fr .68fr .86fr 1fr;align-items:baseline;gap:4px 10px;border-bottom:1px solid var(--fine);padding:9px 0}
+.tree-tally-list b{font-family:var(--mono)}
+.tree-tally-list span{color:var(--soft)}
+@media(max-width:680px){
+ .tree-tally-list li{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .tree-tally-list span{text-align:right}
+}
