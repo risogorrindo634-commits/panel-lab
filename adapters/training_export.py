@@ -47,6 +47,8 @@ def _check_plan(source, selected):
             and type(source["available_at"].get(str(e))) is int
             and e + 4 <= source["available_at"][str(e)] <= source["training_cutoff"] for e in ends)
             and ends == sorted(set(ends)), "所选锚点有缺周、未登记、负例未知或监督未到期")
+    require(max(source["available_at"][str(e)] for e in ends) == source["available_at"][str(ends[-1])],
+            "历史监督不能晚于末窗训练时点")
     expected = dict(source, schema_version="m9-public-training-v1", train_ends=ends, negatives_observable=True,
                     available_at={str(e): source["available_at"][str(e)] for e in ends})
     require(canonical(selected) == canonical(expected), "准备端与提案的数据、切分、任务或时间不一致")

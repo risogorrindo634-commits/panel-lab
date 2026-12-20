@@ -76,6 +76,7 @@ def from_evidence(evidence):
         _check(type(reveal[str(e)]) is int and e + 4 <= reveal[str(e)] <= cutoff
                and complete.issuperset(range(e - history + 1, e + 5)),
                "历史或未来四周缺失，或监督尚不可用")
+    _check(max(reveal.values()) == reveal[str(ends[-1])], "历史监督不能晚于末窗训练时点")
     return scope
 
 

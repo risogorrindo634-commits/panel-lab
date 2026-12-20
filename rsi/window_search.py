@@ -49,6 +49,13 @@ def schedules(source):
             continue
         rejected[key] = reason
     require(valid, "01§8：没有具备完整历史和合法监督的训练窗")
+    # 01§9：末窗供训练内留出。历史标签即便在全局截止前到齐，也不能晚于该窗的实际训练时点。
+    # 数据发布有延迟时，提前过滤，避免把不可训练的整批任务交给执行端。
+    final_reveal = reveal[str(valid[-1])]
+    for end in valid:
+        if reveal[str(end)] > final_reveal:
+            rejected[str(end)] = "历史监督晚于末窗训练时点"
+    valid = [end for end in valid if reveal[str(end)] <= final_reveal]
     # 密集方案先保留所有数据。对照从同一末窗倒推，防止不慎更换验证人群和时点。
     disjoint = []
     for end in reversed(valid):

@@ -10,7 +10,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from adapters import first_round as first, panels, training_export as export, vk, vk_complete
-from launcher import freeze, pwm_training, training_scope
+from launcher import core, freeze, pwm_training, training_scope
 from panel_io.meta import MetaError
 from rsi import schema, window_search
 from test_m9_public_windows import ROOT, coverage
@@ -57,6 +57,26 @@ def test_aggregate_does_not_resample_and_matches_original_week(tmp_path):
     with pytest.raises(MetaError):
         vk_complete.aggregate({k: v for k, v in files.items() if k != 10}, tmp_path/"items.parquet",
                               tmp_path/"users.parquet", tmp_path, 1)
+
+
+def test_late_label_cannot_enter_an_earlier_holdout():
+    """01§9：第 19 周不可用，第 18 周是实际末窗。较早锚点的标签可能更晚才可见。"""
+    source = coverage(23, "vk_lsvd")
+    source["negatives_observable"]["19"] = False
+    source["available_at"]["15"] = 23
+    choices = window_search.schedules(source)
+    assert choices["holdout_week"] == 18 and "末窗" in choices["rejected"]["15"]
+    for layout in choices["choices"].values():
+        assert 15 not in layout["train_ends"] and layout["train_ends"][-1] == 18
+        export._check_plan(source, layout)
+        training_scope.from_evidence(layout)
+    dense = choices["choices"]["dense"]
+    wrong = dict(dense, train_ends=sorted([*dense["train_ends"], 15]),
+                 available_at={**dense["available_at"], "15": 23})
+    with pytest.raises(MetaError, match="末窗"):
+        export._check_plan(source, wrong)
+    with pytest.raises(core.LaunchError, match="末窗"):
+        training_scope.from_evidence(wrong)
 
 
 def test_vk_real_adapter_to_training_graph(tmp_path):
