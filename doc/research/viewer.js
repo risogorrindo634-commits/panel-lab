@@ -533,7 +533,7 @@ function followPage(r,view='pwm'){
  const heading=view==='timeline'?info.rows.length+' 项逐次记录':view==='decisions'?'这一轮如何取舍？':r.question
  const head=(view==='pwm'?'':selectSeries(view,key))+backToRoutes('用户状态演化模型',number)+
     intro('Yambda 5B   /   契约 1.5   /   '+roundName(r),heading,safe(r.summary),roundBadge(r))
- const links=`<div class="links pilot-links">${roundLinks(r)}${a('pwm/'+r.previous,'上一轮')}${a('pwm/agenda','研究方向')}${a('pwm/baseline-guide','了解基准 E 和 J')}</div>`
+ const links=`<div class="links pilot-links">${roundLinks(r)}${a('pwm/'+r.previous,'上一轮')}${a('pwm/agenda','研究方向')}${a('pwm/baseline-guide','了解基准 E 和 J')}${lookupRound('axis')?a('pwm/transformer','图解注意力'):''}</div>`
  const rules=`<article class="paper bridge-plan"><h2>为何做这一轮</h2><p>${safe(r.prior)}</p>
  <div class="bridge-notes">${r.criteria.map(([h,b],i)=>`<section><h3>0${i+1}　${safe(h)}</h3><p>${safe(b)}</p></section>`).join('')}</div></article>`
  const source=`<article class="paper pilot-method"><h2>可追溯的训练证据</h2>
@@ -749,7 +749,17 @@ const studies=[
   '独立切换列卷积的历史输入，再对照按内容选周、前缀等权和仅当周消息。读出端仍能看整段历史。',
   '等权消息必须在三个种子的 AUC、AP 上都超过学习权重与仅本周的参照，且不全面落后 J。两种卷积设置结论相反时，各自报告。',
   '第二轮把时间注意力限制到同一周，仍然观察到组均值的相对改善。逐列卷积当时仍能读到以前的周。',
-  'https://aclanthology.org/P18-1166/','ACL · 前缀平均']
+  'https://aclanthology.org/P18-1166/','ACL · 前缀平均'],
+ ['跨周差分','注意力能同时保留长期水平和短期突变吗？','人工反例',
+  '四头中的两头保留完整历史。另两头在最近四周和更早的周内分别归一化，再作半差。与均值、段内等权、分散四周对照。',
+  '学习权重的差分头必须在三个种子的 AUC 和 AP 上都超过分段均值、固定等权差分和上一轮保留项，且未全面落后 J。',
+  '注意力打分相同时，八周都取 1 和前四周取 2、后四周取 0 的均值相同。半差分别为 0 与 −1。这只说明算子能区分两条序列。',
+  'https://arxiv.org/abs/2410.05258','Differential Transformer'],
+ ['二次交互','看过历史后，各组需要重新判断当周哪些字段重要吗？','研究提案',
+  '把同一个 Transformer 块执行两遍。第二次同期注意力可以更新查询键、值或两者。另用每一组相同的平均改变量做对照。',
+  '更新两者的主候选须在三个种子的 AUC 和 AP 上超过原方案、同样计算两次但注意力仍用原始输入的对照、共享改变量的对照，且不全面落后 J。',
+  '第十轮只有一个分解块，同期交互发生在跨周传递之前。再做一次允许用前一次的输出重新计算注意力，主体乘加翻倍，参数量不变。',
+  'https://arxiv.org/abs/1807.03819','Universal Transformers']
 ]
 // 04 §4。前两批由早期专页展示。与后续的登记清单合并，复用逐种子配对，不按最高分筛选。
 const initialPairs={"bridge":[["M","S"],["Lm","Ls"],["M","S","Lm","Ls"],["M","Lm"],["S","Ls"],["R","S"],["B","M"],["B","R"],["N","B"]],"grouping":[["G","N"],["G","U"],["N","U"]]}
@@ -878,6 +888,76 @@ function currentLedger(){
   <dl>${totals.map(([title,value,unit])=>`<div><dt>${title}</dt><dd><b>${value}</b> ${unit}</dd></div>`).join('')}</dl>
  </section>${reuse}`
 }
+// 04 §4。展示第十轮实际的注意力连接。标记指同期交互后可直接使用的令牌，不表示相关性或权重大小。
+const attentionCases=[
+ ['XL','XL · 按组传递','本组分别选择历史周和读取内容，结果送回本组。'],
+ ['N','N · 跨周前先求均值','每周先把十个组取均值，在一条序列上选周，结果加回各组。'],
+ ['XW','XW · 仅按组选周','每组独立选周。取值时，每周只有一个共享均值。'],
+ ['XV','XV · 仅按组取值','用各组均值选周。被选中的周只提供对应组的内容。'],
+ ['XS','XS · 重复共享均值','每组都使用相同的均值选周和取值。重复计算时训练的丢弃掩码可以不同。'],
+ ['XP','XP · 返回时平均','各组独立选周和取值。消息返回前取平均，所以接收组会收到所有组的贡献。']
+]
+function temporalMap(mode,week,group){
+ const row=attentionCases.find(c=>c[0]===mode)
+ if(!row||!Number.isInteger(week)||week<1||week>12||!Number.isInteger(group)||group<1||group>10)return ''
+ const keys=['N','XS','XV','XP'].includes(mode), values=['N','XS','XW','XP'].includes(mode)
+ const labels=['无直接连接','仅键','仅值','键与值','未来屏蔽']
+ const marks=['·','K','V','◆','×']
+ const range=n=>Array.from({length:n},(_,i)=>i+1)
+ const label=(v,on)=>'<span class="'+(on?'map-active':'')+'">'+v+'</span>'
+ const weekLabels=range(12).map(i=>label(i,i===week)).join('')
+ const grid=range(10).map(g=>label('G'+g,g===group)+range(12).map(t=>{
+   const j=t>week?4:Number(keys||group===g)+2*Number(values||group===g)
+   return '<i class="conn-'+j+'">'+marks[j]+'</i>'
+ }).join('')).join('')
+ const legend=[3,...(!keys&&!values?[0]:keys!==values?[keys?1:2]:[]),4].map(j=>'<span><i class="conn-'+j+'">'+marks[j]+'</i>'+labels[j]+'</span>').join('')
+ const all=range(10).map(g=>'<b class="'+(g===group?'reading':'')+'">G'+g+'</b>').join('')
+ const sources=k=>(k?10:1)*week
+ return `<div class="map-heading"><h3>① 同周交互</h3><span>第 ${week} 周 · 10 组相互可见</span></div>
+   <div class="same-week" aria-hidden="true">${all}</div>
+   <div class="map-heading"><h3>② 跨周消息</h3><span>${mode} · 第 ${week} 周 → G${group}</span></div>
+   <div class="attention-map" aria-hidden="true"><span>周</span>${weekLabels}${grid}</div>
+   <div class="map-legend">${legend}</div>
+   <p class="map-answer" aria-live="polite"><strong>${mode}　</strong>${row[2]}选中的 G${group} 可用前 ${week} 周。参与构造键的组令牌有 ${sources(keys)} 个，参与构造值的有 ${sources(values)} 个。</p>`
+}
+function transformerPage(){
+ const version=followups.find(r=>r.key==='axis')
+ const doc=repo+'/blob/'+version.release+'/'
+ const choices=(n,prefix,suffix='')=>Array.from({length:n},(_,i)=>[i+1,prefix+(i+1)+suffix])
+ const experiment=followups.find(r=>r.key==='contrast')
+ const detail=experiment?a('pwm/contrast','查看差分实验与结算情况'):a('pwm/agenda','查看研究提案与停止条件')
+ return `${backToRoutes('用户状态演化模型','注意力结构')}
+ <div class="eyebrow">第十轮　/　分组跨周注意力</div>
+ <h1>一个用户的 12 周，模型能看到什么？</h1>
+ <p class="lead">XL 先在同一周内交换字段信息，再沿每个组的时间轴选周。选择接收端，查看哪些组能把消息传给它。</p>
+ <div class="links pilot-links">${a('pwm/axis','真实实验')}${a('pwm/baseline-guide','固定基准')}${a('pwm/agenda','研究方向')}${ext(doc+'model/pwm.py#L400-L524','实现')}</div>
+ <div class="tx-flow">${[['01','输入','12 周 × 346 列','8 段分位数编码，每列 8 维'],['02','逐列卷积','1 层 · 核宽 3','仅用本周与更早两周'],['03','双轴 Transformer','1 个块 · 2 套四头注意力','10 个语义组，每组 64 维'],['04','读取用户状态','末周 ＋ 出席周均值','输出四周播放下降风险']].map(([n,k,t,u])=>`<div><small>${n}　${k}</small><b>${t}</b><span>${u}</span></div>`).join('')}</div>
+ <section class="paper tx-scope">
+   <div class="map-controls">
+   ${pick('tx-mode','实验配置',attentionCases,'XL')}
+   ${pick('tx-week','窗口内周次',choices(12,'第 ',' 周'),8)}
+   ${pick('tx-group','接收组',choices(10,'G'),4)}
+   </div>
+   <div id="tx-view">${temporalMap('XL',8,4)}</div>
+   ${sub('图中标记的是跨周层能直接使用的组令牌。同期层已经混合本周各组，查询 Q 与键 K 共同选择历史，V 提供值。G1 到 G10 是组编号。图中没有用户样本或实测权重。')}
+ </section>
+ <section class="paper tx-note"><span class="kicker">③ 前馈、残差与读出</span>
+ <h2>用什么代表这个用户？</h2>
+ <p>每个注意力子层带残差。前馈网络把 64 维扩展到 256 维，经 GELU 再回到 64 维。XL 以各组均值表示每周状态，没有单独的 STATE 令牌。将末周向量和按出席标记计算的历史均值拼接，再由任务头输出一个分数。预测锚点前后各四周用于定义目标，模型输入只覆盖截至锚点的历史。</p>
+ <p>XL 共 104,697 个参数。同场的主网 E 和参照 J 用数值投影、折线和计数读出，时间 Transformer 层数均为 0。仅 E 有分群专家。与它们比较的是整网。检验跨周路由要同时看 XL 对 N 和 XL 对 XS，以区分重复计算和分组信息。</p>
+ <div class="links">${ext(doc+'doc/pwm/axis.md','预登记')}${ext(doc+'model/net.py#L419-L449','任务读出')}${ext(doc+'recipes/joint_E.json','E 配方')}${ext(doc+'recipes/joint_J.json','J 配方')}</div>
+ </section>
+ <section class="paper tx-note"><span class="kicker">结构比较</span><h2>和 Qwen2-7B 有什么区别？</h2>
+ <p>Qwen2-7B 沿文本序列预测下一个词元，28 层，宽度 3,584。28 个查询头共享 4 个键值头，用旋转位置编码、RMSNorm 与 SwiGLU。XL 的分组指面板的字段组。它用可学习的周位置、LayerNorm 和 GELU，整个样本只有一个业务标签。两者都使用因果注意力。</p>
+ <div class="links">${ext('https://arxiv.org/html/2407.10671v4','Qwen2 技术报告')}${ext('https://huggingface.co/Qwen/Qwen2-7B/blob/main/config.json','官方配置')}</div>
+ </section>
+ <section class="paper tx-note"><span class="kicker">结构假设 · 人工反例</span>
+ <h2>平均水平相同，趋势可以相反</h2>
+ <p>若八周的注意力打分相同，连续八周取值都为 1，与前四周为 2、后四周为 0 的两段历史，前缀均值都为 1。将最近四周均值减去此前均值再除以二，结果分别是 0 和 −1。</p>
+ <p>保留两个头读取完整前缀，另两个头比较上述两段。这个例子只验证最后一步差分算子的表达能力。是否胜过内容加权均值，取决于真实配对结果。</p>
+ <div class="links">${detail}${ext('https://arxiv.org/abs/2410.05258','Differential Transformer')}</div>
+ </section>`
+}
 function agendaPage(){
  const recent=currentRound(),g=recent?.info??groupingInfo
  const count=g.rows.filter(r=>r.state==='settled').length
@@ -908,7 +988,7 @@ function agendaPage(){
   <h1>用户状态演化的研究进展</h1>
   <p class="lead">用同一训练窗的配对结果选择下一次实验。工程检查和研究提案单独展示。</p>
   ${seriesResult()}
-  <div class="agenda-link">${a('pwm/baseline-guide','基准 E 和 J 从哪来？')}<span>查配方来源和每轮三个种子的复训结果</span></div>
+  <div class="agenda-link">${a('pwm/baseline-guide','基准 E 和 J 从哪来？')}${lookupRound('axis')?a('pwm/transformer','图解双轴 Transformer →'):''}<span>查配方来源和三个种子的复训结果</span></div>
   <section class="paper agenda-now"><div class="linehead"><h2>${recent?safe(roundName(recent)):'第三轮 · 字段分组'}</h2>${recent?roundBadge(recent):groupingBadge()}</div>
    <div class="agenda-amount"><strong class="agenda-count">${count} / ${g.rows.length}</strong><span>已结算</span>
    <time datetime="${safe(g.date)}">${routeClock(g)} 北京时间核对</time></div>
@@ -1537,6 +1617,7 @@ function render(initial=false){
  else if(route==='pwm'&&!k&&bridgeInfo){nav='routes';title='用户状态演化模型 · 第二轮';content=bridgePage()}
  else if(route==='pwm'&&k==='bridge'){nav='routes';title='组均值与跨周传递';content=bridgePage(p)}
  else if(route==='pwm'&&(k==='yambda'||(!k&&pilotInfo))){nav='routes';title='用户状态演化模型 · Yambda';content=pilotPage()}
+ else if(route==='pwm'&&k==='transformer'&&lookupRound('axis')){nav='routes';title='双轴 Transformer 的计算路径';content=transformerPage()}
  else if(route==='pwm'&&k==='baseline-guide'&&groupingInfo){nav='routes';title='基准 E 和 J';content=referencePage(p)}
  else if(route==='pwm'&&k==='agenda'&&groupingInfo){nav='routes';title='用户状态演化模型 · 研究方向';content=agendaPage()}
  else if(route==='pwm'){nav='routes';title='用户状态演化模型 · 合成验证';content=pwmPage(k,p)}
@@ -1614,6 +1695,9 @@ function interactions(){
    }
  })
  main.addEventListener('change',({target:t})=>{
+   if(['tx-mode','tx-week','tx-group'].includes(t.id)){
+     $('tx-view').innerHTML=temporalMap($('tx-mode').value,Number($('tx-week').value),Number($('tx-group').value))
+   }
    if(t.id==='reference-picker')location.hash='pwm/baseline-guide'+(t.value?'/'+t.value:'')
    if(t.id==='series-picker')location.hash=t.value
    if(t.id==='compare')location.hash='question/'+selected+'/'+t.value
