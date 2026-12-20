@@ -111,6 +111,7 @@ const systemMonitor=(()=>{
      prior.push(run)
    }
    assert(await sha(JSON.stringify(payload(data)))===data.digest)
+   for(const s of definitions.selections||[])selection(data,definitions,s.members[0])
    return data
  }
  function stats(rows,cap,step){
@@ -175,5 +176,36 @@ const systemMonitor=(()=>{
    for(const row of progress.rows){q[row.state]++;q.cost+=row.card_hours??0}
    return q
  }
- return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week}
+ // 04 §4。只读已经登记且各批都到齐的选择。展示回传指标的配对方向，不产生新的决定。
+ function selection(data,definitions,key){
+   const set=definitions.selections?.find(x=>x.members.includes(key))
+   if(!set||!data)return null
+   const rows=[],{decision}=set
+   let origin=null
+   for(const k of set.members){
+     const i=definitions.studies.findIndex(s=>s.key===k), spec=definitions.studies[i]
+     const run=data.batches[i]?.progress
+     if(!run?.verified||run.stop)return null
+     const [dataset,kind,weeks]=definitions.preparations[spec.prep]
+     assert(spec.audit&&run.study===spec.study&&kind!=='capacity')
+     const scope=[dataset,weeks.at(-1),spec.version,spec.release,spec.task,spec.design,spec.primary]
+     if(!origin){assert(kind==='dense');origin={scope,base:run.rows}}
+     const {base}=origin
+     assert(same(scope,origin.scope)&&run.rows.length>0&&run.rows.length===base.length)
+     let auc=0,ap=0,both=0
+     run.rows.forEach((r,j)=>{
+       const ref=base[j]
+       assert(r.arm===ref.arm&&r.seed===ref.seed&&r.parameters===ref.parameters)
+       const a=r.val_auc>ref.val_auc,b=r.val_ap>ref.val_ap
+       auc+=Number(a);ap+=Number(b);both+=Number(a&&b)
+     })
+     const n=run.rows.length
+     assert(decision.better_than_dense.includes(kind)===(both===n))
+     rows.push({key:k,prep:spec.prep,kind,auc,ap,both,n,hours:queue(run).cost,
+       chosen:kind===decision.selected,steps:run.rows[0].expected_steps})
+   }
+   assert(rows.filter(r=>r.chosen).length===1)
+   return {rows,sha:set.sha256}
+ }
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection}
 })()

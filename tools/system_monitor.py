@@ -7,7 +7,7 @@ import time
 
 from tools import research_pages as pages
 
-CATALOG = "8e1401911f2384fbf3e1372f16b7cb045f3f50f78a0c2331a0668df3c7619a1b"
+CATALOG = "9ac4842e05f3dce7ba853ea532a84f8a6778d5eafd6fd51c1b04c126305e5ca7"
 BAD = "系统观测缺少证据或超出登记范围"
 # 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
 WEEK = 7 * 24 * 3600
@@ -33,7 +33,7 @@ def catalog(source):
     raw = pages.read(source / "window-studies.json")
     pages.require(pages.digest(raw) == CATALOG, "窗口登记摘要不匹配")
     data = json.loads(raw, object_pairs_hook=pages._unique)
-    pages.exact(data, "preparations studies")
+    pages.exact(data, "preparations studies selections" if "selections" in data else "preparations studies")
     specs = data["studies"]
     for item in data["preparations"]:
         _array(item, 3)
@@ -76,7 +76,65 @@ def catalog(source):
             _sha(spec["audit"])
     for field in ("study", "key", "proposal"):
         _check(len({s[field] for s in specs}) == len(specs))
+    _approved_sets(data)
     return data
+
+
+def _approved_sets(data):
+    """04 §4。核对执行侧给出的完整选窗摘录，缺少独立回传时不生成决定。"""
+    groups = data.get("selections", [])
+    _check(type(groups) is list)
+    studies = {s["key"]: s for s in data["studies"]}
+    used = set()
+    for group in groups:
+        pages.exact(group, "members decision sha256")
+        members, result = group["members"], group["decision"]
+        _check(type(members) is list and len(members) >= 2)
+        layouts, contexts = {}, set()
+        for key in members:
+            _check(type(key) is str and key in studies and key not in used)
+            used.add(key)
+            s = studies[key]
+            dataset, mode, weeks = data["preparations"][s["prep"]]
+            _check(s["audit"] is not None and mode != "capacity" and mode not in layouts)
+            contexts.add((dataset, weeks[-1], s["task"], s["version"], s["design"], s["primary"], s["release"]))
+            layouts[mode] = weeks
+        _check(len(contexts) == 1 and next(iter(layouts)) == "dense")
+        _check(all(set(w) <= set(layouts["dense"]) for w in layouts.values()))
+        expected = {m for ds, m, _ in data["preparations"] if ds == dataset and m != "capacity"}
+        _check(set(layouts) == expected)
+        pages.exact(result, "selected next_trial missing better_than_dense feedback_sha256 "
+                            "training_authorized registrable")
+        _sha(result["feedback_sha256"])
+        winners = result["better_than_dense"]
+        _check(type(winners) is list and winners == [k for k in layouts if k != "dense" and k in winners])
+        _check(result["missing"] == [] and result["next_trial"] is None and
+               result["training_authorized"] is False and result["registrable"] is False)
+        _check(result["selected"] in (winners or ["dense"]))
+        _check(pages.digest(pages.encode(result).rstrip(b"\n")) == group["sha256"])
+
+
+def _verify_decisions(data, definitions):
+    """仅在归档中的各批均已核验时对账。老快照缺一批也不显示后来的决定。"""
+    from rsi import window_search
+
+    runs = {s["key"]: (s, b["progress"]) for b, s in zip(data["batches"], definitions["studies"])}
+    for group in definitions.get("selections", []):
+        if not all(key in runs and runs[key][1]["verified"] for key in group["members"]):
+            continue
+        choices, tables, excerpts = {}, {}, {}
+        for key in group["members"]:
+            spec, run = runs[key]
+            _, name, ends = definitions["preparations"][spec["prep"]]
+            choices[name] = {"train_ends": ends}
+            excerpts[name] = run["rows"]
+            tables[name] = {(r["arm"], r["seed"]): (r["val_auc"], r["val_ap"]) for r in run["rows"]}
+            _check(tables[name].keys() == tables["dense"].keys())
+        # 只复用原选择器检查已登记的去留。公开表没有私有末窗绑定，不重建反馈或产生执行权。
+        checked = window_search._choose(choices, excerpts, tables)
+        result = group["decision"]
+        for field in ("selected", "better_than_dense", "missing", "next_trial"):
+            _check(checked[field] == result[field])
 
 
 def _series(rows, capacity, interval, start, end):
@@ -214,6 +272,7 @@ def validate(data, definitions, plans, history, *, incoming=False):
             _phases(phase, row)
         previous.append(run)
     _check(data["digest"] == checksum(data))
+    _verify_decisions(data, definitions)
     # 输入可能含待清理的旧点。先检查整份白名单，再裁剪，防止过期数据掩盖非法字段。
     if not incoming:
         _check(roll(data, data["at"]) == data)

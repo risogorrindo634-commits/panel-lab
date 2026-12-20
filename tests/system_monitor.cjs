@@ -176,3 +176,32 @@ test('多窗汇总沿用预登记对照，步数和参数量只取新批次，�
  run.stop=true
  assert.equal(windowMain({run,spec}),'')
 })
+
+test('选窗依据只在同一末窗的完整批次出现，任一平手都不算两项均提高',()=>{
+ const keys=['ref','short','close'], shapes=[[1,2,3,4,5],[1,5],[3,4,5]]
+ const preparations=['dense','disjoint_targets','recent'].map((k,i)=>['one',k,shapes[i]])
+ const studies=keys.map((key,prep)=>({key,prep,study:key,audit:'ok',design:'one'}))
+ const decision={selected:'recent',better_than_dense:['recent']}
+ const definitions={studies,preparations,selections:[{members:keys,decision,sha256:'ok'}]}
+ const data={batches:keys.map((study,i)=>({progress:{study,verified:true,
+   rows:[17,29,43].map((seed,j)=>({seed,arm:'a',state:'settled',parameters:14,card_hours:1,
+     expected_steps:6,val_auc:0.6+i/10,val_ap:0.4+(i===1&&j===0?0:i/10)}))}}))}
+ const read=()=>monitor.selection(data,definitions,'short')
+ assert.equal(monitor.selection(data,definitions,'earlier'),null)
+ assert.deepEqual(read().rows.map(r=>[r.auc,r.ap,r.both,r.chosen,r.hours]),
+   [[0,0,0,false,3],[3,2,2,false,3],[3,3,3,true,3]])
+ const end=data.batches.pop()
+ assert.equal(read(),null)
+ data.batches.push(end)
+ end.progress.verified=false
+ assert.equal(read(),null)
+ end.progress.verified=true
+ for(const field of ['seed','parameters','val_auc']){
+   const r=end.progress.rows[0], prev=r[field]
+   r[field]=0
+   assert.throws(read)
+   r[field]=prev
+ }
+ preparations[1][0]='other'
+ assert.throws(read)
+})
