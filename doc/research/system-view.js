@@ -130,6 +130,21 @@ function windowPairs(run,design,spec){
  <h2>预登记的比较与交互</h2>${sub('每个种子单独比较，变化方向同时检查三个种子的 AUC 和 AP。所有差值都来自这个窗口组合。')}
  ${table(['对照','指标',...seeds.map(s=>'种子 '+s),'平均差','六项方向'],pairs)}`
 }
+// 04 §4。总览和明细使用同一组预登记配对，不能用当前已结束的几项提前选优。
+function windowAdvice(item){
+ const {spec,run}=item,mechanism=windowMechanism(spec)
+ if(!run.verified||run.stop||item.capacity||!mechanism)return null
+ const plan=windowPlan(spec),design=plan.design
+ const {candidate}=mechanism
+ const checks=[...mechanism.checks,'E','J']
+ // 只在主候选与每个对照都明确登记过时给建议。阶段不明、交互和反向差值都不能补位。
+ if(!design.some(([arm,label])=>arm===spec.primary&&label===candidate)||
+   !checks.every(k=>plan.contrasts.some(p=>p.length===2&&p[0]===candidate&&p[1]===k)))return null
+ const rows=pairedRows({info:run,design,contrasts:checks.map(k=>[candidate,k])})
+ const missed=checks.filter((_,i)=>rows[i*2][6]!=='全部提高')
+ const unmet=missed.filter(k=>mechanism.checks.includes(k))
+ return {candidate,checks,rows,missed,unmet}
+}
 function windowMain(item){
  const {run,spec}=item
  if(!run.verified||run.stop)return ''
@@ -141,14 +156,9 @@ function windowMain(item){
  const plan=windowPlan(spec),design=plan.design
  const mechanism=windowMechanism(spec)
  if(mechanism){
-   const {candidate}=mechanism
-   const checks=[...mechanism.checks,'E','J']
-   // 只在主候选与每个对照都明确登记过时给建议。阶段不明、交互和反向差值都不能补位。
-   if(!design.some(([arm,label])=>arm===spec.primary&&label===candidate)||
-     !checks.every(k=>plan.contrasts.some(p=>p.length===2&&p[0]===candidate&&p[1]===k)))return ''
-   const rows=pairedRows({info:run,design,contrasts:checks.map(k=>[candidate,k])})
-   const missed=checks.filter((_,i)=>rows[i*2][6]!=='全部提高')
-   const unmet=missed.filter(k=>mechanism.checks.includes(k))
+   const advice=windowAdvice(item)
+   if(!advice)return ''
+   const {candidate,checks,rows,missed,unmet}=advice
    const action=unmet.length?'停止加深这个组合。未稳定胜过 '+unmet.join('、')+'。':
      missed.length?'保留工作对照。机制检验通过，未稳定胜过 '+missed.join('、')+'。':'建议换范围复验。全部预登记主对照均稳定提高。'
    const delta=k=>{
@@ -164,6 +174,63 @@ function windowMain(item){
  return `<p>有效总量上增加差分，VD 对 AV 平均 ΔAUC ${rows[0][5]}、ΔAP ${rows[1][5]}，六项${rows[0][6]}。总量读出 AV 对组均值 N 六项${rows[2][6]}。单周差分 D1 对两周水平 A1 六项${rows[4][6]}。</p>
  <p>同范围强树与跨期证据尚未齐备，不能判断 +0.200 挑战是否通过。</p>`
 }
+// 07 §5.4。登记的实验有固定范围。仅有设计说明时只能列为方法，不能宣称在排队。
+function windowOutcome(item){
+ const {spec,run,q}=item
+ if(run.stop)return ['halt','执行停止','已结算 '+(q.settled+q.failed)+' 项，失败 '+q.failed+' 项']
+ if(!run.verified){
+   const state=overdue(run)?'进度已过期':q.started?'执行中':q.reserved?'已预留':q.queued?'等待领取':'核验中'
+   return ['running',state,'已结算 '+(q.settled+q.failed)+' / '+run.rows.length+' 项']
+ }
+ if(item.capacity)return ['check','已核对容量','仅核对时限与成本']
+ if(!windowMechanism(spec)){
+   const set=systemMonitor.selection(monitorData,systemCatalog,spec.key)
+   const row=set?.rows.find(x=>x.key===spec.key)
+   if(!row)return ['check','已核验','尚无选窗结论']
+   return row.chosen?['keep','保留排布','用于后续训练对照']:['end','不采用排布','两项均改善 '+row.both+' / '+row.n+' 对']
+ }
+ const advice=windowAdvice(item)
+ if(!advice)return ['check','已核验','缺少主对照，暂不判断']
+ const {candidate,unmet,missed}=advice
+ if(unmet.length)return ['end','停止加深',candidate+' 未稳定胜过 '+unmet.join('、')]
+ if(missed.length)return ['check','保留对照',candidate+' 未稳定胜过 '+missed.join('、')]
+ return ['keep','建议复验',candidate+' 的配对均提高']
+}
+
+function windowTrail(){
+ if(!monitorData?.batches.length)return ''
+ const items=monitorData.batches.map((_,i)=>sysItem(systemCatalog.studies[i].key)).reverse()
+ const latest=items[0],{spec,run}=latest
+ const completed=items.filter(x=>x.run.verified&&!x.run.stop).length
+ const cards=items.map(item=>{
+   const {spec:s,capacity}=item
+   const [status,label,why]=windowOutcome(item)
+   const title=capacity?'全人群容量':windowMechanism(s)?.label||'训练窗口选择'
+   const mark=({end:'×',running:'●',halt:'!',check:'◇',keep:'✓'})[status]
+   const page=status==='running'?'timeline':'decisions'
+   return `<li class="wt-${status}"><a href="#${safe(publicPath(page+'/window-study/'+s.key))}">
+     <span><i aria-hidden="true">${mark}</i>${label}</span>
+     <strong>${safe(title)}</strong><small>${safe(sysPrep(s.prep,s))}</small>
+     <small>${safe(why)}</small></a></li>`
+ })
+ const efforts=new Set(items.map(x=>x.spec.design))
+ const ideas=Object.entries(windowMechanisms).filter(([name])=>!efforts.has(name))
+ const methods=ideas.length?`<div class="wt-ideas"><span>方法已实现 · 暂无公开执行记录</span>${
+   ideas.map(([name,m])=>ext(repo+'/blob/main/doc/pwm/'+name+'.md',m.label)).join('')}</div>`:''
+ const old=cards.slice(6)
+ return `<section class="window-trail" aria-label="用户状态演化的窗口实验">
+   <div class="linehead"><h2>用户状态演化 · 窗口实验</h2><span>${completed} / ${items.length} 批已核验</span></div>
+   <div class="wt-focus"><div>${sysState(run)}${a('pwm/window-study/'+spec.key,windowTitle(spec)+' →')}</div>
+   <p>${safe(windowQuestion(spec))}</p>
+   <div class="wt-facts"><time datetime="${safe(run.date)}">${routeClock(run)} 北京时间</time>
+   <span>契约 ${safe(spec.version)}</span><span>快照在途 ${latest.q.started} 项</span><span>排队 ${latest.q.queued} 项</span>
+   ${a('system-monitor/'+spec.key,'查看设备实测')}</div></div>
+   <ol class="wt-grid">${cards.slice(0,6).join('')}</ol>
+   ${old.length?'<details><summary>更早的 '+old.length+' 批窗口实验</summary><ol class="wt-grid">'+old.join('')+'</ol></details>':''}
+   <p class="wt-note">按登记顺序倒排。× 仅针对该方案及范围。点击查看逐项进度或决策依据。训练内比较不能替代跨期强树判定。</p>
+   ${methods}</section>`
+}
+
 function windowProgress(){
  const item=sysItem(),{spec,run,q}=item
  return `<div class="route-progress"><div class="route-meta">${sysState(run)}<span>测试查询 ${run.queries} 次</span>

@@ -422,3 +422,69 @@ test('共享训练视图仍须另立课题，容量记录和基准成绩不相�
  spec.audit=null
  assert.throws(window)
 })
+
+test('窗口研究总览分开执行状态、容量核对、方案停止和待检验方法',()=>{
+ const vm=require('node:vm')
+ const read=name=>fs.readFileSync(path.join(__dirname,'../doc/research',name),'utf8')
+ const system=read('system-view.js'),view=read('viewer.js')
+ const code=mechanismCode(system)+view.slice(view.indexOf('function pairedRows('),view.indexOf('function previousResult('))+
+   system.slice(system.indexOf('function windowPairs('),system.indexOf('function windowProgress('))
+ const seeds=[17,29,43],arms=['E','J','QG','AV','QM']
+ const design=arms.map(a=>[a,a,a])
+ const plan={design,contrasts:['AV','QM','E','J'].map(k=>['QG',k])}
+ const rows=arms.flatMap(arm=>seeds.map(seed=>({seed,arm,val_auc:arm==='QG'?.7:.65,val_ap:arm==='QG'?.6:.5})))
+ const sample={run:{verified:false,stop:false,rows,date:'2026-12-20T11:00:00Z'},
+    spec:{key:'test',version:'1.6',design:'query',primary:'QG'},q:{settled:5,failed:0,started:4,queued:6}}
+ const archive=[],defs={studies:[]}
+ const env={safe:s=>s,signed:x=>x.toFixed(6),seeds,windowPlan:()=>plan,publicPath:s=>s,
+   monitorData:{batches:archive},systemCatalog:defs,sysItem:key=>archive.find(i=>i.spec.key===key),
+   overdue:r=>!!r.late,systemMonitor:{selection:()=>null},sysPrep:()=>'训练范围',sysState:()=>'状态',
+   windowTitle:()=>'最新问题',routeClock:()=>'12:00',windowQuestion:()=>'',repo:'仓库',
+   a:(href,s)=>href+s,ext:(href,s)=>href+s}
+ const [outcome,html]=vm.runInNewContext(code+';[windowOutcome,windowTrail]',env)
+ assert.equal(html(),'')
+ assert.equal(outcome(sample)[1],'执行中')
+ sample.run.late=true
+ assert.equal(outcome(sample)[1],'进度已过期')
+ sample.run.stop=true
+ assert.equal(outcome(sample)[0],'halt')
+ Object.assign(sample.run,{stop:false,late:false,verified:true})
+ assert.equal(outcome({...sample,capacity:true})[1],'已核对容量')
+ assert.equal(outcome(sample)[1],'建议复验')
+ rows.find(r=>r.arm==='E').val_auc=.7
+ assert.equal(outcome(sample)[1],'保留对照')
+ rows.find(r=>r.arm==='QM').val_ap=.6
+ assert.deepEqual(Array.from(outcome(sample)),['end','停止加深','QG 未稳定胜过 QM'])
+ const current={...sample,run:{...sample.run,verified:false},spec:{...sample.spec,key:'vc',design:'weekpair'},capacity:true}
+ for(let i=0;i<7;i++){
+   const spec={...sample.spec,key:'p'+i}
+   archive.push({...sample,spec})
+   defs.studies.push(spec)
+ }
+ archive.push(current)
+ defs.studies.push(current.spec)
+ const page=html()
+ assert.match(page,/7 \/ 8 批已核验/)
+ assert.match(page,/更早的 2 批/)
+ assert.ok(page.indexOf('timeline/window-study/vc')<page.indexOf('decisions/window-study/p6'))
+ assert.match(page,/QG 未稳定胜过 QM/)
+ assert.match(page,/已结算 5 \/ 15 项/)
+ assert.match(page,/doc\/pwm\/cadence\.md/)
+ assert.doesNotMatch(page,/doc\/pwm\/query\.md/)
+ plan.contrasts.pop()
+ assert.equal(outcome(sample)[0],'check')
+})
+
+test('只接受系统监控复核过的选窗决定，已结算不等于被选用',()=>{
+ const vm=require('node:vm')
+ const source=fs.readFileSync(path.join(__dirname,'../doc/research/system-view.js'),'utf8')
+ let result=null
+ const code=mechanismCode(source)+source.slice(source.indexOf('function windowOutcome('),source.indexOf('function windowTrail('))
+ const state=vm.runInNewContext(code+';windowOutcome',{monitorData:{},systemCatalog:{},systemMonitor:{selection:()=>result}})
+ const item={spec:{key:'k',design:'weekpair'},run:{verified:true}}
+ assert.equal(state(item)[1],'已核验')
+ result={rows:[{key:'k',chosen:false,both:1,n:24}]}
+ assert.deepEqual(Array.from(state(item)),['end','不采用排布','两项均改善 1 / 24 对'])
+ result.rows[0].chosen=true
+ assert.equal(state(item)[1],'保留排布')
+})

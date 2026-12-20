@@ -587,7 +587,7 @@ function researchMap(landing=true,key=''){
  const item=showEarly?(Object.hasOwn(Q,choice)?Q[choice]:Q.H07||study.groups[0]):m.nodes.find(n=>n.code===choice)||m.latest
  if(!item)return ''
  const selected=showEarly?item.id:item.code
- const label=showEarly?'单网训练探索 · '+study.groups.length+' 个问题':'用户状态演化 · '+m.main.length+' 轮 · '+m.trials+' 次已结算训练'
+ const label=showEarly?'单网训练探索 · '+study.groups.length+' 个问题':'用户状态演化 · 五窗研究 · '+m.main.length+' 轮 · '+m.trials+' 次已结算训练'
  const tab=(name,t,pressed)=>`<button type="button" data-fork-tab="${name}" aria-pressed="${pressed}">${t}</button>`
  const diagram=showEarly?forkEarlyGrid(selected):pathDiagram(m,selected)+pathRows(m,selected)
  const info=showEarly?'原始研究问题按证据分组。同一配方可用于多项对照。':'实线表示已复用，虚线表示拟组合。× 只针对当前配方。'
@@ -709,6 +709,13 @@ function branchesPage(focus){
 }
 
 function researchHome(){
+ const latest=windowTrail()
+ const archive=fiveWindowQuestions()
+ if(!latest)return archive
+ return latest+(archive?'<details class="wt-history"><summary>早期五窗研究 · 问题、证据与待检验设想</summary>'+archive+'</details>':'')
+}
+
+function fiveWindowQuestions(){
  if(!groupingInfo)return ''
  const g=researchTopics()
  const tag=x=>'<a class="question-tag" data-hypothesis="'+x.id+'" href="#pwm/'+(x.r?x.r.key:'agenda/'+x.id)+'" title="'+safe(x.title)+'"><small>'+String(x.id).padStart(2,'0')+'</small>'+safe(x.name)+'</a>'
@@ -728,9 +735,9 @@ function researchHome(){
      a('timeline/'+r.key,r.number+' · '+n+' / '+r.info.rows.length+' 已结算 →')+'</div>'
  }).join('')
  const next=g.pending[0]
- const lead=next?'<p>下一项拟检验的问题是'+a('pwm/agenda/'+next.id,next.title)+'</p>':''
- return '<section class="question-index" aria-label="用户状态演化研究问题"><div class="linehead"><h2>用户状态演化 · '+studies.length+' 个研究问题</h2>'+a('pwm/agenda','全部假设与结果 →')+'</div>'+
-   branchNav()+'<div class="question-columns"><div><h3>执行与核验中 <span>'+g.active.length+'</span></h3>'+(current||'<p>暂无在途实验。</p>')+
+ const lead=next?'<p>五窗题库中排在前面的设想是'+a('pwm/agenda/'+next.id,next.title)+'</p>':''
+ return '<section class="question-index" aria-label="用户状态演化研究问题"><div class="linehead"><h2>五窗研究 · '+studies.length+' 个研究问题</h2>'+a('pwm/agenda','全部假设与结果 →')+'</div>'+
+   branchNav()+'<div class="question-columns"><div><h3>执行与核验中 <span>'+g.active.length+'</span></h3>'+(current||'<p>五窗范围内暂无在途实验。</p>')+
    (g.stopped.length?'<h3>已停止 <span>'+g.stopped.length+'</span></h3>'+chips(g.stopped):'')+'</div>'+
    '<div><h3>待验证 <span>'+g.pending.length+'</span></h3>'+chips(g.pending)+lead+'</div>'+
    '<div><h3>已核验 <span>'+g.reviewed.length+'</span></h3>'+chips(g.reviewed)+'<p>仅含训练内结果，保留负结果。</p></div></div>'+note+trainingTreeEvidence()+'</section>'
@@ -744,8 +751,8 @@ function directionsHome(){
  return `<section class="route-summary" aria-label="并行研究路线">
  ${healthSummary()}
  ${systemTeaser()}
- ${researchMap()}
  ${researchHome()}
+ ${researchMap()}
  <div class="linehead"><h2>两条建模路线与一项诊断</h2>${a('routes','查看全部分支 →')}</div>
  <div class="path-grid">${[false,true].map(pwm=>`<article class="route-brief">
  <h3><a href="#${pwm?(monitorData?.batches.length?'pwm/window-study':currentRound()?'pwm/'+currentRound().key:groupingInfo?'pwm/grouping':bridgeInfo?'pwm/bridge':'pwm'):'round'}"><span class="path-id">${pwm?'02':'01'}</span>
@@ -1589,7 +1596,9 @@ function agendaPage(focus){
  return `${backToRoutes('用户状态演化模型','研究方向')}
   <h1>用户状态演化的研究进展</h1>
   <div class="links">${a('pwm/next-full','NEXT · 历史分布预训练与分解注意力（合成验证） →')}</div>
-  <p class="lead">目标是每个判定期与独立锁定期相对两种强树的 ΔAUC 都大于 0.200。下列第 19 周留出分数只用于开发。</p>
+  <p class="lead">目标是每个判定期与独立锁定期相对两种强树的 ΔAUC 都大于 0.200。训练内留出分数只用于开发。</p>
+  ${windowTrail()}
+  <h2>早期五窗研究</h2>
   ${branchNav()}${seriesResult()}
   <div class="agenda-link">${a('pwm/baseline-guide','强树怎么选？单网基准 E 和 J 从哪来？')}${lookupRound('axis')?a('pwm/transformer','图解双轴 Transformer →'):''}<span>查配方来源和三个种子的复训结果</span></div>
   <section class="paper agenda-now"><div class="linehead"><h2>${recent?safe(roundName(recent)):'第三轮 · 字段分组'}</h2>${recent?roundBadge(recent):groupingBadge()}</div>
@@ -1644,9 +1653,10 @@ function routesPage(){
    <div class="links">${a('lineage','并行假设')}${a('timeline/round','验证进度')}${a('decisions','决策回放')}</div>
   </article>
   <article class="paper path-card">
-   <header><span class="path-id">02</span>${bridgeInfo?badge('真实数据 · 契约 '+(currentRound()?.contract??'1.5'),'good'):pilotInfo?badge('真实数据 · 契约 1.4','good'):badge('合成数据 · 机制验证','warn')}</header>
+   <header><span class="path-id">02</span>${sysItem()?badge('真实数据 · 契约 '+sysItem().spec.version,'good'):bridgeInfo?badge('真实数据 · 契约 '+(currentRound()?.contract??'1.5'),'good'):pilotInfo?badge('真实数据 · 契约 1.4','good'):badge('合成数据 · 机制验证','warn')}</header>
    <h2>用户状态演化模型 <em>PWM</em></h2>
    ${routeProgress(true)}${agendaLink()}
+   ${sysItem()?'<h3>五窗历史和合成验证</h3>':''}
    ${groupingInfo?branchNav():''}
    <div class="ways">
     ${[...followups].reverse().map(r=>way('pwm/'+r.key,roundName(r),r.question,roundBadge(r))).join('')}
@@ -1659,7 +1669,7 @@ function routesPage(){
     ${pilotInfo?'':way('decisions/pwm','下一步怎样选','为什么先查末期捷径，再查状态写入？哪项观察能否定这些解释？',badge('待检验'))}
    </div>
    ${sub('五窗训练各轮分别核验。只有训练内结果，尚未做跨期强树比较。')}
-   <div class="links">${currentRound()?roundLinks(currentRound()):groupingInfo?a('timeline/grouping','第三轮逐次记录')+a('decisions/grouping','决策规则'):bridgeInfo?a('timeline/bridge','第二轮逐次记录')+a('decisions/bridge','决策规则'):pilotInfo?a('timeline/pilot','逐次记录')+a('decisions/pilot','决策规则'):a('timeline/pwm','执行过程')}${a('pwm/bundle','合成证据')}${a('decisions/pwm','合成回放')}</div>
+   <div class="links">${sysItem()?a('timeline/window-study/'+sysItem().spec.key,'最新批次记录')+a('decisions/window-study/'+sysItem().spec.key,'本批决策'):currentRound()?roundLinks(currentRound()):groupingInfo?a('timeline/grouping','第三轮逐次记录')+a('decisions/grouping','决策规则'):bridgeInfo?a('timeline/bridge','第二轮逐次记录')+a('decisions/bridge','决策规则'):pilotInfo?a('timeline/pilot','逐次记录')+a('decisions/pilot','决策规则'):a('timeline/pwm','执行过程')}${a('pwm/bundle','合成证据')}${a('decisions/pwm','合成回放')}</div>
   </article>
  </div>${questionRoom()}`
 }
