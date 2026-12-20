@@ -754,3 +754,21 @@ def test_attention_diagram_only_names_the_published_axis_models(monkeypatch):
     monkeypatch.setattr(pages, "PLAN_DIGEST", hashlib.sha256(raw).hexdigest())
     with pytest.raises(ValueError):
         pages._plans(raw)
+
+
+def test_attention_results_are_bound_to_the_axis_reports_and_not_the_selected_week():
+    """04 §4：第十轮的成套成绩紧邻结构图。示意中的周次、字段组和语言模型都不提供回传。"""
+    root, plans = _follow_plan()
+    plan = next(p for p in plans if p["key"] == "axis")
+    assert len(plan["design"]) == 8
+    js = (root / "viewer.js").read_text()
+    block = js.split("function attentionResults(r,mode){", 1)[1].split("function transformerPage()", 1)[0]
+    for check in ("r?.key!=='axis'", "!info?.verified", "info.stop", "info.rows.length!==total",
+                  "info.queries!==0", "info.predictions!==0", "rows.length!==1", "t.state!=='settled'",
+                  "t.exit_code!==0", "t.expected_steps!==r.steps", "x.seed===s", "roundMeans(r)"):
+        assert check in block
+    assert "positive('XL','N')&&positive('XL','XS')&&!lower('XL','J')" in block
+    assert "tx-week" not in block and "tx-group" not in block and "0.735430" not in block
+    assert "if(t.id==='tx-mode')$('tx-results').innerHTML=attentionMetric(lookupRound('axis'),t.value)" in js
+    assert "Qwen4-35B-A3B/blob/main/config.json" in js and "Qwen2-7B/blob/main/config.json" in js
+    assert "https://huggingface.co/blog/qwen4" in js and "没有参加这次 Yambda 训练" in js

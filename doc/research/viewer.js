@@ -920,8 +920,46 @@ function temporalMap(mode,week,group){
    <div class="map-legend">${legend}</div>
    <p class="map-answer" aria-live="polite"><strong>${mode}　</strong>${row[2]}选中的 G${group} 可用前 ${week} 周。参与构造键的组令牌有 ${sources(keys)} 个，参与构造值的有 ${sources(values)} 个。</p>`
 }
+// 04 §4：成绩只来自第十轮的同种子末轮回传。周次与接收组只控制连接图。
+function attentionResults(r,mode){
+ if(!attentionCases.some(row=>row[0]===mode)||r?.key!=='axis')return ''
+ const info=r.info, total=8*seeds.length
+ if(!info?.verified||info.stop||info.rows.length!==total||info.queries!==0||info.predictions!==0)return ''
+ const arms=Object.fromEntries(r.design.map(([name,label])=>[label,name]))
+ const get=label=>seeds.map(s=>{
+   const rows=info.rows.filter(x=>x.arm===arms[label]&&x.seed===s)
+   const t=rows[0]
+   if(rows.length!==1||t.state!=='settled'||t.exit_code!==0||t.expected_steps!==r.steps||
+      ![t.val_auc,t.val_ap].every(n=>Number.isFinite(n)&&n>=0&&n<=1))return null
+   return t
+ })
+ const cases=Object.fromEntries([...attentionCases.map(x=>x[0]),'E','J'].map(k=>[k,get(k)]))
+ if(Object.values(cases).some(v=>v.includes(null)))return ''
+ const rows=roundMeans(r)
+ const score=k=>rows.find(x=>x.k===k)
+ const diff=(k,j,field='val_auc')=>cases[k].reduce((a,v,i)=>a+(v[field]-cases[j][i][field]),0)/seeds.length
+ const xl=score('XL'), base=score('N'), target=score(mode)
+ const positive=(a,b)=>cases[a].every((x,i)=>x.val_auc>cases[b][i].val_auc&&x.val_ap>cases[b][i].val_ap)
+ const lower=(a,b)=>positive(b,a)
+ const gain=positive('XL','N')&&positive('XL','XS')&&!lower('XL','J')
+ const decision=gain?'XL 满足本轮保留条件':'XL 未满足保留条件，沿用 N'
+ const line=(k,v,small)=>`<div><dt>${k}</dt><dd>${v}</dd><small>${small}</small></div>`
+ const selected=mode==='N'?'本轮原结构':mode==='XL'?'预登记主候选':'结构消融'
+ return {
+   result:`<section class="tx-verdict"><div class="linehead"><span class="kicker">第十轮结果 · 训练内留出</span>${badge(total+' / '+total+' 已核验','good')}</div>
+   <h2>${decision}</h2>
+   <p>XL 的 AUC 为 <b>${num(xl.auc)}</b>，原结构 N 为 <b>${num(base.auc)}</b>。XL 对 N 的配对差为 ${signed(diff('XL','N'))}，对相同计算量的 XS 为 ${signed(diff('XL','XS'))}。</p>
+   <div class="links">${a('pwm/axis','核对 8 种配置与逐种子差值 →')}${a('pwm/baseline-guide','主网 E 和参照 J')}</div></section>`,
+   metric:`<div class="linehead"><b>${mode} · ${selected}</b><span>第 19 周训练内留出 · 3 个种子</span></div>
+     <dl>${line('AUC',num(target.auc),'AP '+num(target.ap))}${line('对主网 E 的 ΔAUC',signed(diff(mode,'E')),'E '+num(score('E').auc))}${line('对参照 J 的 ΔAUC',signed(diff(mode,'J')),'J '+num(score('J').auc))}${line('三次训练卡时',num(target.cost,3),'峰值 '+num(target.peak,3)+' GiB')}</dl>`
+ }
+}
+function attentionMetric(r,mode){
+ return attentionResults(r,mode)?.metric||'尚无整批核验的训练内成绩。'
+}
 function transformerPage(){
  const version=followups.find(r=>r.key==='axis')
+ const outcome=attentionResults(version,'XL')
  const doc=repo+'/blob/'+version.release+'/'
  const choices=(n,prefix,suffix='')=>Array.from({length:n},(_,i)=>[i+1,prefix+(i+1)+suffix])
  const experiment=followups.find(r=>r.key==='contrast')
@@ -930,7 +968,8 @@ function transformerPage(){
  <div class="eyebrow">第十轮　/　分组跨周注意力</div>
  <h1>一个用户的 12 周，模型能看到什么？</h1>
  <p class="lead">XL 先在同一周内交换字段信息，再沿每个组的时间轴选周。选择接收端，查看哪些组能把消息传给它。</p>
- <div class="links pilot-links">${a('pwm/axis','真实实验')}${a('pwm/baseline-guide','固定基准')}${a('pwm/agenda','研究方向')}${ext(doc+'model/pwm.py#L400-L524','实现')}</div>
+ ${outcome?.result||tip('第十轮结果',roundState(version)+'。整批核验后显示成绩。')}
+ <div class="links pilot-links">${a('pwm/axis','逐种子记录')}${a('pwm/baseline-guide','固定基准')}${a('pwm/agenda','研究方向')}${ext(doc+'model/pwm.py#L400-L524','实现')}</div>
  <div class="tx-flow">${[['01','输入','12 周 × 346 列','8 段分位数编码，每列 8 维'],['02','逐列卷积','1 层 · 核宽 3','仅用本周与更早两周'],['03','双轴 Transformer','1 个块 · 2 套四头注意力','10 个语义组，每组 64 维'],['04','读取用户状态','末周 ＋ 出席周均值','输出四周播放下降风险']].map(([n,k,t,u])=>`<div><small>${n}　${k}</small><b>${t}</b><span>${u}</span></div>`).join('')}</div>
  <section class="paper tx-scope">
    <div class="map-controls">
@@ -938,6 +977,8 @@ function transformerPage(){
    ${pick('tx-week','窗口内周次',choices(12,'第 ',' 周'),8)}
    ${pick('tx-group','接收组',choices(10,'G'),4)}
    </div>
+   <div class="tx-results" id="tx-results" aria-live="polite">${attentionMetric(version,'XL')}</div>
+   ${sub('切换实验配置会更新整网成绩。周次和接收组只改变下方连接图。三个种子分别取训练末轮，平均指标。')}
    <div id="tx-view">${temporalMap('XL',8,4)}</div>
    ${sub('图中标记的是跨周层能直接使用的组令牌。同期层已经混合本周各组，查询 Q 与键 K 共同选择历史，V 提供值。G1 到 G10 是组编号。图中没有用户样本或实测权重。')}
  </section>
@@ -947,9 +988,20 @@ function transformerPage(){
  <p>XL 共 104,697 个参数。同场的主网 E 和参照 J 用数值投影、折线和计数读出，时间 Transformer 层数均为 0。仅 E 有分群专家。与它们比较的是整网。检验跨周路由要同时看 XL 对 N 和 XL 对 XS，以区分重复计算和分组信息。</p>
  <div class="links">${ext(doc+'doc/pwm/axis.md','预登记')}${ext(doc+'model/net.py#L419-L449','任务读出')}${ext(doc+'recipes/joint_E.json','E 配方')}${ext(doc+'recipes/joint_J.json','J 配方')}</div>
  </section>
- <section class="paper tx-note"><span class="kicker">结构比较</span><h2>和 Qwen2-7B 有什么区别？</h2>
- <p>Qwen2-7B 沿文本序列预测下一个词元，28 层，宽度 3,584。28 个查询头共享 4 个键值头，用旋转位置编码、RMSNorm 与 SwiGLU。XL 的分组指面板的字段组。它用可学习的周位置、LayerNorm 和 GELU，整个样本只有一个业务标签。两者都使用因果注意力。</p>
- <div class="links">${ext('https://arxiv.org/html/2407.10671v4','Qwen2 技术报告')}${ext('https://huggingface.co/Qwen/Qwen2-7B/blob/main/config.json','官方配置')}</div>
+ <section class="paper tx-note tx-models"><span class="kicker">架构对照 · 只比较计算方式</span>
+ <h2>XL、Qwen2 和 Qwen4 怎样使用历史？</h2>
+ <div class="tx-model-grid">
+ <div><b>XL</b><small>用户状态 · 1 个块 · 宽 64</small>
+ <p>先让同周 10 个字段组交换信息，再按组选择历史周。两套注意力各有 4 个头。使用可学习的周位置、LayerNorm 与 GELU，输出一个用户风险分数。</p>
+ <div class="links">${ext(doc+'model/pwm.py','模型代码')}${a('pwm/axis','第十轮成绩')}</div></div>
+ <div><b>Qwen2-7B</b><small>文本解码 · 28 层 · 宽 3,584</small>
+ <p>在词元序列上做因果注意力。28 个查询头共享 4 个键值头。使用旋转位置编码、RMSNorm 和 SwiGLU，逐个预测后续词元。</p>
+ <div class="links">${ext('https://arxiv.org/html/2407.10671v4','技术报告')}${ext('https://huggingface.co/Qwen/Qwen2-7B/blob/main/config.json','官方配置')}</div></div>
+ <div><b>Qwen4-35B-A3B</b><small>多模态 · 文本骨干 40 层 · 宽 2,048</small>
+ <p>每 4 层中，前 3 层用 Gated DeltaNet 更新记忆，第 4 层用稀疏注意力 QSA 回看选中的历史词元。共 10 组。每个词元从 256 个路由专家中选 8 个。</p>
+ <div class="links">${ext('https://huggingface.co/blog/qwen4','架构说明')}${ext('https://huggingface.co/Qwen/Qwen4-35B-A3B/blob/main/config.json','官方配置')}</div></div>
+ </div>
+ <p>这里的 Qwen4 取公开配置的 35B-A3B 版本。两款 Qwen 都没有参加这次 Yambda 训练。对于只有 12 周的面板，值得分开检验持续更新状态和按需回看历史的作用。</p>
  </section>
  <section class="paper tx-note"><span class="kicker">结构假设 · 人工反例</span>
  <h2>平均水平相同，趋势可以相反</h2>
@@ -1696,6 +1748,7 @@ function interactions(){
  })
  main.addEventListener('change',({target:t})=>{
    if(['tx-mode','tx-week','tx-group'].includes(t.id)){
+     if(t.id==='tx-mode')$('tx-results').innerHTML=attentionMetric(lookupRound('axis'),t.value)
      $('tx-view').innerHTML=temporalMap($('tx-mode').value,Number($('tx-week').value),Number($('tx-group').value))
    }
    if(t.id==='reference-picker')location.hash='pwm/baseline-guide'+(t.value?'/'+t.value:'')
