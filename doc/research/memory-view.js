@@ -115,6 +115,8 @@ function windowRecall(item){
    '按真实提案找回五窗实验中的可复用对照。更换数据、窗口或输入时，原结论都要重新检验。',
    a('research-health','← RSI 研究评测'))
  const trail=sysTabs('research-health/memory',item)
+ if(item.capacity)return header+trail+tip('仅核对容量','本次只测执行压力，不按模型配对复验研究结论。')+
+   a('decisions/window-study/'+spec.key,'回看容量核对 →')
  const records=healthData().flat().filter(r=>r.ready&&r.audited&&r.decision&&r.note?.reviewed)
  const byKey=new Map(records.map(r=>[r.key,r]))
  const known=byKey.get(spec.design)

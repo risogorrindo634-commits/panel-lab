@@ -201,7 +201,7 @@ def validate_grouping(grouping, bridge, pilot):
             require(row["expected_steps"] == bridge["rows"][0]["expected_steps"], "分组实验改变了训练步数")
 
 
-def _validate_training(pilot, study, arms):
+def _validate_training(pilot, study, arms, *, capacity=False):
     exact(pilot, "date study queries predictions stop verified rows")
     require(pilot["study"] == study, "用户状态演化的任务图不符")
     require(type(pilot["date"]) is str and
@@ -225,8 +225,10 @@ def _validate_training(pilot, study, arms):
         require(state in ("queued", "reserved", "started", "settled", "failed"), "未知的训练状态")
         closed = state in ("settled", "failed")
         active += state in ("reserved", "started")
+        # 03 §4.1、04 §4。仅由冻结的容量用途选择精简字段，不能由快照自行声明。
+        evidence = " expected_steps receipt" if capacity else " val_auc val_ap expected_steps parameters peak_bytes receipt"
         exact(row, "arm seed state" + (" card_hours exit_code" if closed else "")
-              + (" val_auc val_ap expected_steps parameters peak_bytes receipt" if pilot["verified"] else ""))
+              + (evidence if pilot["verified"] else ""))
         if closed:
             numeric(row["exit_code"], -255, 255, integer=True)
             numeric(row["card_hours"], 0, 2)
@@ -234,12 +236,14 @@ def _validate_training(pilot, study, arms):
                     and (pilot["stop"] if state == "failed" else row["card_hours"] > 0), "退出码或结算状态不符")
         if pilot["verified"]:
             require(state == "settled", "配对未全部结算，拒绝展示末轮指标")
-            for k in ("val_auc", "val_ap"):
-                numeric(row[k], 0, 1)
-            for k in ("expected_steps", "parameters", "peak_bytes"):
-                numeric(row[k], 1, 2**53 - 1, integer=True)
-            require(sizes.setdefault(arm, row["parameters"]) == row["parameters"]
-                    and row["expected_steps"] == rows[0]["expected_steps"], "配对训练步数或同臂参数量不一致")
+            numeric(row["expected_steps"], 1, 2**53 - 1, integer=True)
+            require(row["expected_steps"] == rows[0]["expected_steps"], "配对训练步数不一致")
+            if not capacity:
+                for k in ("val_auc", "val_ap"):
+                    numeric(row[k], 0, 1)
+                for k in ("parameters", "peak_bytes"):
+                    numeric(row[k], 1, 2**53 - 1, integer=True)
+                require(sizes.setdefault(arm, row["parameters"]) == row["parameters"], "同臂参数量不一致")
             receipt = row["receipt"]
             require(type(receipt) is str and re.fullmatch("[0-9a-f]{64}", receipt)
                     and receipt not in receipts, "训练回执摘要缺失或重复")

@@ -70,6 +70,8 @@ def catalog(source):
                     _array(pair, 3)
                     _check(all(type(k) is str and re.fullmatch("[a-zA-Z0-9_]+", k) for k in pair))
         _integer(spec["prep"], len(data["preparations"]) - 1)
+        if data["preparations"][spec["prep"]][1] == "capacity":
+            _check(note is None and spec["design"] == "weekpair")
         _check(re.fullmatch("[a-z0-9-]+", spec["key"]) and re.fullmatch("[0-9a-f]{40}", spec["release"]))
         for k in ("study", "proposal"):
             _sha(spec[k])
@@ -198,8 +200,23 @@ def _phases(phase, row):
         _check(0 < sum(phase) <= row["card_hours"] * 3_600_000 + 10)
 
 
-def audit(rows):
+def capacity_projection(progress, study, arms):
+    """03 §4.1。只在发布前从已核验的整批公开摘录取计费和步数，不接受额外字段。"""
+    pages._validate_training(progress, study, arms)
+    _check(progress["verified"] and not progress["stop"])
+    fields = "arm seed state card_hours exit_code expected_steps receipt".split()
+    result = dict(progress, rows=[{k: row[k] for k in fields} for row in progress["rows"]])
+    pages._validate_training(result, study, arms, capacity=True)
+    return result
+
+
+def audit(rows, *, capacity=False):
     # 避免浏览器与 Python 对相同的浮点数采用不同的十进制序列化。
+    if capacity:
+        # 与研究结果使用不同的摘要结构，容量核对不能当作可评分的实验。
+        payload = [["capacity", r["arm"], r["seed"], r["receipt"], r["expected_steps"],
+                    struct.pack(">d", r["card_hours"]).hex()] for r in rows]
+        return pages.digest(pages.encode(payload).rstrip())
     payload = [[r["arm"], r["seed"], r["receipt"], r["expected_steps"], r["parameters"], r["peak_bytes"],
                 struct.pack(">ddd", r["card_hours"], r["val_auc"], r["val_ap"]).hex()] for r in rows]
     return pages.digest(pages.encode(payload).rstrip())
@@ -262,7 +279,8 @@ def validate(data, definitions, plans, history, *, incoming=False):
         run = batch["progress"]
         # 配方顺序可复用，参数量、步数和回执不能跨窗口借用。整批成绩另绑定已核验的摘录摘要。
         _check(previous[-1]["verified"])
-        pages._validate_training(run, spec["study"], tuple(item[0] for item in base["design"]))
+        capacity = definitions["preparations"][spec["prep"]][1] == "capacity"
+        pages._validate_training(run, spec["study"], tuple(item[0] for item in base["design"]), capacity=capacity)
         _check(run["date"] >= previous[-1]["date"])
         end = _seconds(run)
         prep = data["preparations"][spec["prep"]]
@@ -270,7 +288,7 @@ def validate(data, definitions, plans, history, *, incoming=False):
         if run["verified"]:
             old = {r["receipt"] for p in previous for r in p["rows"]}
             _check(not any(row["receipt"] in old for row in run["rows"]))
-            _check(spec["audit"] == audit(run["rows"]))
+            _check(spec["audit"] == audit(run["rows"], capacity=capacity))
         _array(batch["pools"], len(spec["pools"]))
         for series, cap in zip(batch["pools"], spec["pools"], strict=True):
             cut = spec["diagnostic_until"]

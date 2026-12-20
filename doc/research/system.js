@@ -39,12 +39,14 @@ const systemMonitor=(()=>{
      last=row
    }
  }
- function audit(rows){
+ function audit(rows,capacity=false){
    return rows.map(r=>{
-     const bytes=new Uint8Array(24), view=new DataView(bytes.buffer)
-     ;[r.card_hours,r.val_auc,r.val_ap].forEach((x,i)=>view.setFloat64(8*i,x))
-     return [r.arm,r.seed,r.receipt,r.expected_steps,r.parameters,r.peak_bytes,
-       Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')]
+     const values=capacity?[r.card_hours]:[r.card_hours,r.val_auc,r.val_ap]
+     const bytes=new Uint8Array(values.length*8),view=new DataView(bytes.buffer)
+     values.forEach((x,i)=>view.setFloat64(8*i,x))
+     const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+     return capacity?['capacity',r.arm,r.seed,r.receipt,r.expected_steps,hex]:
+       [r.arm,r.seed,r.receipt,r.expected_steps,r.parameters,r.peak_bytes,hex]
    })
  }
  function payload(data){
@@ -85,7 +87,9 @@ const systemMonitor=(()=>{
      const spec=definitions.studies[i], run=b.progress, was=retained?.batches[i]
      const design=plan(definitions,plans,spec).design
      assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
-     checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows))
+     const capacity=definitions.preparations[spec.prep][1]==='capacity'
+     if(capacity)assert(spec.design==='weekpair'&&spec.memory===null)
+     checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity)
      if(was){
        const order={queued:0,reserved:1,started:2,settled:3,failed:3}
        assert(!was.progress.stop||run.stop)
@@ -93,7 +97,7 @@ const systemMonitor=(()=>{
      }
      const end=Date.parse(run.date)/1000,prep=data.preparations[spec.prep]
      assert(prep?.[2]==='done'&&end>=prep[1]&&end<=data.at&&new Date(end*1000).toISOString().replace('.000','')===run.date)
-     if(run.verified)assert(await sha(JSON.stringify(audit(run.rows)))===spec.audit)
+     if(run.verified)assert(await sha(JSON.stringify(audit(run.rows,capacity)))===spec.audit)
      list(b.pools,spec.pools.length)
      b.pools.forEach((rows,j)=>{
        const cut=spec.diagnostic_until, oldRows=was?.pools[j]??[]

@@ -440,13 +440,13 @@ function healthWindows(){
  if(!monitorData?.batches.length)return ''
  const list=monitorData.batches.map((_,i)=>sysItem(systemCatalog.studies[i].key)).reverse()
  const latest=list[0]
- const line=list.map(({run,spec,q})=>{
+ const line=list.map(({run,spec,q,capacity})=>{
    const n=q.settled+q.failed
    const use=spec.memory?.use
    const adopted=use?use.length+' 组':'未登记'
    return [a('pwm/window-study/'+spec.key,windowTitle(spec)),safe(spec.version),
      sysState(run),n+' / '+run.rows.length,n?num(q.cost,3):'—',
-     a(memoryPath(spec.key),adopted+' →'),a('decisions/window-study/'+spec.key,'复盘')]
+     capacity?'容量核对':a(memoryPath(spec.key),adopted+' →'),a('decisions/window-study/'+spec.key,'复盘')]
  })
  return '<details class="rh-window-note"><summary>另有 '+list.length+' 批独立窗口实验 · '+
    windowTitle(latest.spec)+' 已结算 '+(latest.q.settled+latest.q.failed)+' / '+latest.run.rows.length+
