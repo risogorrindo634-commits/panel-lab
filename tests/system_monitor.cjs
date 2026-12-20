@@ -74,3 +74,50 @@ test('旧快照兼容，已收到遥测后拒绝消失或未经核对的附加�
  await assert.rejects(validate({...p,at:t-1},p))
  await assert.rejects(validate({...p,digest:'0'.repeat(64)}))
 })
+
+function fixture(){
+ const spec={interval:300,diagnostic_until:0,pools:[8],design:'one',prep:0}
+ const plans=[{key:'one',design:[]}]
+ const prior=Array.from({length:4},()=>({verified:true,rows:[]}))
+ const check=(x,prev)=>monitor.validate(x,prev,{preparations:[[]],studies:[spec]},plans,prior,()=>{},hash)
+ const progress={date:new Date((t+700)*1000).toISOString().replace('.000',''),study:'a'.repeat(64),
+   verified:false,stop:false,rows:[{state:'settled',card_hours:0.25}]}
+ const b={progress,pools:[[point(t),point(t+300,300000),point(t+600,300000)]],phases:[[20,40,50,60,70]]}
+ const raw={schema:1,at:t+800,preparations:[[t-80,t-60,'done',100]],batches:[b]}
+ const sign=x=>({...x,digest:hash(JSON.stringify(monitor.payload(x)))})
+ const roll=(x,at)=>sign({...monitor.visible(x,at),at})
+ return {first:sign(raw),check,roll,sign}
+}
+test('七天边界区分本地展示和原始快照，首个保留点不带跨界差量',async()=>{
+ const {first,check,roll}=fixture()
+ const saved=structuredClone(first), at=t+604800
+ assert.deepEqual(await check(first),first)
+ const recent=roll(first,at)
+ assert.deepEqual(recent.preparations,[[null,t-60,'done',null]])
+ assert.deepEqual(recent.batches[0].pools,[[point(t+300),point(t+600,300000)]])
+ assert.equal(monitor.report(recent.batches[0],spec).cpu,900)
+ assert.deepEqual(await check(recent,first),recent)
+ const aged=roll(first,at+700)
+ await check(aged,recent)
+ assert.deepEqual(aged.batches[0],{progress:first.batches[0].progress,pools:[[]],phases:[null]})
+ assert.deepEqual(first,saved)
+ assert.equal(monitor.visible(first,at+700).at,first.at)
+})
+test('过期不允许提前清空、篡改仍有效的点、补回跨界 CPU 或复活过期指标',async()=>{
+ const {first,check,roll,sign}=fixture()
+ for(const mutation of [
+   x=>x.batches[0].pools[0].shift(),
+   x=>x.batches[0].pools[0][0][7]++,
+   x=>x.batches[0].pools[0][0]=point(t+300,300000),
+   x=>x.batches[0].pools[0].unshift(point(t)),
+   x=>x.preparations[0]=first.preparations[0],
+   x=>x.batches[0].phases[0]=null
+ ]){
+   const recent=structuredClone(roll(first,t+604800))
+   mutation(recent)
+   await assert.rejects(check(sign(recent),first))
+ }
+ const expired=roll(first,t+604800+700)
+ expired.batches[0].phases[0]=first.batches[0].phases[0]
+ await assert.rejects(check(sign(expired),first))
+})

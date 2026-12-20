@@ -7,6 +7,22 @@ const systemMonitor=(()=>{
  const count=(x,limit=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=0&&x<=limit
  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
  const ratio=(a,b)=>b>0?a/b:null
+ const week=7*24*3600
+ function recent(rows,cutoff){
+   const kept=rows.filter(r=>r[0]>cutoff)
+   // 窗口左侧的进程计数不再可用。只清首点差量，设备瞬时读数仍然有效。
+   if(kept.length&&kept.length<rows.length)kept[0]=kept[0].slice(0,9).concat([0,0,0,0,0])
+   return kept
+ }
+ // 保留已核对的原始快照用于比较和验摘要。显示时再按浏览器时间裁剪，断网也能过期。
+ function visible(data,now){
+   if(!data)return
+   const cutoff=Math.max(data.at,now)-week
+   const preparations=data.preparations.map(p=>p&&p[1]<=cutoff?[null,p[1],p[2],null]:p)
+   const batches=data.batches.map(b=>({...b,pools:b.pools.map(rows=>recent(rows,cutoff)),
+     phases:Date.parse(b.progress.date)/1000<=cutoff?b.phases.map(()=>null):b.phases}))
+   return {...data,preparations,batches}
+ }
  function series(rows,capacity,step,start,end,old=[]){
    assert(Array.isArray(rows)&&rows.length<=5760&&rows.length>=old.length)
    let last
@@ -38,15 +54,21 @@ const systemMonitor=(()=>{
    if(data===undefined){assert(!old);return}
    exact(data,'schema at preparations batches digest')
    assert(data.schema===1&&count(data.at,4102444800)&&data.at>0&&data.at>=(old?.at??0))
+   const retained=visible(old,data.at)
    list(data.preparations,definitions.preparations.length)
    data.preparations.forEach((p,i)=>{
-     const was=old?.preparations[i]
+     const was=retained?.preparations[i]
      if(p===null){assert(!was);return}
      list(p,4)
      const [start,until,status,cpu]=p
-     assert(count(start,until)&&start>0&&count(until,data.at)&&['done','running','failed'].includes(status))
-     assert(cpu===null||count(cpu,(until-start+1)*4096))
-     if(was)assert(start===was[0]&&until>=was[1]&&(was[2]==='running'||same(was,p)))
+     assert(count(until,data.at)&&until>0&&['done','running','failed'].includes(status))
+     if(until<=data.at-week)assert(start===null&&cpu===null)
+     else{
+       assert(count(start,until)&&start>0)
+       assert(cpu===null||count(cpu,(until-start+1)*4096))
+     }
+     if(was)assert((start===was[0]||(was[0]===null&&start!==null&&start<=was[1]))&&
+       until>=was[1]&&(was[2]==='running'||same(was,p)))
    })
    assert(Array.isArray(data.batches)&&data.batches.length<=definitions.studies.length&&
      data.batches.length>=(old?.batches.length??0))
@@ -54,7 +76,7 @@ const systemMonitor=(()=>{
    if(data.batches.length)assert(history.length===plans.length+3&&history.every(x=>x?.verified))
    for(const [i,b] of data.batches.entries()){
      exact(b,'progress pools phases')
-     const spec=definitions.studies[i], run=b.progress, was=old?.batches[i]
+     const spec=definitions.studies[i], run=b.progress, was=retained?.batches[i]
      const design=plans.find(p=>p.key===spec.design).design
      assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
      checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows))
@@ -70,6 +92,7 @@ const systemMonitor=(()=>{
      b.pools.forEach((rows,j)=>{
        const cut=spec.diagnostic_until, oldRows=was?.pools[j]??[]
        assert(Array.isArray(rows)&&rows.length>=oldRows.length&&oldRows.every((x,k)=>same(x,rows[k])))
+       assert(!rows.length||rows[0][0]>data.at-week)
        const index=rows.filter(r=>r[0]<=cut).length
        series(rows.slice(0,index),spec.pools[j],15,prep[1],Math.min(end,cut))
        series(rows.slice(index),spec.pools[j],spec.interval,Math.max(prep[1],cut+1),end)
@@ -78,6 +101,7 @@ const systemMonitor=(()=>{
      b.phases.forEach((row,k)=>{
        if(was?.phases[k])assert(same(row,was.phases[k]))
        if(row!==null){
+         assert(end>data.at-week)
          list(row,5)
          const sum=row.reduce((s,a)=>s+a,0)
          assert(run.rows[k].state==='settled'&&row.every(x=>count(x,7200000))&&sum>0&&
@@ -135,5 +159,5 @@ const systemMonitor=(()=>{
    for(const row of progress.rows){q[row.state]++;q.cost+=row.card_hours??0}
    return q
  }
- return {series,stats,combine,report,queue,validate,payload,audit}
+ return {series,stats,combine,report,queue,validate,payload,audit,visible,week}
 })()

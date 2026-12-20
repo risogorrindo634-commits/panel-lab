@@ -3,11 +3,14 @@ from datetime import datetime, timezone
 import json
 import re
 import struct
+import time
 
 from tools import research_pages as pages
 
 CATALOG = "484bc08cef8cd18c3961c990fe282aa7be976ddf676a27d8b48a3fb184631726"
 BAD = "系统观测缺少证据或超出登记范围"
+# 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
+WEEK = 7 * 24 * 3600
 
 
 def _check(ok):
@@ -88,9 +91,14 @@ def _prep(item, end):
         return
     _array(item, 4)
     start, until, status, cpu = item
+    _check(status in ("running", "done", "failed"))
+    if start is None:
+        # 保留准备状态和核对截止时点，仍能证明训练之前已准备完成，不保留耗时。
+        _integer(until, end - WEEK, 1)
+        _check(cpu is None)
+        return
     _integer(start, end, 1)
     _integer(until, end, start)
-    _check(status in ("running", "done", "failed"))
     if cpu is not None:
         _integer(cpu, (until - start + 1) * 4096)
 
@@ -122,7 +130,34 @@ def checksum(data):
     return pages.digest(pages.encode(_telemetry(data)).rstrip())
 
 
-def validate(data, definitions, plans, history):
+def _seconds(run):
+    return int(datetime.strptime(run["date"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
+
+
+def _recent(rows, cutoff):
+    """去掉过期前缀。首个保留点跨越边界的 CPU 和读写差量也要一同移除。"""
+    keep = [r for r in rows if r[0] > cutoff]
+    if keep and len(keep) < len(rows):
+        keep[0] = keep[0][:9] + [0] * 5
+    return keep
+
+
+def roll(data, at):
+    """仅投影已核对的快照，供发布或单独清理。不能回拨时间或改变研究证据。"""
+    _integer(at, 4_102_444_800, data["at"])
+    cutoff = at - WEEK
+    prep = [[None, p[1], p[2], None] if p and p[1] <= cutoff else p for p in data["preparations"]]
+    batches = []
+    for b in data["batches"]:
+        # 五段时长是该批执行摘要的观测，不随网站重建或页面打开时间续期。
+        phases = b["phases"] if _seconds(b["progress"]) > cutoff else [None] * len(b["phases"])
+        batches.append(dict(b, pools=[_recent(s, cutoff) for s in b["pools"]], phases=phases))
+    output = dict(data, at=at, preparations=prep, batches=batches)
+    output["digest"] = checksum(output)
+    return output
+
+
+def validate(data, definitions, plans, history, *, incoming=False):
     pages.exact(data, "schema at preparations batches digest")
     _integer(data["schema"], 1, 1)
     _integer(data["at"], 4_102_444_800, 1)
@@ -142,7 +177,7 @@ def validate(data, definitions, plans, history):
         _check(previous[-1]["verified"])
         pages._validate_training(run, spec["study"], tuple(item[0] for item in base["design"]))
         _check(run["date"] >= previous[-1]["date"])
-        end = int(datetime.strptime(run["date"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
+        end = _seconds(run)
         prep = data["preparations"][spec["prep"]]
         _check(prep and prep[2] == "done" and prep[1] <= end <= data["at"])
         if run["verified"]:
@@ -162,6 +197,9 @@ def validate(data, definitions, plans, history):
             _phases(phase, row)
         previous.append(run)
     _check(data["digest"] == checksum(data))
+    # 输入可能含待清理的旧点。先检查整份白名单，再裁剪，防止过期数据掩盖非法字段。
+    if not incoming:
+        _check(roll(data, data["at"]) == data)
     return data
 
 
@@ -171,35 +209,58 @@ def main():
     from pathlib import Path
 
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    for field in ("source", "latest", "summary", "out"):
+    for field in ("source", "latest", "out"):
         parser.add_argument("--"+field, type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--summary", type=Path, help="已核对的观测摘要，按摘要时点滚动保留七天")
+    mode.add_argument("--expire", action="store_true", help="无新采样时按当前 UTC 清理，不变更执行时间")
     args = parser.parse_args()
     plans = pages._plans(pages.read(args.source / "rounds.json"))
     previous = json.loads(pages.read(args.latest), object_pairs_hook=pages._unique)
     runs = [previous.get(k) for k in ("pilot", "bridge", "grouping")] + previous.get("followups", [])
     pages.require(previous.get("study") == pages.REVIEWED and previous.get("schema") == 1, "研究历史不符")
-    public = json.loads(pages.read(args.summary), object_pairs_hook=pages._unique)
-    pages.exact(public, "schema at preparations batches")
-    try:
-        public["digest"] = checksum(public)
-    except (KeyError, TypeError) as exc:
-        raise ValueError("07§5.4：观测摘要字段不完整") from exc
     specs = catalog(args.source)
-    validate(public, specs, plans, runs)
+    old = None
     if "system" in previous:
-        old = validate(previous["system"], specs, plans, runs)
+        # 清单按末尾追加，旧站只核验当时存在的准备项。缺位不能据此补造测量值。
+        past = previous["system"]
+        _check(type(past) is dict and type(past.get("preparations")) is list)
+        count = len(past["preparations"])
+        _check(count <= len(specs["preparations"]))
+        old = validate(past, dict(specs, preparations=specs["preparations"][:count]), plans, runs)
+    if args.expire:
+        _check(old is not None)
+        public = roll(old, int(time.time()))
+        public["preparations"].extend([None] * (len(specs["preparations"]) - len(old["preparations"])))
+        public["digest"] = checksum(public)
+    else:
+        raw = json.loads(pages.read(args.summary), object_pairs_hook=pages._unique)
+        pages.exact(raw, "schema at preparations batches")
+        try:
+            raw["digest"] = checksum(raw)
+        except (KeyError, TypeError) as exc:
+            raise ValueError("07§5.4：观测摘要字段不完整") from exc
+        validate(raw, specs, plans, runs, incoming=True)
+        # 只在接收新摘录时对现场时钟。未来时间不能用来删去仍在窗口内的观测。
+        _check(raw["at"] <= int(time.time()) + 60)
+        public = roll(raw, raw["at"])
+    validate(public, specs, plans, runs)
+    if old is not None:
         check_progress(old, public)
     with args.out.open("xb") as out:
         out.write(pages.encode(public))
 
 
 def check_progress(old, new):
-    """07 §5.4。追加读数，不覆盖结算、已有阶段时长、旧观察点或已结束准备作业。"""
-    _check(old["at"] <= new["at"] and len(old["batches"]) <= len(new["batches"]))
-    for first, last in zip(old["preparations"], new["preparations"], strict=True):
+    """07 §5.4。仅允许七天前缀自然过期，窗口内追加读数，计费和研究历史不回退。"""
+    _check(old["at"] <= new["at"] and len(old["batches"]) <= len(new["batches"])
+           and len(old["preparations"]) <= len(new["preparations"]))
+    old = roll(old, new["at"])
+    _check(roll(new, new["at"]) == new)
+    for first, last in zip(old["preparations"], new["preparations"]):
         if first is not None:
-            _check(last and first[0] == last[0] and first[1] <= last[1]
-                   and (first[2] == "running" or first == last))
+            _check(last and first[1] <= last[1] and (first[2] == "running" or first == last))
+            _check(first[0] == last[0] or (first[0] is None and last[0] is not None and last[0] <= first[1]))
     for before, after in zip(old["batches"], new["batches"]):
         a, b = before["progress"], after["progress"]
         _check(a["study"] == b["study"] and a["date"] <= b["date"] and

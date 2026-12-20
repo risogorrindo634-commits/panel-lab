@@ -10,7 +10,7 @@
 
 主导航按研究总览、研究路线、[研究过程](https://risogorrindo634-commits.github.io/panel-lab/#process)、RSI 研究评测、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。研究过程默认打开最新可用批次。时间线和决策回放共用研究记录选择器，切换视图保留批次。
 
-[监控口径与低频采样](system.md)说明如何区分数据准备、训练进程、设备使用和结算成本。新窗口复验在 [窗口研究](https://risogorrindo634-commits.github.io/panel-lab/#pwm/window-study) 内查看，同一份进度也出现在研究过程。新窗口不加入原五窗曲线。
+[监控口径与低频采样](system.md)说明如何区分数据准备、训练进程、设备使用和结算成本。资源采样和耗时明细在 `public-pages/latest.json` 内滚动保留 7 天，主干不写采样，发布时重新核对摘要。没有新观测的维护发布也可用 [清理命令](system.md#公开摘要与更新) 更新。新窗口复验在 [窗口研究](https://risogorrindo634-commits.github.io/panel-lab/#pwm/window-study) 内查看，同一份进度也出现在研究过程。新窗口不加入原五窗曲线。
 
 ## RSI 研究评测
 
