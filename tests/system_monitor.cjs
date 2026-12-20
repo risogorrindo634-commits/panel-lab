@@ -236,3 +236,20 @@ test('新设计只认冻结主候选，四个机制和两个主力都要按种�
  run.stop=true
  assert.equal(main({run,spec}),'')
 })
+
+test('五段按完整成功项汇总，分母为五段总耗时，过期则不显示',()=>{
+ const phases=[...Array.from({length:9},(_,i)=>[i+1,2,0,1,6]),[100,1,0,1,9],null,null]
+ const progress={date:new Date(t*1000).toISOString(),rows:phases.map((_,i)=>({state:i===11?'failed':'settled'}))}
+ const batch={progress,phases,pools:[[]]}
+ const s=monitor.timing(batch)
+ assert.equal(s.settled,11)
+ assert.equal(s.count,10)
+ assert.equal(s.parts[0].p90,9)
+ assert.equal(s.parts[0].mean,14.5)
+ assert.equal(s.parts[2].total,0)
+ assert.equal(s.before.p90,12)
+ assert.equal(s.before.total,174)
+ assert.equal(s.total,237)
+ assert.equal(monitor.timing(monitor.visible({at:t,batches:[batch],preparations:[]},t+monitor.week).batches[0]),null)
+ assert.deepEqual(phases[0],[1,2,0,1,6])
+})
