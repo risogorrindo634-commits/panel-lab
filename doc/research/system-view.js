@@ -166,12 +166,24 @@ function sysPrepTable(){
  ${rows.length?table(['数据与窗口','快照状态','开始','截止','已用墙钟','已观测 CPU 核时长'],rows):sub('最近 7 天没有准备作业耗时记录。')}`
 }
 function sysPhases(b){
- const phases=b.phases.filter(Boolean)
- if(!phases.length)return tip('最近 7 天无训练分段计时',
-   '已发布的记录缺少输入初始化、数据暂存、归一化、设备初始化和训练循环的分段报告。不能用占卡时长倒推这些阶段。')
+ const t=systemMonitor.timing(b)
+ if(!t)return tip('最近 7 天无训练分段计时',
+   '暂缺完整的五段报告。不能用占卡时长倒推这些阶段。')
  const labels=['输入初始化','数据暂存','归一化','设备初始化','训练循环']
- return `<h3>训练内部分段</h3>${sub('只统计已回传的 '+phases.length+' / '+b.progress.rows.length+' 项，每段为一次训练的平均墙钟耗时。')}
- ${table(['阶段','平均耗时'],labels.map((k,i)=>[k,sysDuration(phases.reduce((v,p)=>v+p[i],0)/phases.length/1000)]))}`
+ const stages=t.parts.map((p,i)=>[
+   '<span class="sys-stage stage-'+i+'">'+labels[i]+'</span>',
+   sysDuration(p.mean/1000),sysDuration(p.p90/1000),sysFraction(p.total,t.total)])
+ let left=0
+ const bar=t.parts.map((p,i)=>{
+   const w=100*p.total/t.total, x=left
+   left+=w
+   return '<rect class="stage-'+i+'" x="'+x+'" width="'+w+'" height="10"></rect>'
+ }).join('')
+ return `<div class="linehead"><h2>训练内部分段</h2><span class="id">完整计时 ${t.count} / ${t.settled} 次成功训练</span></div>
+ <p class="sys-phase-lead">进入训练循环前，平均每次用时 <strong>${sysDuration(t.before.mean/1000)}</strong>，占五段总耗时的 <strong>${sysFraction(t.before.total,t.total)}</strong>。</p>
+ <svg class="sys-stages" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true">${bar}</svg>
+ ${table(['阶段','单次平均','单次 P90','耗时占比'],stages)}
+ ${sub('按本批最近 7 天内有完整计时的成功任务统计。P90 取各阶段从短到长第 ⌈0.9 × 次数⌉ 项。训练循环包含取数与验证。循环前耗时不能视为设备空闲时间。')}`
 }
 function sysPlot(group,kind,report){
  const {i,rows}=group,w=404,h=138,left=44,right=388,base=108,top=12

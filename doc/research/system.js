@@ -213,5 +213,20 @@ const systemMonitor=(()=>{
    assert(rows.filter(r=>r.chosen).length===1)
    return {rows,sha:set.sha256}
  }
- return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan}
+ // 03 §4。分母仅含有完整分段的成功项。各阶段 P90 取升序第 ceil(0.9n) 个值，不能相加。
+ function timing(batch){
+   const rows=batch.phases.filter(r=>r!==null)
+   if(!rows.length)return null
+   const reduce=values=>{
+     values.sort((a,b)=>a-b)
+     const total=values.reduce((a,b)=>a+b,0)
+     return {total,mean:total/values.length,p90:values[Math.ceil(.9*values.length)-1]}
+   }
+   const parts=Array.from({length:5},(_,i)=>reduce(rows.map(r=>r[i])))
+   const before=reduce(rows.map(r=>r.slice(0,4).reduce((a,b)=>a+b,0)))
+   const total=before.total+parts[4].total
+   if(!total)return null
+   return {parts,before,total,count:rows.length,settled:batch.progress.rows.filter(r=>r.state==='settled').length}
+ }
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan,timing}
 })()

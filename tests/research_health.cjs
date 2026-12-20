@@ -345,19 +345,21 @@ test('多窗只回看登记在先的同任务排布，别的域、末周或版�
 
 test('评测页单列窗口实验，不从未采纳或没有结算推断成本与结果',()=>{
  const js=fs.readFileSync(path.resolve(__dirname,'../doc/research/health-view.js'),'utf8')
- const definitions=[{key:'large',prep:0,version:'v',memory:{use:null}},{key:'small',prep:1,version:'v',memory:{use:[]}}]
+ const definitions=[{key:'large',prep:0,version:'v',memory:{use:null}},{key:'small',prep:1,version:'v',design:'rhythm',memory:{use:[]}}]
  const samples=[{settled:3,failed:1,cost:1.2},{settled:0,failed:0,cost:0}]
  const data={batches:[]}
  const context={systemCatalog:{studies:definitions},monitorData:data,
    sysItem:key=>{const spec=definitions.find(t=>t.key===key);return {spec,q:samples[spec.prep],run:{rows:[1,2,3,4]}}},
    a:(k,n)=>n,sysPrep:i=>'窗口'+i,sysState:()=>'',safe:t=>t,num:n=>n.toFixed(3),memoryPath:k=>k,
    table:(_,rows)=>JSON.stringify(rows)}
- const render=vm.runInNewContext(js.slice(js.indexOf('function healthWindows('),js.indexOf('function healthPage('))+';healthWindows',context)
+ const system=fs.readFileSync(path.resolve(__dirname,'../doc/research/system-view.js'),'utf8')
+ const title=system.slice(system.indexOf('const windowTitle='),system.indexOf('const windowOrigin='))
+ const render=vm.runInNewContext(title+js.slice(js.indexOf('function healthWindows('),js.indexOf('function healthPage('))+';healthWindows',context)
  assert.equal(render(),'')
  data.batches.push({})
  assert.match(render(),/4 \/ 4.+1\.200.+未登记/)
  assert.doesNotMatch(render(),/窗口1/)
  data.batches.push({})
- assert.match(render(),/窗口1.+0 \/ 4.+—.+0 组.+窗口0/)
+ assert.match(render(),/窗口1 · 个人波动.+0 \/ 4.+—.+0 组.+窗口0/)
  assert.doesNotMatch(render(),/0\.000/)
 })
