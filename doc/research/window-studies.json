@@ -184,13 +184,32 @@
       "task": "drop_50",
       "design": "rhythm",
       "primary": "pwm_local_scaled",
-      "audit": null,
+      "audit": "26337aeccc3f5e2e85b548fcd2af535f1037af28012e802cf999e750ca05e1e3",
       "diagnostic_until": 0,
       "memory": {
         "retrieval": "714456ea9dd277d37defc19d82ef11e072d6fa8a3b5bf734935c04247ca79c4b",
         "use": [],
         "visible": 15
       }
+    },
+    {
+      "key": "vc",
+      "prep": 6,
+      "version": "1.6",
+      "release": "68997c085e359252b6edc2667cd039199fed3d2f",
+      "study": "9b2e0c291b2d94ef282c9c86d27b764fe0abe45570d13c61ccaebc39f565dc64",
+      "proposal": "57661833d0a5e77ab6a2f5d4d28b8c4c8337e03d809c8ee14d1e527cc32951f6",
+      "pools": [
+        8,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "weekpair",
+      "primary": "pwm_volume_delta1",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": null
     }
   ],
   "selections": [

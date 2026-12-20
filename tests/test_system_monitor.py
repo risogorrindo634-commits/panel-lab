@@ -639,3 +639,25 @@ def test_capacity_excludes_scores_and_rejects_tampering(bad):
     data["digest"] = monitor.checksum(data)
     with pytest.raises(ValueError):
         monitor.validate(*args)
+
+
+def test_capacity_has_no_study_credit_or_memory(tmp_path, monkeypatch):
+    """04 §4、03 §4。单窗耗时不得复用同一计划的科研结论或采纳记录。"""
+    catalog = monitor.catalog(SOURCE)
+    studies = {s["key"]: s for s in catalog["studies"]}
+    personal = studies["y9r"]
+    cost = studies["vc"]
+    assert personal["design"] == "rhythm" and personal["audit"] is not None
+    assert personal["memory"]["use"] == []
+    dataset, mode, weeks = catalog["preparations"][cost["prep"]]
+    dense, = [ends for source, layout, ends in catalog["preparations"]
+              if (source, layout) == (dataset, "dense")]
+    assert (dataset, mode, weeks) == ("vk_lsvd", "capacity", dense[-1:])
+    assert cost["design"] == "weekpair" and cost["memory"] is None
+    assert all(cost["key"] not in selection["members"] for selection in catalog["selections"])
+    cost["memory"] = personal["memory"]
+    raw = pages.encode(catalog)
+    (tmp_path/"window-studies.json").write_bytes(raw)
+    monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
+    with pytest.raises(ValueError):
+        monitor.catalog(tmp_path)
