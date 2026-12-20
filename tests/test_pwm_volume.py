@@ -79,7 +79,7 @@ def test_readout_preserves_causal_states_and_recovers_after_reload(tmp_path, mod
     for v in (old, m):
         v.norm.fit_from_batches([fit])
         v.norm.fit_bins_from_batches([fit])
-    assert m.mix.audit() == old.mix.audit()
+    assert m.mix.audit() == dict(old.mix.audit(), version=10, volume=mode)
     assert torch.equal(old.body(old.input_stage(b)), m.body(m.input_stage(b)))
     # 既有对照网络在任务头处接收的同一组人、同一批末期历史。即使计数坐标置零，投影仍有偏置。
     z = m(b)
@@ -91,6 +91,9 @@ def test_readout_preserves_causal_states_and_recovers_after_reload(tmp_path, mod
     save_model(m, tmp_path)
     load_weights(loaded, tmp_path)
     assert torch.equal(z, loaded(b))
+    other = replace(cfg, pwm_volume="profile" if mode == "full" else "full")
+    with pytest.raises(ModelError, match="结构"):
+        load_weights(PanelNet(other, fingerprint, plan=plan), tmp_path)
     alt = PanelNet(replace(cfg, column_chunks=8, recompute_chunks=True), fingerprint, plan=plan)
     alt.load_state_dict(m.state_dict())
     assert _check(m, alt, b)["future_gradient"] == 0
