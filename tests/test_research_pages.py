@@ -649,12 +649,12 @@ def test_seed_figure_cannot_mix_hypotheses_or_unverified_periods():
 
 
 def test_phone_comparison_labels_share_the_original_table():
-    """07 §5.4：紧凑布局只改显示，字段名与数值仍由原来的两张表提供。"""
+    """07 §5.4：紧凑布局只改显示，字段名与数值仍由原表提供。"""
     source = Path(__file__).resolve().parents[1] / "doc" / "research"
     js, css = ((source / name).read_text() for name in ("viewer.js", "study.css"))
     assert 'data-heading="${safe(labels[i])}"' in js and 'attr(data-heading)' in css
-    for group in ("primary-list", "all-arms"):
-        assert f"rows,'{group}')" in js and f".{group} td:" in css
+    for group in ("primary-list", "all-arms", "mechanism-pairs", "reference-table"):
+        assert f",'{group}')" in js and f".{group} td:" in css
 
 
 def test_linked_topics_are_bounded(monkeypatch):
@@ -688,3 +688,48 @@ def test_research_questions_keep_registered_first_pair():
         assert plan["contrasts"][0] == expected[0]
         shifted = [*listed[1:], listed[0]]
         assert sorted(shifted) == sorted(expected) and shifted[0] != expected[0]
+
+
+def test_paired_direction_inventory_matches_initial_proposals():
+    """04 §4。前两张旧实验卡的内部对照要与已登记方向一致，不能遗漏负对照或混入主网。"""
+    from rsi import pwm_pilot
+
+    root, _ = _follow_plan()
+    js = (root / "viewer.js").read_text()
+    pairs = json.loads(js.split("const initialPairs=", 1)[1].splitlines()[0])
+    labels = dict(zip(pages.BRIDGE_ARMS[2:], ("M", "S", "B", "R", "Lm", "Ls", "N"), strict=True))
+    comparison = pwm_pilot.grouping_proposal(root.parents[1] / "recipes")["classes"]["contrasts"]
+    group_labels = dict(zip(pages.GROUPING_ARMS[2:], ("G", "N", "U"), strict=True))
+    first = [[labels[a], labels[b]] for a, b in pwm_pilot.CONTRASTS.values() if b in labels]
+    first.insert(2, [*first[0], *first[1]])
+    second = [[group_labels[a], group_labels[b]] for a, b in comparison.values() if b in group_labels]
+    assert pairs == {"bridge": first, "grouping": second}
+    assert ["S", "M"] not in first and ["G", "J"] not in second
+    body = js.split("function mechanismPairs(){", 1)[1].split("function agendaLink(){", 1)[0]
+    assert "if(!round.info?.verified||round.info.stop)continue" in body
+    assert "i<2?initialPairs[round.key]:round.contrasts" in body
+    assert "p.every(k=>k!=='E'&&k!=='J')" in body
+    assert "pairedRows({...round,contrasts})" in body
+    assert "direction!=='方向未一致'" in body and "${mechanismGuide()}" in js
+
+
+def test_baseline_guide_refuses_incomplete_or_cross_round_pairs():
+    """04 §4。选中轮次必须给出自己的完整配对。缺证据不能借用已核验的相邻轮次。"""
+    from rsi import first_round, pwm_pilot
+
+    root, _ = _follow_plan()
+    recipes = root.parents[1] / "recipes"
+    assert first_round._network_pair(recipes) == pwm_pilot.BASELINES
+    js = (root / "viewer.js").read_text()
+    body = js.split("function referenceSeeds(info){", 1)[1].split("function referencePage(", 1)[0]
+    assert "if(!info?.verified||info.stop)return null" in body
+    assert "found.length!==1" in body and "if(pair.flat().includes(null))return null" in body
+    assert "r.arm===arm&&r.seed===seed" in body and "row.expected_steps!==31040" in body
+    assert "row.parameters!==(arm==='joint_E'?138197:104577)" in body
+    assert "e.val_auc-j.val_auc" in body and "e.val_ap-j.val_ap" in body
+    assert "choice?rounds.find(([k])=>k===choice):rounds.at(-1)" in body
+    assert "if(!selected)return tip" in body and "if(!values)return tip" in body
+    assert "currentPath.startsWith('pwm/baseline-guide')" in js
+    assert "k==='baseline-guide'&&groupingInfo" in js
+    assert "recipes/joint_E.json" in js and "recipes/joint_J.json" in js
+    assert js.count("a('pwm/baseline-guide',") >= 4

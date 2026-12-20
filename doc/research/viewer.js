@@ -21,7 +21,7 @@ const sub = s => `<p class="note">${s}</p>`
 const chips = elems => `<div class="chips">${elems.join('')}</div>`
 const details = (title,body,open=false) => `<details${open?' open':''}><summary>${safe(title)}</summary>${body}</details>`
 const table = (labels,rows,cl='') => {
- const compact=cl==='primary-list'||cl==='all-arms'
+ const compact=cl==='primary-list'||cl==='all-arms'||cl==='mechanism-pairs'||cl==='reference-table'
  const heading=i=>compact?` data-heading="${safe(labels[i])}"`:''
  const heads=labels.map(t=>`<th scope="col">${safe(t)}</th>`).join('')
  const body=rows.map(cells=>`<tr>${cells.map((t,i)=>`<td${heading(i)}>${t}</td>`).join('')}</tr>`).join('')
@@ -533,7 +533,7 @@ function followPage(r,view='pwm'){
  const heading=view==='timeline'?info.rows.length+' 项逐次记录':view==='decisions'?'这一轮如何取舍？':r.question
  const head=(view==='pwm'?'':selectSeries(view,key))+backToRoutes('用户状态演化模型',number)+
     intro('Yambda 5B   /   契约 1.5   /   '+roundName(r),heading,safe(r.summary),roundBadge(r))
- const links=`<div class="links pilot-links">${roundLinks(r)}${a('pwm/'+r.previous,'上一轮')}${a('pwm/agenda','研究方向')}</div>`
+ const links=`<div class="links pilot-links">${roundLinks(r)}${a('pwm/'+r.previous,'上一轮')}${a('pwm/agenda','研究方向')}${a('pwm/baseline-guide','了解基准 E 和 J')}</div>`
  const rules=`<article class="paper bridge-plan"><h2>为何做这一轮</h2><p>${safe(r.prior)}</p>
  <div class="bridge-notes">${r.criteria.map(([h,b],i)=>`<section><h3>0${i+1}　${safe(h)}</h3><p>${safe(b)}</p></section>`).join('')}</div></article>`
  const source=`<article class="paper pilot-method"><h2>可追溯的训练证据</h2>
@@ -751,8 +751,108 @@ const studies=[
   '第二轮把时间注意力限制到同一周，仍然观察到组均值的相对改善。逐列卷积当时仍能读到以前的周。',
   'https://aclanthology.org/P18-1166/','ACL · 前缀平均']
 ]
+// 04 §4。前两批由早期专页展示。与后续的登记清单合并，复用逐种子配对，不按最高分筛选。
+const initialPairs={"bridge":[["M","S"],["Lm","Ls"],["M","S","Lm","Ls"],["M","Lm"],["S","Ls"],["R","S"],["B","M"],["B","R"],["N","B"]],"grouping":[["G","N"],["G","U"],["N","U"]]}
+// 04 §4。同一轮内读取两份原配方的三对末轮指标。明确选中的轮次未齐时不能回退到上一次。
+function referenceSeeds(info){
+ if(!info?.verified||info.stop)return null
+ const pair=seeds.map(seed=>['joint_E','joint_J'].map(arm=>{
+   const found=info.rows.filter(r=>r.arm===arm&&r.seed===seed)
+   if(found.length!==1)return null
+   const row=found[0]
+   if(row.state!=='settled'||row.exit_code!==0||row.expected_steps!==31040||
+      row.parameters!==(arm==='joint_E'?138197:104577)||
+      ![row.val_auc,row.val_ap].every(x=>Number.isFinite(x)&&x>=0&&x<=1))return null
+   return row
+ }))
+ if(pair.flat().includes(null))return null
+ return pair.map(([e,j])=>[e.val_auc,j.val_auc,e.val_auc-j.val_auc,e.val_ap,j.val_ap,e.val_ap-j.val_ap])
+}
+
+function referencePanel(choice){
+ const rounds=primaryRounds().filter(([, , , ,info])=>info?.verified&&!info.stop)
+ const selected=choice?rounds.find(([k])=>k===choice):rounds.at(-1)
+ const picker=rounds.length?pick('reference-picker','已核验轮次',
+   [['','最近核验'],...rounds.map(([k,t])=>[k,t])],selected&&choice||''):''
+ const back=a('pwm/baseline-guide','最近核验 →')
+ if(!selected)return tip('这个轮次还没有完整的核验结果','仅展示已核验的契约 1.5 回传。'+(rounds.length?back:''))
+ const [key,name,,,info]=selected,values=referenceSeeds(info)
+ if(!values)return tip('基准记录需要核对',safe(name)+' 的种子配对、参数量、训练步数或回传与固定方案不符。')
+ const average=values[0].map((_,i)=>values.reduce((s,row)=>s+row[i],0)/values.length)
+ const rows=[average,...values].map((vs,i)=>[i?'种子 '+seeds[i-1]:'三种子平均',
+   ...vs.map((value,j)=>(j+1)%3?safe(num(value)):safe(signed(value)))])
+ return `<section class="paper reference-round" data-reference="${safe(key)}">
+   <div class="linehead"><h2>${safe(name)}</h2>${picker}</div>
+   ${sub('Yambda 5B · 第 19 周训练内留出 · 110,258 人。差值为同种子 E 减 J，按原始精度计算后显示六位小数。')}
+   ${table(['配对','E · AUC','J · AUC','ΔAUC','E · AP','J · AP','ΔAP'],rows,'reference-table')}
+   ${sub('每项都从头训练 10 轮，共 31,040 步。平均的是三次指标。复用同一留出，不能把复训当作新增的独立样本。')}
+   <div class="links">${a('pwm/'+key,'看同轮状态模型')}${a('timeline/'+key,'核对训练记录与卡时')}</div>
+ </section>`
+}
+
+function referencePage(choice){
+ const first=repo+'/blob/154cf243e79f1d9e0cc0a38f093786bc0bdc8007/'
+ const fixed=repo+'/blob/2c49e5bdeaf9738d1b7e34b9679bc3fc2b0fb668/M9-START.md#L174'
+ const current=repo+'/blob/dbb7886d1a3d050f3fe9346e02aeb8c2435f4cc9/'
+ return `${backToRoutes('用户状态演化模型','基准说明')}
+  ${intro('Yambda 5B   /   训练内比较','基准 E 和 J 从哪来？','E 是预先指定的主网，J 是关闭专家路由的对照。两者都是纯神经网络，每轮与新结构同批复训。')}
+  <div class="links pilot-links">${a('pwm/agenda','研究方向与全部结果')}${a('pwm','当前实验')}</div>
+  ${referencePanel(choice)}
+  <section class="paper reference-story">
+   <h2>为什么选这两个对照</h2>
+   <p>项目在 M8 建立了这一对配方。M9 启动时预先指定 E 为主候选、J 为只改一个因素的对照。状态模型研究随后沿用了这两个参照。每次先核对原配方摘要，再统一采用同一分片读取顺序。</p>
+   <dl>
+    <div><dt>E · 主网</dt><dd>138,197 个参数。在 J 的基础上增加四个同网专家，根据近期有效播放量、规律性和变化学习分配权重。所有专家一起训练，共用一个预测头。</dd></div>
+    <div><dt>J · 容量参照</dt><dd>104,577 个参数。关闭专家路由，保留原来的逐周投影和计数读出。组均值模型 N 有 104,697 个参数。参数量接近，但编码与读出路径仍有差别。</dd></div>
+   </dl>
+   <div class="links">${ext(first+'YAMBDA.md#L71-L72','M8 配方来源')}${ext(fixed,'M9 预先指定')}${ext(first+'recipes/joint_E.json','E 配方')}${ext(first+'recipes/joint_J.json','J 配方')}${ext(current+'rsi/pwm_pilot.py#L9-L12','原配方摘要')}</div>
+   <h2>为什么这条计数分支值得单独检验</h2>
+   <p>过去四周有效播放 H 至少 20 次，未来四周有效播放 F 满足 2F &lt; H 才是正例。历史总量直接决定了未来次数的分界线。E、J 将每周 346 列做线性和折线投影，还单独把过去 12 周的有效次数汇总成 36 项统计，送到任务头。</p>
+   <p>组均值模型 N 的原始输入也有这些计数。它需要从逐列编码、分组和周状态中恢复相关信息。比较整个网络只能看到最终差距。要归因给计数读出，还要在同一骨干里比较完整分支、无输入分支和原模型。</p>
+   <div class="links">${ext(current+'model/activity.py','计数统计')}${ext(current+'model/joint.py#L34-L69','专家路由')}${ext(current+'rsi/first_round.py#L30-L44','最小消融核对')}</div>
+   <h2>与强树挑战的关系</h2>
+   <p>五个训练窗截至第 11、13、15、17、19 周。留出用户不进入训练与统计拟合。这些分数供开发选优。正式挑战另需对冻结强树和同输入强树在每个判定期及独立锁定期分别严格领先 0.200 以上 AUC，并满足其余要求。</p>
+   <div class="links">${ext(current+'contracts/04_research_contract.md#L9-L13','挑战判据')}${a('round','查看跨期研究')}</div>
+  </section>`
+}
+
+function mechanismPairs(){
+ const earlier=[
+   {key:'bridge',title:'跨周传递',info:bridgeInfo,design:bridgeDesign.slice(2).map(([arm,title])=>[arm,title.split(' · ')[0],title])},
+   {key:'grouping',title:'字段分组',info:groupingInfo,design:groupingDesign.slice(2).map(([arm,title])=>[arm,title.split(' · ')[0],title])}
+ ]
+ const out=[]
+ for(const [i,round] of [...earlier,...followups].entries()){
+   if(!round.info?.verified||round.info.stop)continue
+   const contrasts=(i<2?initialPairs[round.key]:round.contrasts).filter(p=>p.every(k=>k!=='E'&&k!=='J'))
+   const rows=pairedRows({...round,contrasts})
+   const descriptions=new Map(round.design.map(([,k,d])=>[k,i<2?d:k+' · '+d]))
+   for(let j=0;j<rows.length;j+=2){
+     const [label,,,,,auc,direction]=rows[j],ap=rows[j+1][5]
+     const notes=contrasts[j/2].map(k=>descriptions.get(k))
+     out.push({key:round.key,title:(i+2)+' · '+round.title,label,direction,auc,ap,notes})
+   }
+ }
+ return out
+}
+
+function mechanismGuide(){
+ const items=mechanismPairs()
+ if(!items.length)return ''
+ const up=items.filter(v=>v.direction==='全部提高').length
+ const down=items.filter(v=>v.direction==='全部降低').length
+ const visible=items.filter(v=>v.direction!=='方向未一致').map(v=>[
+   a('pwm/'+v.key,v.title)+v.notes.map(note=>'<small>'+safe(note)+'</small>').join(''),
+   v.label,badge(v.direction,v.direction==='全部提高'?'good':'bad'),v.auc,v.ap
+ ])
+ return details('哪些局部改变有一致方向？'+up+' 项提高，'+down+' 项降低',
+   sub('契约 1.5 已核验轮次中，去掉与 E、J 的整网比较，保留 '+items.length+' 个内部对照，含交互项。左项减右项。下表只列 AUC、AP 在三个配对种子都严格同向的比较。其余 '+(items.length-up-down)+' 项方向混合或持平。')+
+   (visible.length?table(['实验','配对','三种子双指标','平均 ΔAUC','平均 ΔAP'],visible,'mechanism-pairs'):'')+
+   sub('点击轮次核对配方与背景。各对照共用同一训练内留出，部分还共用模型。方向一致不代表统计显著，也不能据此更换预登记主候选。'))
+}
+
 function agendaLink(){
- return groupingInfo?`<div class="agenda-link">${a('pwm/agenda','研究方向与停止条件 →')}<span>用户状态演化 · 已完成的检验与后续假设</span></div>`:''
+ return groupingInfo?`<div class="agenda-link">${a('pwm/agenda','研究方向与停止条件 →')}${a('pwm/baseline-guide','基准 E 和 J 从哪来？')}<span>用户状态演化 · 已完成的检验与后续假设</span></div>`:''
 }
 // 03 §4.2：不把旧版首轮、跨期试验和未扣费的预留算进当前五窗账。
 function currentLedger(){
@@ -808,6 +908,7 @@ function agendaPage(){
   <h1>用户状态演化的研究进展</h1>
   <p class="lead">用同一训练窗的配对结果选择下一次实验。工程检查和研究提案单独展示。</p>
   ${seriesResult()}
+  <div class="agenda-link">${a('pwm/baseline-guide','基准 E 和 J 从哪来？')}<span>查配方来源和每轮三个种子的复训结果</span></div>
   <section class="paper agenda-now"><div class="linehead"><h2>${recent?safe(roundName(recent)):'第三轮 · 字段分组'}</h2>${recent?roundBadge(recent):groupingBadge()}</div>
    <div class="agenda-amount"><strong class="agenda-count">${count} / ${g.rows.length}</strong><span>已结算</span>
    <time datetime="${safe(g.date)}">${routeClock(g)} 北京时间核对</time></div>
@@ -819,6 +920,7 @@ function agendaPage(){
   ${evidenceTrail()}
   ${pairedTrail()}
   ${allArms()}
+  ${mechanismGuide()}
   <div class="linehead agenda-heading"><h2>研究问题与停止条件</h2>${ext(survey+'rsi-framework/design.md#L106-L113','AIResearch · 实验设计')}</div>
   <section class="agenda-grid" aria-label="候选研究方向">${active}</section>
   <p class="sub">研究目标不变。逐期与独立锁定均须对冻结强树和同输入强树严格领先 0.200 AUC，并满足其余判定条件。训练内留出用于选优，不能证明达标。</p>`
@@ -1435,6 +1537,7 @@ function render(initial=false){
  else if(route==='pwm'&&!k&&bridgeInfo){nav='routes';title='用户状态演化模型 · 第二轮';content=bridgePage()}
  else if(route==='pwm'&&k==='bridge'){nav='routes';title='组均值与跨周传递';content=bridgePage(p)}
  else if(route==='pwm'&&(k==='yambda'||(!k&&pilotInfo))){nav='routes';title='用户状态演化模型 · Yambda';content=pilotPage()}
+ else if(route==='pwm'&&k==='baseline-guide'&&groupingInfo){nav='routes';title='基准 E 和 J';content=referencePage(p)}
  else if(route==='pwm'&&k==='agenda'&&groupingInfo){nav='routes';title='用户状态演化模型 · 研究方向';content=agendaPage()}
  else if(route==='pwm'){nav='routes';title='用户状态演化模型 · 合成验证';content=pwmPage(k,p)}
  else if(route==='question'&&q){nav='routes';title=Q[k].short;selected=k;content=detail(Q[k],p)}
@@ -1511,6 +1614,7 @@ function interactions(){
    }
  })
  main.addEventListener('change',({target:t})=>{
+   if(t.id==='reference-picker')location.hash='pwm/baseline-guide'+(t.value?'/'+t.value:'')
    if(t.id==='series-picker')location.hash=t.value
    if(t.id==='compare')location.hash='question/'+selected+'/'+t.value
    if(t.id==='decide-pick')location.hash='decisions/'+t.value
@@ -1616,7 +1720,7 @@ async function refresh(manual=false){
    reviewMatches=checkedReview
    if(start)render(true)
    else if(changed&&(['routes','round','timeline/round','decisions/round'].includes(currentPath)||
-     (pilotChanged&&(['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge'))))){
+     (pilotChanged&&(['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      const active=document.activeElement?.id
      render(true)
