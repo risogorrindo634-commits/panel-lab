@@ -462,6 +462,14 @@ def refine_proposal(directory):
     return _matched(old, REFINE_MAIN, REFINE_PARENT, main, REFINE_CONTROLS, contrasts)
 
 
+def for_training_windows(plan, scope):
+    """04 §4：按独立准备端核过的输入复用整组配对；单窗只关闭联合训练开关。"""
+    joint = len(scope["train_ends"]) > 1
+    pair = {arm: dict(cfg, train=dict(cfg["train"], joint=joint)) for arm, cfg in plan["pair"].items()}
+    classes = dict(plan["classes"], recipes={name: digest(cfg) for name, cfg in pair.items()})
+    return dict(pair=pair, goal={**plan["goal"], **scope}, classes=classes)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
     return refine_proposal(code / "recipes")

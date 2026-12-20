@@ -107,8 +107,9 @@ def _validate_panels(metas: Sequence[tuple[PanelMeta, Path]], ledger: UsageLedge
 
 def _check_anchors(metas, task, joint):
     """01 §3、§9：相同列名不足以证明统计量、标签窗口和拟合坐标系相同。"""
-    if (len(metas) > 1) != joint or len(metas) > 6:
-        raise TrainError("01 §2：单锚点配方只接受一个面板，多锚点配方要求 2 到 6 个面板")
+    # 01 §2 表格中的 1–6 是内部容量规划。桥数据允许密集训练锚点，见 01 §2.1。
+    if not metas or (len(metas) > 1) != joint:
+        raise TrainError("01 §2.1：单锚点配方只接受一个面板，多锚点配方至少需要两个面板")
     if not joint:
         return
     ends = [m.feature_end for m in metas]

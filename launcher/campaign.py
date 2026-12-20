@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from launcher import checkpoint, core, device_pool, round_jobs, round_service as service
+from launcher import checkpoint, core, device_pool, round_jobs, round_service as service, training_scope
 from rsi import continuous, first_round, notes, study
 from rsi.schema import file_hash, canonical, decode, digest, fields, identifier, number, plain, read, require, save
 
@@ -103,6 +103,12 @@ def prepare(record, args):
         ctx.backend = "cpu" if args.slot == "cpu" else "npu"
         ctx.workers = workers
         ctx.pin = args.authority
+    if pilot:
+        ctx.training_scope = template["training_only"]
+        evidence = ctx.settings["evidence"]
+        actual = (training_scope.for_catalog(evidence, ctx.settings["catalog"])
+                  if evidence.get("schema_version") == training_scope.MANIFEST else training_scope.LEGACY)
+        require(canonical(actual) == canonical(ctx.training_scope), "01§8：签发范围与实际训练输入不同")
     ctx.worker, ctx.budget = worker, budget
     return ctx
 
@@ -143,7 +149,7 @@ def _new(ctx):
     pilot = getattr(ctx, "training_only", False)
     if pilot:
         from launcher import pwm_training
-        proposal = pwm_training.proposal(ctx.paths["code"], b)
+        proposal = pwm_training.proposal(ctx.paths["code"], b, scope=getattr(ctx, "training_scope", training_scope.LEGACY))
         graph = pwm_training.batch(ctx, 0)
     else:
         proposal, graph = continuous.propose(ctx.paths["code"], []), ctx.tune
