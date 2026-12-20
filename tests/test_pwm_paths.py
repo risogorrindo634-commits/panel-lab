@@ -9,7 +9,7 @@ torch = pytest.importorskip("torch", reason="03 §2：时间通路需要张量�
 from doc.pwm import pilot
 from doc.pwm.bridge_probe import _batch, _check, probe
 from doc.pwm.bridge_review import review
-from launcher import device_pool, pwm_training
+from launcher import device_pool
 from model.config import ConfigError, ModelConfig, parse_recipe
 from model.errors import ModelError
 from model.net import PanelNet, load_weights, save_model
@@ -112,8 +112,8 @@ def test_forbid_other_sources_of_history(kw):
 
 
 def test_paths_binding_and_counterexamples():
-    v = pwm_training.proposal(ROOT)
-    q = pilot.proposal(ROOT / "recipes")
+    v = pwm_pilot.paths_proposal(ROOT / "recipes")
+    q = pilot.proposal(ROOT / "recipes", paths=True)
     old = pwm_pilot.volume_proposal(ROOT / "recipes")
     assert q["protocol"]["classes"] == v["classes"] and q["protocol"]["goal"] == v["goal"]
     assert q["pilot"]["trials"] == 24 and q["pilot"]["test_queries"] == 0
