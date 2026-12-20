@@ -383,6 +383,33 @@ def volume_proposal(directory):
     return _matched(old, VOLUME_MAIN, VOLUME_PARENT, main, VOLUME_CONTROLS, contrasts)
 
 
+# 04 §4：匹配参数表和任务读出，仅改变两处在当周状态形成前能查阅的历史。
+PATHS_PARENT = VOLUME_PARENT
+PATHS_MAIN = "pwm_paths_flat"
+PATHS_CONTROLS = {"pwm_paths_" + mode: dict(pwm_paths=mode)
+                  for mode in ("self", "learn_point", "flat_point", "self_point")}
+
+
+def paths_proposal(directory):
+    """列内历史与跨周注意力能互相替代吗。查阅当周、因果等权或内容加权，逐种子检验。"""
+    old = volume_proposal(directory)
+    require(PATHS_PARENT in (VOLUME_PARENT, VOLUME_MAIN), "04 §4：时间通路只接受上一轮规定的两个起点")
+    base = old["pair"][PATHS_PARENT]
+    require(base["model"].get("pwm_paths", "off") == "off"
+            and base["model"]["pwm"] == "factored" and not base["model"]["pwm_state"]
+            and base["model"]["pwm_causal"] and base["model"]["enc_layers"] > 0,
+            "04 §4：时间通路需要原始的逐列卷积与跨周注意力")
+    main = dict(base["model"], pwm_paths="flat")
+    local, learn, flat, point = (f"pwm_paths_{v}" for v in ("self", "learn_point", "flat_point", "self_point"))
+    contrasts = dict(uniform_conv=[PATHS_MAIN, PATHS_PARENT], uniform_point=[flat, learn],
+                     past_conv=[PATHS_MAIN, local], past_point=[flat, point],
+                     learned_conv=[PATHS_PARENT, local], learned_point=[learn, point],
+                     column_learned=[PATHS_PARENT, learn], column_flat=[PATHS_MAIN, flat],
+                     column_local=[local, point],
+                     capacity=[PATHS_MAIN, "joint_J"], incumbent=[PATHS_MAIN, "joint_E"])
+    return _matched(old, PATHS_MAIN, PATHS_PARENT, main, PATHS_CONTROLS, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return volume_proposal(code / "recipes")
+    return paths_proposal(code / "recipes")

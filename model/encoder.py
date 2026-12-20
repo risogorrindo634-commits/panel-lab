@@ -94,8 +94,11 @@ class ColumnTokenEncoder(nn.Module):
     """
 
     def __init__(self, plan: ColumnPlan, *, d_col: int, kernel: int, n_layers: int, n_bins: int,
-                 causal: bool = False) -> None:
+                 causal: bool = False, current_only: bool = False) -> None:
         super().__init__()
+        if current_only and not causal:
+            raise ModelError("04 §4：只保留当周卷积位置要求使用因果卷积")
+        self.current_only = current_only
         self.plan = plan
         self.d_col = d_col
         self.ple = PiecewiseLinearEmbedding(plan.n_numeric, n_bins, d_col)
@@ -153,6 +156,11 @@ class ColumnTokenEncoder(nn.Module):
         ids = self.token_group_ids[sl]
         tokens = tokens + self.col_embedding[sl].view(1, 1, -1, self.d_col)
         tokens = tokens + group_lookup(self.group_embedding, ids).view(1, 1, -1, self.d_col)
+        if self.current_only:
+            # 04 §4：每个位置单独进入同一套因果卷积。左侧全补零，保留当前权重、逐点层和残差。
+            # 未把其他期的出席、标识或偏置放进补零区。不会把多个用户拼到同一条时间轴。
+            b, p, c, d = tokens.shape
+            return self.temporal(tokens.reshape(b * p, 1, c, d)).reshape(b, p, c, d)
         return self.temporal(tokens)
 
 

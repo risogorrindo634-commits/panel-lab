@@ -319,6 +319,8 @@ class PwmMixer(DomainMixer):
         if c.pwm_volume != "off":
             # 03 §1：读出不改变字段归组。五个消融的权重形状相同，须另行绑定所选掩码。
             record.update(version=10, volume=c.pwm_volume)
+        if c.pwm_paths != "off":
+            record.update(version=11, paths=c.pwm_paths)
         return record
 
     def _edges(self, edges):
@@ -400,8 +402,9 @@ class PwmMixer(DomainMixer):
 class _Attention(nn.Module):
     """通用算子实现，注意力分数在单精度上归一化。每个查询至少可访问自身。"""
 
-    def __init__(self, cfg: ModelConfig):
+    def __init__(self, cfg: ModelConfig, *, uniform: bool = False):
         super().__init__()
+        self.uniform = uniform
         d = cfg.d_model
         self.heads = cfg.n_heads
         self.width = d // self.heads
@@ -423,6 +426,9 @@ class _Attention(nn.Module):
         qkv = projected.reshape(b, length, 3, self.heads, self.width)
         q, k, v = (a.transpose(1, 2) for a in qkv.unbind(2))
         score = (q.float() @ k.float().transpose(-1, -2)) * (self.width ** -0.5)
+        if self.uniform:
+            # 04 §4：先清除内容打分，再屏蔽未来。不能把已经加上负无穷的掩码抹掉。
+            score = torch.zeros_like(score)
         if blocked is not None:
             score = score.masked_fill(blocked, float("-inf"))
         y = self.drop(torch.softmax(score, dim=-1)).to(v.dtype) @ v
@@ -445,7 +451,7 @@ class _Block(nn.Module):
         super().__init__()
         self.cfg = cfg
         self.field = _Attention(cfg)
-        self.bridge = _Attention(cfg)
+        self.bridge = _Attention(cfg, uniform=cfg.pwm_paths in ("flat", "flat_point"))
         d = cfg.d_model
         self.ff = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, 4 * d), nn.GELU(),
                                 nn.Linear(4 * d, d), nn.Dropout(cfg.dropout))
@@ -491,7 +497,7 @@ class PwmBody(nn.Module):
         if cfg.pwm == "block":
             axis = axis.repeat_interleave(self.tokens)
         blocked = None
-        if cfg.pwm == "local":
+        if cfg.pwm == "local" or cfg.pwm_paths in ("self", "self_point"):
             blocked = axis[:, None] != axis[None, :]
         elif cfg.pwm_causal:
             # 列下标为被访问者，同一期任意令牌可双向交互，未来整块不可达。

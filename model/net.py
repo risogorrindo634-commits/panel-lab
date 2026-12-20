@@ -263,6 +263,7 @@ class PanelNet(nn.Module):
                 n_layers=cfg.enc_layers,
                 n_bins=cfg.n_bins,
                 causal=cfg.pwm != "off" and cfg.pwm_causal,
+                current_only=cfg.pwm_paths.endswith("_point"),
             )
             if cfg.pwm == "off":
                 self.mix = ColumnMixer(shared, d_col=cfg.d_col, d_model=cfg.d_model)
