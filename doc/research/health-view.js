@@ -104,7 +104,7 @@ function healthSummary(){
  const {risk,ledger:l,decisions:o}=d
  const text=top?safe(top.title)+'占 '+healthPct(top.fraction):'方向证据不足'
  const claim=o.covered?'复核到 '+o.findings.length+' 条新结论':'结论待核验'
- return '<a class="rh-short" href="#research-health"><span><b>RSI 研究评测</b> '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
+ return '<a class="rh-short" href="#research-health"><span><b>RSI 研究评测</b> 五窗 · '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
    '</span><span>'+text+' · '+hoursText(l.cardHours)+' · '+claim+'</span><strong>'+riskText(risk)+' ↗</strong></a>'
 }
 function healthPanelTitle(index,title,aside=''){
@@ -450,7 +450,7 @@ function healthWindows(){
  })
  return '<details class="rh-window-note"><summary>另有 '+list.length+' 批独立窗口实验 · '+
    windowTitle(latest.spec)+' 已结算 '+(latest.q.settled+latest.q.failed)+' / '+latest.run.rows.length+
-   '</summary><p>以下各批的监督行不同，单独看本批的配对证据。卡时包含失败。采纳数只统计出结果前明确登记的历史对照。</p>'+
+   '</summary><p>按每批的窗口和输入核对配对证据。卡时包含失败。采纳数只统计出结果前明确登记的历史对照。</p>'+
    table(['研究范围','契约','进度','结算','卡时','记忆采纳','决策'],line,'rh-grid')+
    '<p>这些批次未并入五窗趋势、成本或风险统计，换窗训练也不计作跨期复现。</p></details>'
 }
