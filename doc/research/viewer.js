@@ -506,10 +506,10 @@ function pathDiagram(m,selected){
  const anchor=m.carry.find(x=>x.code==='n')
  if(!m.joined)return m.carry.length?'<div class="fork-partial">'+m.carry.map(n=>pathButton(n,selected)).join('')+'</div>':''
  const source=k=>m.carry.find(x=>x.code===k)
- const line=reverse=>`<svg class="fork-curves${reverse?' fork-join':''}" viewBox="0 0 64 140" preserveAspectRatio="none" aria-hidden="true">
+ const line=reverse=>`<svg class="fork-curves${reverse?' fork-join'+(m.target.state==='plan'?' fork-proposed':''):''}" viewBox="0 0 64 140" preserveAspectRatio="none" aria-hidden="true">
     <path d="M0 70 H10 C35 70 22 34 53 34 H64 M10 70 C35 70 22 106 53 106 H64" vector-effect="non-scaling-stroke"/>
     <circle cx="10" cy="70" r="3"/></svg>`
- return `<div class="fork-graph" aria-label="组均值保留后，单周差分与四周总量分开检验，随后计划联合验证">
+ return `<div class="fork-graph" aria-label="组均值保留后，单周差分与四周总量分开检验，随后联合验证">
    ${pathButton(anchor,selected,'fork-origin')}${line(false)}
    <div class="fork-choices">${pathButton(source('d1'),selected)}${pathButton(source('av'),selected)}</div>
    ${line(true)}${pathButton(m.target,selected,'fork-target')}
@@ -535,7 +535,7 @@ function forkComparison(n,reference){
 }
 function forkReader(n){
  const [symbol,label]=pathStatuses[n.state]
- const title=`<header><span>第 ${n.id} 轮 · ${safe(n.tag)}</span><b class="fork-badge fork-${n.state}">${symbol} ${label}</b></header>
+ const title=`<header><span>第 ${n.id} 轮 · ${safe(n.tag)}${n.info?' · 契约 '+roundContract(n.key):''}</span><b class="fork-badge fork-${n.state}">${symbol} ${label}</b></header>
  <h3>${safe(n.name)}</h3>`
  if(!n.info)return title+'<p>'+safe(n.reason)+'</p><div class="fork-links">'+a('pwm/agenda/16','查看假设与否定条件 →')+'</div>'
  const key=n.key==='pilot'?'yambda':n.key
@@ -543,10 +543,13 @@ function forkReader(n){
  if(!n.known||!n.ref){
     const done=n.info.rows.filter(x=>x.state==='settled'&&x.exit_code===0).length
     const pending=n.info.stop?'执行遇到问题，暂时停止派发。不能据此判断模型假设。':n.info.verified?'这批结果尚未与对应的研究回顾逐项核对，暂不标记研究决定。':overdue(n.info)?'快照已超过两小时。等待新记录，暂不判断执行状态。':'全部配对结果核验完成后再展示研究决定。'
-    return title+'<p>'+pending+'</p>'+progressLine('已结算',done,n.info.rows.length)+routes
+    const count=name=>n.info.rows.filter(x=>x.state===name).length
+    const now=n.state==='active'?'<p><b>'+count('started')+' 项已启动</b> · '+count('reserved')+' 项已预留 · '+count('queued')+' 项待派发</p>':''
+    const purpose=lookupRound(n.key)?.question
+    return title+(purpose?'<p>'+safe(purpose)+'</p>':'')+now+progressLine('已结算',done,n.info.rows.length)+sub(pending)+sub('核对于 '+stamp(n.info.date)+' 北京时间')+routes
  }
  const tree=treeDifferences(n.info,n.arms[n.tag])
- const pair=tree?`<div class="fork-tree"><span>相对强树 · ΔAUC</span><b>${signed(treeMean(tree))}</b><small>三次中 ${tree.filter(x=>x>0).length} 次领先</small></div>`:
+ const pair=tree?`<div class="fork-tree"><span>相对强树 · ΔAUC</span><b>${signed(treeMean(tree))}</b><small>三次中 ${tree.filter(x=>x>0).length} 次领先 · ${distanceToGoal(treeMean(tree))}</small></div>`:
    '<div class="fork-tree">本轮没有同口径强树配对。</div>'
  return title+`<p>${safe(n.reason)}</p>${forkComparison(n,n.ref)}${pair}${routes}`
 }
@@ -584,7 +587,7 @@ function researchMap(landing=true,key=''){
  const label=showEarly?'单网训练探索 · '+study.groups.length+' 个问题':'用户状态演化 · '+m.main.length+' 轮 · '+m.trials+' 次已结算训练'
  const tab=(name,t,pressed)=>`<button type="button" data-fork-tab="${name}" aria-pressed="${pressed}">${t}</button>`
  const diagram=showEarly?forkEarlyGrid(selected):pathDiagram(m,selected)+pathRows(m,selected)
- const info=showEarly?'原始研究问题按证据分组。同一配方可用于多项对照。':'实线表示已复用，虚线表示拟组合。× 仅停止当前配方。'
+ const info=showEarly?'原始研究问题按证据分组。同一配方可用于多项对照。':'实线表示已复用，虚线表示拟组合。× 只针对当前配方。'
  return `<section class="fork-map${landing?'':' fork-page'}" id="research-map" aria-label="研究路径图">
  <div class="fork-top"><div><${landing?'h2':'h1'}>研究路径图</${landing?'h2':'h1'}><span>${label}</span></div>
  <div class="fork-tabs" role="group" aria-label="切换研究记录">${m.latest?tab('state','用户状态演化',!showEarly):''}${tab('early','单网训练探索',showEarly)}</div></div>
@@ -772,7 +775,9 @@ function treeDifferences(info,arm){
 // 04 §3–4。只汇总按批对齐过的留出差值。按模型名去重，主候选标记保留历史位置，不用旁支替换。
 function trainingTreeTally(){
  if(!treeSource?.coverage?.length)return null
- const rounds=primaryRounds(), seen=new Map(), matched=treeSource.coverage
+ const rounds=primaryRounds(), seen=new Map()
+ // 此处是 1.5 的历史汇总。更新契约后仍须逐轮核对，不能跨版本去重。
+ const matched=treeSource.coverage.slice(0,2+plans.filter(p=>p.contract==='1.5').length)
  let primaries=0,above=0
  for(const [i,[study]] of matched.entries()){
    const next=rounds[i]
@@ -868,11 +873,14 @@ function predictabilityPage(){
   '<div class="links">'+a('pwm/agenda','假设、分支与停止条件')+a('routes','返回研究路线')+'</div></article>'
 }
 
+function distanceToGoal(gain){
+ const gap=0.200-gain
+ return gap>0?'距 +0.200 还差 '+num(gap):gap===0?'达到等号，未严格超过':'高出 +0.200 线 '+num(-gap)
+}
 function treeSummary(info,arm,tag){
  const delta=treeDifferences(info,arm)
  if(!delta)return '<p class="tree-wait">尚未配齐本轮强树留出证据，不显示差值。</p>'
- const gain=treeMean(delta), gap=0.200-gain
- const distance=gap>0?'距 +0.200 还差 '+num(gap):gap===0?'达到等号，未严格超过':'高出 +0.200 线 '+num(-gap)
+ const gain=treeMean(delta), distance=distanceToGoal(gain)
  return `<p class="tree-line" data-candidate="${safe(tag)}"><b>${safe(tag)} 对 GBDT</b>
    <strong>${signed(gain)}</strong> ΔAUC <span>第 19 周训练内留出 · ${distance}</span></p>`
 }
@@ -910,6 +918,8 @@ function treeReference(){
 const plans=/*__ROUNDS__*/[]
 let followups=[]
 const currentRound=()=>followups.at(-1)
+// 00 §7。首三轮的执行版本随各自任务图固定，后续取自逐轮核对的清单。
+const roundContract=key=>key==='pilot'||key==='yambda'?'1.4':['bridge','grouping'].includes(key)?'1.5':lookupRound(key)?.contract
 const lookupRound=key=>followups.find(t=>t.key===key)
 const roundPath=path=>['pwm','timeline','decisions'].includes(path.split('/')[0])&&lookupRound(path.split('/')[1])
 function checkFollowups(raw,first,second,third){
@@ -1011,7 +1021,7 @@ function followPage(r,view='pwm'){
  const {progress,record}=trainingPanels(info,design,roundName(r),roundState(r))
  const heading=view==='timeline'?info.rows.length+' 项逐次记录':view==='decisions'?'这一轮如何取舍？':r.question
  const head=(view==='pwm'?'':selectSeries(view,key))+backToRoutes('用户状态演化模型',number)+
-    intro('Yambda 5B   /   契约 1.5   /   '+roundName(r),heading,safe(r.summary),roundBadge(r))
+    intro('Yambda 5B   /   契约 '+r.contract+'   /   '+roundName(r),heading,safe(r.summary),roundBadge(r))
  const links=`<div class="links pilot-links">${roundLinks(r)}${a('pwm/'+r.previous,'上一轮')}${a('pwm/agenda','研究方向')}${a('pwm/baseline-guide','强树与单网对照')}${lookupRound('axis')?a('pwm/transformer','图解注意力'):''}</div>`
  const rules=`<article class="paper bridge-plan"><h2>为何做这一轮</h2><p>${safe(r.prior)}</p>
  <div class="bridge-notes">${r.criteria.map(([h,b],i)=>`<section><h3>0${i+1}　${safe(h)}</h3><p>${safe(b)}</p></section>`).join('')}</div></article>`
@@ -1034,7 +1044,9 @@ function primaryRounds(){
 
 // 04 §4。只展示原始精度下逐种子差值的方向。任何一项持平都不能记为同时提高。
 function seriesResult(){
- const complete=primaryRounds().filter(([, , , ,run])=>run?.verified&&!run.stop)
+ const verified=primaryRounds().filter(([, , , ,run])=>run?.verified&&!run.stop)
+ const version=roundContract(verified.at(-1)?.[0])
+ const complete=verified.filter(([key])=>roundContract(key)===version)
  if(!complete.length)return ''
  const [key,title,tag,arm,run]=complete.at(-1)
  const values=(info,name,field)=>seeds.map(seed=>info.rows.find(row=>row.seed===seed&&row.arm===name)[field])
@@ -1051,14 +1063,14 @@ function seriesResult(){
    <div><span>最近核验 · 训练内留出</span>${a('pwm/'+key,title+' →')}</div>
    <dl>${item(safe(tag)+' · AUC',num(mean(auc)))}${item(safe(tag)+' · AP',num(mean(values(run,arm,'val_ap'))))}
    ${item('相对 E · ΔAUC',against('joint_E'))}${item('相对 J · ΔAUC',against('joint_J'))}</dl>
-   <p>契约 1.5 已核验 ${complete.length} 轮。${higher?'有 '+higher+' 个':'尚无'}预登记主候选在三个种子的 AUC 和 AP 上都超过主网 E。各轮共用同一留出人群。E 和容量参照 J 都是单网，本路线尚未与强树做跨期比较。</p>
+   <p>契约 ${version} 已核验 ${complete.length} 轮。${higher?'有 '+higher+' 个':'尚无'}预登记主候选在三个种子的 AUC 和 AP 上都超过主网 E。各轮共用同一留出人群。E 和容量参照 J 都是单网，本路线尚未与强树做跨期比较。</p>
  </aside>`
 }
 
 // 04 §4。事后检查控制组有没有被主候选表遗漏。按配置名核对重复，不挑选新的主候选。
 function allArms(){
  const seen=new Map(),groups=new Map()
- for(const [,,,,run] of primaryRounds()){
+ for(const [,,,,run] of primaryRounds().filter(([name])=>roundContract(name)==='1.5')){
    if(!run?.verified||run.stop)continue
    const refs=new Map(run.rows.filter(r=>r.arm==='joint_E'||r.arm==='joint_J').map(r=>[r.arm+r.seed,r]))
    for(const row of run.rows){
@@ -1092,7 +1104,7 @@ function allArms(){
 function pairedTrailRows(metric,ref){
  if(!['val_auc','val_ap'].includes(metric)||!['joint_E','joint_J'].includes(ref))return []
  const rows=[]
- for(const [key,title,tag,arm,run] of primaryRounds()){
+ for(const [key,title,tag,arm,run] of primaryRounds().filter(([name])=>roundContract(name)==='1.5')){
    if(!run?.verified||run.stop)continue
    const diff=[]
    for(const seed of seeds){
@@ -1153,7 +1165,7 @@ function evidenceTrail(){
    const cost=closed.reduce((n,r)=>n+r.card_hours,0)
    const status=run.stop?'已停止':run.verified?'已核验':'核验前'
    const gain=treeDifferences(run,arm)
-   return [a('pwm/'+key,title),safe(tag),closed.length+' / '+run.rows.length+' · '+status,
+   return [a('pwm/'+key,title)+' · '+roundContract(key),safe(tag),closed.length+' / '+run.rows.length+' · '+status,
      gain?signed(treeMean(gain)):'—',diff('val_auc'),diff('val_ap'),num(cost,2)]
  })
  return `<section class="paper round-evidence">
@@ -1287,14 +1299,14 @@ function referencePanel(choice){
  const picker=rounds.length?pick('reference-picker','已核验轮次',
    [['','最近核验'],...rounds.map(([k,t])=>[k,t])],selected&&choice||''):''
  const back=a('pwm/baseline-guide','最近核验 →')
- if(!selected)return tip('这个轮次还没有完整的核验结果','仅展示已核验的契约 1.5 回传。'+(rounds.length?back:''))
+ if(!selected)return tip('这个轮次还没有完整的核验结果','仅展示本轮已核验的回传。'+(rounds.length?back:''))
  const [key,name,,,info]=selected,values=referenceSeeds(info)
  if(!values)return tip('基准记录需要核对',safe(name)+' 的种子配对、参数量、训练步数或回传与固定方案不符。')
  const average=values[0].map((_,i)=>values.reduce((s,row)=>s+row[i],0)/values.length)
  const rows=[average,...values].map((vs,i)=>[i?'种子 '+seeds[i-1]:'三种子平均',
    ...vs.map((value,j)=>(j+1)%3?safe(num(value)):safe(signed(value)))])
  return `<section class="paper reference-round" data-reference="${safe(key)}">
-   <div class="linehead"><h2>${safe(name)}</h2>${picker}</div>
+   <div class="linehead"><h2>${safe(name)} · 契约 ${roundContract(key)}</h2>${picker}</div>
    ${sub('Yambda 5B · 第 19 周训练内留出 · 110,258 人。差值为同种子 E 减 J，按原始精度计算后显示六位小数。')}
    ${table(['配对','E · AUC','J · AUC','ΔAUC','E · AP','J · AP','ΔAP'],rows,'reference-table')}
    ${sub('每项都从头训练 10 轮，共 31,040 步。平均的是三次指标。复用同一留出，不能把复训当作新增的独立样本。')}
@@ -1337,6 +1349,7 @@ function mechanismPairs(){
  const out=[]
  for(const [i,round] of [...earlier,...followups].entries()){
    if(!round.info?.verified||round.info.stop)continue
+   if(roundContract(round.key)!=='1.5')continue
    const contrasts=(i<2?initialPairs[round.key]:round.contrasts).filter(p=>p.every(k=>k!=='E'&&k!=='J'))
    const rows=pairedRows({...round,contrasts})
    const descriptions=new Map(round.design.map(([,k,d])=>[k,i<2?d:k+' · '+d]))
@@ -1369,7 +1382,16 @@ function agendaLink(){
 }
 // 03 §4.2：不把旧版首轮、跨期试验和未扣费的预留算进当前五窗账。
 function currentLedger(){
- const runs=[bridgeInfo,groupingInfo,...followups.map(d=>d.info)].filter(Boolean)
+ const parts=new Map()
+ for(const [key,,,,run] of primaryRounds()){
+   if(!run)continue
+   const version=roundContract(key)
+   if(!parts.has(version))parts.set(version,[])
+   parts.get(version).push(run)
+ }
+ return [...parts].reverse().map(([version,runs])=>versionLedger(version,runs)).join('')
+}
+function versionLedger(version,runs){
  // 04 §4。区分计费训练次数与重复对照。只统计整批核验的配置名，不推断跨版本等价。
  const checked=runs.filter(d=>d.verified&&!d.stop).flatMap(d=>d.rows)
  const seen=new Set(), repeated=checked.filter(row=>{
@@ -1378,7 +1400,7 @@ function currentLedger(){
    seen.add(k)
    return false
  })
- const reuse=checked.length?`<p class="ledger-repeat">已核验的 ${checked.length} 次训练涉及 ${new Set(checked.map(row=>row.arm)).size} 个配置名。按配置名和种子计有 ${seen.size} 种组合，另有 ${repeated.length} 次重复，占 ${num(repeated.reduce((n,row)=>n+row.card_hours,0),2)} 卡时。重复项照常计费，不增加独立验证人群。</p>`:''
+ const reuse=checked.length?`<p class="ledger-repeat">已核验的 ${checked.length} 次训练涉及 ${new Set(checked.map(row=>row.arm)).size} 个配置名。按配置名和种子计有 ${seen.size} 种组合，另有 ${repeated.length} 次同名同种子训练，占 ${num(repeated.reduce((n,row)=>n+row.card_hours,0),2)} 卡时。同名不能证明配方相同。按实际结算计费。</p>`:''
  const closed=runs.flatMap(d=>d.rows).filter(x=>x.state==='settled'||x.state==='failed')
  const totals=[
    ['已核验整轮',runs.filter(d=>d.verified).length,'轮'],
@@ -1386,8 +1408,8 @@ function currentLedger(){
    ['失败',closed.filter(x=>x.state==='failed').length,'项'],
    ['累计成本',num(closed.reduce((n,x)=>n+x.card_hours,0),2),'卡时']
  ]
- return `<section class="ledger-line" aria-label="契约 1.5 五窗累计">
-  <h2>五窗累计 <small>契约 1.5 · 从第二轮起</small></h2>
+ return `<section class="ledger-line" aria-label="契约 ${version} 五窗累计">
+  <h2>五窗累计 <small>契约 ${version} · 含配套对照</small></h2>
   <dl>${totals.map(([title,value,unit])=>`<div><dt>${title}</dt><dd><b>${value}</b> ${unit}</dd></div>`).join('')}</dl>
  </section>${reuse}`
 }
@@ -1591,7 +1613,7 @@ function routesPage(){
    <div class="links">${a('lineage','并行假设')}${a('timeline/round','验证进度')}${a('decisions','决策回放')}</div>
   </article>
   <article class="paper path-card">
-   <header><span class="path-id">02</span>${bridgeInfo?badge('真实数据 · 契约 1.5','good'):pilotInfo?badge('真实数据 · 契约 1.4','good'):badge('合成数据 · 机制验证','warn')}</header>
+   <header><span class="path-id">02</span>${bridgeInfo?badge('真实数据 · 契约 '+(currentRound()?.contract??'1.5'),'good'):pilotInfo?badge('真实数据 · 契约 1.4','good'):badge('合成数据 · 机制验证','warn')}</header>
    <h2>用户状态演化模型 <em>PWM</em></h2>
    ${routeProgress(true)}${agendaLink()}
    ${groupingInfo?branchNav():''}
@@ -2143,7 +2165,7 @@ function method(){
  <h2>Yambda 跨期验证与目标</h2><p>实验限定为端到端纯单网。训练期指数移动平均（EMA）只输出一套参数。没有树网融合、树教师或独立网络预测集成。训练内筛选反复接触相同留出，无法证明时间外领先。另见${a('round','跨期验证预先登记的六项比较')}。</p>
  <h2>阅读和核对</h2><p>验证 AUC 衡量排序，AP 为平均精确率。↑、↓、= 表示对照与实验在报告原值上的数值变化，不表示统计显著。正式判定只显示核验后的评测反馈，页面不重新计算指标。时间均为北京时间。</p>
  <p>实验方案只显示科研内容。单次记录展示配方、指标和回执摘要，不含用户级数据、主机位置或授权材料。失联时保留最后可用的快照。网页在前台每 90 秒检查已发布的新版本，源端提交和 Pages 发布各有延迟。</p>
- <p>Yambda 训练探索和跨期验证使用契约 1.1 的版本 ${code(study.release)}。用户状态演化模型分别展示契约 1.3 的合成验证和契约 1.4 的 Yambda 训练内研究，单独记录成本、对照和结论。公开摘录 SHA-256</p><pre>${safe(revision)}</pre>
+ <p>Yambda 训练探索和跨期验证使用契约 1.1 的版本 ${code(study.release)}。用户状态演化模型分别展示契约 1.3 的合成验证和契约 1.4、1.5 和 1.6 的 Yambda 训练内研究，单独记录成本、对照和结论。公开摘录 SHA-256</p><pre>${safe(revision)}</pre>
  <div class="links">${ext(repo+'/tree/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7','实验版本')}${ext(repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/contracts/04_research_contract.md','研究目标')}${ext(repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/contracts/02_eval_contract.md','评测规则')}</div>
  </article>`
 }

@@ -980,3 +980,34 @@ def test_research_path_separates_execution_from_research_evidence():
     assert "study.groups.filter(q=>q.style===style)" in block
     assert "pathCallout(key)" in js and "content=researchMap(false,p)" in js
     assert "currentPath.startsWith('routes/map')" in js
+
+
+@pytest.mark.parametrize("version", [None, 1.6, "current", "1.7", True])
+def test_research_release_never_follows_the_viewer_version(monkeypatch, version):
+    """00 §7。运行版本从相应提交取得，未知版本和数值近似不能被当作已登记版本。"""
+    root, plans = _follow_plan()
+    assert {p["contract"] for p in plans[:11]} == {"1.5"}
+    assert plans[11]["key"] == "weekpair" and plans[11]["contract"] == "1.6"
+    raw = pages.encode([dict(plans[11], contract=version)])
+    monkeypatch.setattr(pages, "PLAN_DIGEST", pages.digest(raw))
+    with pytest.raises(ValueError, match="契约版本"):
+        pages._plans(raw)
+    js = (root / "viewer.js").read_text()
+    assert "roundContract(key)" in js and "versionLedger(version,runs)" in js
+
+
+def test_weekpair_page_matches_supervised_proposal():
+    """04 §4。只允许原八组配方与三项配对交互。计划内不含执行状态。"""
+    from rsi.pwm_pilot import weekpair_proposal
+
+    root, plans = _follow_plan()
+    spec = next(p for p in plans if p["key"] == "weekpair")
+    frozen = weekpair_proposal(root.parents[1]/"recipes")
+    names = {k: tag for k, tag, *_ in spec["design"]}
+    assert list(names) == frozen["classes"]["order"]
+    assert frozen["goal"]["primary"] == spec["design"][2][0]
+    assert spec["topic"] == 16 and "verified" not in spec
+    assert [[names[x] for x in pair] for pair in frozen["classes"]["contrasts"].values()] == [
+        pair for pair in spec["contrasts"] if len(pair) == 2]
+    assert [pair for pair in spec["contrasts"] if len(pair) == 4] == [
+        ["VD", "AV", "D1", "N"], ["VA", "AV", "A1", "N"], ["VD", "VA", "D1", "A1"]]
