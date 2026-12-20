@@ -675,6 +675,26 @@ def query_proposal(directory):
     return _matched(old, QUERY_MAIN, QUERY_PARENT, main, QUERY_CONTROLS, contrasts)
 
 
+SURVIVAL_PARENT = WEEKPAIR_PARENT
+SURVIVAL_MAIN = "pwm_wait_empirical"
+SURVIVAL_CONTROLS = {"pwm_wait_geometric": dict(pwm_volume="wait_geometric")}
+
+
+def survival_proposal(directory):
+    """04 §4。相同等待、完整间隔数和均值下，检验个人尾部比例能否改善预测。"""
+    old = weekpair_proposal(directory)
+    base = old["pair"][SURVIVAL_PARENT]
+    require(base["model"] == dict(old["pair"]["pwm_mean"]["model"], activity="qualified", pwm_volume="total")
+            and base["train"] == old["pair"]["joint_J"]["train"] == old["pair"]["joint_E"]["train"],
+            "04 §4：等待尾部比较要求同配方的总量父项、主力和工作对照")
+    geometric, = SURVIVAL_CONTROLS
+    contrasts = dict(tail=[SURVIVAL_MAIN, geometric], constant=[geometric, SURVIVAL_PARENT],
+                     original=[SURVIVAL_MAIN, SURVIVAL_PARENT], capacity=[SURVIVAL_MAIN, "joint_J"],
+                     incumbent=[SURVIVAL_MAIN, "joint_E"])
+    main = dict(base["model"], pwm_volume="wait_empirical")
+    return _matched(old, SURVIVAL_MAIN, SURVIVAL_PARENT, main, SURVIVAL_CONTROLS, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return query_proposal(code / "recipes")
+    return survival_proposal(code / "recipes")

@@ -182,16 +182,19 @@ def test_nine_anchors_reach_real_training_entry(tmp_path):
     for name in names:
         args.extend(["--panel", str(Path(source["export"])/"views"/name)])
     held = set()
-    # 保留日位、减半和片段检索的九窗回归验证。组查询也须得到同一人群与留出。
+    # 保留日位、减半、片段检索和组查询的回归验证。等待对照须得到同一人群与留出。
     old = pwm_pilot.for_training_windows(pwm_pilot.weekalign_proposal(ROOT/"recipes"),
                                          training_scope.from_evidence(evidence))
     prior = pwm_pilot.for_training_windows(pwm_pilot.boundary_proposal(ROOT/"recipes"),
                                            training_scope.from_evidence(evidence))
     analog = pwm_pilot.for_training_windows(pwm_pilot.analog_proposal(ROOT/"recipes"),
                                             training_scope.from_evidence(evidence))
-    assert plan["goal"]["primary"] == pwm_pilot.QUERY_MAIN
+    query = pwm_pilot.for_training_windows(pwm_pilot.query_proposal(ROOT/"recipes"),
+                                           training_scope.from_evidence(evidence))
+    assert plan["goal"]["primary"] == pwm_pilot.SURVIVAL_MAIN
     for source_plan, arm in [(old, pwm_pilot.ALIGN_MAIN), (prior, pwm_pilot.BOUNDARY_MAIN),
-                             (analog, pwm_pilot.ANALOG_MAIN), (plan, "pwm_query_mean"),
+                             (analog, pwm_pilot.ANALOG_MAIN), (query, "pwm_query_mean"),
+                             (query, pwm_pilot.QUERY_MAIN), (plan, "pwm_wait_geometric"),
                              (plan, "joint_E"), (plan, "joint_J"),
                              (plan, plan["goal"]["primary"])]:
         cfg = deepcopy(source_plan["pair"][arm])

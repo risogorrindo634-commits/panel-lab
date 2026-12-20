@@ -4,8 +4,9 @@ import torch
 from torch import nn
 
 from model.columns import check_activity
-from model.config import BOUNDARY_VIEWS, RHYTHM_VIEWS
+from model.config import BOUNDARY_VIEWS, RHYTHM_VIEWS, WAIT_VIEWS
 from model.errors import ModelError
+from model.return_days import GapSurvival
 
 
 def _within_window(x):
@@ -67,14 +68,17 @@ def _boundary(counts, present, view):
 class Activity(nn.Module):
     """同一损失学习历史规模、相对变化和周内分布的联合表示，送入原任务头。"""
 
-    def __init__(self, mode, width, dropout, *, view="off"):
+    def __init__(self, mode, width, dropout, *, view="off", plan=None):
         super().__init__()
         if mode not in ("qualified", "multi"):
             raise ModelError("03 §1：未知的活动分支")
-        if (view not in ("off", "full", "total", "profile", "zero", "sorted", *RHYTHM_VIEWS, *BOUNDARY_VIEWS)
+        if (view not in ("off", "full", "total", "profile", "zero", "sorted", *RHYTHM_VIEWS, *BOUNDARY_VIEWS, *WAIT_VIEWS)
                 or (view != "off" and mode != "qualified")):
             raise ModelError("04 §4：锚点计数消融要求已核验的有效次数支路")
         self.view = view
+        if view in WAIT_VIEWS and plan is None:
+            raise ModelError("01 §5、§9：等待对照需要完整日级列清单")
+        self.wait = GapSurvival(plan, view) if view in WAIT_VIEWS else None
         self.start = 2 if mode == "qualified" else 0
         self.project = nn.Sequential(
             nn.Linear(36 * (3 - self.start), width),
@@ -85,7 +89,7 @@ class Activity(nn.Module):
 
     def features(self, numeric, present):
         # 先屏蔽缺席期再还原计数。四周总量必须先求和再取对数。
-        if self.view in RHYTHM_VIEWS or self.view in BOUNDARY_VIEWS:
+        if self.view in RHYTHM_VIEWS or self.view in BOUNDARY_VIEWS or self.wait is not None:
             source = numeric[:, :, self.start : 3]
             logs = torch.where(present > 0, source, torch.zeros_like(source))
         else:
@@ -96,6 +100,11 @@ class Activity(nn.Module):
         change = torch.cat(
             (scale[:, 1:] - scale[:, :-1], scale[:, 2:] - scale[:, :1]), 1
         )
+        if self.wait is not None:
+            # 04 §4。沿用 AV 的六个总量坐标和原投影，仅启用四个原本置零的位置。
+            base = torch.cat((scale.flatten(1), change.flatten(1)), dim=1)
+            extra = self.wait(numeric, present)
+            return torch.cat((base, extra, base.new_zeros((base.size(0), 26))), dim=1)
         if self.view in BOUNDARY_VIEWS:
             return torch.cat((scale.flatten(1), change.flatten(1), _boundary(counts, present, self.view)), dim=1)
         if self.view in RHYTHM_VIEWS:

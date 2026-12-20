@@ -151,10 +151,12 @@ def test_conflicting_paths_geometry_and_replay_rejected():
         pilot.proposal(DIR, query=True, analog=True)
 
 
-def test_fifteen_trials_assigned_to_a_single_registered_question():
+def test_fifteen_trials_assigned_to_a_single_registered_question(monkeypatch):
+    # 04 §4。历史版本仍按自己的提案回看，不使用后续已改版的默认候选。
+    monkeypatch.setattr(plans, "proposal", lambda code: plans.query_proposal(code/"recipes"))
     plan, prior = pwm_training.proposal(ROOT), plans.analog_proposal(DIR)
     spec = pilot.proposal(DIR, query=True)
-    assert spec == pilot.proposal(DIR) and spec["pilot"]["trials"] == 15
+    assert spec["pilot"]["trials"] == 15 and spec["protocol"]["classes"] == plan["classes"]
     assert plan == plans.query_proposal(DIR) and plan["goal"]["primary"] == MAIN
     assert plan["classes"]["order"] == ["joint_E", "joint_J", MAIN, BASE, MEAN]
     assert device_pool.plan_family(plan) == device_pool.plan_family(prior)
