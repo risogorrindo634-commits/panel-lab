@@ -34,7 +34,7 @@ def _inputs(source):
     return plans, specs, {n["key"]: n for n in notes["records"]}, proofs
 
 
-def extract(source, publication, code=None):
+def _scan(source, publication, code=None, *, windows=False):
     """只从核验过的连续批次提取允许比较的方向；遇到旧快照、在途或故障时保留前缀。"""
     plans, specs, notes, proofs = _inputs(source)
     packet = json.loads(pages.read(publication), object_pairs_hook=pages._unique)
@@ -47,10 +47,13 @@ def extract(source, publication, code=None):
     _check(type(more) is list and len(more) <= len(plans), "轮次未登记")
     first = [packet.get(k) for k in ("pilot", "bridge", "grouping")]
     runs = first + more
+    catalog, batches = None, []
     if "system" in packet:
         # 07§5.4。资源样本与不同窗口的训练不进入五窗模型记忆。
         from tools import system_monitor
-        system_monitor.previous_snapshot(packet["system"], system_monitor.catalog(source), plans, runs)
+        catalog = system_monitor.catalog(source)
+        system_monitor.previous_snapshot(packet["system"], catalog, plans, runs)
+        batches = packet["system"]["batches"]
     code = source.parents[1] if code is None else code
     anchor = records._proposal(code, "pilot")["pair"]["pwm_mean"]
     compact = []
@@ -81,7 +84,20 @@ def extract(source, publication, code=None):
         compact.append([spec["key"], proof, design["mechanisms"],
                         [memory.paired_signs(rows, a, b, pages.SEEDS)
                          for a, b in sorted(spec["pairs"])]])
-    return compact
+    if windows and batches:
+        _check(len(compact) == len(specs), "窗口批次之前的五窗证据不完整")
+    return compact, catalog, batches
+
+
+def checked_windows(source, publication, code):
+    """07 §5.4。一次读取并核对两段历史，不跨越缺失的五窗证据。"""
+    _, catalog, batches = _scan(source, publication, code, windows=True)
+    return catalog, batches
+
+
+def extract(source, publication, code=None):
+    """07 §5.4。五窗索引仍然只取原来的方向，不附加窗口摘录。"""
+    return _scan(source, publication, code)[0]
 
 
 def encode(cases):
@@ -322,11 +338,8 @@ def preview(code, spec, *, limit=4, citations=()):
     return _brief(history, target, limit)
 
 
-def proposed(code, scope, *, limit=4, historical_weekpair=False):
-    """新窗口按实际目标复算配方指纹。只把其他范围的结果当作待复验线索。"""
-    from rsi import pwm_pilot
-    from rsi.schema import TARGET_CONTRACT_SET
-
+def check_scope(scope):
+    """04 §4。历史检索与新提案按相同的输入字段核对观测边界。"""
     fields = {"dataset", "route", "task", "train_ends", "evidence_sha256", "inputs_sha256"}
     _check(type(scope) is dict and set(scope) == fields and scope["route"] == "pwm-public-v1"
            and scope["task"] == "drop_50" and type(scope["dataset"]) is str
@@ -336,6 +349,14 @@ def proposed(code, scope, *, limit=4, historical_weekpair=False):
     ends = scope["train_ends"]
     _check(type(ends) is list and ends and all(type(i) is int and i >= 0 for i in ends)
            and ends == sorted(set(ends)), "新训练窗不合法")
+
+
+def proposed(code, scope, *, limit=4, historical_weekpair=False):
+    """新窗口按实际目标复算配方指纹。只把其他范围的结果当作待复验线索。"""
+    from rsi import pwm_pilot
+    from rsi.schema import TARGET_CONTRACT_SET
+
+    check_scope(scope)
     # 仅用于复算已登记的历史提案。默认始终以实际执行入口为准，摘要不符时不切换。
     old = pwm_pilot.weekpair_proposal(code / "recipes") if historical_weekpair else None
     plan = pwm_pilot.for_training_windows(old if historical_weekpair else pwm_pilot.proposal(code), scope)
