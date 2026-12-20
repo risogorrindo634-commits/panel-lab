@@ -561,6 +561,30 @@ def cadence_proposal(directory):
     return _matched(old, CADENCE_MAIN, CADENCE_PARENT, main, CADENCE_CONTROLS, contrasts)
 
 
+PROJECTION_PARENT = WEEKPAIR_PARENT
+PROJECTION_MAIN = "pwm_projection_local"
+PROJECTION_CONTROLS = {"pwm_projection_" + mode: dict(pwm_field_projection=mode)
+                       for mode in ("shared", "magnitude", "magnitude_shared", "rotated")}
+
+
+def projection_proposal(directory):
+    """投影到原组、投影到所有组和错组对照。用绝对偏离检查方向信息在新增路径里的作用。"""
+    old = weekpair_proposal(directory)
+    require(PROJECTION_PARENT == WEEKPAIR_PARENT, "04 §4：九窗差分未通过，逐列投影只复用总量读出")
+    base = old["pair"][PROJECTION_PARENT]["model"]
+    require(base.get("pwm_volume") == "total" and base["pwm"] == "factored" and not base["pwm_state"]
+            and base.get("pwm_grouping") == "semantic" and base.get("pwm_field_projection", "off") == "off",
+            "04 §4：逐列投影只接受未附加此路径的语义组均值骨干")
+    primary = dict(base, pwm_field_projection="local")
+    shared, magnitude, both, rotated = PROJECTION_CONTROLS
+    contrasts = dict(location=[PROJECTION_MAIN, shared], location_abs=[magnitude, both],
+                     original=[PROJECTION_MAIN, PROJECTION_PARENT], alignment=[PROJECTION_MAIN, rotated],
+                     sign_local=[PROJECTION_MAIN, magnitude], sign_shared=[shared, both],
+                     common=[shared, PROJECTION_PARENT], relocation=[rotated, shared],
+                     capacity=[PROJECTION_MAIN, "joint_J"], incumbent=[PROJECTION_MAIN, "joint_E"])
+    return _matched(old, PROJECTION_MAIN, PROJECTION_PARENT, primary, PROJECTION_CONTROLS, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return cadence_proposal(code / "recipes")
+    return projection_proposal(code / "recipes")

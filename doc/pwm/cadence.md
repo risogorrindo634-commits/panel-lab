@@ -45,7 +45,7 @@ RW 在新增读出里保留所属周和同周内各日有效数量的多重集�
 ## 核验
 
 ```bash
-python3 -m doc.pwm.pilot --recipes recipes
+python3 -m doc.pwm.pilot --recipes recipes --cadence
 python3 -m doc.pwm.pilot --recipes recipes --rhythm
 python3 -m pytest tests/test_pwm_cadence.py tests/test_pwm_rhythm.py tests/test_m9_device_pool.py
 python3 -m doc.pwm.bridge_probe --recipes recipes --arm pwm_return_both --cadence

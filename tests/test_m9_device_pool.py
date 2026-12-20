@@ -14,7 +14,7 @@ from test_m9_pwm_training import bridge_round, export, nodes, _wave
 from tools.mandate import apply
 
 
-def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False):
+def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False):
     raw = [dict(host="a", slot="cpu")]
     raw.extend(dict(host=h, slot=i) for h in ("a", "b") for i in range(8))
     root = Path(__file__).resolve().parents[1]
@@ -23,6 +23,8 @@ def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=Fal
         plan = dict(pwm_pilot.outline(pair, initial=True), pair=pair)
     elif bridge:
         plan = pwm_pilot.bridge_proposal(root)
+    elif cadence:
+        plan = pwm_pilot.cadence_proposal(root/"recipes")
     elif rhythm:
         plan = pwm_pilot.rhythm_proposal(root/"recipes")
     elif weekpair:
@@ -407,6 +409,7 @@ def test_prior_workload_cannot_be_relabelled_or_revived(tmp_path):
 
 # 03 §4.2：每次增加计划，都从紧邻的上一批承接余额，并保留历次回传的反例。
 _FOLLOWUP = {
+    "projection": (pwm_pilot.projection_proposal, "cadence", 24, "pwm_projection_rotated", {"routing_interaction"}),
     "cadence": (pwm_pilot.cadence_proposal, "rhythm", 24, "pwm_return_bag", {"cadence_interaction"}),
     "rhythm": (pwm_pilot.rhythm_proposal, "weekpair", 24, "pwm_context", {"rhythm_interaction"}),
     "windows": (pwm_pilot.window_proposal, "grouping", 24, "pwm_level1", {"span_interaction"}),
@@ -452,7 +455,18 @@ def followup_round(request, monkeypatch):
             return raw
 
         monkeypatch.setattr(test_m9_pwm_training, "_report", daily_report)
-    if request.param != "cadence":
+    if request.param == "projection":
+        import test_m9_pwm_training
+        base_report = test_m9_pwm_training._report
+
+        def projection_report(job, ends):
+            raw = base_report(job, ends)
+            if job["arm"] in (pwm_pilot.PROJECTION_MAIN, *pwm_pilot.PROJECTION_CONTROLS):
+                raw["model"]["n_params"] += 346 * 64
+            return raw
+
+        monkeypatch.setattr(test_m9_pwm_training, "_report", projection_report)
+    else:
         factory = _FOLLOWUP[request.param][0]
         monkeypatch.setattr(pwm_pilot, "proposal", lambda code: factory(code/"recipes"))
     return request.param
