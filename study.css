@@ -1349,6 +1349,20 @@ p.tree-line span,.tree-wait{font:14px/1.65 var(--sans);color:var(--soft)}
 .sys-range select{font:inherit;color:var(--ink);max-width:100%;min-width:0;padding:6px 9px;border-radius:7px;border:1px solid var(--fine);background:var(--paper)}
 .sys-values{min-width:0;max-width:100%}
 
+/* 03 §4。五段共用同一分母，零时长不占宽。图下保留逐段数值。 */
+.sys-phase-lead{line-height:1.75;margin:4px 0 18px}
+.sys-phase-lead strong{color:var(--rust);font-variant-numeric:tabular-nums}
+.sys-stages{display:block;width:100%;height:13px;overflow:hidden;border-radius:5px;background:var(--shade);margin-bottom:14px}
+.sys-stage{display:inline-flex;gap:8px;align-items:center;white-space:nowrap}
+.sys-stages rect{fill:var(--stage)}
+.sys-stage:before{background:var(--stage)}
+.sys-stage:before{content:"";width:9px;height:9px;border-radius:2px}
+.sys .stage-0{--stage:#c6a27d}
+.sys .stage-1{--stage:var(--copper)}
+.sys .stage-2{--stage:#b99b3c}
+.sys .stage-3{--stage:#727c9b}
+.sys .stage-4{--stage:var(--fern)}
+
 /* 07 §5.4。沿用研究手记的纸色、字体和间距。数字与证据链接始终成对显示。 */
 .bm{font-variant-numeric:tabular-nums;min-width:0}
 .bm .top{gap:18px;margin-bottom:28px}
