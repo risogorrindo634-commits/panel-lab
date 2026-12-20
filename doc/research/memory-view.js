@@ -51,7 +51,58 @@ function memoryArticle(hit){
      a(memoryPath(r.key),'向前追溯 →'))+'</article>'
 }
 
+// 04§4。区分命中、显式选用和完成复验。仅使用预先选定的对照，核验前不呈现新分数。
+function memoryUse(spec,runs,checked,labels){
+ const use=spec.memory.use
+ if(use===null)return tip('未登记采纳情况','检索命中和配置相同都不能证明当时采用了建议。本轮不参与采纳统计。')
+ if(!use.length)return sub('已明确登记未采用检索配对。')
+ const line=use.map(([key,left,right])=>{
+   const base=checked.get(key)
+   const link=a(memoryPath(key),healthTitle(base))
+   const name=safe(labels[left]+' − '+labels[right])
+   if(!runs.verified)return [link,name,runs.stop?'技术中止':'已登记 · 等待整批核验','—','—']
+   const paired=seeds.map(s=>[left,right].map(arm=>runs.rows.find(r=>r.arm===arm&&r.seed===s)))
+   const avg=k=>paired.reduce((v,[l,r])=>v+l[k]-r[k],0)/paired.length
+   return [link,name,'已按登记完成复验',signed(avg('val_auc')),signed(avg('val_ap'))]
+ })
+ return table(['来源','复验配对','核对状态','本批 ΔAUC','本批 ΔAP'],line)+
+   sub('仅列提案阶段明确采用的配对。执行完成只表示按计划做了对照，不能据此认定假设成立。')
+}
+
+function windowRecall(item){
+ const {run,spec}=item
+ const note=spec.memory,links=windowMemory[systemCatalog.studies.indexOf(spec)]
+ const title=sysPrep(spec.prep)
+ const header=intro('研究方法 · 多窗训练内留出','研究记忆',
+   '按真实提案找回五窗实验中的可复用对照。更换数据、窗口或输入时，原结论都要重新检验。',
+   a('research-health','← RSI 研究评测'))
+ const trail=sysTabs('research-health/memory',item)
+ const records=healthData().flat().filter(r=>r.ready&&r.audited&&r.decision&&r.note?.reviewed)
+ const byKey=new Map(records.map(r=>[r.key,r]))
+ const back=a(memoryPath(spec.design),'查看原五窗提案 →')
+ if(!note||!links||records.length<note.visible||!byKey.has(spec.design)||
+    !links.hits.every(x=>byKey.has(x.key)&&byKey.get(x.key).number<=note.visible)){
+   return header+trail+tip('可核验证据不足','未能对齐提案、配对和旧依据。')+back
+ }
+ const labels=healthLabels(byKey.get(spec.design))
+ const hits=links.hits.map(h=>memoryArticle({...h,r:byKey.get(h.key)})).join('')
+ const n=note.use===null?'未登记是否采用':note.use.length?'明确采用 '+note.use.length+' 组对照':'明确未采用'
+ const status=run.stop?'已中止':run.verified?'整批已核验':'整批尚未核验'
+ return '<div class="rh rm">'+header+trail+
+   '<section class="paper rh-section rm-lead">'+healthPanelTitle('01',title,back)+
+   '<p class="rm-question">检索时有 '+note.visible+' 轮五窗记录，找到 '+links.matches+' 轮相关证据，'+n+'。</p>'+
+   '<p>检索按提案的配置和对照匹配，下面的结论来自各自原始轮次，不计为这个窗口的新发现。</p>'+
+   '<div class="rm-sources">'+hits+'</div></section>'+
+   '<section class="paper rh-section rm-lead">'+healthPanelTitle('02','这次实际采用了什么',a('pwm/window-study/'+spec.key,'查看执行矩阵 →'))+
+   memoryUse(spec,run,byKey,labels)+'<p class="rh-foot">'+status+' · '+
+   a('decisions/window-study/'+spec.key,'核对研究取舍')+'　'+a('system-monitor/'+spec.key,'系统监控')+'</p>'+
+   details('核对检索和提案','<p>检索摘要 '+code(note.retrieval)+'</p><p>提案摘要 '+code(spec.proposal)+'</p>'+
+   ext(repo+'/blob/main/doc/research/memory.md','登记与核对方法'))+'</section></div>'
+}
+
 function memoryPage(key){
+ const item=sysItem(key)
+ if(item&&(!key||key===item.spec.key))return windowRecall(item)
  const data=memorySource(healthData().flat(),key)
  const {target:r,index,byKey,visible,hits,previous,predecessor,omitted}=data
  const back=a('research-health','← RSI 研究评测')
@@ -85,7 +136,9 @@ function memoryPage(key){
    '<p>'+safe(r.decision)+'</p>'+memoryEvidence(r,r.note.test)+
    '<p class="rh-foot">只比较本轮已核验的末轮留出结果。表中为配对种子均值，结论要求逐种子检查两项指标。'+
    '停止或转向条件　'+safe(healthStop(r))+'。</p></section>'
- return '<div class="rh rm">'+heading+overview+before+after+
+ const newest=sysItem()
+ const windows=newest?'<p>'+a(memoryPath(newest.spec.key),'查看新窗口的提案与复验 →')+'</p>':''
+ return '<div class="rh rm">'+heading+windows+overview+before+after+
    '<div class="rh-end">'+back+'　'+ext(repo+'/blob/main/doc/research/memory.md','检索方法与证据边界')+
    '<p>跨范围的线索须重新验证。记忆不会发起训练、扩大权限或改变评测结论。</p></div></div>'
 }

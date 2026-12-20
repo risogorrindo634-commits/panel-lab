@@ -259,3 +259,57 @@ def test_scope_preview_can_be_bound_to_the_actual_proposal(tmp_path, capsys):
     output = json.loads(capsys.readouterr().out)
     assert output["scope"]["dataset"] == "vk_lsvd"
     assert all("dataset" in hit["match"]["differences"] for hit in output["reminders"])
+
+
+def _new_window():
+    scope = dict(route="pwm-public-v1", dataset="vk_lsvd", task="drop_50", train_ends=[12, 16, 20],
+                 evidence_sha256="2"*64, inputs_sha256="3"*64)
+    proposal = pwm_pilot.for_training_windows(pwm_pilot.proposal(CODE), scope)
+    return scope, dict(design="weekpair", primary=proposal["goal"]["primary"], proposal=schema.digest(proposal))
+
+
+def test_window_recalls_are_distinct_from_use_and_exclude_private_context(tmp_path, capsys):
+    scope, spec = _new_window()
+    file = tmp_path.resolve() / "scope.json"
+    schema.save(file, scope)
+    args = ["--code", str(CODE), "--scope", str(file), "--proposal-sha256", spec["proposal"], "--window-note"]
+    research.main(args)
+    missing = json.loads(capsys.readouterr().out)
+    assert set(missing) == {"visible", "retrieval", "use"} and missing["use"] is None
+    research.main([*args, "--no-pairs"])
+    unused = json.loads(capsys.readouterr().out)
+    assert unused == dict(missing, use=[])
+    example = ["weekpair", "pwm_volume_delta1", "pwm_volume_total"]
+    research.main([*args, "--use-pair", *example])
+    note = json.loads(capsys.readouterr().out)
+    assert note == dict(missing, use=[example])
+    links = research.window_links(SOURCE, dict(spec, memory=note))
+    assert [x["key"] for x in links["hits"]] == ["weekpair", "windows", "volume"]
+    assert all(x["status"] == "transfer" for x in links["hits"])
+    for name in ("inputs_sha256", "evidence_sha256", "val_auc", "receipt", "scope", "feedback"):
+        assert name not in json.dumps([links, note])
+    with pytest.raises(ValueError):
+        research.main([*args, "--use-pair", *example, "--use-pair", *example])
+
+
+@pytest.mark.parametrize("bad", ["scope", "future", "different", "other", "unseen", "backwards", "private"])
+def test_usage_must_bind_an_actual_recalled_and_retested_pair(bad):
+    scope, spec = _new_window()
+    spec["memory"] = research.window_note(CODE, scope, spec["proposal"])
+    note = spec["memory"]
+    if bad == "scope":
+        spec["proposal"] = "0" * 64
+    elif bad == "future":
+        note["visible"] += 1
+    elif bad == "different":
+        note["retrieval"] = "1" * 64
+    elif bad == "other":
+        note["use"] = [["volume", "pwm_volume_total", "pwm_volume_zero"]]
+    elif bad == "unseen":
+        note["use"] = [["pilot", "pwm_volume_delta1", "pwm_volume_total"]]
+    elif bad == "backwards":
+        note["use"] = [["weekpair", "pwm_volume_total", "pwm_volume_delta1"]]
+    elif bad == "private":
+        note["extra"] = "原始反馈"
+    with pytest.raises(ValueError):
+        research.window_links(SOURCE, spec)

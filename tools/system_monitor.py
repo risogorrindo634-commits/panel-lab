@@ -7,7 +7,7 @@ import time
 
 from tools import research_pages as pages
 
-CATALOG = "484bc08cef8cd18c3961c990fe282aa7be976ddf676a27d8b48a3fb184631726"
+CATALOG = "6f459d0715f0d72e9bfa296b5b2a53bf7c20b3872fdb1563a7d540536de743f6"
 BAD = "系统观测缺少证据或超出登记范围"
 # 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
 WEEK = 7 * 24 * 3600
@@ -42,7 +42,17 @@ def catalog(source):
         _check(type(weeks) is list and weeks and all(type(w) is int and w > 0 for w in weeks))
         _check(sorted(set(weeks)) == weeks)
     for spec in specs:
-        pages.exact(spec, "key prep version release study proposal pools interval task design primary audit diagnostic_until")
+        pages.exact(spec, "key prep version release study proposal pools interval task design primary audit diagnostic_until memory")
+        note = spec["memory"]
+        if note is not None:
+            pages.exact(note, "visible retrieval use")
+            _integer(note["visible"], 100000, 1)
+            _sha(note["retrieval"])
+            if note["use"] is not None:
+                _check(type(note["use"]) is list and len(note["use"]) <= 4)
+                for pair in note["use"]:
+                    _array(pair, 3)
+                    _check(all(type(k) is str and re.fullmatch("[a-zA-Z0-9_]+", k) for k in pair))
         _integer(spec["prep"], len(data["preparations"]) - 1)
         _check(re.fullmatch("[a-z0-9-]+", spec["key"]) and re.fullmatch("[0-9a-f]{40}", spec["release"]))
         for k in ("study", "proposal"):
@@ -203,6 +213,15 @@ def validate(data, definitions, plans, history, *, incoming=False):
     return data
 
 
+def previous_snapshot(past, specs, plans, runs):
+    """07 §5.4。准备清单只在尾部扩展，已发布的快照可以只覆盖旧前缀。"""
+    _check(type(past) is dict and type(past.get("preparations")) is list)
+    count = len(past["preparations"])
+    _check(count <= len(specs["preparations"]) and type(past.get("batches")) is list)
+    _check(all(spec["prep"] < count for spec in specs["studies"][:len(past["batches"])]))
+    return validate(past, dict(specs, preparations=specs["preparations"][:count]), plans, runs)
+
+
 def main():
     """将白名单摘要封装给研究页。不得给工具传训练目录、日志或回执。"""
     import argparse
@@ -222,12 +241,7 @@ def main():
     specs = catalog(args.source)
     old = None
     if "system" in previous:
-        # 清单按末尾追加，旧站只核验当时存在的准备项。缺位不能据此补造测量值。
-        past = previous["system"]
-        _check(type(past) is dict and type(past.get("preparations")) is list)
-        count = len(past["preparations"])
-        _check(count <= len(specs["preparations"]))
-        old = validate(past, dict(specs, preparations=specs["preparations"][:count]), plans, runs)
+        old = previous_snapshot(previous["system"], specs, plans, runs)
     if args.expire:
         _check(old is not None)
         public = roll(old, int(time.time()))

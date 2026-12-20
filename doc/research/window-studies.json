@@ -49,6 +49,25 @@
         18,
         19
       ]
+    ],
+    [
+      "vk_lsvd",
+      "disjoint_targets",
+      [
+        12,
+        16,
+        20
+      ]
+    ],
+    [
+      "vk_lsvd",
+      "recent",
+      [
+        17,
+        18,
+        19,
+        20
+      ]
     ]
   ],
   "studies": [
@@ -68,7 +87,12 @@
       "design": "weekpair",
       "primary": "pwm_volume_delta1",
       "audit": null,
-      "diagnostic_until": 1797764950
+      "diagnostic_until": 1797764950,
+      "memory": {
+        "visible": 15,
+        "retrieval": "549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f",
+        "use": null
+      }
     }
   ]
 }

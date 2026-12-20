@@ -50,7 +50,7 @@ def extract(source, publication, code=None):
     if "system" in packet:
         # 07§5.4。资源样本与不同窗口的训练不进入五窗模型记忆。
         from tools import system_monitor
-        system_monitor.validate(packet["system"], system_monitor.catalog(source), plans, runs)
+        system_monitor.previous_snapshot(packet["system"], system_monitor.catalog(source), plans, runs)
     code = source.parents[1] if code is None else code
     anchor = records._proposal(code, "pilot")["pair"]["pwm_mean"]
     compact = []
@@ -140,13 +140,13 @@ def directions(source):
     return mapping
 
 
-def public_map(source):
-    """仅投影历史链接和已登记配对。网页根据当前已核验的快照取值，不带入未来轮次的成绩。"""
+def _public_history(source):
+    """用独立核对后的配方指纹恢复可公开的对照目录。"""
     facts = checked_cases(source)
     _, specs, notes, _ = _inputs(source)
     mapping = directions(source)
     anchor = notes["pilot"]["configs"]["pwm_mean"] if "pilot" in notes else None
-    history, links = [], []
+    history = []
     for number, spec in enumerate(specs, 1):
         key = spec["key"]
         if key not in facts:
@@ -157,16 +157,86 @@ def public_map(source):
         # 此索引仅覆盖同留出、同列及同配对种子的历史，范围外的提案交给 proposed。
         item = dict(number=number, key=key, study=spec["study"], proposal=None, direction=mapping.get(spec["topic"]),
                     scope=dict(contract=row["contract"], inputs=row["scope"]), design=design, **case)
-        brief = memory.recall(history, item)
-        selected = []
-        for hit in brief["reminders"]:
-            link = hit["match"]
-            selected.append(dict(key=hit["key"], status=hit["status"], roles=link["prior_roles"],
-                                 components=link["components"], mechanisms=link["mechanisms"],
-                                 pairs=[[p["a"], p["b"]] for p in hit["pairs"]]))
-        links.append(dict(key=key, matches=brief["matches"], hits=selected))
         history.append(item)
-    return links
+    return history
+
+
+def _links(brief):
+    """仅投影历史链接和已登记配对。网页在实际核对过的研究记录里显示方向和结果。"""
+    selected = []
+    for hit in brief["reminders"]:
+        link = hit["match"]
+        selected.append(dict(key=hit["key"], status=hit["status"], roles=link["prior_roles"],
+                             components=link["components"], mechanisms=link["mechanisms"],
+                             pairs=[[p["a"], p["b"]] for p in hit["pairs"]]))
+    return dict(key=brief["target"], matches=brief["matches"], hits=selected)
+
+
+def public_map(source):
+    history = _public_history(source)
+    return [_links(memory.recall(history[:i], item)) for i, item in enumerate(history)]
+
+
+def _window_basis(source, spec, visible):
+    """多窗仅复用已登记的整组联合训练配方。目标换了输入，不能沿用原范围的反例。"""
+    history = _public_history(source)
+    _check(type(visible) is int and 1 <= visible <= len(history), "可见历史长度无效")
+    history = history[:visible]
+    _check([r["number"] for r in history] == list(range(1, visible+1)), "历史证据不连续")
+    origin = next((r for r in history if r["key"] == spec["design"]), None)
+    _check(origin is not None and origin["design"]["primary"] == origin["design"]["configs"].get(spec["primary"]),
+           "新窗口没有冻结的对照设计")
+    target = dict(key="scheduled", number=visible+1, scope=dict(transfer=True), proposal=spec["proposal"],
+                  design=origin["design"])
+    brief = _links(memory.recall(history, target))
+    _check(all(x["status"] == "transfer" for x in brief["hits"]), "跨范围误用同条件结论")
+    return history, origin, brief
+
+
+def window_links(source, spec):
+    """07 §5.4。公开登记只留提案、可见前缀、检索摘要和显式采用的配对。"""
+    note = spec.get("memory")
+    if note is None:
+        return None
+    pages.exact(note, "visible retrieval use")
+    history, origin, brief = _window_basis(source, spec, note["visible"])
+    _check(note["retrieval"] == digest([spec["proposal"], note["visible"], brief]), "提案检索摘要不符")
+    use = note["use"]
+    if use is not None:
+        _check(type(use) is list and len(use) <= len(brief["hits"]), "采纳记录格式错误")
+        seen = set()
+        for item in use:
+            _check(type(item) is list and len(item) == 3 and all(type(x) is str for x in item), "采纳记录字段异常")
+            key, left, right = item
+            hit = next((h for h in brief["hits"] if h["key"] == key), None)
+            _check(hit is not None and key not in seen and [left, right] in hit["pairs"], "采纳必须来自检索到的配对")
+            seen.add(key)
+            prior = next(h for h in history if h["key"] == key)
+            _check(any(p["a"] == left and p["b"] == right for p in origin["pairs"]) and
+                   all(prior["design"]["configs"][k] == origin["design"]["configs"][k] for k in (left, right)),
+                   "采用的两个配置必须在目标中按原方向完整复验")
+    return brief
+
+
+def window_note(code, scope, proposal, use=None):
+    """在开发反馈之前记录选用的线索。缺失与明确未采用分开，不能从命中或结果补填。"""
+    from rsi import pwm_pilot
+
+    source = code / "doc" / "research"
+    result = proposed(code, scope)
+    _check(result["proposal"] == proposal and len(scope["train_ends"]) > 1, "提案或联合训练范围不符")
+    plan = pwm_pilot.for_training_windows(pwm_pilot.proposal(code), scope)
+    spec = dict(design="weekpair", primary=plan["goal"]["primary"], proposal=proposal)
+    _, origin, _ = _window_basis(source, spec, result["visible"])
+    _check(origin["design"]["configs"] == {arm: memory.fingerprint(c) for arm, c in plan["pair"].items()},
+           "窗口配置已改变，不能按旧设计登记")
+    expected = {(p["a"], p["b"]) for p in origin["pairs"]}
+    _check({tuple(ab) for ab in plan["classes"]["contrasts"].values()} == expected, "对照设计已改变")
+    visible = result["visible"]
+    links = _links(result)
+    spec["memory"] = dict(visible=visible, retrieval=digest([proposal, visible, links]), use=use)
+    _check(window_links(source, spec) == links, "公开索引与现场检索不一致")
+    return spec["memory"]
 
 
 def _brief(history, target, limit):
@@ -308,11 +378,23 @@ def main(argv=None):
     command.add_argument("--refresh", type=Path, help="从经核验的公开最新快照输出追加后的索引")
     command.add_argument("--check", type=Path, help="核对公开最新快照和全量索引")
     parser.add_argument("--limit", type=int, default=4)
+    parser.add_argument("--window-note", action="store_true", help="输出已冻结多窗提案的公开记忆登记")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--use-pair", nargs=3, action="append", metavar=("来源", "候选", "对照"),
+                        help="提案阶段明确采用的检索配对，可重复指定")
+    choice.add_argument("--no-pairs", action="store_true", help="明确未采用检索配对，缺省表示未登记")
     parser.add_argument("--proposal-sha256", help="与现场已冻结的完整提案摘要交叉核对")
     parser.add_argument("--text", action="store_true", help="生成中文简报")
     args = parser.parse_args(argv)
     source = args.code / "doc" / "research"
     _check(args.proposal_sha256 is None or args.scope is not None, "仅能在现场范围核对冻结提案")
+    if args.window_note:
+        _check(args.scope and args.proposal_sha256 and args.limit == 4 and not args.text,
+               "多窗登记需要现场范围、提案摘要和默认检索条件")
+        result = window_note(args.code, read(args.scope), args.proposal_sha256, [] if args.no_pairs else args.use_pair)
+        print(pages.encode(result).decode(), end="")
+        return
+    _check(args.use_pair is None and not args.no_pairs, "只能为冻结多窗登记选择配对")
     if args.refresh or args.check:
         previous = checked_cases(source)
         old = json.loads(pages.read(source / "memory-cases.json"))

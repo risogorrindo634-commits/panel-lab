@@ -375,3 +375,14 @@ def test_two_pools_full_week_is_bounded_by_measurement_time():
     assert monitor.validate(recent, defs, plans, history)
     assert [len(s) for s in recent["batches"][0]["pools"]] == [2016, 2016]
     assert len(pages.encode(recent)) < 500_000
+
+
+def test_previous_snapshot_allows_only_a_valid_preparation_prefix():
+    data, defs, plans, history = _case()
+    data["preparations"] = data["preparations"][:4]
+    data["digest"] = monitor.checksum(data)
+    assert monitor.previous_snapshot(data, defs, plans, history) == data
+    data["preparations"] = []
+    data["digest"] = monitor.checksum(data)
+    with pytest.raises(ValueError):
+        monitor.previous_snapshot(data, defs, plans, history)
