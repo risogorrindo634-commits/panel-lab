@@ -422,6 +422,218 @@ function firstProgress(pwm){
 }
 
 // 04 §4。一个问题可能追加多轮。首页按问题分组，保留最新一轮的真实状态，不能把设想计为已开工。
+// 04 §4、07 §5.4。每行记录研究取舍与原始对照，和任务是否完成分开。
+// 已核验只说明记录完整。只有整批摘要与该轮回顾一致时，才能显示这份取舍。
+// N、D1、AV 是同轮的另一份配方。保留它们不能改写原主候选的结果。
+const researchDecisions=[
+ ['pilot','S','状态令牌','J','完整模型对容量相近的 J，三个种子的 AUC 和 AP 都更低。保留同批的组均值对照 N。'],
+ ['bridge','M','跨周传均值','S','只换跨周消息比传状态好，但 M 的两项指标仍全部落后 E 和 J。保留消息与读出都用均值的 N。'],
+ ['grouping','G','均衡分组','N','打散语义后重新均分，三个种子的 AUC 都下降。沿用原来的语义组。'],
+ ['windows','D4','四周差分','A4','四周做差未稳定胜过直接保留两段水平。停止扩大四周窗口，另看同轮的单周差分 D1。'],
+ ['grid','H','自适应分段','N','按列减少分段数，只有一个种子的两项指标一起提高。保留原分位点。'],
+ ['history','F11','逐列变化','J','逐列比较的 AUC 优势在长短历史中都出现，但 AP 没有跟上。长历史方案仍全面落后 J。'],
+ ['memory','FS','快慢记忆','J','快慢组合没有同时胜过两种单一速度。对 J 的两项指标也都落后。'],
+ ['match','CM','相似周检索','CT','按相似度选择历史周，没能稳定胜过按时间远近选择。保留原先的跨周注意力。'],
+ ['pool','WD','组内加权','WF','按用户动态选择字段，没有稳定超过固定权重。保留组内等权均值。'],
+ ['axis','XL','分组跨周','N','让各组分别跨周传递，未超过原模型和计算量相同的共享对照。'],
+ ['volume','AK','完整计数读出','AV','计数确实有用，但只保留总量的 AV 在三个种子上都胜过完整读出。后续复用 AV。'],
+ ['paths','FL','等权历史','N','将跨周权重改成等权后，对原模型和局部对照没有一致优势。保留按内容学习的权重。'],
+ ['contrast','TD','跨周差分','UD','等权时做差优于相加，学权重后收益消失。三个种子的 AUC 都低于等权差分。'],
+ ['refine','RR','二次交互','N','重复一次共享 Transformer 交互，三个种子的 AUC 和 AP 都低于一层模型 N。停止沿这条分支加深。']
+]
+const reusedRecipes=[
+ ['pilot','N','组均值','S','去掉独立状态令牌后，三次 AUC 和 AP 都提高。后续实验用 N 做结构对照，主力单网仍是 E。'],
+ ['windows','D1','单周差分','N','相对 N，三个种子的 AUC 均提高，AP 方向不一。下一步把单周变化加在总量读出上，检验是否互补。'],
+ ['volume','AV','四周总量','N','只保留有效播放总量及其分段变化，对 N 的六个差值都为正。复查更短期的变化能否继续增益。']
+]
+const pathStatuses={
+ keep:['✓','保留复用'],end:['×','停止追加'],plan:['○','拟验证'],active:['◉','执行中'],
+ wait:['…','待核验'],halt:['!','执行中止'],review:['·','待复盘']
+}
+const pathSerial=n=>String(n).padStart(2,'0')
+const pilotTags=['E','J','S','单组','N','整块','无卷积']
+let pathChoice='',pathLens='state'
+function pathRounds(){
+ const data=[['pilot',pilotInfo,pilotDesign],['bridge',bridgeInfo,bridgeDesign],['grouping',groupingInfo,groupingDesign],
+              ...followups.map(r=>[r.key,r.info,r.design])]
+ return data.flatMap(([key,info,design],index)=>{
+   if(!info)return []
+   const id=index+1
+   const names=design.map(([arm,t],i)=>[key==='pilot'?pilotTags[i]:
+     arm.startsWith('joint_')?arm.slice(6):t.split(' · ')[0],arm])
+   const arms=Object.fromEntries(names),pairable=treeEligible(info)
+   const known=pairable&&(index===0?reviewMatches:!!treeDifferences(info,design[2][0]))
+   const state=info.stop?'halt':known?'review':info.verified?'wait':
+     info.rows.some(x=>x.state==='started')&&!overdue(info)?'active':
+     info.rows.every(x=>x.state==='queued')?'plan':'wait'
+   return [{key,id,info,arms,state,known,tag:names[2][0],title:lookupRound(key)?.title||researchDecisions[index]?.[2]}]
+ })
+}
+function pathModel(){
+ const rounds=pathRounds()
+ const main=rounds.map(r=>{
+   const decision=researchDecisions.find(([k,t])=>k===r.key&&t===r.tag)
+   const fresh=r.known&&decision&&Object.hasOwn(r.arms,decision[3])
+   return {...r,code:r.key,name:decision?.[2]||r.title,ref:fresh?decision[3]:null,
+     reason:fresh?decision[4]:null,state:fresh?'end':r.state}
+ })
+ const carry=reusedRecipes.flatMap(([key,tag,name,ref,reason])=>{
+   const r=rounds.find(x=>x.key===key)
+   return r?.known&&r.arms[tag]&&r.arms[ref]?[{...r,code:tag.toLowerCase(),tag,name,ref,reason,state:'keep'}]:[]
+ })
+ // 第十五轮合用两条旁支。只有源回传均可核对时才画汇合线。计划永远不产生完成数。
+ const joined=carry.length===3
+ const future=main.find(r=>r.key==='weekpair')
+ const proposal=joined&&!future?[{code:'weekpair',key:'weekpair',id:15,tag:'VD',name:'总量与单周变化',state:'plan',
+   reason:'拟把 D1 的逐列单周变化加在 AV 的总量读出上，与两个单项和等参数量的水平值对照配对。尚无这项真实训练的执行回执。'}]:[]
+ const nodes=[...main,...carry,...proposal]
+ const latest=main.at(-1)
+ return {nodes,main,carry,joined,latest,target:future||proposal[0],trials:rounds.reduce((s,r)=>s+r.info.rows.filter(x=>x.state==='settled'&&x.exit_code===0).length,0)}
+}
+function pathDelta(node,ref){
+ if(!node.known||!node.arms[node.tag]||!node.arms[ref])return null
+ const rows=key=>node.info.rows.filter(x=>x.arm===node.arms[key])
+ const x=rows(node.tag),y=rows(ref)
+ if([x,y].some(a=>a.length!==seeds.length||a.some((v,i)=>v.seed!==seeds[i])))return null
+ return ['val_auc','val_ap'].map(k=>x.map((r,i)=>r[k]-y[i][k]))
+}
+function pathButton(n,selected,style=''){
+ const [symbol,label]=pathStatuses[n.state]
+ return `<button type="button" class="fork-node fork-${n.state} ${style}" data-fork="${safe(n.code)}" data-verdict="${n.state}" aria-pressed="${selected===n.code}" aria-controls="fork-reader" aria-label="第 ${n.id} 轮 ${safe(n.name)} · ${safe(n.tag)} · ${label}">
+   <i aria-hidden="true">${symbol}</i><span><small>${pathSerial(n.id)} · ${safe(n.tag)}${n.state==='plan'?' · 拟验证':n.state==='active'?' · 执行中':''}</small><b>${safe(n.name)}</b></span></button>`
+}
+function pathDiagram(m,selected){
+ const anchor=m.carry.find(x=>x.code==='n')
+ if(!m.joined)return m.carry.length?'<div class="fork-partial">'+m.carry.map(n=>pathButton(n,selected)).join('')+'</div>':''
+ const source=k=>m.carry.find(x=>x.code===k)
+ const line=reverse=>`<svg class="fork-curves${reverse?' fork-join':''}" viewBox="0 0 64 140" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 70 H10 C35 70 22 34 53 34 H64 M10 70 C35 70 22 106 53 106 H64" vector-effect="non-scaling-stroke"/>
+    <circle cx="10" cy="70" r="3"/></svg>`
+ return `<div class="fork-graph" aria-label="组均值保留后，单周差分与四周总量分开检验，随后计划联合验证">
+   ${pathButton(anchor,selected,'fork-origin')}${line(false)}
+   <div class="fork-choices">${pathButton(source('d1'),selected)}${pathButton(source('av'),selected)}</div>
+   ${line(true)}${pathButton(m.target,selected,'fork-target')}
+ </div>`
+}
+function forkComparison(n,reference){
+ const delta=pathDelta(n,reference)
+ if(!delta)return ''
+ const [auc,ap]=delta
+ const score=v=>`<span class="fork-number ${v>0?'up':v<0?'down':''}">${signed(v)}</span>`
+ const line=(label,a,b)=>`<tr><th scope="row">${label}</th><td>${score(a)}</td><td>${score(b)}</td></tr>`
+ const tableBody=seeds.map((s,i)=>line(s,auc[i],ap[i])).join('')
+ const menu=[...new Set([n.ref,'E','J','N'])].filter(t=>t!==n.tag&&n.arms[t])
+ const describe=t=>({E:'主力单网',J:'容量对照',N:'组均值',S:'状态令牌',AV:'四周总量',UD:'等权差分',A4:'两段水平',CT:'按时距',WF:'固定偏好'}[t]||'同轮对照')
+ const options=menu.map(t=>`<option value="${safe(t)}"${t===reference?' selected':''}>${safe(t)} · ${describe(t)}</option>`).join('')
+ const wins=auc.filter(x=>x>0).length,losses=auc.filter(x=>x<0).length
+ const verdict=wins===3?'三次均高':losses===3?'三次均低':wins+' 胜 '+losses+' 负'+(wins+losses<3?'，含持平':'')
+ return `<div class="fork-measures" data-measures="${safe(n.code)}"><div><label for="fork-compare">${safe(n.tag)} 对比</label>
+ <select id="fork-compare">${options}</select></div>
+ <table aria-label="${safe(n.tag)} 相对 ${safe(reference)} 的训练内配对差值"><thead><tr><th>种子</th><th>ΔAUC</th><th>ΔAP</th></tr></thead><tbody>${tableBody}</tbody>
+ <tfoot>${line('平均',treeMean(auc),treeMean(ap))}</tfoot></table>
+ <p>${safe(n.tag)} − ${safe(reference)}<span>AUC ${verdict}</span></p></div>`
+}
+function forkReader(n){
+ const [symbol,label]=pathStatuses[n.state]
+ const title=`<header><span>第 ${n.id} 轮 · ${safe(n.tag)}</span><b class="fork-badge fork-${n.state}">${symbol} ${label}</b></header>
+ <h3>${safe(n.name)}</h3>`
+ if(!n.info)return title+'<p>'+safe(n.reason)+'</p><div class="fork-links">'+a('pwm/agenda/16','查看假设与否定条件 →')+'</div>'
+ const key=n.key==='pilot'?'yambda':n.key
+ const routes=`<div class="fork-links">${a('pwm/'+key,'整轮结果 ↗')}${a('timeline/'+n.key,'逐次记录 ↗')}${a('decisions/'+n.key,'决策回放 ↗')}</div>`
+ if(!n.known||!n.ref){
+    const done=n.info.rows.filter(x=>x.state==='settled'&&x.exit_code===0).length
+    const pending=n.info.stop?'执行遇到问题，暂时停止派发。不能据此判断模型假设。':n.info.verified?'这批结果尚未与对应的研究回顾逐项核对，暂不标记研究决定。':overdue(n.info)?'快照已超过两小时。等待新记录，暂不判断执行状态。':'全部配对结果核验完成后再展示研究决定。'
+    return title+'<p>'+pending+'</p>'+progressLine('已结算',done,n.info.rows.length)+routes
+ }
+ const tree=treeDifferences(n.info,n.arms[n.tag])
+ const pair=tree?`<div class="fork-tree"><span>相对强树 · ΔAUC</span><b>${signed(treeMean(tree))}</b><small>三次中 ${tree.filter(x=>x>0).length} 次领先</small></div>`:
+   '<div class="fork-tree">本轮没有同口径强树配对。</div>'
+ return title+`<p>${safe(n.reason)}</p>${forkComparison(n,n.ref)}${pair}${routes}`
+}
+function pathDetail(isEarly,node){
+ return (isEarly?earlyPath(node):forkReader(node))+'<button class="fork-return" type="button" data-back-fork>↑ 返回选中节点</button>'
+}
+function pathRows(m,selected){
+ const deck=m.main.filter(x=>x.key!=='weekpair'||!m.joined)
+ const button=r=>pathButton(r,selected,'fork-leaf')
+ const total=deck.filter(x=>x.state==='end').length
+ return `<div class="fork-legend"><b>历轮主候选</b><span><em>×</em> 停止追加 ${total} 项</span></div>
+ <div class="fork-leaves">${deck.map(button).join('')}</div>`
+}
+function earlyPath(q){
+ const proof=q.edges.length
+ return `<header><span>${safe(q.id)} · ${proof} 组比较</span><b class="fork-badge fork-${q.style==='bad'?'end':q.style==='good'?'keep':'wait'}">${safe(q.status)}</b></header>
+ <h3>${safe(q.short)}</h3><p>${safe(q.finding)}</p><p><b>研究决定</b>　${safe(q.action)}</p>
+ <div class="fork-links">${a('question/'+q.id,'按种子核对 →') }${a('lineage','所有配方对照 →')}</div>`
+}
+function forkEarlyGrid(chosen){
+ const group=style=>study.groups.filter(q=>q.style===style)
+ return ['good','warn','bad'].map(style=>{
+   const list=group(style)
+   if(!list.length)return ''
+   const [state,mark,label]=style==='bad'?['end','×','暂停']:style==='good'?['keep','✓','保留或复现']:['wait','·','证据有分歧或缺失']
+   return `<div class="early-row"><h3>${label}</h3><div class="fork-leaves">${list.map(q=>`<button type="button" class="fork-node fork-${state} fork-leaf" data-fork="${safe(q.id)}" aria-pressed="${chosen===q.id}" aria-controls="fork-reader"><i aria-hidden="true">${mark}</i><span><small>${safe(q.id)} · ${safe(q.status)}</small><b>${safe(q.short)}</b></span></button>`).join('')}</div></div>`
+ }).join('')
+}
+function researchMap(landing=true,key=''){
+ const m=pathModel(), showEarly=key?Object.hasOwn(Q,key):pathLens==='early'||!m.latest
+ const choice=key||pathChoice
+ const item=showEarly?(Object.hasOwn(Q,choice)?Q[choice]:Q.H07||study.groups[0]):m.nodes.find(n=>n.code===choice)||m.latest
+ if(!item)return ''
+ const selected=showEarly?item.id:item.code
+ const label=showEarly?'单网训练探索 · '+study.groups.length+' 个问题':'用户状态演化 · '+m.main.length+' 轮 · '+m.trials+' 次已结算训练'
+ const tab=(name,t,pressed)=>`<button type="button" data-fork-tab="${name}" aria-pressed="${pressed}">${t}</button>`
+ const diagram=showEarly?forkEarlyGrid(selected):pathDiagram(m,selected)+pathRows(m,selected)
+ const info=showEarly?'原始研究问题按证据分组。同一配方可用于多项对照。':'实线表示已复用，虚线表示拟组合。× 仅停止当前配方。'
+ return `<section class="fork-map${landing?'':' fork-page'}" id="research-map" aria-label="研究路径图">
+ <div class="fork-top"><div><${landing?'h2':'h1'}>研究路径图</${landing?'h2':'h1'}><span>${label}</span></div>
+ <div class="fork-tabs" role="group" aria-label="切换研究记录">${m.latest?tab('state','用户状态演化',!showEarly):''}${tab('early','单网训练探索',showEarly)}</div></div>
+ <div class="fork-frame">
+ <div class="fork-paper"><div class="fork-instruction">${info}</div>${diagram}</div>
+ <aside class="fork-reader" id="fork-reader" tabindex="-1" aria-live="polite" aria-atomic="true">${pathDetail(showEarly,item)}</aside>
+ </div><div class="fork-foot"><span>${showEarly?'查看原问题可复核预期、取舍和逐种子记录。':'第 19 周训练内留出 · 选择节点查看证据，切换对照可复核差值 · 正式跨期判定另列'}</span>
+ ${landing?a('routes/map/'+selected,'打开当前分支 ↗','fork-permalink'):a('home','回研究总览 →')}</div></section>`
+}
+function pickFork(btn){
+ const block=btn.closest('.fork-map')
+ if(!block)return
+ const key=btn.dataset.fork
+ const section=btn.dataset.forkTab
+ const isEarly=key?Object.hasOwn(Q,key):section==='early'
+ const model=pathModel()
+ const node=isEarly?(Q[key]||Q.H07||study.groups[0]):model.nodes.find(n=>n.code===key)||model.latest
+ if(!node)return
+ pathChoice=isEarly?node.id:node.code
+ pathLens=isEarly?'early':'state'
+ if(block.classList.contains('fork-page')){
+    const next='routes/map/'+pathChoice
+    if(currentPath!==next){
+       history.pushState(null,'','#'+next)
+       currentPath=next
+    }
+ }
+ if(section){
+    block.outerHTML=researchMap(!block.classList.contains('fork-page'),pathChoice)
+    $('research-map').querySelector('[data-fork-tab="'+pathLens+'"]')?.focus({preventScroll:true})
+    return
+ }
+ block.querySelectorAll('button[data-fork]').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)))
+ $('fork-reader').innerHTML=pathDetail(isEarly,node)
+ const link=block.querySelector('.fork-permalink')
+ if(link)link.href='#routes/map/'+pathChoice
+ if(matchMedia('(max-width:900px)').matches){
+   $('fork-reader').focus({preventScroll:true})
+   $('fork-reader').scrollIntoView({block:'nearest'})
+ }
+}
+function pathCallout(key){
+ const m=pathModel(),n=m.main.find(x=>x.key===key)
+ if(!n||n.state!=='end'||!n.known)return ''
+ const other=m.carry.find(x=>x.key===key)
+ const link=other?a('routes/map/'+other.code,'同轮保留 '+other.tag+' →'):a('routes/map/'+n.key,'查看分支图 →')
+ return `<div class="fork-callout"><b>×　停止追加 ${safe(n.tag)}</b><p>${safe(n.reason)}</p>${link}</div>`
+}
+
 function researchTopics(){
  const groups={active:[],reviewed:[],pending:[],stopped:[]}
  studies.forEach(([name,title,stage],i)=>{
@@ -471,7 +683,7 @@ function branchEntry(r){
  const delta=difference&&difference.every(Number.isFinite)?treeMean(difference):null
  const score=delta===null?'<span>等待强树配对</span>':'<span class="branch-score" data-round="'+safe(r.key)+'">'+safe(name)+' 对 GBDT <b>'+signed(delta)+'</b></span>'
  const [pair]=pairedRows(r)
- return '<li>'+link+score+'<div>首组消融 '+pair[0]+' 的 ΔAUC 为 '+pair[5]+'。三个种子的 AUC 和 AP '+pair[6]+'。</div>'+
+ return '<li>'+link+score +pathCallout(r.key)+'<div>首组消融 '+pair[0]+' 的 ΔAUC 为 '+pair[5]+'。三个种子的 AUC 和 AP '+pair[6]+'。</div>'+
    '<div class="links">'+a('decisions/'+r.key,'看决策')+a('timeline/'+r.key,'看逐次实验')+'</div></li>'
 }
 function branchesPage(focus){
@@ -520,6 +732,7 @@ function researchHome(){
 
 function directionsHome(){
  return `<section class="route-summary" aria-label="并行研究路线">
+ ${researchMap()}
  ${researchHome()}
  <div class="linehead"><h2>两条建模路线与一项诊断</h2>${a('routes','查看全部分支 →')}</div>
  <div class="path-grid">${[false,true].map(pwm=>`<article class="route-brief">
@@ -806,8 +1019,8 @@ function followPage(r,view='pwm'){
  <p>只用第 11、13、15、17、19 周为截止点的五个训练窗。第 19 周留出人群不参与拟合参数或统计。每个模型取固定第 10 轮的指标，未查询测试集或锁定集。</p>
  ${sub('任务图摘要')}${code(info.study)}<div class="links">${ext(repo+'/commit/'+release,'运行版本 '+release.slice(0,7))}${ext(repo+'/blob/'+release+'/doc/pwm/'+key+'.md','预登记方案')}</div></article>`
  if(view==='timeline')return head+links+record+source
- if(view==='decisions')return head+links+rules+(comparisonRows(r)||progress)+source
- return head+links+(info.verified?comparisonRows(r)+progress:previousResult(r)+progress)+rules+source
+ if(view==='decisions')return head+links+pathCallout(key)+rules+(comparisonRows(r)||progress)+source
+ return head+links+pathCallout(key)+(info.verified?comparisonRows(r)+progress:previousResult(r)+progress)+rules+source
 }
 
 // 04 §4。固定每轮登记时的主候选，避免把事后挑出的最高分串成一条虚假的提升曲线。
@@ -1363,7 +1576,8 @@ const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py
 function routesPage(){
  const s=statusInfo
  return intro('Panel Lab   /   RSI','研究路线','两条建模路线分别检验单网和用户状态模型。可预测性诊断单独分析现有数据能给出哪些证据。')+
- `<div class="path-grid">
+ `<div class="links fork-nav">${a('routes/map','打开研究路径图 →')}</div>
+ <div class="path-grid">
   <article class="paper path-card">
    <header><span class="path-id">01</span>${badge('真实数据 · Yambda 5B','good')}</header>
    <h2>Yambda 单网与强树</h2>
@@ -1946,6 +2160,7 @@ function render(initial=false){
  const extra=lookupRound(k)
  const scoped=!!extra||k==='round'||k==='pwm'||k==='pilot'||(k==='bridge'&&!!bridgeInfo)||(k==='grouping'&&!!groupingInfo)
  if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
+ else if(route==='routes'&&k==='map'){nav='routes';title='研究路径图';content=researchMap(false,p)}
  else if(route==='routes'&&k==='branches'&&groupingInfo){nav='routes';title='按方向回看实验';content=branchesPage(p)}
  else if(route==='routes'){nav='routes';content=routesPage()}
  else if(route==='timeline'){
@@ -2004,10 +2219,25 @@ function render(initial=false){
 }
 function interactions(){
  const main=$('paper')
+ main.addEventListener('change',event=>{
+   const menu=event.target
+   if(menu.id!=='fork-compare')return
+   const area=menu.closest('[data-measures]'),node=pathModel().nodes.find(n=>n.code===area.dataset.measures)
+   if(!node||!node.known||!Object.hasOwn(node.arms,menu.value)||node.tag===menu.value)return
+   const body=forkComparison(node,menu.value)
+   if(body){area.outerHTML=body;$('fork-compare').focus({preventScroll:true})}
+ })
  main.addEventListener('click',event=>{
    const btn=event.target.closest('button')
    if(!btn)return
    const oldFocus=btn.matches(':focus-visible')
+   if(btn.hasAttribute('data-back-fork')){
+     const chosen=$('research-map').querySelector('[data-fork][aria-pressed=true]')
+     chosen?.focus({preventScroll:true})
+     chosen?.scrollIntoView({block:'center'})
+     return
+   }
+   if(btn.dataset.fork||btn.dataset.forkTab){pickFork(btn);return}
    if(btn.dataset.room){
      const panel=btn.closest('.bound-study')
      panel.querySelectorAll('button[data-room]').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)))
@@ -2170,7 +2400,7 @@ async function refresh(manual=false){
    reviewMatches=checkedReview
    if(start)render(true)
    else if(changed&&(['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
-     (pilotChanged&&(['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
+     (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      const active=document.activeElement?.id
      render(true)
@@ -2182,8 +2412,10 @@ async function refresh(manual=false){
    const summary=document.querySelector('.route-summary')
    if(summary&&!start){
      const focused=summary.contains(document.activeElement)?document.activeElement.hash:null
+     const forkFocus=summary.contains(document.activeElement)?document.activeElement.dataset.fork:null
      if(changed||overdue(statusInfo)||(pilot&&overdue(pilot))||(bridge&&overdue(bridge))||(grouping&&overdue(grouping))||(currentRound()&&overdue(currentRound().info))){
        summary.outerHTML=directionsHome()
+       if(forkFocus)Array.from(document.querySelectorAll('.route-summary [data-fork]')).find(el=>el.dataset.fork===forkFocus)?.focus({preventScroll:true})
        if(focused)Array.from(document.querySelectorAll('.route-summary a')).find(el=>el.hash===focused)?.focus({preventScroll:true})
      }
    }
