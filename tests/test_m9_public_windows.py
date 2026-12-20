@@ -158,7 +158,8 @@ def test_reject_before_first_view(tmp_path, monkeypatch, reason):
         freeze.freeze(source, tmp_path/"snapshot", names, settings, training_only=True)
 
 
-@pytest.mark.parametrize("factory", [pwm_pilot.cadence_proposal, pwm_pilot.weekalign_proposal])
+@pytest.mark.parametrize("factory", [pwm_pilot.cadence_proposal, pwm_pilot.weekalign_proposal,
+                                     pwm_pilot.analog_proposal])
 def test_return_entry_rejects_views_without_seven_daily_counts(tmp_path, factory):
     """01 §5：不把未声明日序列的公开视图降级为周级训练。"""
     evidence = candidate(15)
@@ -181,11 +182,14 @@ def test_nine_anchors_reach_real_training_entry(tmp_path):
     for name in names:
         args.extend(["--panel", str(Path(source["export"])/"views"/name)])
     held = set()
-    # 保留旧日位读出走九窗入口的回归验证，新边界对照也必须得到相同的人群与留出。
+    # 保留旧日位和减半读出走九窗入口的回归验证，新片段检索须得到相同的人群与留出。
     old = pwm_pilot.for_training_windows(pwm_pilot.weekalign_proposal(ROOT/"recipes"),
                                          training_scope.from_evidence(evidence))
-    assert plan["goal"]["primary"] == pwm_pilot.BOUNDARY_MAIN
-    for source_plan, arm in [(old, pwm_pilot.ALIGN_MAIN), (plan, "joint_E"), (plan, "joint_J"),
+    prior = pwm_pilot.for_training_windows(pwm_pilot.boundary_proposal(ROOT/"recipes"),
+                                           training_scope.from_evidence(evidence))
+    assert plan["goal"]["primary"] == pwm_pilot.ANALOG_MAIN
+    for source_plan, arm in [(old, pwm_pilot.ALIGN_MAIN), (prior, pwm_pilot.BOUNDARY_MAIN),
+                             (plan, "joint_E"), (plan, "joint_J"),
                              (plan, plan["goal"]["primary"])]:
         cfg = deepcopy(source_plan["pair"][arm])
         cfg["train"]["epochs"] = 1

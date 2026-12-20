@@ -92,7 +92,7 @@ def test_fixed_order_manual_rolling_windows_and_no_access_to_any_other_column(vi
 
 
 def _config(view):
-    return parse_recipe(plans.proposal(ROOT)["pair"]["pwm_" + view], path=None, tasks=("drop_50",)).model
+    return parse_recipe(plans.boundary_proposal(DIR)["pair"]["pwm_" + view], path=None, tasks=("drop_50",)).model
 
 
 @pytest.mark.parametrize("view", BOUNDARY_VIEWS)
@@ -139,9 +139,10 @@ def test_reject_combined_or_changed_design():
 
 
 def test_plan_review_and_memory_use_the_same_frozen_primary(monkeypatch):
+    monkeypatch.setattr(plans, "proposal", lambda code: plans.boundary_proposal(code/"recipes"))
     plan = pwm_training.proposal(ROOT)
     p = pilot.proposal(DIR, boundary=True)
-    assert p == pilot.proposal(DIR)
+    assert p["protocol"]["goal"]["primary"] == MAIN
     previous = plans.weekalign_proposal(DIR)
     assert plan == plans.boundary_proposal(DIR)
     assert plan["classes"]["order"] == ["joint_E", "joint_J", MAIN, BASE,
@@ -173,7 +174,7 @@ def test_plan_review_and_memory_use_the_same_frozen_primary(monkeypatch):
 
 
 def test_interaction_and_stop_on_one_paired_tie_only():
-    plan = plans.proposal(ROOT)
+    plan = plans.boundary_proposal(DIR)
     rows = {(arm, seed): {"val_auc": .8 if arm == MAIN else .52-i*.01+j*.01,
                           "val_ap": .7 if arm == MAIN else .48-i*.02-j*.01}
             for i, arm in enumerate(plan["classes"]["order"]) for j, seed in enumerate(plan["goal"]["seeds"])}

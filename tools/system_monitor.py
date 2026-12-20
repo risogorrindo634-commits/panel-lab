@@ -18,6 +18,7 @@ WINDOW_DESIGNS = {
     "projection": "f0d8ccad301aacf5c101445e62683a59d0d8f9f70be52aca3d17f9b5e481de65",
     "weekalign": "a49a82f2950f103795c410eb8cbde12af4d030e52e51c69f328ebfdb84cb4e4c",
     "boundary": "5e9760b3f02cf26fa871baee3e1cea79fed7686e67cb0df97aa25960901cacbf",
+    "analog": "85c8074df9a8818f1391d1f6e4ac3658707105b7bea4cc78da4ff7a3b7ad404f",
 }
 
 

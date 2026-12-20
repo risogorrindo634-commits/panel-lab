@@ -67,7 +67,12 @@ const windowMechanisms={
    question:'最近四周总量相同的用户，过去跌破这次减半界线的经历能帮助预判未来的下降吗？',
    intro:'区分历史四周总量、到界线的距离和是否严格越过界线。',
    method:'把此前八周的五段四周总量分别与最近四周总量的一半比较。',
-   controls:'总量 AV、滑动总量 TW、去掉严格指示 TC 和改用原水平 LH'}
+   controls:'总量 AV、滑动总量 TW、去掉严格指示 TC 和改用原水平 LH'},
+ analog:{label:'相似片段的后续',candidate:'TF',checks:['AV','TX','UF','BF'],
+   question:'过去出现相似的两周后，这名用户接下来的四周表现能帮助判断本次风险吗？',
+   intro:'检验相似片段和随后行为的配对是否有用。',
+   method:'最近两周查询八周历史中已完整发生的两周片段及其后续四周。',
+   controls:'总量 AV、错配后续 TX、等权汇总 UF 和只看活跃日 BF'}
 }
 const windowMechanism=spec=>windowMechanisms[spec.design]
 const windowTitle=spec=>sysPrep(spec.prep,spec)+(windowMechanism(spec)?' · '+windowMechanism(spec).label:'')
