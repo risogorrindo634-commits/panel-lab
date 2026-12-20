@@ -18,6 +18,7 @@ CONTROLS = (
     ("mean", "full", "查询相对有效状态均值是否有增益", Options(readout="mean_state"), True),
     ("single", "full", "多个字段组是否值得额外的同期交互", Options(grouping="single"), False),
     ("no_mask", "full", "联合人工遮蔽与重建是否有增益", Options(mask_prob=0, mcm_weight=0), False),
+    ("factored", "full", "仅跨期传递状态能否保留历史信息", Options(attention="factored"), False),
 )
 
 

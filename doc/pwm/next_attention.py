@@ -8,6 +8,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from doc.pwm.next_config import check
 from doc.pwm.next_tokens import D, PERIODS, embedding
 
 
@@ -40,6 +41,18 @@ def block_mask(valid, slots):
     return (delta >= 0) & keys[:, None, None, :], delta.clamp(0, PERIODS-1)
 
 
+def factored_mask(valid, slots):
+    """01 §8。期内保留所有槽，跨期仅保留更早的有效状态，不能把当期状态计两次。"""
+    periods = valid.size(1)
+    t = torch.arange(periods, device=valid.device)
+    lag = t[:, None] - t[None, :]
+    same = valid[:, :, None].expand(-1, -1, slots)
+    past = valid[:, None, :] & (lag > 0)
+    visible = torch.cat((same, past), dim=-1)[:, None, :, None, :]
+    distance = torch.cat((lag.new_zeros(periods, slots), lag.clamp(0, PERIODS-1)), dim=-1)
+    return visible, distance
+
+
 def masked_softmax(scores, visible):
     """空行必须精确为零。用最小有限值屏蔽可避免全负无穷导致的梯度污染。"""
     scores = scores.masked_fill(~visible, torch.finfo(scores.dtype).min)
@@ -59,10 +72,30 @@ class BlockAttention(nn.Module):
 
     def forward(self, x, visible, distance):
         q, k, v = (heads(t) for t in self.qkv(x).chunk(3, dim=-1))
-        scores = self.q_norm(q) @ self.k_norm(k).transpose(-2, -1) / math.sqrt(WIDTH)
-        scores = scores + self.relative[:, distance].to(scores.dtype)
+        q, k = self.q_norm(q), self.k_norm(k)
+        if visible.ndim == 5:
+            context = self.factored(q, k, v, visible, distance)
+        else:
+            scores = q @ k.transpose(-2, -1) / math.sqrt(WIDTH)
+            scores = scores + self.relative[:, distance].to(scores.dtype)
+            weights = self.dropout(masked_softmax(scores, visible))
+            context = weights @ v
+        return self.output(context.transpose(1, 2).flatten(2))
+
+    def factored(self, q, k, v, visible, distance):
+        """04 §2。每个查询只产生 S+T 个分数，两部分使用同一个归一化分母。"""
+        t = distance.size(0)
+        s = distance.size(1) - t
+        fields = q.unflatten(2, (t, s))
+        keys, values = k.unflatten(2, (t, s)), v.unflatten(2, (t, s))
+        # 展平查询后取历史状态，不为每个查询期复制整段历史的键和值。
+        same = fields @ keys.transpose(-2, -1)
+        past = q @ keys[:, :, :, -1].transpose(-2, -1)
+        scores = torch.cat((same, past.unflatten(2, (t, s))), dim=-1) / math.sqrt(WIDTH)
+        scores = scores + self.relative[:, distance].unsqueeze(-2).to(scores.dtype)
         weights = self.dropout(masked_softmax(scores, visible))
-        return self.output((weights @ v).transpose(1, 2).flatten(2))
+        local, memory = weights.split((s, t), dim=-1)
+        return (local @ values).flatten(2, 3) + memory.flatten(2, 3) @ values[:, :, :, -1]
 
 
 class Block(nn.Module):
@@ -83,14 +116,17 @@ class Block(nn.Module):
 
 
 class Backbone(nn.Module):
-    def __init__(self):
+    def __init__(self, attention="joint"):
         super().__init__()
+        check(attention in ("joint", "factored"), "不支持的注意力结构")
+        self.attention = attention
         self.layers = nn.ModuleList(Block() for _ in range(6))
         self.norm = RMSNorm()
 
     def forward(self, tokens, valid):
         slots = tokens.size(2)
-        visible, distance = block_mask(valid, slots)
+        mask = factored_mask if self.attention == "factored" else block_mask
+        visible, distance = mask(valid, slots)
         keep = valid.repeat_interleave(slots, dim=1).unsqueeze(-1)
         x = tokens.flatten(1, 2).masked_fill(~keep, 0)
         for layer in self.layers:
