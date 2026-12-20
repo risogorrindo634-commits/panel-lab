@@ -369,6 +369,8 @@ class PwmMixer(DomainMixer):
             record.update(version=16, weekalign=c.pwm_align)
         if c.pwm_analog != "off":
             record.update(version=17, analog=c.pwm_analog)
+        if c.pwm_query != "off":
+            record.update(version=18, query=c.pwm_query)
         return record
 
     def _edges(self, edges):
@@ -635,7 +637,8 @@ class PwmBody(nn.Module):
             cost["body_macs_per_user"] *= 2
         return cost
 
-    def forward(self, groups: torch.Tensor) -> torch.Tensor:
+    def forward(self, groups: torch.Tensor, *, with_tokens: bool = False):
+        """04 §4。复用同一次前向的最终组表示，避免再抽一次 dropout。"""
         x = groups
         if self.state is not None:
             x = torch.cat([x, self.state.expand(*x.shape[:2], 1, -1)], dim=2)
@@ -646,4 +649,5 @@ class PwmBody(nn.Module):
         if self.cfg.pwm_refine != "off":
             # 不复制权重，也不叠加第二份位置向量。两个深度共享同一个因果掩码。
             x = self.blocks[0](x, self.blocked, original=original)
-        return self.final(_state(x, self.state is not None, self.cfg.pwm_readout_mean))
+        sequence = self.final(_state(x, self.state is not None, self.cfg.pwm_readout_mean))
+        return (sequence, x) if with_tokens else sequence

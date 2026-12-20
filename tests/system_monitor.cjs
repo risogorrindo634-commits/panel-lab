@@ -249,11 +249,13 @@ test('回访、投影和对齐分别核对预先登记的比较，持平不能�
    ['projection','ZL',['AV','ZG','ZR'],'ML'],
    ['weekalign','PS',['AV','PX','PA','BS'],'BX'],
    ['boundary','TH',['AV','TW','TC','LH'],'LC'],
-   ['analog','TF',['AV','TX','UF','BF'],'BX']]
+   ['analog','TF',['AV','TX','UF','BF'],'BX'],
+   ['query','QG',['AV','QM'],null]]
  for(const [key,candidate,checks,extra] of cases){
    const spec={design:key,primary:candidate}
-   const design=[candidate,...checks,'E','J',extra].map(k=>[k,k,k])
-   const plan={design,contrasts:[...checks,'E','J',extra].map(k=>[candidate,k])}
+   const others=[...checks,'E','J',extra].filter(Boolean)
+   const design=[candidate,...others].map(k=>[k,k,k])
+   const plan={design,contrasts:others.map(k=>[candidate,k])}
    const main=vm.runInNewContext(code+';windowMain',{
      safe:s=>s,signed:x=>x.toFixed(6),windowPlan:()=>plan,seeds
    })

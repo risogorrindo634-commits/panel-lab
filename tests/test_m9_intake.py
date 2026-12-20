@@ -125,9 +125,15 @@ def test_legacy_and_devices_cannot_be_mixed():
 
 @pytest.mark.parametrize("pool", [False, True, "pwm", "pwm_auto", "devices", "devices_bridge", "devices_grouping",
                                   "devices_windows", "devices_grid", "devices_history", "devices_memory",
-                                  "devices_match", "devices_pool", "devices_axis", "devices_volume", "devices_paths", "devices_contrast", "devices_refine"])
+                                  "devices_match", "devices_pool", "devices_axis", "devices_volume", "devices_paths", "devices_contrast", "devices_refine",
+                                  "devices_analog", "pwm_analog", "pwm_auto_analog"])
 def test_intake_issue_and_automatic_start(data, monkeypatch, pool):
-    trials = 24
+    # 03 §4.2。当前五种配置与旧八种配置各自核对任务数和按时限预留的卡时。
+    trials = 15
+    if pool in ("devices_analog", "pwm_analog", "pwm_auto_analog"):
+        from rsi import pwm_pilot
+        monkeypatch.setattr(pwm_pilot, "proposal", lambda code: pwm_pilot.analog_proposal(code/"recipes"))
+        pool, trials = pool.removesuffix("_analog"), 24
     if pool == "devices_refine":
         from rsi import pwm_pilot
         monkeypatch.setattr(pwm_pilot, "proposal", lambda code: pwm_pilot.refine_proposal(code/"recipes"))

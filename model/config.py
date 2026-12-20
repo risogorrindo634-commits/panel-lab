@@ -53,7 +53,7 @@ PARAM_GROUPS: dict[str, tuple[str, ...]] = {
         "repertoire.", "listen_values.", "direct.", "taste.",
     ),
     "body": ("body.", "readout.", "residual.", "moe."),  # 共享
-    "head": ("head.", "aux_head.", "cuts.", "skip.", "activity.", "window.", "first_week.", "returns.", "weekalign.", "analog."),  # 按任务
+    "head": ("head.", "aux_head.", "cuts.", "skip.", "activity.", "window.", "first_week.", "returns.", "weekalign.", "analog.", "group_query."),  # 按任务
     "norm": ("norm.",),  # 永远重拟合，不继承
 }
 
@@ -158,6 +158,8 @@ class ModelConfig:
     pwm_align: str = "off"
     #: 只在末窗检索同一用户更早的两周片段，汇总其后已经完整观测的四周。
     pwm_analog: str = "off"
+    # 04 §4：末窗查询最终组令牌，均值键对照仅限制同一周内的相对权重。
+    pwm_query: str = "off"
     # 04 §4：增量通过同期令牌和因果骨干，不建立到任务头的捷径。
     pwm_field_projection: str = "off"
     # 04 §4：按完整的时间路径检查额外的列内历史与周间传递，关闭时沿用原操作。
@@ -202,9 +204,12 @@ class ModelConfig:
             raise ConfigError("04 §4：不支持的周内日位对照")
         if self.pwm_analog not in ("off", *ANALOG_MODES):
             raise ConfigError("04 §4：不支持的历史片段后续读出")
-        extras = sum(v != "off" for v in (self.pwm_align, self.pwm_field_projection, self.pwm_analog))
+        if self.pwm_query not in ("off", "groups", "mean"):
+            raise ConfigError("04 §4：不支持的末窗字段组查询")
+        extras = sum(v != "off" for v in (
+            self.pwm_align, self.pwm_field_projection, self.pwm_analog, self.pwm_query))
         if extras > 1:
-            raise ConfigError("04 §4：日位对齐、逐列投影和片段后续必须分别检验")
+            raise ConfigError("04 §4：日位对齐、逐列投影、片段后续和末窗查询必须分别检验")
         # 各提案只允许原 AV 骨干。只在一处检查其他额外路径。
         if (self.pwm_field_projection not in ("off", "local", "shared", "magnitude", "magnitude_shared", "rotated")
                 or (extras and (
@@ -215,7 +220,7 @@ class ModelConfig:
                     or any(v != "off" for v in (self.pwm_window, self.pwm_axis, self.pwm_paths, self.pwm_contrast,
                                                 self.pwm_refine, self.pwm_change, self.pwm_match, self.pwm_memory,
                                                 self.pwm_pool, self.pwm_return))))):
-            raise ConfigError("04 §4：逐列投影、日位对齐或片段后续只接受总量读出、原语义组与单层因果骨干")
+            raise ConfigError("04 §4：逐列投影、日位对齐、片段后续或末窗查询只接受总量读出、原语义组与单层因果骨干")
         if self.pwm_return not in ("off", "both", "duration", "risk", "days", "bag") or (
                 self.pwm_return != "off" and (
                     self.pwm_volume != "total" or self.pwm_grouping != "semantic"
@@ -316,6 +321,8 @@ class ModelConfig:
             out.pop("pwm_field_projection")
         if self.pwm_analog == "off":
             out.pop("pwm_analog")
+        if self.pwm_query == "off":
+            out.pop("pwm_query")
         if self.pwm_align == "off":
             out.pop("pwm_align")
         if self.pwm_return == "off":
