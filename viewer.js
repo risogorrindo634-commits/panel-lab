@@ -1189,6 +1189,8 @@ function windowRecall(item){
    '按真实提案找回五窗实验中的可复用对照。更换数据、窗口或输入时，原结论都要重新检验。',
    a('research-health','← RSI 研究评测'))
  const trail=sysTabs('research-health/memory',item)
+ if(item.capacity)return header+trail+tip('仅核对容量','本次只测执行压力，不按模型配对复验研究结论。')+
+   a('decisions/window-study/'+spec.key,'回看容量核对 →')
  const records=healthData().flat().filter(r=>r.ready&&r.audited&&r.decision&&r.note?.reviewed)
  const byKey=new Map(records.map(r=>[r.key,r]))
  const known=byKey.get(spec.design)
@@ -1698,13 +1700,13 @@ function healthWindows(){
  if(!monitorData?.batches.length)return ''
  const list=monitorData.batches.map((_,i)=>sysItem(systemCatalog.studies[i].key)).reverse()
  const latest=list[0]
- const line=list.map(({run,spec,q})=>{
+ const line=list.map(({run,spec,q,capacity})=>{
    const n=q.settled+q.failed
    const use=spec.memory?.use
    const adopted=use?use.length+' 组':'未登记'
    return [a('pwm/window-study/'+spec.key,windowTitle(spec)),safe(spec.version),
      sysState(run),n+' / '+run.rows.length,n?num(q.cost,3):'—',
-     a(memoryPath(spec.key),adopted+' →'),a('decisions/window-study/'+spec.key,'复盘')]
+     capacity?'容量核对':a(memoryPath(spec.key),adopted+' →'),a('decisions/window-study/'+spec.key,'复盘')]
  })
  return '<details class="rh-window-note"><summary>另有 '+list.length+' 批独立窗口实验 · '+
    windowTitle(latest.spec)+' 已结算 '+(latest.q.settled+latest.q.failed)+' / '+latest.run.rows.length+
@@ -1799,12 +1801,14 @@ const systemMonitor=(()=>{
      last=row
    }
  }
- function audit(rows){
+ function audit(rows,capacity=false){
    return rows.map(r=>{
-     const bytes=new Uint8Array(24), view=new DataView(bytes.buffer)
-     ;[r.card_hours,r.val_auc,r.val_ap].forEach((x,i)=>view.setFloat64(8*i,x))
-     return [r.arm,r.seed,r.receipt,r.expected_steps,r.parameters,r.peak_bytes,
-       Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')]
+     const values=capacity?[r.card_hours]:[r.card_hours,r.val_auc,r.val_ap]
+     const bytes=new Uint8Array(values.length*8),view=new DataView(bytes.buffer)
+     values.forEach((x,i)=>view.setFloat64(8*i,x))
+     const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+     return capacity?['capacity',r.arm,r.seed,r.receipt,r.expected_steps,hex]:
+       [r.arm,r.seed,r.receipt,r.expected_steps,r.parameters,r.peak_bytes,hex]
    })
  }
  function payload(data){
@@ -1845,7 +1849,9 @@ const systemMonitor=(()=>{
      const spec=definitions.studies[i], run=b.progress, was=retained?.batches[i]
      const design=plan(definitions,plans,spec).design
      assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
-     checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows))
+     const capacity=definitions.preparations[spec.prep][1]==='capacity'
+     if(capacity)assert(spec.design==='weekpair'&&spec.memory===null)
+     checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity)
      if(was){
        const order={queued:0,reserved:1,started:2,settled:3,failed:3}
        assert(!was.progress.stop||run.stop)
@@ -1853,7 +1859,7 @@ const systemMonitor=(()=>{
      }
      const end=Date.parse(run.date)/1000,prep=data.preparations[spec.prep]
      assert(prep?.[2]==='done'&&end>=prep[1]&&end<=data.at&&new Date(end*1000).toISOString().replace('.000','')===run.date)
-     if(run.verified)assert(await sha(JSON.stringify(audit(run.rows)))===spec.audit)
+     if(run.verified)assert(await sha(JSON.stringify(audit(run.rows,capacity)))===spec.audit)
      list(b.pools,spec.pools.length)
      b.pools.forEach((rows,j)=>{
        const cut=spec.diagnostic_until, oldRows=was?.pools[j]??[]
@@ -2035,9 +2041,12 @@ function sysPrep(i){
 }
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
 const windowTitle=spec=>sysPrep(spec.prep)+(spec.design==='rhythm'?' · 个人波动':'')
-const windowOrigin=spec=>spec.design==='rhythm'?
+const windowCapacity=spec=>systemCatalog.preparations[spec.prep][1]==='capacity'
+const windowOrigin=spec=>windowCapacity(spec)?
+ ext(repo+'/blob/43ba2f0d3b5d3877b77273251eb6d7e53102ab6c/rsi/window_capacity.py','容量核对口径 →'):spec.design==='rhythm'?
  ext(repo+'/blob/'+spec.release+'/doc/pwm/rhythm.md','个人波动假设与反例 →'):a('pwm/weekpair','原五窗证据')
-const windowQuestion=spec=>spec.design==='rhythm'?
+const windowQuestion=spec=>windowCapacity(spec)?
+ '保留全部用户和十二周历史，单窗训练能否在两小时内完成预登记步数？':spec.design==='rhythm'?
  '相同幅度的活跃下降，对平时稳定和波动大的用户是否意义不同？':'窗口改变后，VD 相对 AV 的差分收益是否稳定？'
 function sysItem(key){
  if(!monitorData?.batches.length)return null
@@ -2047,7 +2056,7 @@ function sysItem(key){
  const spec=systemCatalog.studies[i], b=list[i]
  const diag=b.pools.some(s=>s.some(x=>x[0]<=spec.diagnostic_until))
  const regular=b.pools.some(s=>s.some(x=>x[0]>spec.diagnostic_until))
- return {spec,b,diag,regular,run:b.progress,q:systemMonitor.queue(b.progress)}
+ return {spec,b,diag,regular,run:b.progress,q:systemMonitor.queue(b.progress),capacity:windowCapacity(spec)}
 }
 function sysTabs(kind,item){
  return `<div class="sys-tabs" aria-label="已登记的不同窗口">${monitorData.batches.map((_,i)=>{
@@ -2084,6 +2093,11 @@ function windowPairs(run,design,spec){
 function windowMain(item){
  const {run,spec}=item
  if(!run.verified||run.stop)return ''
+ if(item.capacity){
+   const max=Math.max(...run.rows.map(r=>r.card_hours))
+   return `<p><strong>全人群单窗已完成，每次 ${run.rows[0].expected_steps} 步。</strong>
+     最慢一项结算 ${num(max,4)} 卡时。此批只核对执行规模，不选模型、不参与选窗。</p>`
+ }
  const design=windowPlan(spec).design
  if(spec.design==='rhythm'){
    const checks=['AV','C','U','L','E','J']
@@ -2105,7 +2119,7 @@ function windowProgress(){
  return `<div class="route-progress"><div class="route-meta">${sysState(run)}<span>测试查询 ${run.queries} 次</span>
  <time datetime="${safe(run.date)}">${routeClock(run)} 北京时间</time></div>
  ${progressLine(windowTitle(spec)+'已结算',q.settled+q.failed,run.rows.length)}
- ${windowMain(item)||`<p>${windowQuestion(spec)}在途 ${q.started} 项，排队 ${q.queued} 项。比较只在本批训练内留出进行。</p>`}
+ ${windowMain(item)||`<p>${windowQuestion(spec)}在途 ${q.started} 项，排队 ${q.queued} 项。${item.capacity?'只核对单窗执行成本。':'比较只在本批训练内留出进行。'}</p>`}
  <p>${a('pwm/window-study/'+spec.key,'窗口复验 →')}　${a('system-monitor/'+spec.key,'系统监控')}　${windowOrigin(spec)}</p></div>`
 }
 function windowPage(k){
@@ -2114,26 +2128,28 @@ function windowPage(k){
  const {spec,run}=item
  const weeks=systemCatalog.preparations[spec.prep][2]
  const design=windowPlan(spec).design
+ const scored=run.verified&&!item.capacity
  const matrix=design.map(([arm,label,desc])=>{
    const rows=run.rows.filter(r=>r.arm===arm)
-   return [`<b>${safe(label)}</b> · ${safe(desc)}`,...rows.map(r=>run.verified?
-     num(r.val_auc)+' / '+num(r.val_ap):pilotState[r.state]),
+   return [`<b>${safe(label)}</b> · ${safe(desc)}`,...rows.map(r=>scored?
+     num(r.val_auc)+' / '+num(r.val_ap):item.capacity&&run.verified?num(r.card_hours,4):pilotState[r.state]),
      rows.some(r=>r.card_hours!=null)?num(rows.reduce((s,r)=>s+(r.card_hours??0),0),3):'—']
  })
- const base='窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。当前快照缺少该范围的配对强树，暂不报告对树收益。'
- const contrasts=run.verified?windowPairs(run,design,spec):tip('只显示执行进度',
+ const base=item.capacity?'本批只核对单窗训练的时限与成本，保留全人群、完整观测期和预登记步数。不发布模型分数。':
+   '窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。当前快照缺少该范围的配对强树，暂不报告对树收益。'
+ const contrasts=scored?windowPairs(run,design,spec):run.verified?'':tip('只显示执行进度',
    '完整回传核验前不展示任何单次指标。失败尝试的结算卡时计入成本。')
  return `<section class="sys">${intro('用户状态演化模型 · 训练内留出','窗口复验',base)}
  ${sysTabs('pwm/window-study',item)}
  <div class="linehead"><h2>${windowTitle(spec)}</h2>${a('system-monitor/'+spec.key,'查看系统监控 →')}</div>
- <p>契约 ${safe(spec.version)} · ${code(spec.task)} · 训练截止周 ${weeks.map(w=>'W'+w).join('、')} · 预登记主候选 ${safe(design.find(row=>row[0]===spec.primary)[1])}</p>
+ <p>契约 ${safe(spec.version)} · ${code(spec.task)} · 训练截止周 ${weeks.map(w=>'W'+w).join('、')} · ${item.capacity?'仅核对容量':'预登记主候选 '+safe(design.find(row=>row[0]===spec.primary)[1])}</p>
  <p>${windowQuestion(spec)}</p>
- <p>${a(memoryPath(spec.key),'研究记忆 · 检索到的对照与实际采纳 →')}</p>
+ ${item.capacity?'':'<p>'+a(memoryPath(spec.key),'研究记忆 · 检索到的对照与实际采纳 →')+'</p>'}
  ${sysQueue(item)}
  <p class="note">队列更新于 ${stamp(run.date)} 北京时间。在途包括数据准备和等待核账，测试查询 ${run.queries} 次。</p>
  ${windowMain(item)}${windowSelection(k)}${contrasts}
  <div class="linehead"><h2>逐种子记录</h2>${windowOrigin(spec)}</div>
- ${table(['配置',...seeds.map(s=>'种子 '+s+(run.verified?' · AUC / AP':'')),'结算卡时'],matrix)}
+ ${table(['配置',...seeds.map(s=>'种子 '+s+(scored?' · AUC / AP':run.verified?' · 卡时':'')),'结算卡时'],matrix)}
  ${details('登记与核对依据',`<p>代码 ${ext(repo+'/tree/'+spec.release,spec.release.slice(0,10))}</p>
  <p>提案摘要 ${code(spec.proposal)}</p><p>任务图摘要 ${code(run.study)}</p>`)}
  </section>`
@@ -2319,7 +2335,11 @@ function windowSelection(key){
  ${ext(repo+'/blob/main/rsi/window_search.py','查看选窗程序')}`)}`
 }
 function windowDecision(key){
- const {spec,run,q}=sysItem(key)
+ const item=sysItem(key)
+ const {spec,run,q}=item
+ if(item.capacity)return `<section class="sys">${intro('容量核对 · '+windowTitle(spec),'决策回放',windowQuestion(spec))}
+   <h2>只核对时限与成本</h2><p>保留全部用户和同样的观测长度。单窗实测不能代替多个窗口联合训练，未参与模型选择、复验统计或排名。</p>
+   ${sysQueue(item)}${windowMain(item)}<p>${windowOrigin(spec)}　${a('timeline/window-study/'+spec.key,'逐项结算 →')}　${a('system-monitor/'+spec.key,'系统监控 →')}</p></section>`
  const design=windowPlan(spec).design
  const rhythm=spec.design==='rhythm'
  // 只链接实际选出的同一份准备记录。缺少已完成的前序批次时不推断窗口依据。
@@ -2490,7 +2510,7 @@ function bmData(){
  }))
  const windows=systemCatalog.studies.flatMap(spec=>{
    const item=sysItem(spec.key),design=windowPlan(spec).design
-   if(!item||!design)return []
+   if(!item||item.capacity||!design)return []
    const means=item.run.verified&&!item.run.stop&&spec.audit?roundMeans({info:item.run,design}).map((v,i)=>({
      arm:design[i][0],tag:bmArm(design[i][0]).length===1?bmArm(design[i][0]):v.k.split(' · ')[0],
      auc:v.auc,ap:v.ap
@@ -3823,7 +3843,7 @@ const bridgeDesign=[
  ['pwm_local_state','Ls · 当周状态','时间注意力只访问本周 STATE。'],
  ['pwm_mean','N · 移除 STATE','跨周传递和读出都用组均值，少 64 个参数。']
 ]
-function checkTraining(info,parent,previous,expected,design,stage,earlier=[]){
+function checkTraining(info,parent,previous,expected,design,stage,earlier=[],capacity=false){
  if(!info){
    if(previous)throw Error('缺少'+stage+'快照')
    return
@@ -3837,8 +3857,8 @@ function checkTraining(info,parent,previous,expected,design,stage,earlier=[]){
  let live=0
  info.rows.forEach((r,i)=>{
    const closed=['settled','failed'].includes(r.state)
-   const allowed=['arm','seed','state',...(closed?['card_hours','exit_code']:[]),
-     ...(info.verified?['parameters','expected_steps','peak_bytes','receipt','val_auc','val_ap']:[])]
+   const evidence=capacity?['expected_steps','receipt']:['parameters','expected_steps','peak_bytes','receipt','val_auc','val_ap']
+   const allowed=['arm','seed','state',...(closed?['card_hours','exit_code']:[]),...(info.verified?evidence:[])]
    if(Object.keys(r).length!==allowed.length||allowed.some(k=>!Object.hasOwn(r,k)))throw Error(stage+'存在额外或缺失字段')
    if(!Object.hasOwn(pilotState,r.state)||r.arm!==design[Math.floor(i/seeds.length)][0]||r.seed!==seeds[i%seeds.length]||
       (closed&&(!Number.isInteger(r.exit_code)||!Number.isFinite(r.card_hours)||r.card_hours<0||r.card_hours>2||(r.state==='settled'&&r.card_hours===0)||
@@ -3846,8 +3866,8 @@ function checkTraining(info,parent,previous,expected,design,stage,earlier=[]){
    if(['started','reserved'].includes(r.state))live++
    if(info.verified){
      if(r.state!=='settled'||!/^[a-f0-9]{64}$/.test(r.receipt)||references.has(r.receipt)||
-        ![r.val_auc,r.val_ap].every(x=>Number.isFinite(x)&&x>=0&&x<=1)||
-        ![r.parameters,r.expected_steps,r.peak_bytes].every(x=>Number.isSafeInteger(x)&&x>0)||
+        !capacity&&![r.val_auc,r.val_ap].every(x=>Number.isFinite(x)&&x>=0&&x<=1)||
+        !(capacity?[r.expected_steps]:[r.parameters,r.expected_steps,r.peak_bytes]).every(x=>Number.isSafeInteger(x)&&x>0)||
         r.expected_steps!==info.rows[0].expected_steps)throw Error(stage+'回传不完整')
      references.add(r.receipt)
    }else if(['val_auc','val_ap','receipt','peak_bytes','expected_steps','parameters'].some(k=>Object.hasOwn(r,k)))throw Error(stage+'尚未核验')
