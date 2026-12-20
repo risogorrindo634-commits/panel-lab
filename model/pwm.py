@@ -316,6 +316,9 @@ class PwmMixer(DomainMixer):
             record.update(version=8, pool=c.pwm_pool, max_change=.95)
         if c.pwm_axis != "off":
             record.update(version=9, axis=c.pwm_axis)
+        if c.pwm_volume != "off":
+            # 03 §1：读出不改变字段归组。五个消融的权重形状相同，须另行绑定所选掩码。
+            record.update(version=10, volume=c.pwm_volume)
         return record
 
     def _edges(self, edges):

@@ -292,7 +292,7 @@ class PanelNet(nn.Module):
         if cfg.activity != "off":
             if plan.n_periods != 12 or plan.numeric[:3] != ("c_000", "c_001", "c_002"):
                 raise ModelError("01 §3：活动分支要求十二周和三列计数")
-            self.activity = Activity(cfg.activity, cfg.d_model, cfg.dropout)
+            self.activity = Activity(cfg.activity, cfg.d_model, cfg.dropout, view=cfg.pwm_volume)
 
         if cfg.window_encoder and cfg.activity != "qualified":
             raise ModelError("01 §3：四周编码器要求有效观看历史分支")

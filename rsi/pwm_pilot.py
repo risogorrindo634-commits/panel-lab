@@ -352,6 +352,37 @@ def axis_proposal(directory):
     return _matched(old, AXIS_MAIN, AXIS_PARENT, main, AXIS_CONTROLS, contrasts)
 
 
+# 04 §4：对齐主网在锚点读出上已有的计数分支。五个对照的投影形状相同，实际有效输入不同。
+VOLUME_PARENT = AXIS_PARENT
+VOLUME_MAIN = "pwm_volume_full"
+VOLUME_CONTROLS = {"pwm_volume_" + k: dict(pwm_volume=k) for k in ("total", "profile", "zero", "sorted")}
+
+
+def volume_proposal(directory):
+    """检验任务专用的读出分支能否解释部分差距。各臂共用主任务、五窗和同一个状态骨干。"""
+    old = axis_proposal(directory)
+    require(VOLUME_PARENT in (AXIS_PARENT, AXIS_MAIN, *AXIS_CONTROLS),
+            "04 §4：任务读出的参照必须是上一轮实际配方")
+    base = old["pair"][VOLUME_PARENT]
+    require(base["model"]["pwm"] == "factored" and base["model"]["pwm_causal"]
+            and not base["model"]["pwm_state"] and base["model"].get("activity", "off") == "off"
+            and base["model"].get("pwm_volume", "off") == "off",
+            "04 §4：任务读出须从没有活动支路的因果分解模型开始")
+    mode = old["pair"]["joint_J"]["model"]["activity"]
+    require(mode == old["pair"]["joint_E"]["model"]["activity"] == "qualified",
+            "04 §2：只复用两个主对照已有的有效次数分支")
+    main = dict(base["model"], pwm_volume="full", activity=mode)
+    contrasts = dict(signal=[VOLUME_MAIN, "pwm_volume_zero"], original=[VOLUME_MAIN, VOLUME_PARENT],
+                     total_with=[VOLUME_MAIN, "pwm_volume_profile"],
+                     total_alone=["pwm_volume_total", "pwm_volume_zero"],
+                     profile_with=[VOLUME_MAIN, "pwm_volume_total"],
+                     profile_alone=["pwm_volume_profile", "pwm_volume_zero"],
+                     chronology=[VOLUME_MAIN, "pwm_volume_sorted"],
+                     bias_only=["pwm_volume_zero", VOLUME_PARENT],
+                     capacity=[VOLUME_MAIN, "joint_J"], incumbent=[VOLUME_MAIN, "joint_E"])
+    return _matched(old, VOLUME_MAIN, VOLUME_PARENT, main, VOLUME_CONTROLS, contrasts)
+
+
 def proposal(code):
-    """04 §4：一版只激活一个研究计划。历史入口仅用于比较及复核。"""
-    return axis_proposal(code / "recipes")
+    """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
+    return volume_proposal(code / "recipes")

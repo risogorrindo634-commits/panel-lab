@@ -7,13 +7,26 @@ from model.columns import check_activity
 from model.errors import ModelError
 
 
+def _within_window(x):
+    """04 §4：四周内部保留取值的多重集合，移除它们的先后次序。五次比较，适配单卡算子。"""
+    a, b, c, d = x.unbind(2)
+    lo, hi = torch.minimum, torch.maximum
+    a, b, c, d = lo(a, b), hi(a, b), lo(c, d), hi(c, d)
+    a, b, c, d = lo(a, c), lo(b, d), hi(a, c), hi(b, d)
+    return torch.stack((a, lo(b, c), hi(b, c), d), dim=2)
+
+
 class Activity(nn.Module):
     """同一损失学习历史规模、相对变化和周内分布的联合表示，送入原任务头。"""
 
-    def __init__(self, mode, width, dropout):
+    def __init__(self, mode, width, dropout, *, view="off"):
         super().__init__()
         if mode not in ("qualified", "multi"):
             raise ModelError("03 §1：未知的活动分支")
+        if (view not in ("off", "full", "total", "profile", "zero", "sorted")
+                or (view != "off" and mode != "qualified")):
+            raise ModelError("04 §4：锚点计数消融要求已核验的有效次数支路")
+        self.view = view
         self.start = 2 if mode == "qualified" else 0
         self.project = nn.Sequential(
             nn.Linear(36 * (3 - self.start), width),
@@ -36,6 +49,17 @@ class Activity(nn.Module):
         relative = logs - torch.log1p(total[:, -1:] / 4)
         zeros = (counts == 0).float().mean(2)
         concentration = share.square().sum(2)
+        # 只在读出时变化。保留原四周汇总和原 36 个投影坐标，屏蔽不参与的输入。
+        # 各臂参数表相同，但被屏蔽列的投影权重没有数据梯度，不能解释为有效容量匹配。
+        if self.view == "sorted":
+            # 两项都是同一个计数的单调变换，分别排序仍使相同周的两项对齐。
+            share = _within_window(share)
+            relative = _within_window(relative.reshape_as(share))
+        if self.view in ("profile", "zero"):
+            scale, change = torch.zeros_like(scale), torch.zeros_like(change)
+        if self.view in ("total", "zero"):
+            share, relative = torch.zeros_like(share), torch.zeros_like(relative)
+            zeros, concentration = torch.zeros_like(zeros), torch.zeros_like(concentration)
         parts = (scale, change, share, relative, zeros, concentration)
         return torch.cat([v.flatten(1) for v in parts], dim=1)
 

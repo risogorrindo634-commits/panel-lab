@@ -44,7 +44,7 @@
 问题摘要 `a14e0b3e84aabcf22005ac480c96fb4e6b6843dd9877bebb54377d4b87add627`，类别和配方摘要 `c94d2b47cdd25700e96816672a35a5ddd3803ead2077df49ab8bb559be5dd1ee`。本地入口只复算提案、反例和执行端已核验的反馈。
 
 ```bash
-python3 -B -m doc.pwm.pilot --recipes "$PWD/recipes"
+python3 -B -m doc.pwm.pilot --axis --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_axis.py tests/test_m9_device_pool.py tests/test_m9_intake.py
 python3 -B -m doc.pwm.bridge_review --axis --code "$PWD" --feedback "$INBOX/round-1.json"
 ```

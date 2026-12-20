@@ -141,6 +141,8 @@ class ModelConfig:
     pwm_pool: str = "off"
     # 04 §4：在同期交互之后拆分各组的跨周注意力权重与消息内容。关闭时与原配方相同。
     pwm_axis: str = "off"
+    # 04 §4：仅在主任务读出端复用对照网络的活动分支，字段组和每周状态不读取它。
+    pwm_volume: str = "off"
 
     def __post_init__(self) -> None:
         if (self.pwm not in ("off", "block", "factored", "local")
@@ -148,6 +150,11 @@ class ModelConfig:
                 or type(self.pwm_state) is not bool or type(self.pwm_causal) is not bool
                 or type(self.pwm_bridge_mean) is not bool or type(self.pwm_readout_mean) is not bool):
             raise ConfigError("03 §1：PWM 的跨期通道、分组或布尔开关无效")
+        if (self.pwm_volume not in ("off", "full", "total", "profile", "zero", "sorted")
+                or (self.pwm_volume != "off" and (
+                    self.activity != "qualified" or self.pwm != "factored" or self.pwm_state
+                    or not self.pwm_causal or self.use_shortcut or self.tasks not in ((), ("drop_50",))))):
+            raise ConfigError("04 §4：活动读出对照只接受有效次数、原定主任务和关闭捷径的因果组均值网络")
         if (self.pwm_axis not in ("off", "linked", "weights", "values", "shared", "pooled")
                 or (self.pwm_axis != "off" and (self.pwm != "factored" or self.pwm_state or not self.pwm_causal))):
             raise ConfigError("04 §4：分组跨周注意力须使用无独立状态令牌的因果分解网络")
@@ -183,7 +190,8 @@ class ModelConfig:
             return
         if (self.input_layer != "columns" or len(self.tasks) > 1 or self.repertoire_train_ends
                 or any((self.window_encoder, self.daily_encoder, self.hinge, self.moe))
-                or any(x != "off" for x in (self.activity, self.listen_mode, self.hierarchy,
+                or (self.activity != "off" and self.pwm_volume == "off")
+                or any(x != "off" for x in (self.listen_mode, self.hierarchy,
                                               self.behavior, self.residual, self.repertoire,
                                               self.direct, self.taste, self.ordinal, self.first_week))):
             raise ConfigError("04 §2：PWM 首阶段只接受通用逐列输入和单个主任务")
@@ -207,6 +215,8 @@ class ModelConfig:
         if self.first_week == "off":
             # 旧配方、省略此字段的权重继续沿用原先摘要。
             out.pop("first_week")
+        if self.pwm_volume == "off":
+            out.pop("pwm_volume")
         if self.pwm_axis == "off":
             out.pop("pwm_axis")
         if self.pwm_pool == "off":

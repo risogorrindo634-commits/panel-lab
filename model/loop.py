@@ -35,6 +35,7 @@ from model.joint import AnchorBatches, joint_loss
 from model.first_week import objective as first_week_loss
 from model.ordinal import objective as ordinal_loss
 from model.net import PanelNet
+from model.norm import QuantileBins
 from panel_io.meta import meta_fingerprint
 from panel_io.reader import PanelReader
 
@@ -277,6 +278,63 @@ def eligible_history_loss(model: PanelNet, batch: TensorBatch, target: str) -> t
     return per_row.sum() / (count > 0).float().sum().clamp_min(1), count.sum()
 
 
+def _fit_in_parallel(norm, readers) -> bool:
+    """03 §4.1：限制分片并发和主机临时统计量。超出估算阈值时仍走逐窗流式。"""
+    if not 2 <= len(readers) <= 5 or len({id(r) for r in readers}) != len(readers):
+        return False
+    if any(not isinstance(r, PanelReader) or r.task is not None or r.split is not None
+           or r.auxiliary or r.shuffle for r in readers):
+        return False
+    # 只保留批的矩，不留整窗特征。均值、平方和用双精度，出席计数只保留每周一个值。
+    batches = sum(len(r) for r in readers)
+    per_batch = norm.n_periods * (1 + 2 * norm.n_cols) + 3 * norm.static.n_cols
+    moments = batches * (8 * per_batch + 2048)
+    histograms = len(readers) * norm.bins.counts.numel() * 8
+    # 约束同时解码的批及双精度、分箱中间值。此处是保守分流条件，实测峰值另由执行端记录。
+    cells = sum(r.batch_size for r in readers) * (norm.n_periods * norm.n_cols + norm.static.n_cols)
+    return batches <= 8192 and max(moments, histograms) <= 256 * 2**20 and cells * 64 <= 768 * 2**20
+
+
+def _fit_windows(model, readers) -> dict[str, int]:
+    """01 §9、03 §3：五窗的读取器独立，浮点累加保序。训练与验证的迭代器不参与。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    norm = model.norm
+
+    def batches(reader):
+        seen = 0
+        for batch in iter_tensor_batches(reader, torch.device("cpu")):
+            if batch.label is not None:
+                raise TrainError("01 §9：统计拟合只接受无标签特征")
+            seen += 1
+            yield batch._replace(numeric=model.numeric_columns(batch.numeric))
+        if seen != len(reader):
+            raise TrainError("01 §9：统计拟合批数与登记读取器不符")
+
+    def first(reader):
+        return [norm.batch_moments(batch) for batch in batches(reader)]
+
+    def second(reader):
+        # 分箱用 0/1 掩码计数，窗内和窗间均为双精度整数。先私有累积，主线程再合并。
+        bins = QuantileBins(norm.n_cols, norm.bins.n_bins)
+        norm.fill_histogram(bins, batches(reader))
+        return bins.counts
+
+    # map 的结果顺序就是原顺序。任何一窗出错，退出线程池并传播异常，不进入训练。
+    with ThreadPoolExecutor(max_workers=len(readers)) as pool:
+        windows = list(pool.map(first, readers))
+        counts = {"norm_stats": sum(map(len, windows)), "bins": 0}
+        norm.fit_moments(part for window in windows for part in window)
+        del windows
+        if norm.bins.enabled:
+            norm.bins.reset()
+            for counts_for_window in pool.map(second, readers):
+                norm.bins.counts.add_(counts_for_window)
+            counts["bins"] = counts["norm_stats"]
+        norm.bins.finalize()
+    return counts
+
+
 def fit_normalizer(
     model: PanelNet, readers: Iterable[PanelReader], device: torch.device
 ) -> dict[str, int]:
@@ -291,6 +349,8 @@ def fit_normalizer(
     账，重新迭代一遍不改变「读了哪些数据、截止期是多少」。
     """
     readers = list(readers)
+    if device.type == "npu" and _fit_in_parallel(model.norm, readers):
+        return _fit_windows(model, readers)
     counts = {"norm_stats": 0, "bins": 0}
 
     def batches(key: str) -> Iterator[TensorBatch]:
