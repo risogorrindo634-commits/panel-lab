@@ -11,6 +11,7 @@
 - 首页和路线页并列展示两条真实研究的[进度](https://risogorrindo634-commits.github.io/panel-lab/#home)、证据时间和下一步。跨期验证分开计执行与比较，五窗训练只计成功结算的任务。两者都不等同于实时设备占用。首页优先显示有执行快照的最新一轮。只有预登记时，首页保留上一轮数据。各轮不混合计算。
 - 首轮三种子均值引用[研究回顾](../pwm/yambda-01.md)。只有配置、种子、回执摘要和训练内分数与原记录逐项匹配时才显示这段回顾。换一份已核验的报告也不能借用原结论。
 
+- [任务可预测性](https://risogorrindo634-commits.github.io/panel-lab/#routes/predictability)单列为证据分析，没有训练队列。仅当已绑定轮次的训练内强树依据齐全，才用选参报告的三种子 AUC 均值 b 推算目标。严格领先 0.200 要求单网均值超过 b + 0.200。若 b < 0.800，至少要取得从 b 到满分这段距离的 0.200 / (1 − b) 以上，等号不够。若 b ≥ 0.800，严格领先已不可能。两档假设数值和早期诊断均不参加研究判定。
 - 顶部按阅读任务组织。研究路线页并列 Yambda 单网与强树、用户状态演化模型。真实训练探索和跨期验证分别立项，图中没有把二者串成自动晋级。保留 `#round` 和 `#pwm` 的详情链接。
 - 时间线和决策回放的“研究记录”可以在训练探索、跨期验证、PWM 合成验证与五窗训练间切换。跨期验证的[执行顺序](https://risogorrindo634-commits.github.io/panel-lab/#timeline/round)只列实际结算，路由[决策规则](https://risogorrindo634-commits.github.io/panel-lab/#decisions/round)只在回传核验后展示逐期结论。PWM 的[分支先后](https://risogorrindo634-commits.github.io/panel-lab/#timeline/pwm)和[两步回放](https://risogorrindo634-commits.github.io/panel-lab/#decisions/pwm)分开标明并发、未触发和事后提案。
 - 研究总览的数字只统计 Yambda 训练探索。按问题列出预期、观察、限制、决定和可能的反证。数值来自固定末轮报告，箭头使用原值方向。打开单次训练可反向查到所有引用。无成绩的失败尝试不能补零。
@@ -108,3 +109,9 @@ Yambda 跨期进度在独立的核对端从已知研究计划提取，不把别�
 五窗训练的首轮用 `--pilot` 传入，第二轮另用 `--bridge`，第三轮再用 `--grouping`。第四轮起按执行顺序逐份追加 `--followup`。各自只认本轮的任务图、预登记配方顺序和三枚种子。后续各轮必须有已核验的前序记录，拒绝借用旧回执、在核验前夹带分数或错用参数量不匹配的对照。进度只含核对时间、执行状态、退出码和费用。回传核验完成后增加末轮 AUC、AP、预期步数、参数量、显存峰值和回执摘要。构建器检查枚举、范围和组合关系，来源仍由独立执行端验证。不得用自填的 `verified` 代替回传。
 
 重要阶段结算后显式重建、复核并发布静态快照。打开的页面每 90 秒或回到前台时检查最新版本。**数据时间是源端最后核对时间**，不等于浏览器刷新时间。遇到旧快照、网络中断或版本变化时提示用户。没有向训练服务器开放接口，也没有把访问令牌放进网页。回退时在静态分支用新提交恢复上一份已复核的完整文件集，保留历史。
+
+### 按研究目的追踪假设
+
+总览把用户状态演化问题分成[字段表示](https://risogorrindo634-commits.github.io/panel-lab/#routes/branches/field)、[行为轨迹](https://risogorrindo634-commits.github.io/panel-lab/#routes/branches/trajectory)、[跨周记忆](https://risogorrindo634-commits.github.io/panel-lab/#routes/branches/time)和[任务信号](https://risogorrindo634-commits.github.io/panel-lab/#routes/branches/target)。这是研究问题的分类。每项只按最新一轮计进度，保留该问题下每轮的假设、反例、实验与决策入口。前面三轮的结构验证仍可在研究路线页回看。
+
+每轮对 GBDT 的差值固定取事先约定的主候选，对照沿用逐轮核对过的训练留出。没有对齐回执时保留空缺。首组消融反映单项设计影响，不能用它替代对强树的差值。两者都不能用作跨期判定。
