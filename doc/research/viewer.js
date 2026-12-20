@@ -430,8 +430,8 @@ function researchTopics(){
    groups[state].push({id,name,title,r,stage})
  })
  groups.reviewed.sort((x,y)=>followups.indexOf(y.r)-followups.indexOf(x.r))
- // 12–15 为近期提出的任务读出、时间路径和两项 Transformer 机制。顺序只表示研究优先级。
- const order=[12,13,14,15,9,10,11,6]
+ // 12–16 包含任务读出、时间路径、两项 Transformer 机制和两条支线的交叉检验。顺序只表示研究优先级。
+ const order=[12,13,14,15,16,9,10,11,6]
  const rank=x=>order.includes(x.id)?order.indexOf(x.id):order.length+x.id
  groups.pending.sort((x,y)=>rank(x)-rank(y))
  return groups
@@ -461,7 +461,7 @@ function researchHome(){
    '<div class="question-columns"><div><h3>执行与核验中 <span>'+g.active.length+'</span></h3>'+(current||'<p>暂无在途实验。</p>')+
    (g.stopped.length?'<h3>已停止 <span>'+g.stopped.length+'</span></h3>'+chips(g.stopped):'')+'</div>'+
    '<div><h3>待验证 <span>'+g.pending.length+'</span></h3>'+chips(g.pending)+lead+'</div>'+
-   '<div><h3>已核验 <span>'+g.reviewed.length+'</span></h3>'+chips(g.reviewed)+'<p>仅含训练内结果，保留负结果。</p></div></div>'+note+'</section>'
+   '<div><h3>已核验 <span>'+g.reviewed.length+'</span></h3>'+chips(g.reviewed)+'<p>仅含训练内结果，保留负结果。</p></div></div>'+note+trainingTreeEvidence()+'</section>'
 }
 
 function directionsHome(){
@@ -500,6 +500,58 @@ function treeDifferences(info,arm){
  const rows=info.rows.filter(r=>r.arm===arm)
  if(rows.length!==seeds.length||rows.some((r,i)=>r.seed!==seeds[i]))return null
  return rows.map((r,i)=>r.val_auc-treeSource.scores[i])
+}
+
+// 04 §3–4。只汇总按批对齐过的留出差值。按模型名去重，主候选标记保留历史位置，不用旁支替换。
+function trainingTreeTally(){
+ if(!treeSource?.coverage?.length)return null
+ const rounds=primaryRounds(), seen=new Map(), matched=treeSource.coverage
+ let primaries=0,above=0
+ for(const [i,[study]] of matched.entries()){
+   const next=rounds[i]
+   if(!next)return null
+   const [key,,tag,primary,run]=next
+   if(!run||run.study!==study||!treeEligible(run))return null
+   const info=i===0?bridgeDesign:i===1?groupingDesign:followups[i-2].design
+   if(info[2][0]!==primary||run.rows.length!==info.length*seeds.length)return null
+   for(const [arm,description] of info){
+     const delta=treeDifferences(run,arm)
+     if(!delta||!delta.every(Number.isFinite))return null
+     const gain=treeMean(delta), name=i<2?description.split(' · ')[0]:description
+     const trace=JSON.stringify(run.rows.filter(x=>x.arm===arm)
+       .map(x=>[x.seed,x.parameters,x.expected_steps,x.val_auc,x.val_ap]))
+     if(seen.has(arm)){
+       if(seen.get(arm).trace!==trace)return null
+     }else seen.set(arm,{arm,name,trace,gain,key,delta,first:i+2,primary:arm===primary})
+     if(arm===primary){
+       if(name!==tag)return null
+       primaries++
+       if(gain>0)above++
+     }
+   }
+ }
+ const rows=[...seen.values()].filter(v=>v.arm.startsWith('pwm_'))
+ if(!rows.length||primaries!==matched.length)return null
+ const positive=rows.filter(r=>r.gain>0)
+ return {rounds:primaries,above,count:rows.length,positive,
+   consistent:positive.filter(r=>r.delta.every(x=>x>0)).length,
+   target:rows.filter(r=>r.gain>0.200).length,through:matched.length+1}
+}
+function trainingTreeEvidence(){
+ const s=trainingTreeTally()
+ if(!s)return ''
+ const title='多少个模型的 AUC 高于强树？'
+ const data=s.positive.map(v=>'<li>'+a('pwm/'+v.key,'第 '+v.first+' 轮 · '+safe(v.name))+
+    '<span>'+(v.primary?'主候选':'消融')+'</span><b>'+signed(v.gain)+'</b>'+
+    '<span>'+v.delta.filter(x=>x>0).length+' / 3 个种子较高</span></li>').join('')
+ return '<section class="tree-tally" aria-label="训练内对强树的进展">'+
+    '<div class="linehead"><h3>'+title+'</h3>'+a('pwm/baseline-guide','强树 AUC '+num(treeMean(treeSource.scores))+' 的来源 →')+'</div>'+
+    '<p>第 2 至 '+s.through+' 轮，<b>'+s.above+' / '+s.rounds+'</b> 个主候选平均 AUC 较高。'+
+    '计入消融并去重，'+s.count+' 个状态模型中，<b>'+s.positive.length+' 个</b>均值较高，<b>'+s.consistent+
+    ' 个</b>在三个种子上都较高。平均 ΔAUC 严格超过 +0.200 的有 <b>'+s.target+' 个</b>。</p>'+
+    (data?details('查看均值较高的配置和对应实验',sub('按首次出现的轮次列出配置和当时的用途。ΔAUC 为同种子相减后取均值。E 和 J 单列为神经网络对照。')+
+       '<ul class="tree-tally-list">'+data+'</ul>'):'')+
+    sub('同一第 19 周留出反复用于选优。这里只统计已配齐强树依据的契约 1.5 轮次，不能替代跨期双树与独立锁定。')+'</section>'
 }
 function treeSummary(info,arm,tag){
  const delta=treeDifferences(info,arm)
@@ -874,7 +926,12 @@ const studies=[
   '把同一个 Transformer 块执行两遍。第二次同期注意力可以更新查询键、值或两者。另用每一组相同的平均改变量做对照。',
   '更新两者的主候选须在三个种子的 AUC 和 AP 上超过原方案、同样计算两次但注意力仍用原始输入的对照、共享改变量的对照，且不全面落后 J。',
   '第十轮只有一个分解块，同期交互发生在跨周传递之前。再做一次允许用前一次的输出重新计算注意力，主体乘加翻倍，参数量不变。',
-  'https://arxiv.org/abs/1807.03819','Universal Transformers']
+  'https://arxiv.org/abs/1807.03819','Universal Transformers'],
+ ['总量与周变化','已知有效播放总量，相邻两周的变化还能增加信息吗？','配对提案',
+  '把计数总量读出和一周变化投影交叉。用相同参数量的两周水平投影，区分显式做差和多一条输入路径。六个状态模型都保留同一层因果 Transformer。',
+  '组合 VD 的 AUC 对训练内强树须三次均提高。相对总量 AV、单周差分 D1、等参数两周水平组合 VA，三个种子的 AUC 和 AP 都提高才继续。否则保留 AV 作为本支复核参照。',
+  '第 11 轮 AV 对基础结构 N 的平均 ΔAUC 为 +0.001162。第 4 轮 D1 对 N 为 +0.000781，但 D1 对两周水平 A1 的 AUC 和 AP 方向不一致。单项差值不能相加预测组合收益。',
+  'https://github.com/risogorrindo634-commits/panel-lab/blob/dd085e5b1a3f61c8a2ae527f82009dc3ea2d3bd7/doc/pwm/yambda-11.md','计数消融与训练内强树']
 ]
 // 04 §4。前两批由早期专页展示。与后续的登记清单合并，复用逐种子配对，不按最高分筛选。
 const initialPairs={"bridge":[["M","S"],["Lm","Ls"],["M","S","Lm","Ls"],["M","Lm"],["S","Ls"],["R","S"],["B","M"],["B","R"],["N","B"]],"grouping":[["G","N"],["G","U"],["N","U"]]}

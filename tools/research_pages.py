@@ -22,6 +22,7 @@ REVIEWED = "e2275b200368decea51ba40d76c6aeeb46e2690465c85d9b6519bcefa6700dcf"
 # 纯合成验证另有一份可公开的聚合摘录，固定两期、三种子和两张卡。禁止把日志嵌入网页。
 PWM_REVIEWED = "fab063661d237f20c0e4b1b5c4526ce39831a884e5dc18e582f699759267a34c"
 SEEDS = (17, 29, 43)
+TOPIC_COUNT = 16
 # 00§5.3：只展示本次实机重建的任务图，不能把合成卡或另一批训练的状态套上来。
 PILOT_STUDY = "b98f05b3980ae27a0fe297c3cc8c1bc831c657e234b838ee649f120dc44fa2df"
 PILOT_ARMS = ("joint_E", "joint_J", "pwm_base", "pwm_single", "pwm_mean", "pwm_block", "pwm_no_conv")
@@ -245,7 +246,7 @@ def _validate_training(pilot, study, arms):
 
 
 # 07 §5.4：发布脚本只认已复核的研究问题、配方顺序和任务图，不接受执行端的自由文本。
-PLAN_DIGEST = "e5ece675f98ef628b2127130ddf03dd9e00455d5db6979302225cb6a1de0b990"
+PLAN_DIGEST = "055466734b7c52fe354b199368a8cd5a6f722fcf2dfdb8a04bab19af67ea4880"
 
 
 def _plans(raw):
@@ -259,7 +260,7 @@ def _plans(raw):
             v = plan[field]
             require(type(v) is str and re.fullmatch(pattern, v) and v not in seen, "路线、任务图或发布版本重复或无效")
             seen.add(v)
-        numeric(plan["topic"], 1, 15, integer=True)
+        numeric(plan["topic"], 1, TOPIC_COUNT, integer=True)
         numeric(plan["steps"], 1, 2**53 - 1, integer=True)
         names, labels = set(), set()
         for arm, label, explanation, size in plan["design"]:
@@ -281,7 +282,7 @@ def _plans(raw):
 # 每轮绑定整批公开的配方名、种子、回执、AUC 与 AP。补录不改变预登记选优条件。
 # 只绑定当时复核的两轮，不跟随其他来源的进度数据切换。
 TREE_INITIAL = (BRIDGE_STUDY, GROUPING_STUDY)
-TREE_DIGEST = "124eab7a06f4ab8b91718a03aa65831c30d0db6f21cfb6766391a00c3e5484af"
+TREE_DIGEST = "0ea7596123af41d2423b1a9dc95b02311d4f8fd824e7174a72c94bf3f9a27bf5"
 
 
 def _tree_reference(raw, plans):
