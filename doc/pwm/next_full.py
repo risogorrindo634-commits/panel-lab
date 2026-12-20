@@ -37,7 +37,7 @@ class Core(nn.Module):
         super().__init__()
         self.panel, self.options = panel, options
         self.tokenizer = FieldTokenizer(panel, options)
-        self.backbone = Backbone()
+        self.backbone = Backbone(options.attention)
         self.value_head = ValueHead(len(panel.columns))
         self.cell_head = MaskedCellHead(self.tokenizer.groups)
         self.event_head = nn.Linear(D, len(panel.events)) if panel.events else None

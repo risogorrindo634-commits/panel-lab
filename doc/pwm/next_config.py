@@ -109,11 +109,13 @@ class Options:
     readout: str = "query"
     init: str = "pretrained"
     auxiliary: float = 0.1
+    attention: str = "joint"
 
     def __post_init__(self):
         check(isinstance(self.drop_columns, tuple) and all(map(_name, self.drop_columns))
               and len(set(self.drop_columns)) == len(self.drop_columns), "剔除列须为不重复的列名")
         check(self.grouping in ("prefix", "single"), "不支持 arch.grouping")
+        check(self.attention in ("joint", "factored"), "不支持 arch.attention")
         check(type(self.chunk_size) is int and self.chunk_size > 0, "arch.chunk_size 必须为正整数")
         check(_weight(self.mask_prob) and self.mask_prob <= 1 and _weight(self.mcm_weight), "遮蔽参数不合法")
         check(self.readout in ("query", "last_state", "mean_state"), "不支持 sft.readout")
@@ -124,7 +126,7 @@ class Options:
             "arch": dict(d_model=256, layers=6, heads=8, ffn_mult=2.6667, dropout=0.1, numeric="ple",
                          num_bins=32, field_dim=16, grouping=self.grouping, max_group_size=32, max_groups=24,
                          chunk_size=self.chunk_size, value_target="binned", max_horizon=2, max_periods=64,
-                         calendar=False, missing_value=-101, drop_columns=list(self.drop_columns), attention="joint",
+                         calendar=False, missing_value=-101, drop_columns=list(self.drop_columns), attention=self.attention,
                          label_embed="linear", label_classes=64, temporal_contrast="none", zero_row_embed=False),
             "pretrain": dict(horizons=[1, 2], w_value=1, w_event=1, w_horizon=0.5,
                              field_mask_prob=self.mask_prob, w_mcm=self.mcm_weight, hl_gauss_sigma=0.75,
@@ -146,7 +148,7 @@ class Options:
         a, p, s = doc["arch"], doc["pretrain"], doc["sft"]
         check(type(a["drop_columns"]) is list, "arch.drop_columns 须为列表")
         parsed = cls(tuple(a["drop_columns"]), a["grouping"], a["chunk_size"], p["field_mask_prob"],
-                     p["w_mcm"], s["readout"], s["init"], s["aux_pretrain_weight"])
+                     p["w_mcm"], s["readout"], s["init"], s["aux_pretrain_weight"], a["attention"])
         for section, options in parsed.document().items():
             for key, expected in options.items():
                 actual = doc[section][key]

@@ -231,7 +231,7 @@ def test_exact_json_and_unsupported_nondefaults(tmp_path):
     assert Options.load(path) == Options()
     assert json.loads(path.read_text()) == Options().document()
     bad = tmp_path / "options.json"
-    for section, name, value in [("arch", "calendar", 0), ("arch", "attention", "factored"),
+    for section, name, value in [("arch", "calendar", 0), ("arch", "attention", "unrestricted"),
                                  ("arch", "d_model", 512), ("pretrain", "w_jepa", 1),
                                  ("sft", "rank_weight", 1), ("train", "bf16", True),
                                  ("sft", "supervision", "each")]:
@@ -270,7 +270,7 @@ def test_smoke_acceptance(tmp_path):
 def test_control_costs_and_shared_initialization(tmp_path, example):
     from doc.pwm.next_controls import CONTROLS
 
-    assert [name for name, *_ in CONTROLS] == ["full", "no_aux", "random", "last", "mean", "single", "no_mask"]
+    assert [name for name, *_ in CONTROLS] == ["full", "no_aux", "random", "last", "mean", "single", "no_mask", "factored"]
     config = {k: c for k, _, _, c, _ in CONTROLS}
     assert config["random"] == replace(config["no_aux"], init="random")
     assert config["no_aux"] == replace(config["full"], auxiliary=0)
