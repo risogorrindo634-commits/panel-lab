@@ -49,7 +49,7 @@ Yambda 5B，主标签 `drop_50`。训练窗截至第 11、13、15、17、19 周�
 问题摘要 `8b3eb0f8eac415513d507a91a4d6affc6db43c595fb99747ebd05a9b24d3a0a1`，类别与配方摘要 `a1d00b975844eb31cb18ed0bca8f731be1bb659a0b5b5d1f171949fce85b45e1`。只复算提案、人工反例及执行端已核验的训练回传。
 
 ```bash
-python3 -B -m doc.pwm.pilot --recipes "$PWD/recipes"
+python3 -B -m doc.pwm.pilot --volume --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_volume.py tests/test_m9_device_pool.py tests/test_m9_intake.py
 python3 -B -m doc.pwm.bridge_review --volume --code "$PWD" --feedback "$INBOX/round-1.json"
 ```
