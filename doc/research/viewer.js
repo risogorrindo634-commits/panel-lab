@@ -2281,6 +2281,7 @@ function interactions(){
  healthEvents(main)
  main.addEventListener('change',event=>{
    const menu=event.target
+   if(menu.matches('select[data-samples]')){sysChange(menu);return}
    if(menu.id!=='fork-compare')return
    const area=menu.closest('[data-measures]'),node=pathModel().nodes.find(n=>n.code===area.dataset.measures)
    if(!node||!node.known||!Object.hasOwn(node.arms,menu.value)||node.tag===menu.value)return
