@@ -1,0 +1,230 @@
+// 07§5.4。观测不驱动调度。卡时、累计 CPU 时间和设备采样分别展示。
+let monitorData
+const sysClock=t=>Number.isInteger(t)?stamp(new Date(t*1000).toISOString()).slice(5):'—'
+const sysPct=x=>Number.isFinite(x)?num(x,2)+'%':'—'
+const sysFraction=(x,n)=>n?sysPct(100*x/n):'—'
+const sysDataset=k=>({yambda_5b:'Yambda 5B',vk_lsvd:'VK-LSVD'})[k]
+function sysDuration(n){
+ if(!Number.isFinite(n))return '未采集'
+ if(n<60)return num(n,1)+' 秒'
+ const t=Math.round(n)
+ return [t>=3600?Math.floor(t/3600)+' 小时':'',Math.floor(t/60)%60+' 分',t%60+' 秒'].filter(Boolean).join(' ')
+}
+function sysPrep(i){
+ const [dataset,mode,weeks]=systemCatalog.preparations[i]
+ return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期'})[mode]
+}
+function sysItem(key){
+ if(!monitorData?.batches.length)return null
+ const list=monitorData.batches
+ const i=key?systemCatalog.studies.findIndex(t=>t.key===key):list.length-1
+ if(!list[i])return null
+ const spec=systemCatalog.studies[i], b=list[i]
+ const diag=b.pools.some(s=>s.some(x=>x[0]<=spec.diagnostic_until))
+ const regular=b.pools.some(s=>s.some(x=>x[0]>spec.diagnostic_until))
+ return {spec,b,diag,regular,run:b.progress,q:systemMonitor.queue(b.progress)}
+}
+function sysTabs(kind,item){
+ return `<div class="sys-tabs" aria-label="已登记的不同窗口">${monitorData.batches.map((_,i)=>{
+   const s=systemCatalog.studies[i]
+   return `<a href="#${kind}/${s.key}"${s===item.spec?' aria-current="page"':''}>${sysPrep(s.prep)}</a>`
+ }).join('')}</div>`
+}
+function sysState(run){
+ return badge(run.stop?'执行停止':run.verified?'整批核验完成':overdue(run)?'快照已过 2 小时':'进度快照',
+    run.stop?'bad':run.verified?'good':'warn')
+}
+function sysQueue(item){
+ const {run,q}=item
+ const completed=q.settled+q.failed
+ return `<div class="sys-queue">${sysState(run)}
+   <span>排队 <b>${q.queued}</b></span><span>预留 <b>${q.reserved}</b></span>
+   <span>在途 <b>${q.started}</b></span><span>结算 <b>${completed} / ${run.rows.length}</b></span>
+   <span>失败 <b>${q.failed}</b></span><span>已结算 <b>${completed?num(q.cost,3):'—'}</b> 卡时</span></div>`
+}
+function windowProgress(){
+ const item=sysItem(),{spec,run,q}=item
+ return `<div class="route-progress"><div class="route-meta">${sysState(run)}<span>测试查询 ${run.queries} 次</span>
+ <time datetime="${safe(run.date)}">${routeClock(run)} 北京时间</time></div>
+ ${progressLine(sysPrep(spec.prep)+'已结算',q.settled+q.failed,run.rows.length)}
+ <p>窗口改变后，VD 相对 AV 的差分收益是否稳定？在途 ${q.started} 项，排队 ${q.queued} 项。比较只在本批训练内留出进行。</p>
+ <p>${a('pwm/window-study/'+spec.key,'窗口复验 →')}　${a('system-monitor/'+spec.key,'系统监控')}　${a('pwm/weekpair','原五窗证据')}</p></div>`
+}
+function windowPage(k){
+ const item=sysItem(k)
+ if(!item)return intro('用户状态演化模型','窗口复验','当前快照尚未收录这个窗口。'+a('pwm/weekpair','查看原五窗证据'))
+ const {spec,run}=item
+ const weeks=systemCatalog.preparations[spec.prep][2]
+ const design=plans.find(x=>x.key===spec.design).design
+ const matrix=design.map(([arm,label,desc])=>{
+   const rows=run.rows.filter(r=>r.arm===arm)
+   return [`<b>${safe(label)}</b> · ${safe(desc)}`,...rows.map(r=>run.verified?
+     num(r.val_auc)+' / '+num(r.val_ap):pilotState[r.state]),
+     rows.some(r=>r.card_hours!=null)?num(rows.reduce((s,r)=>s+(r.card_hours??0),0),3):'—']
+ })
+ const base='窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。原五窗强树未在这个窗口范围重建，暂不报告对树收益。'
+ const contrasts=run.verified?windowPairs(run,design,spec):tip('只显示执行进度',
+   '完整回传核验前不展示任何单次指标。失败尝试的结算卡时计入成本。')
+ return `<section class="sys">${intro('用户状态演化模型 · 训练内留出','窗口复验',base)}
+ ${sysTabs('pwm/window-study',item)}
+ <div class="linehead"><h2>${sysPrep(spec.prep)}</h2>${a('system-monitor/'+spec.key,'查看系统监控 →')}</div>
+ <p>契约 ${safe(spec.version)} · ${code(spec.task)} · 训练截止周 ${weeks.map(w=>'W'+w).join('、')} · 预登记主候选 VD</p>
+ ${sysQueue(item)}
+ <p class="note">队列更新于 ${stamp(run.date)} 北京时间。在途包括数据准备和等待核账，测试查询 ${run.queries} 次。</p>
+ ${contrasts}
+ <div class="linehead"><h2>逐种子记录</h2>${a('pwm/weekpair','五窗实验设计 →')}</div>
+ ${table(['配置',...seeds.map(s=>'种子 '+s+(run.verified?' · AUC / AP':'')),'结算卡时'],matrix)}
+ ${details('登记与核对依据',`<p>代码 ${ext(repo+'/tree/'+spec.release,spec.release.slice(0,10))}</p>
+ <p>提案摘要 ${code(spec.proposal)}</p><p>任务图摘要 ${code(run.study)}</p>`)}
+ </section>`
+}
+function windowPairs(run,design,spec){
+ const primary=run.rows.filter(x=>x.arm===spec.primary)
+ const summary=design.filter(([arm])=>arm!==spec.primary).map(([arm,label])=>{
+   const rows=run.rows.filter(x=>x.arm===arm)
+   const diff=(name,i)=>primary[i][name]-rows[i][name]
+   const mean=name=>seeds.reduce((s,_,i)=>s+diff(name,i),0)/seeds.length
+   return ['VD 对 '+safe(label),...seeds.map((_,i)=>signed(diff('val_auc',i))),signed(mean('val_auc')),signed(mean('val_ap'))]
+ })
+ return `<h2>主候选与配对对照</h2>${sub('只汇总同批已核验的种子差值。没有时间外或锁定判定。')}
+ ${table(['配置',...seeds.map(s=>s+' · ΔAUC'),'平均 ΔAUC','平均 ΔAP'],summary)}`
+}
+function systemTeaser(){
+ const item=sysItem()
+ if(!item)return ''
+ const r=systemMonitor.report(item.b,item.spec,0,-1,!item.regular)
+ return `<a class="sys-teaser" href="#system-monitor"><b>系统监控</b>
+ <span>${sysPrep(item.spec.prep)} · ${item.q.started} 项在途 / ${item.q.queued} 项排队</span>
+ <span>${r.end?sysClock(r.end)+' 前'+(item.regular?'常规':'短时')+'采样 · AI Core 均值 '+sysPct(r.load):'无设备读数'}</span>
+ <b>查看详情 ↗</b></a>`
+}
+function sysPrepTable(){
+ const labels={done:'完成',running:'仍在准备',failed:'已失败'}
+ const rows=monitorData.preparations.flatMap((x,i)=>{
+   if(!x)return []
+   const [from,to,state,cpu]=x
+   return [[sysPrep(i),labels[state],sysClock(from),sysClock(to)+(state==='running'?' 采样':''),sysDuration(to-from),sysDuration(cpu)]]
+ })
+ return `<div class="linehead"><h2>数据处理耗时</h2><span class="id">训练前 · 独立作业</span></div>
+ ${sub('从准备作业启动到退出或采样时为止，包含读取、校验、转换与导出。各作业可能同时运行。准备完成不代表已训练。')}
+ ${rows.length?table(['数据与窗口','快照状态','开始','截止','已用墙钟','已观测 CPU 核时长'],rows):sub('暂无准备作业摘要。')}`
+}
+function sysPhases(b){
+ const phases=b.phases.filter(Boolean)
+ if(!phases.length)return tip('训练内部阶段尚未计时',
+   '已发布的记录缺少输入初始化、数据暂存、归一化、设备初始化和训练循环的分段报告。不能用占卡时长倒推这些阶段。')
+ const labels=['输入初始化','数据暂存','归一化','设备初始化','训练循环']
+ return `<h3>训练内部分段</h3>${sub('只统计已回传的 '+phases.length+' / '+b.progress.rows.length+' 项，每段为一次训练的平均墙钟耗时。')}
+ ${table(['阶段','平均耗时'],labels.map((k,i)=>[k,sysDuration(phases.reduce((v,p)=>v+p[i],0)/phases.length/1000)]))}`
+}
+function sysPlot(group,kind,report){
+ const {i,rows}=group,w=404,h=138,left=44,right=388,base=108,top=12
+ const start=report.start,end=report.end
+ const x=t=>left+(right-left)*(end>start?(t-start)/(end-start):0.5)
+ const items=kind==='core'?
+   [['设备利用率',r=>r[2]?r[4]/r[2]:null],['本轮占卡率',r=>r[2]?100*r[3]/r[2]:null]]:
+   [['平均占用 CPU 核数',r=>r[9]&&r[10]?r[11]/r[9]:null]]
+ const max=kind==='core'?100:Math.max(1,...rows.map(r=>Math.ceil(items[0][1](r)??0)))
+ const y=v=>base-(base-top)*v/max
+ const grid=[0,max/2,max].map(k=>`<text x="36" y="${y(k)+4}" text-anchor="end">${k}${kind==='core'?'%':''}</text>
+ <path d="M${left} ${y(k)} H${right}"/>`).join('')
+ const traces=items.map(([label,get],j)=>{
+   let prev=null
+   return `<g class="sys-line${j}">${rows.map(row=>{
+     const v=get(row)
+     if(v===null){prev=null;return ''}
+     const point=x(row[0])+' '+y(v)
+     const path=prev&&row[0]-prev.t<=report.step*1.5?`<path d="M${prev.point} L${point}"/>`:''
+     prev={t:row[0],point}
+     return path+`<circle cx="${x(row[0])}" cy="${y(v)}" r="2.7"><title>${time(row[0])} ${label} ${num(v,2)}${kind==='core'?'%':' 核'}</title></circle>`
+   }).join('')}</g>`
+ }).reverse().join('')
+ const title='节点 '+String.fromCharCode(65+i)+' · '+(kind==='core'?'NPU':'CPU')
+ const plot=`<svg role="img" viewBox="0 0 ${w} ${h}" aria-label="${title} 随时间的变化">${grid}${traces}
+ <text x="${left}" y="131">${time(start)}</text>${end>start?`<text x="${right}" y="131" text-anchor="end">${time(end)}</text>`:''}</svg>`
+ return `<figure><figcaption>${title}<span>${kind==='core'?
+   sysPct(group.seen?group.load/group.seen:null)+' 平均利用率':
+   group.cpu!==null&&group.duration?num(group.cpu/group.duration,2)+' 核均值':'无成对读数'}</span></figcaption>
+ ${rows.some(r=>items[0][1](r)!==null)?plot:sub('缺少该节点的有效读数。')}</figure>`
+}
+
+const sysCard=(title,value,note)=>`<article><h3>${title}</h3><strong>${value}</strong><p>${note}</p></article>`
+function sysDiagnosis(r){
+ if(!r.seen)return tip('设备观测不足','没有可计算的读数。无法判断空闲或阻塞。')
+ if(!r.own)return tip('没有采到本轮占卡','先核对队列、数据准备和设备初始化。无法据此判定任务已暂停。')
+ const idle=r.groups.filter(g=>g.seen&&!g.own)
+ const note=idle.length?'有 '+idle.length+' 个节点在这段时间没有采到本轮进程占卡。':''
+ return tip('排查建议',note+'可观测卡中本轮占卡率为 '+sysFraction(r.own,r.seen)+
+   '，有本轮进程的卡平均利用率为 '+sysPct(r.work)+'。'+
+   (r.work<25?'优先对照数据暂存、逐批读取和 CPU 耗时。':'结合节点曲线核对供数与计算节奏。')+
+   '仅凭采样无法定位具体瓶颈，25% 为观察提示值。')
+}
+function sysObservations(item,range){
+ const {spec,b,regular,diag}=item
+ const short=range==='diagnostic'||(!range&&!regular&&diag)
+ const minutes=range==='30'?30:0
+ const r=systemMonitor.report(b,spec,minutes,-1,short)
+ const filters=`<div class="sys-tabs" aria-label="观测时段">${[
+   ...(regular?[['all','常规采样'],['30','末 30 分钟']]:[]),...(diag?[['diagnostic','短时诊断']]:[])
+ ].map(([k,t])=>`<a href="#system-monitor/${spec.key}/${k}"${(short?k==='diagnostic':minutes?k==='30':k==='all')?' aria-current="page"':''}>${t}</a>`).join('')}</div>`
+ if(!r.end)return filters+tip('暂无设备观测','本段没有发布采样点。任务已启动也不能据此推断 NPU 利用率。')
+ const cards=`<div class="sys-kpi">
+ ${sysCard('AI Core 平均利用率',sysPct(r.load),r.seen+' 个有效卡次，含空闲卡')}
+ ${sysCard('本轮占卡率',sysFraction(r.own,r.seen),'本轮占用卡的 AI Core 均值 '+sysPct(r.work))}
+ ${sysCard('训练 CPU 时间',r.cpu===null?'—':num(r.cpu/60,1)+' 核分','用户态与内核态 · 匹配 '+r.linked+' / '+r.possible+' 个进程区间')}
+ ${sysCard('设备采样覆盖',r.coverage===null?'不完整':sysPct(r.coverage*100),'本轮占用卡的 HBM 使用率 '+(r.memory===null?'—':sysPct(100*r.memory)))}
+ </div>`
+ const summary=r.groups.map(g=>['节点 '+String.fromCharCode(65+g.i),g.n+' / '+g.expected,
+   g.latest?g.latest[1]+' 个':'—',g.latest?.[2]?g.latest[3]+' / '+g.latest[2]:'—',
+   sysFraction(g.own,g.seen),sysPct(g.own?g.work/g.own:null),
+   g.cpu!==null?sysDuration(g.cpu):'—',g.read===null?'—':num(g.read/1024,2),g.write===null?'—':num(g.write/1024,2)])
+ const points=r.groups.map(g=>details('节点 '+String.fromCharCode(65+g.i)+' · '+g.n+' 个采样点',g.n?table(
+   ['北京时间','进程数','占卡 / 可观测','AI Core','占用卡 AI Core','CPU 核秒','逻辑读 MiB','逻辑写 MiB'],
+   g.rows.slice().reverse().map(x=>[time(x[0]),x[1],x[2]?x[3]+' / '+x[2]:'—',sysPct(x[2]?x[4]/x[2]:null),
+   sysPct(x[3]?x[5]/x[3]:null),x[10]?num(x[11]/1000,2):'—',x[10]?x[12]:'—',x[10]?x[13]:'—'])):sub('未覆盖'))).join('')
+ return `<div class="linehead"><h2>计算资源</h2>${filters}</div>
+ <p class="sys-stamp">${sysClock(r.start)} 至 ${sysClock(r.end)} · 北京时间 ·
+ ${short?'已结束的短时诊断，每 15 秒一次，与常规样本分开':'每 '+r.step/60+' 分钟一次，断线不补采'} · 仅代表采样时段</p>
+ ${cards}${sysDiagnosis(r)}
+ <div class="linehead"><h2>设备与供数节奏</h2>
+ <div class="sys-legend"><span>AI Core / CPU</span><span>本轮占卡率</span></div></div>
+ <div class="sys-charts">${['core','cpu'].flatMap(k=>r.groups.map(group=>sysPlot(group,k,r))).join('')}</div>
+ ${sub('按节点分组。NPU 曲线采用设备计数，CPU 曲线采用相邻读数之间的平均占用核数。缺测留空。')}
+ ${table(['采样节点','观测点 / 预计','末次训练进程','末次占卡','平均占卡率','占用卡 AI Core','CPU 核时长','逻辑读 GiB','逻辑写 GiB'],summary)}
+ ${sub('逻辑读写含缓存和进程内其他文件操作，不能直接代表物理磁盘或网络吞吐。HBM 含设备运行环境开销。')}
+ ${points}`
+}
+function systemPage(k,range){
+ const item=sysItem(k)
+ const head=intro('运行观察 · 只读快照','系统监控',
+   '队列、训练进程与设备计算分别统计。页面只读取已公开快照，刷新不会访问训练机器。')
+ const missing=tip('未收录这段观测','未采样的历史保留为空。'+(k?'可返回最新批次。':'卡时不能反推出实际利用率。'))
+ if(!monitorData||!item)return head+missing+(monitorData?sysPrepTable():'')+(k?a('system-monitor','返回系统监控'):'')
+ const {run,spec}=item
+ return `<section class="sys">${head}${sysTabs('system-monitor',item)}
+ <div class="linehead"><h2>训练队列</h2>${a('pwm/window-study/'+spec.key,'查看逐项进度 →')}</div>
+ ${sysQueue(item)}
+ ${sub('队列核对于 '+stamp(run.date)+' 北京时间。在途含数据准备、设备初始化和等待结算，设备观测有独立时间范围。')}
+ ${sysObservations(item,range)}
+ ${sysPrepTable()}${sysPhases(item.b)}
+ ${details('指标定义与边界',`<p>每张卡的一次有效读数计一个卡次。实际利用率为驱动报告的 AI Core 百分比之和除以可观测卡次。本轮占卡要求该卡上有本轮训练进程。其他作业占用、设备异常及未读取的卡均不进分母。</p>
+ <p>设备采样覆盖按共同观测时段的预计卡次计算，无法涵盖采样开始以前或结束以后的时间。CPU 仅计区间两端身份一致的训练进程，不含其间退出或新进入的进程。前置作业单列。核时长可因多核并行而高于墙钟时长。</p>
+ <p>仅对同一窗口内的样本汇总。监控与正式计费、模型效果、停发和晋级判定相互独立。</p>
+ <p>快照摘要 ${code(monitorData.digest)}</p>${ext(repo+'/blob/main/doc/research/system.md','采样和核验方法')}`)}
+ </section>`
+}
+
+function windowDecision(key){
+ const {spec,run,q}=sysItem(key)
+ const design=plans.find(x=>x.key===spec.design).design
+ const summary=run.verified?windowPairs(run,design,spec):tip(run.stop?'执行已停止':'等待整批证据',
+   '已结算 '+(q.settled+q.failed)+' 项，失败 '+q.failed+' 项。完整指标核对之前不据此取舍。')
+ return `<section class="sys">${intro('窗口复验 · '+sysPrep(spec.prep),'决策回放',
+   '保持模型和种子配对，改变合法训练窗口。复验差分信号能否在新的监督范围内保留贡献。')}
+ <h2>当时的问题</h2>
+ <p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
+ <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>
+ <p>本批提案摘要 ${code(spec.proposal)} · 种子 ${seeds.join('、')}</p>
+ ${details('展开执行证据与限制',summary+sub('仅记录执行端已核验的训练内留出结果。决策记录尚未回传时不从页面推断继续或停止。'))}
+ <p>${a('timeline/window-study/'+spec.key,'查看这一批的逐项记录 →')}　${a('system-monitor/'+spec.key,'系统监控 →')}</p></section>`
+}

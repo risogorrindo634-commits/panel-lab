@@ -268,7 +268,7 @@ function healthPlot(curve,metric,byHours){
    const hit=Math.min(30,i>0?pos-sx(points[i-1]):30,i+1<points.length?sx(points[i+1])-pos:30)
    const target='<rect class="rh-focus" x="'+(pos-hit/2)+'" width="'+hit+'" y="16" height="157"/>'
    return (label?'<text x="'+pos+'" y="194" text-anchor="middle">'+mark+'</text>':'')+
-     '<a href="#timeline/'+t.r.key+'" aria-label="'+safe(tip)+'"><title>'+safe(tip)+'</title>'+target+dot+best+'</a>'
+     '<a href="#process/timeline/'+t.r.key+'" aria-label="'+safe(tip)+'"><title>'+safe(tip)+'</title>'+target+dot+best+'</a>'
  }).join('')
  return head+'<svg viewBox="0 0 486 211" role="group" aria-label="'+safe(title+' '+measure+'与'+axis)+'">'+
    grid+path('best')+(byHours?'':path('value'))+dots+'</svg></figure>'

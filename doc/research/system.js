@@ -1,0 +1,139 @@
+// 07§5.4。只统计离线摘录中实际可观测的卡和实际覆盖的进程区间，不补零。
+const systemMonitor=(()=>{
+ const assert=ok=>{if(!ok)throw Error('系统观测与登记、时间或历史不符')}
+ const exact=(obj,keys)=>assert(obj&&typeof obj==='object'&&!Array.isArray(obj)&&
+   Object.keys(obj).sort().join(' ')===keys.split(' ').sort().join(' '))
+ const list=(xs,n)=>assert(Array.isArray(xs)&&xs.length===n)
+ const count=(x,limit=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x)&&x>=0&&x<=limit
+ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+ const ratio=(a,b)=>b>0?a/b:null
+ function series(rows,capacity,step,start,end,old=[]){
+   assert(Array.isArray(rows)&&rows.length<=5760&&rows.length>=old.length)
+   let last
+   for(const [k,row] of rows.entries()){
+     list(row,14)
+     const [t,train,seen,own,load,inside,busy,used,total,ms,tracked,cpu,read,write]=row
+     assert(row.every(x=>count(x))&&t>=start&&t<=end&&(!last||t-last[0]>=step-2)&&(k>=old.length||same(row,old[k])))
+     assert(own<=train&&train<=capacity&&own<=seen&&seen<=capacity&&busy<=own)
+     assert(busy<=inside&&inside<=busy*100&&load>=inside&&load-inside<=(seen-own)*100)
+     assert(used<=total&&total<=own*1024*1024&&(!own===!total))
+     assert(ms?last&&Math.abs(t-last[0]-ms/1000)<2&&ms>=step*1000-2000&&ms<=step*1500&&
+       tracked<=Math.min(train,last[1]):!tracked)
+     assert(cpu<=ms*4096&&Math.max(read,write)<=2**30&&(tracked||!cpu&&!read&&!write))
+     last=row
+   }
+ }
+ function audit(rows){
+   return rows.map(r=>{
+     const bytes=new Uint8Array(24), view=new DataView(bytes.buffer)
+     ;[r.card_hours,r.val_auc,r.val_ap].forEach((x,i)=>view.setFloat64(8*i,x))
+     return [r.arm,r.seed,r.receipt,r.expected_steps,r.parameters,r.peak_bytes,
+       Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')]
+   })
+ }
+ function payload(data){
+   return [data.at,data.preparations,data.batches.map(b=>[b.progress.study,b.pools,b.phases])]
+ }
+ async function validate(data,old,definitions,plans,history,checkTraining,sha){
+   if(data===undefined){assert(!old);return}
+   exact(data,'schema at preparations batches digest')
+   assert(data.schema===1&&count(data.at,4102444800)&&data.at>0&&data.at>=(old?.at??0))
+   list(data.preparations,definitions.preparations.length)
+   data.preparations.forEach((p,i)=>{
+     const was=old?.preparations[i]
+     if(p===null){assert(!was);return}
+     list(p,4)
+     const [start,until,status,cpu]=p
+     assert(count(start,until)&&start>0&&count(until,data.at)&&['done','running','failed'].includes(status))
+     assert(cpu===null||count(cpu,(until-start+1)*4096))
+     if(was)assert(start===was[0]&&until>=was[1]&&(was[2]==='running'||same(was,p)))
+   })
+   assert(Array.isArray(data.batches)&&data.batches.length<=definitions.studies.length&&
+     data.batches.length>=(old?.batches.length??0))
+   const prior=history.slice()
+   if(data.batches.length)assert(history.length===plans.length+3&&history.every(x=>x?.verified))
+   for(const [i,b] of data.batches.entries()){
+     exact(b,'progress pools phases')
+     const spec=definitions.studies[i], run=b.progress, was=old?.batches[i]
+     const design=plans.find(p=>p.key===spec.design).design
+     assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
+     checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows))
+     if(was){
+       const order={queued:0,reserved:1,started:2,settled:3,failed:3}
+       assert(!was.progress.stop||run.stop)
+       assert(was.progress.rows.every((r,k)=>order[r.state]<=order[run.rows[k].state]))
+     }
+     const end=Date.parse(run.date)/1000,prep=data.preparations[spec.prep]
+     assert(prep?.[2]==='done'&&end>=prep[1]&&end<=data.at&&new Date(end*1000).toISOString().replace('.000','')===run.date)
+     if(run.verified)assert(await sha(JSON.stringify(audit(run.rows)))===spec.audit)
+     list(b.pools,spec.pools.length)
+     b.pools.forEach((rows,j)=>{
+       const cut=spec.diagnostic_until, oldRows=was?.pools[j]??[]
+       assert(Array.isArray(rows)&&rows.length>=oldRows.length&&oldRows.every((x,k)=>same(x,rows[k])))
+       const index=rows.filter(r=>r[0]<=cut).length
+       series(rows.slice(0,index),spec.pools[j],15,prep[1],Math.min(end,cut))
+       series(rows.slice(index),spec.pools[j],spec.interval,Math.max(prep[1],cut+1),end)
+     })
+     list(b.phases,run.rows.length)
+     b.phases.forEach((row,k)=>{
+       if(was?.phases[k])assert(same(row,was.phases[k]))
+       if(row!==null){
+         list(row,5)
+         const sum=row.reduce((s,a)=>s+a,0)
+         assert(run.rows[k].state==='settled'&&row.every(x=>count(x,7200000))&&sum>0&&
+           sum<=run.rows[k].card_hours*3600000+10)
+       }
+     })
+     prior.push(run)
+   }
+   assert(await sha(JSON.stringify(payload(data)))===data.digest)
+   return data
+ }
+ function stats(rows,cap,step){
+   const n=rows.length
+   const sum=idx=>rows.reduce((a,r)=>a+r[idx],0)
+   const seen=sum(2), own=sum(3), duration=sum(9)/1000
+   const span=n?rows.at(-1)[0]-rows[0][0]:0
+   const available=rows.reduce((s,r,i)=>s+(r[9]?Math.max(r[1],rows[i-1]?.[1]??0):0),0)
+   const expected=n?Math.max(n,1+Math.round(span/step)):0
+   return {n,expected,span,cap,seen,own,duration,coverage:ratio(seen,expected*cap),
+     load:sum(4),work:sum(5),used:sum(7),total:sum(8),active:sum(6),
+     linked:sum(10),possible:available,cpu:sum(10)?sum(11)/1000:null,
+     read:sum(10)?sum(12):null,write:sum(10)?sum(13):null,
+     latest:rows.at(-1),start:rows[0]?.[0],end:rows.at(-1)?.[0]}
+ }
+ function combine(parts,step=300){
+   const sum=k=>parts.reduce((v,p)=>v+(p[k]??0),0)
+   const own=sum('own'), seen=sum('seen'), linked=sum('linked')
+   const ends=parts.filter(p=>p.n).map(p=>p.end), starts=parts.filter(p=>p.n).map(p=>p.start)
+   // 一个节点断线不能缩短该节点的应采区间。多机时共用整个观测跨度。
+   const span=ends.length?Math.max(...ends)-Math.min(...starts):0
+   const ticks=ends.length?Math.max(1+Math.round(span/step),...parts.map(p=>p.n)):0
+   const expected=ticks*sum('cap')
+   return {load:ratio(sum('load'),seen),work:ratio(sum('work'),own),occupancy:ratio(own,seen),
+     active:ratio(sum('active'),own),memory:ratio(sum('used'),sum('total')),seen,own,
+     cpu:linked?sum('cpu'):null,read:linked?sum('read'):null,write:linked?sum('write'):null,
+     linked,possible:sum('possible'),coverage:ratio(seen,expected),
+     start:starts.length?Math.min(...starts):null,end:ends.length?Math.max(...ends):null}
+ }
+ function report(batch,spec,minutes=0,pool=-1,diagnostic=false){
+   const step=diagnostic?15:spec.interval
+   const streams=batch.pools.map(s=>s.filter(r=>(r[0]<=spec.diagnostic_until)===diagnostic))
+   const latest=Math.max(0,...streams.map(s=>s.at(-1)?.[0]??0))
+   const cutoff=minutes?latest-minutes*60:0
+   const groups=streams.flatMap((series,i)=>{
+     if(pool!==-1&&pool!==i)return []
+     const rows=series.filter(r=>r[0]>=cutoff).map((r,k)=>k?r:r.slice(0,9).concat([0,0,0,0,0]))
+     return [{i,rows,...stats(rows,spec.pools[i],step)}]
+   })
+   const result=combine(groups,step)
+   for(const g of groups)g.expected=result.end?Math.max(g.n,1+Math.round((result.end-result.start)/step)):0
+   return {groups,step,...result}
+ }
+ function queue(progress){
+   const q={settled:0,failed:0,reserved:0,started:0,queued:0,cost:0}
+   for(const row of progress.rows){q[row.state]++;q.cost+=row.card_hours??0}
+   return q
+ }
+ return {series,stats,combine,report,queue,validate,payload,audit}
+})()
