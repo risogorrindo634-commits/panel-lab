@@ -278,25 +278,54 @@ def eligible_history_loss(model: PanelNet, batch: TensorBatch, target: str) -> t
     return per_row.sum() / (count > 0).float().sum().clamp_min(1), count.sum()
 
 
-def _fit_in_parallel(norm, readers) -> bool:
-    """03 §4.1：限制分片并发和主机临时统计量。超出估算阈值时仍走逐窗流式。"""
-    if not 2 <= len(readers) <= 5 or len({id(r) for r in readers}) != len(readers):
-        return False
+# 03 §4.1。超过原五窗范围时，窄批的线程调度比计算还贵。合成复核见 doc/operations/window-fit.md。
+_DENSE_MIN_CELLS = 1 << 20
+
+
+def _fit_groups(norm, readers, *, probe=False):
+    """03 §4.1。按连续窗口分组，预算约束同时在内存中的一组，不随窗口总数放宽。"""
+    if len(readers) < 2 or len({id(r) for r in readers}) != len(readers):
+        return ()
     if any(not isinstance(r, PanelReader) or r.task is not None or r.split is not None
            or r.auxiliary or r.shuffle for r in readers):
-        return False
-    # 只保留批的矩，不留整窗特征。均值、平方和用双精度，出席计数只保留每周一个值。
-    batches = sum(len(r) for r in readers)
+        return ()
+    if (not probe and len(readers) > 5 and
+            min(r.batch_size for r in readers) * norm.n_periods * norm.n_cols < _DENSE_MIN_CELLS):
+        return ()
     per_batch = norm.n_periods * (1 + 2 * norm.n_cols) + 3 * norm.static.n_cols
-    moments = batches * (8 * per_batch + 2048)
-    histograms = len(readers) * norm.bins.counts.numel() * 8
-    # 约束同时解码的批及双精度、分箱中间值。此处是保守分流条件，实测峰值另由执行端记录。
-    cells = sum(r.batch_size for r in readers) * (norm.n_periods * norm.n_cols + norm.static.n_cols)
-    return batches <= 8192 and max(moments, histograms) <= 256 * 2**20 and cells * 64 <= 768 * 2**20
+    batch_bytes = 8 * per_batch + 2048
+    histogram_bytes = norm.bins.counts.numel() * 8
+    # 只保留分片、批的双精度矩和每窗私有直方图，不并发解码超过五窗。
+    cell_bytes = (norm.n_periods * norm.n_cols + norm.static.n_cols) * 64
+
+    def fits(windows, batches, users):
+        return (windows <= 5 and batches <= 8192
+                and max(batches * batch_bytes, windows * histogram_bytes) <= 256 * 2**20
+                and users * cell_bytes <= 768 * 2**20)
+
+    groups, group = [], []
+    batches = users = 0
+    for reader in readers:
+        size, count = reader.batch_size, len(reader)
+        if not fits(1, count, size):
+            return ()
+        if not fits(len(group)+1, batches+count, users+size):
+            groups.append(tuple(group))
+            group = []
+            batches = users = 0
+        group.append(reader)
+        batches += count
+        users += size
+    groups.append(tuple(group))
+    return tuple(groups) if any(len(g) > 1 for g in groups) else ()
 
 
-def _fit_windows(model, readers) -> dict[str, int]:
-    """01 §9、03 §3：五窗的读取器独立，浮点累加保序。训练与验证的迭代器不参与。"""
+def _fit_in_parallel(norm, readers) -> bool:
+    return bool(_fit_groups(norm, readers))
+
+
+def _fit_windows(model, groups) -> dict[str, int]:
+    """01 §9、03 §3。按窗再按批消费，有界并发不改变浮点加法顺序。"""
     from concurrent.futures import ThreadPoolExecutor
 
     norm = model.norm
@@ -320,16 +349,23 @@ def _fit_windows(model, readers) -> dict[str, int]:
         norm.fill_histogram(bins, batches(reader))
         return bins.counts
 
-    # map 的结果顺序就是原顺序。任何一窗出错，退出线程池并传播异常，不进入训练。
-    with ThreadPoolExecutor(max_workers=len(readers)) as pool:
-        windows = list(pool.map(first, readers))
-        counts = {"norm_stats": sum(map(len, windows)), "bins": 0}
-        norm.fit_moments(part for window in windows for part in window)
-        del windows
+    counts = {"norm_stats": 0, "bins": 0}
+    with ThreadPoolExecutor(max_workers=max(map(len, groups))) as pool:
+        def moments():
+            for group in groups:
+                # 不把后续组提前提交。先耗尽当前组并释放批统计，才允许下一组分配。
+                for window in pool.map(first, group):
+                    counts["norm_stats"] += len(window)
+                    yield from window
+                    del window
+
+        norm.fit_moments(moments())
         if norm.bins.enabled:
             norm.bins.reset()
-            for counts_for_window in pool.map(second, readers):
-                norm.bins.counts.add_(counts_for_window)
+            for group in groups:
+                for histogram in pool.map(second, group):
+                    norm.bins.counts.add_(histogram)
+                    del histogram
             counts["bins"] = counts["norm_stats"]
         norm.bins.finalize()
     return counts
@@ -349,8 +385,9 @@ def fit_normalizer(
     账，重新迭代一遍不改变「读了哪些数据、截止期是多少」。
     """
     readers = list(readers)
-    if device.type == "npu" and _fit_in_parallel(model.norm, readers):
-        return _fit_windows(model, readers)
+    groups = _fit_groups(model.norm, readers) if device.type == "npu" else ()
+    if groups:
+        return _fit_windows(model, groups)
     counts = {"norm_stats": 0, "bins": 0}
 
     def batches(key: str) -> Iterator[TensorBatch]:
