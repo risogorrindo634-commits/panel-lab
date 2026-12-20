@@ -7,7 +7,7 @@ import time
 
 from tools import research_pages as pages
 
-CATALOG = "4c8fe8f120822f9bb719a0992713d95f2747d7e405eb80e1cd02ff229fdc9b39"
+CATALOG = "8e1401911f2384fbf3e1372f16b7cb045f3f50f78a0c2331a0668df3c7619a1b"
 BAD = "系统观测缺少证据或超出登记范围"
 # 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
 WEEK = 7 * 24 * 3600
@@ -38,9 +38,16 @@ def catalog(source):
     for item in data["preparations"]:
         _array(item, 3)
         dataset, strategy, weeks = item
-        _check(dataset in ("yambda_5b", "vk_lsvd") and strategy in ("dense", "disjoint_targets", "recent"))
+        _check(dataset in ("yambda_5b", "vk_lsvd") and strategy in ("dense", "disjoint_targets", "recent", "capacity"))
         _check(type(weeks) is list and weeks and all(type(w) is int and w > 0 for w in weeks))
         _check(sorted(set(weeks)) == weeks)
+    for dataset, strategy, weeks in data["preparations"]:
+        if strategy == "capacity":
+            # 03§4.1：单窗只核对全人群的执行规模，不得冒充任意短窗或重复登记普通排布。
+            same = [(k, w) for ds, k, w in data["preparations"] if ds == dataset]
+            dense = [w for k, w in same if k == "dense"]
+            _check(len(dense) == 1 and weeks == dense[0][-1:] and
+                   sum(w == weeks for _, w in same) == 1)
     for spec in specs:
         pages.exact(spec, "key prep version release study proposal pools interval task design primary audit diagnostic_until memory")
         note = spec["memory"]

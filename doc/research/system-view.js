@@ -38,7 +38,7 @@ function sysDuration(n){
 }
 function sysPrep(i){
  const [dataset,mode,weeks]=systemCatalog.preparations[i]
- return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期'})[mode]
+ return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对'})[mode]
 }
 function sysItem(key){
  if(!monitorData?.batches.length)return null
@@ -145,7 +145,7 @@ function sysPrepTable(){
    return [[sysPrep(i),labels[state],sysClock(from),sysClock(to)+(state==='running'?' 采样':''),sysDuration(to-from),sysDuration(cpu)]]
  })
  return `<div class="linehead"><h2>数据处理耗时</h2><span class="id">训练前 · 独立作业</span></div>
- ${sub('从准备作业启动到退出或采样时为止，包含读取、校验、转换与导出。各作业可能同时运行。准备完成不代表已训练。')}
+ ${sub('从准备作业启动到退出或采样时为止，包含读取、校验、转换与导出。不同作业可以并行。容量核对只取末窗，保留全量训练人群，与窗口选优分开。准备完成不代表已训练。')}
  ${rows.length?table(['数据与窗口','快照状态','开始','截止','已用墙钟','已观测 CPU 核时长'],rows):sub('最近 7 天没有准备作业耗时记录。')}`
 }
 function sysPhases(b){

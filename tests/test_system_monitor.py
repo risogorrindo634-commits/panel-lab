@@ -426,3 +426,26 @@ def test_two_window_batches_need_distinct_receipts_and_completed_prefix():
     two["audit"] = monitor.audit(rows)
     with pytest.raises(ValueError):
         monitor.validate(data, defs, plans, history)
+
+
+@pytest.mark.parametrize("weeks", [[19], [19, 20], [21], [20, 20], [0]])
+def test_capacity_requires_the_final_training_anchor(tmp_path, monkeypatch, weeks):
+    catalog = monitor.catalog(SOURCE)
+    row = next(r for r in catalog["preparations"] if r[1] == "capacity" and r[0] == "vk_lsvd")
+    assert row[2] == [20]
+    row[2] = weeks
+    raw = json.dumps(catalog).encode()
+    (tmp_path/"window-studies.json").write_bytes(raw)
+    monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
+    with pytest.raises(ValueError):
+        monitor.catalog(tmp_path)
+
+
+def test_capacity_not_an_alias_of_an_existing_layout(tmp_path, monkeypatch):
+    catalog = monitor.catalog(SOURCE)
+    catalog["preparations"].append(["vk_lsvd", "recent", [20]])
+    raw = json.dumps(catalog).encode()
+    (tmp_path/"window-studies.json").write_bytes(raw)
+    monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
+    with pytest.raises(ValueError):
+        monitor.catalog(tmp_path)

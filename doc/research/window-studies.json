@@ -68,6 +68,13 @@
         19,
         20
       ]
+    ],
+    [
+      "vk_lsvd",
+      "capacity",
+      [
+        20
+      ]
     ]
   ],
   "studies": [
@@ -109,10 +116,44 @@
       "task": "drop_50",
       "design": "weekpair",
       "primary": "pwm_volume_delta1",
-      "audit": null,
+      "audit": "30a187225dab124540ed178b20499892b0b1d05d473c6ec35263df6fc861ccc2",
       "diagnostic_until": 0,
       "memory": {
         "retrieval": "8509ff6a4bc2f9bbaf10df69df2da46ab62de28f3a0806212f62abecf26ed3fe",
+        "use": [
+          [
+            "weekpair",
+            "pwm_volume_delta1",
+            "pwm_volume_total"
+          ],
+          [
+            "windows",
+            "pwm_delta1",
+            "pwm_level1"
+          ]
+        ],
+        "visible": 15
+      }
+    },
+    {
+      "key": "y4",
+      "prep": 3,
+      "version": "1.6",
+      "release": "68997c085e359252b6edc2667cd039199fed3d2f",
+      "study": "cca57a841a8b8df30184d4619e504a3e7898a6f3357e0023cfbf171315796393",
+      "proposal": "7e8e2679bb10a6db1aec7cdf0c4fff23961338ee138ba65cf9d8a3c7e8aaab79",
+      "pools": [
+        8,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "weekpair",
+      "primary": "pwm_volume_delta1",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "retrieval": "53fdf4ff35e2f912fca402c0ab75332fb16eb5daad0c2345c3c51c4290d350a5",
         "use": [
           [
             "weekpair",
