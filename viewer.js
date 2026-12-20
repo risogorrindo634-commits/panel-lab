@@ -654,10 +654,10 @@ function researchTopics(){
 }
 // 04 §4。按研究问题归类，不改变批次先后和主候选。一个问题可用多轮验证，保留历次实验入口。
 const branchFamilies=[
- ['field','字段表示','哪些字段被过早压缩？',[2,7,9,17]],
- ['trajectory','行为轨迹','变化的大小、次序和个人习惯，哪个有用？',[1,3,10,11]],
- ['time','跨周记忆','Transformer 需要记住哪些周？',[4,5,8,13,14,15,18]],
- ['target','任务信号','预测下降过半，哪些历史信息最直接？',[6,12,16,19]]
+ ["field","字段表示","哪些字段被过早压缩？",[2,7,9,17]],
+ ["trajectory","行为轨迹","变化的大小、次序和个人习惯，哪个有用？",[1,3,10,11]],
+ ["time","跨周记忆","Transformer 需要记住哪些周？",[4,5,8,13,14,15,18]],
+ ["target","任务信号","预测下降过半，哪些历史信息最直接？",[6,12,16,19]]
 ]
 function branchGroups(){
  const items=new Map()
@@ -1068,6 +1068,99 @@ const researchHealth = (() => {
  return {assign,analyze,scopeKey,uniqueRounds,differences,distribution,trend,costStats,
    risk,share,change,response,linkReplication,replication,unknown}
 })()
+
+const memoryLinks=[{"hits":[],"key":"pilot","matches":0},{"hits":[{"components":["pwm_base"],"key":"pilot","mechanisms":["pwm_state"],"pairs":[["pwm_base","joint_J"]],"roles":[],"status":"transfer"}],"key":"bridge","matches":1},{"hits":[],"key":"grouping","matches":0},{"hits":[],"key":"windows","matches":0},{"hits":[],"key":"grid","matches":0},{"hits":[{"components":[],"key":"windows","mechanisms":[],"pairs":[["pwm_delta4","pwm_level4"],["pwm_delta1","pwm_level1"],["pwm_delta4","joint_E"]],"roles":[],"status":"related"}],"key":"history","matches":1},{"hits":[],"key":"memory","matches":0},{"hits":[{"components":[],"key":"memory","mechanisms":[],"pairs":[["pwm_fs","pwm_ff"],["pwm_fs","pwm_ss"],["pwm_fs","pwm_uu"]],"roles":[],"status":"related"}],"key":"match","matches":1},{"hits":[{"components":[],"key":"grid","mechanisms":[],"pairs":[["pwm_grid_sparse","pwm_mean"],["pwm_grid_fixed","pwm_mean"],["pwm_grid_linear","pwm_mean"]],"roles":[],"status":"related"}],"key":"pool","matches":1},{"hits":[{"components":[],"key":"match","mechanisms":[],"pairs":[["pwm_combined","pwm_recent"],["pwm_similar","pwm_flat"],["pwm_combined","joint_E"]],"roles":[],"status":"related"},{"components":[],"key":"memory","mechanisms":[],"pairs":[["pwm_fs","pwm_ff"],["pwm_fs","pwm_ss"],["pwm_fs","pwm_uu"]],"roles":[],"status":"related"}],"key":"axis","matches":2},{"hits":[],"key":"volume","matches":0},{"hits":[{"components":[],"key":"axis","mechanisms":[],"pairs":[["pwm_linked","pwm_mean"],["pwm_linked","pwm_shared"],["pwm_linked","joint_E"]],"roles":[],"status":"related"},{"components":[],"key":"match","mechanisms":[],"pairs":[["pwm_combined","pwm_recent"],["pwm_similar","pwm_flat"],["pwm_combined","joint_E"]],"roles":[],"status":"related"},{"components":[],"key":"memory","mechanisms":[],"pairs":[["pwm_fs","pwm_ff"],["pwm_fs","pwm_ss"],["pwm_fs","pwm_uu"]],"roles":[],"status":"related"}],"key":"paths","matches":3},{"hits":[{"components":[],"key":"paths","mechanisms":[],"pairs":[["pwm_paths_flat","pwm_mean"],["pwm_paths_flat","pwm_paths_self"],["pwm_mean","pwm_paths_learn_point"]],"roles":[],"status":"related"},{"components":[],"key":"axis","mechanisms":[],"pairs":[["pwm_linked","pwm_mean"],["pwm_linked","pwm_shared"],["pwm_linked","joint_E"]],"roles":[],"status":"related"},{"components":[],"key":"match","mechanisms":[],"pairs":[["pwm_combined","pwm_recent"],["pwm_similar","pwm_flat"],["pwm_combined","joint_E"]],"roles":[],"status":"related"},{"components":[],"key":"memory","mechanisms":[],"pairs":[["pwm_fs","pwm_ff"],["pwm_fs","pwm_ss"],["pwm_fs","pwm_uu"]],"roles":[],"status":"related"}],"key":"contrast","matches":4},{"hits":[{"components":[],"key":"contrast","mechanisms":[],"pairs":[["pwm_contrast_learn_delta","pwm_contrast_fixed_delta"],["pwm_contrast_learn_delta","pwm_contrast_learn_mean"],["pwm_contrast_learn_delta","pwm_mean"]],"roles":[],"status":"related"},{"components":[],"key":"paths","mechanisms":[],"pairs":[["pwm_paths_flat","pwm_mean"],["pwm_paths_flat","pwm_paths_self"],["pwm_mean","pwm_paths_learn_point"]],"roles":[],"status":"related"},{"components":[],"key":"axis","mechanisms":[],"pairs":[["pwm_linked","pwm_mean"],["pwm_linked","pwm_shared"],["pwm_linked","joint_E"]],"roles":[],"status":"related"},{"components":[],"key":"match","mechanisms":[],"pairs":[["pwm_combined","pwm_recent"],["pwm_similar","pwm_flat"],["pwm_combined","joint_E"]],"roles":[],"status":"related"}],"key":"refine","matches":5},{"hits":[{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"weekpair","matches":2}];
+// 04 §4、07 §5.4。链接只来自冻结的研究设计。成绩、原命题和行动由当前核验过的页面提供。
+const memoryPath=k=>'research-health/memory/'+k
+const memoryStatus={transfer:'换范围须复验',related:'相关线索',counterexample:'同配置有反证',recheck:'同配置复核'}
+
+function memorySource(rows,key){
+ const available=rows.filter(r=>r.ready&&r.audited&&r.decision&&r.note?.reviewed)
+ const byKey=new Map(available.map(r=>[r.key,r]))
+ const index=memoryLinks.filter(row=>byKey.has(row.key))
+ const item=key?index.find(row=>row.key===key):index.at(-1)
+ if(!item)return {index,byKey}
+ const target=byKey.get(item.key)
+ const earlier=r=>r&&r.number<target.number
+ const hits=item.hits.flatMap(h=>{
+   const r=byKey.get(h.key)
+   return earlier(r)?[{...h,r}]:[]
+ })
+ const previous=(target.note.previous??[]).map(k=>byKey.get(k)).filter(earlier)
+ const predecessor=available.find(r=>r.number===target.number-1)
+ return {index,byKey,target,hits,previous,predecessor,visible:available.filter(earlier).length,omitted:item.matches-item.hits.length}
+}
+
+function memoryEvidence(r,pairs){
+ const names=healthLabels(r)
+ const items=pairs.flatMap(([a,b])=>{
+   const diff=researchHealth.differences(r,a,b)
+   if(!diff)return []
+   const direction=diff.positive?'两项均胜':diff.negative?'两项均负':'未同向全胜或全负'
+   return [[safe(names[a]+' − '+names[b]),deltaText(diff.auc),deltaText(diff.ap),direction]]
+ })
+ return items.length?table(['对比','ΔAUC','ΔAP','三个种子'],items,'rh-grid'):'<p>暂缺完整对照。</p>'
+}
+
+function memoryCause(hit){
+ const tags=healthLabels(hit.r)
+ if(hit.roles.length)return '本轮主配置曾以 '+hit.roles.map(k=>tags[k]).join('、')+' 出现'
+ if(hit.components.length)return '复用配方 '+hit.components.map(k=>tags[k]).join('、')
+ if(hit.mechanisms.length)return '改变相同模型参数'
+ return '同一方向 · '+familyName(hit.r.direction)
+}
+
+function memoryArticle(hit){
+ const r=hit.r
+ const code=hit.mechanisms.length?'<p>共同改变的参数　'+safe(hit.mechanisms.join(' / '))+'</p>':''
+ return '<article class="rm-source"><div class="rm-pair"><b>'+healthLink(r,'pwm',healthTitle(r))+
+   '</b><span>'+memoryStatus[hit.status]+'</span></div><p class="rm-match">'+safe(memoryCause(hit))+
+   ' · 契约 '+safe(r.scope.contract)+'</p><p>'+safe(r.question)+'</p>'+
+   '<div class="rm-verdict"><b>'+healthStatus[r.conclusion.status]+'</b> '+safe(r.decision)+'</div>'+
+   details('看这轮的配对证据',memoryEvidence(r,hit.pairs)+code+
+     '<p>只展示与当前提案最相关的配对，原命题取决于 '+safe(healthTest(r))+'。</p>'+
+     healthLink(r,'decisions','取舍依据')+'　'+healthLink(r,'timeline','执行记录')+'　'+
+     a(memoryPath(r.key),'向前追溯 →'))+'</article>'
+}
+
+function memoryPage(key){
+ const data=memorySource(healthData().flat(),key)
+ const {target:r,index,byKey,visible,hits,previous,predecessor,omitted}=data
+ const back=a('research-health','← RSI 研究评测')
+ if(!r)return intro('研究方法 / 历史回放','研究记忆',
+   (key?'当前快照不含该轮完整可核对的记录。':'暂无可核对的研究记忆。')+' '+back+
+   (index.length?'　'+a(memoryPath(index.at(-1).key),'查看最新完整轮次'):''))
+ const explained=hits.filter(h=>previous.some(v=>v.key===h.key))
+ const cited=previous.map(v=>a(memoryPath(v.key),healthID(v))).join('、')
+ const selectors=index.map(v=>{
+   const t=byKey.get(v.key),source=hits.find(h=>h.r.key===v.key)
+   const attr=t===r?' aria-current="page"':source?' class="rm-hit"':''
+   return '<a href="#'+memoryPath(v.key)+'" title="'+safe(healthTitle(t))+'"'+attr+'>'+healthID(t)+'</a>'
+ }).join('')
+ const meta='训练内留出 · '+r.scope.dataset+' · 契约 '+r.scope.contract
+ const later=omitted?'另有 '+omitted+' 条匹配未展开。':''
+ const explain=previous.length?'原记录引用 '+cited+'，其中 '+explained.length+' 轮也被独立检索到。':'原记录没有可核验的前序引用。'
+ const subtitle='只用该轮开始前的资料重放。匹配依据为配置、对照、机制和方向，排序不使用成绩或原记录引用。'
+ const heading=intro('研究方法 / '+meta,'研究记忆',subtitle,back)
+ const overview='<div class="rm-jump"><div role="navigation" aria-label="切换研究轮次">'+selectors+'</div>'+
+   '<small>实色为回放轮次，浅色为检索命中。点击任一轮向前回看。</small></div>'
+ const handoff=predecessor?'<div class="rm-previous"><b>上一轮交接</b>　'+
+   a(memoryPath(predecessor.key),healthTitle(predecessor))+' · 按时间单列<p>'+safe(predecessor.decision)+'</p></div>':''
+ const before='<section class="paper rh-section rm-lead">'+healthPanelTitle('01','提案时能看到什么',healthLink(r,'pwm','原实验 →'))+
+   '<h3>'+safe(healthTitle(r))+'</h3><p class="rm-question">'+safe(r.question)+'</p>'+
+   '<p class="rh-foot">原命题　'+safe(healthTest(r))+'。可查 '+visible+' 轮，展示 '+hits.length+' 条相关证据。'+later+'</p>'+
+   handoff+(hits.length?'<div class="rm-sources">'+hits.map(memoryArticle).join('')+'</div>':
+     '<p class="rh-live">'+(visible?'未检索到匹配证据。不能据此断言方向全新。':'这是第一条可核验记录，暂无历史证据。')+'</p>')+
+   '<p class="rh-foot">'+explain+' 历史回放无法证明当时的提案实际采用了检索结果。</p></section>'
+ const after='<section class="paper rh-section rm-lead">'+healthPanelTitle('02','后来观察到了什么',healthLink(r,'decisions','回看决策 →'))+
+   '<h3>'+healthStatus[r.conclusion.status]+' · '+(healthAction[r.note.action]??'行动待核实')+'</h3>'+
+   '<p>'+safe(r.decision)+'</p>'+memoryEvidence(r,r.note.test)+
+   '<p class="rh-foot">只比较本轮已核验的末轮留出结果。表中为配对种子均值，结论要求逐种子检查两项指标。'+
+   '停止或转向条件　'+safe(healthStop(r))+'。</p></section>'
+ return '<div class="rh rm">'+heading+overview+before+after+
+   '<div class="rh-end">'+back+'　'+ext(repo+'/blob/main/doc/research/memory.md','检索方法与证据边界')+
+   '<p>跨范围的线索须重新验证。记忆不会发起训练、扩大权限或改变评测结论。</p></div></div>'
+}
 
 // 07 §5.4。所有链接来自固定的研究清单。窗口切换与本地纠偏笔记不向执行端发消息。
 const healthMetrics=[
@@ -1507,6 +1600,7 @@ function healthCorrection(d){
 }
 
 function healthPage(key,range){
+ if(key==='memory')return memoryPage(range)
  const {analysis:d,span,series}=healthSelection(key,range)
  const title='RSI 研究评测'
  if(!d)return intro('Panel Lab / 研究方法',title,'尚无可用的训练内研究记录。')+healthFormal(series)
@@ -1518,7 +1612,9 @@ function healthPage(key,range){
  const sub='训练内留出 · '+d.scope.dataset+' · 契约 '+d.scope.contract+' · '+healthRange(d.rounds)
  const brief=healthCorrection(d)
  const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / '+sub,title,'',healthControls(series,d,span))+
-   other+healthStatusList(d,series)+healthOverview(d)+healthSignals(d)+
+   other+healthStatusList(d,series)+healthOverview(d)+
+   '<a class="rm-entry" href="#research-health/memory"><b>研究记忆</b><span>回看一轮提案能参考哪些旧证据，之后怎样取舍</span><strong>按轮追溯 →</strong></a>'+
+   healthSignals(d)+
    '<div class="rh-correction">'+brief+'</div>'+healthDirections(d)+healthTrends(d)+healthCosts(d)+
    healthMethods(d)+healthAuditTrail(d)+healthFormal(series)+
    '<div class="rh-end">'+a('method','口径与公开证据')+' · '+ext(repo+'/blob/main/doc/research/health.md','指标、限制与登记方式')+
