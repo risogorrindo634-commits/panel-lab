@@ -1125,7 +1125,58 @@ function memoryArticle(hit){
      a(memoryPath(r.key),'向前追溯 →'))+'</article>'
 }
 
+// 04§4。区分命中、显式选用和完成复验。仅使用预先选定的对照，核验前不呈现新分数。
+function memoryUse(spec,runs,checked,labels){
+ const use=spec.memory.use
+ if(use===null)return tip('未登记采纳情况','检索命中和配置相同都不能证明当时采用了建议。本轮不参与采纳统计。')
+ if(!use.length)return sub('已明确登记未采用检索配对。')
+ const line=use.map(([key,left,right])=>{
+   const base=checked.get(key)
+   const link=a(memoryPath(key),healthTitle(base))
+   const name=safe(labels[left]+' − '+labels[right])
+   if(!runs.verified)return [link,name,runs.stop?'技术中止':'已登记 · 等待整批核验','—','—']
+   const paired=seeds.map(s=>[left,right].map(arm=>runs.rows.find(r=>r.arm===arm&&r.seed===s)))
+   const avg=k=>paired.reduce((v,[l,r])=>v+l[k]-r[k],0)/paired.length
+   return [link,name,'已按登记完成复验',signed(avg('val_auc')),signed(avg('val_ap'))]
+ })
+ return table(['来源','复验配对','核对状态','本批 ΔAUC','本批 ΔAP'],line)+
+   sub('仅列提案阶段明确采用的配对。执行完成只表示按计划做了对照，不能据此认定假设成立。')
+}
+
+function windowRecall(item){
+ const {run,spec}=item
+ const note=spec.memory,links=windowMemory[systemCatalog.studies.indexOf(spec)]
+ const title=sysPrep(spec.prep)
+ const header=intro('研究方法 · 多窗训练内留出','研究记忆',
+   '按真实提案找回五窗实验中的可复用对照。更换数据、窗口或输入时，原结论都要重新检验。',
+   a('research-health','← RSI 研究评测'))
+ const trail=sysTabs('research-health/memory',item)
+ const records=healthData().flat().filter(r=>r.ready&&r.audited&&r.decision&&r.note?.reviewed)
+ const byKey=new Map(records.map(r=>[r.key,r]))
+ const back=a(memoryPath(spec.design),'查看原五窗提案 →')
+ if(!note||!links||records.length<note.visible||!byKey.has(spec.design)||
+    !links.hits.every(x=>byKey.has(x.key)&&byKey.get(x.key).number<=note.visible)){
+   return header+trail+tip('可核验证据不足','未能对齐提案、配对和旧依据。')+back
+ }
+ const labels=healthLabels(byKey.get(spec.design))
+ const hits=links.hits.map(h=>memoryArticle({...h,r:byKey.get(h.key)})).join('')
+ const n=note.use===null?'未登记是否采用':note.use.length?'明确采用 '+note.use.length+' 组对照':'明确未采用'
+ const status=run.stop?'已中止':run.verified?'整批已核验':'整批尚未核验'
+ return '<div class="rh rm">'+header+trail+
+   '<section class="paper rh-section rm-lead">'+healthPanelTitle('01',title,back)+
+   '<p class="rm-question">检索时有 '+note.visible+' 轮五窗记录，找到 '+links.matches+' 轮相关证据，'+n+'。</p>'+
+   '<p>检索按提案的配置和对照匹配，下面的结论来自各自原始轮次，不计为这个窗口的新发现。</p>'+
+   '<div class="rm-sources">'+hits+'</div></section>'+
+   '<section class="paper rh-section rm-lead">'+healthPanelTitle('02','这次实际采用了什么',a('pwm/window-study/'+spec.key,'查看执行矩阵 →'))+
+   memoryUse(spec,run,byKey,labels)+'<p class="rh-foot">'+status+' · '+
+   a('decisions/window-study/'+spec.key,'核对研究取舍')+'　'+a('system-monitor/'+spec.key,'系统监控')+'</p>'+
+   details('核对检索和提案','<p>检索摘要 '+code(note.retrieval)+'</p><p>提案摘要 '+code(spec.proposal)+'</p>'+
+   ext(repo+'/blob/main/doc/research/memory.md','登记与核对方法'))+'</section></div>'
+}
+
 function memoryPage(key){
+ const item=sysItem(key)
+ if(item&&(!key||key===item.spec.key))return windowRecall(item)
  const data=memorySource(healthData().flat(),key)
  const {target:r,index,byKey,visible,hits,previous,predecessor,omitted}=data
  const back=a('research-health','← RSI 研究评测')
@@ -1159,7 +1210,9 @@ function memoryPage(key){
    '<p>'+safe(r.decision)+'</p>'+memoryEvidence(r,r.note.test)+
    '<p class="rh-foot">只比较本轮已核验的末轮留出结果。表中为配对种子均值，结论要求逐种子检查两项指标。'+
    '停止或转向条件　'+safe(healthStop(r))+'。</p></section>'
- return '<div class="rh rm">'+heading+overview+before+after+
+ const newest=sysItem()
+ const windows=newest?'<p>'+a(memoryPath(newest.spec.key),'查看新窗口的提案与复验 →')+'</p>':''
+ return '<div class="rh rm">'+heading+windows+overview+before+after+
    '<div class="rh-end">'+back+'　'+ext(repo+'/blob/main/doc/research/memory.md','检索方法与证据边界')+
    '<p>跨范围的线索须重新验证。记忆不会发起训练、扩大权限或改变评测结论。</p></div></div>'
 }
@@ -1644,7 +1697,8 @@ function healthEvents(main){
  })
 }
 
-const systemCatalog={"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]]],"studies":[{"audit":null,"design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"}]};
+const systemCatalog={"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]],["vk_lsvd","disjoint_targets",[12,16,20]],["vk_lsvd","recent",[17,18,19,20]]],"studies":[{"audit":null,"design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","memory":{"retrieval":"549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f","use":null,"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"}]};
+const windowMemory=[{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3}];
 // 07§5.4。只统计离线摘录中实际可观测的卡和实际覆盖的进程区间，不补零。
 const systemMonitor=(()=>{
  const assert=ok=>{if(!ok)throw Error('系统观测与登记、时间或历史不符')}
@@ -1801,12 +1855,28 @@ const systemMonitor=(()=>{
    for(const g of groups)g.expected=result.end?Math.max(g.n,1+Math.round((result.end-result.start)/step)):0
    return {groups,step,...result}
  }
+ // 07§5.4。长曲线保留全部折线坐标，按相邻区段的极值限制可交互圆点数。
+ function markers(rows,get,limit=96){
+   const indices=new Set()
+   const width=Math.max(1,Math.ceil(rows.length/Math.floor(limit/2)))
+   for(let start=0;start<rows.length;start+=width){
+     let lo=-1,hi=-1
+     for(let i=start;i<Math.min(start+width,rows.length);i++){
+       const value=get(rows[i])
+       if(!Number.isFinite(value))continue
+       if(lo<0||value<get(rows[lo]))lo=i
+       if(hi<0||value>=get(rows[hi]))hi=i
+     }
+     if(lo>=0){indices.add(lo);indices.add(hi)}
+   }
+   return indices
+ }
  function queue(progress){
    const q={settled:0,failed:0,reserved:0,started:0,queued:0,cost:0}
    for(const row of progress.rows){q[row.state]++;q.cost+=row.card_hours??0}
    return q
  }
- return {series,stats,combine,report,queue,validate,payload,audit,visible,week}
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week}
 })()
 
 // 07§5.4。观测不驱动调度。卡时、累计 CPU 时间和设备采样分别展示。
@@ -1906,6 +1976,7 @@ function windowPage(k){
  ${sysTabs('pwm/window-study',item)}
  <div class="linehead"><h2>${sysPrep(spec.prep)}</h2>${a('system-monitor/'+spec.key,'查看系统监控 →')}</div>
  <p>契约 ${safe(spec.version)} · ${code(spec.task)} · 训练截止周 ${weeks.map(w=>'W'+w).join('、')} · 预登记主候选 VD</p>
+ <p>${a(memoryPath(spec.key),'研究记忆 · 检索到的对照与实际采纳 →')}</p>
  ${sysQueue(item)}
  <p class="note">队列更新于 ${stamp(run.date)} 北京时间。在途包括数据准备和等待核账，测试查询 ${run.queries} 次。</p>
  ${contrasts}
@@ -1967,14 +2038,18 @@ function sysPlot(group,kind,report){
  <path d="M${left} ${y(k)} H${right}"/>`).join('')
  const traces=items.map(([label,get],j)=>{
    let prev=null
-   return `<g class="sys-line${j}">${rows.map(row=>{
-     const v=get(row)
-     if(v===null){prev=null;return ''}
-     const point=x(row[0])+' '+y(v)
-     const path=prev&&row[0]-prev.t<=report.step*1.5?`<path d="M${prev.point} L${point}"/>`:''
-     prev={t:row[0],point}
-     return path+`<circle cx="${x(row[0])}" cy="${y(v)}" r="2.7"><title>${time(row[0])} ${label} ${num(v,2)}${kind==='core'?'%':' 核'}</title></circle>`
-   }).join('')}</g>`
+   const trace=[],points=[],markers=systemMonitor.markers(rows,get)
+   rows.forEach((row,index)=>{
+     const value=get(row)
+     if(value===null){prev=null;return}
+     const xx=x(row[0]).toFixed(2),yy=y(value).toFixed(2)
+     const gap=prev===null||row[0]-prev>report.step*1.5
+     trace.push((gap?'M':'L')+xx+' '+yy)
+     // 孤立点只有移动指令，始终画出，断线处不连线。
+     if(gap||markers.has(index))points.push(`<circle cx="${xx}" cy="${yy}" r="${rows.length>96?'1.6':'2.7'}"><title>${sysClock(row[0])} ${label} ${num(value,2)}${kind==='core'?'%':' 核'}</title></circle>`)
+     prev=row[0]
+   })
+   return `<g class="sys-line${j}">${trace.length?'<path d="'+trace.join(' ')+'"/>':''}${points.join('')}</g>`
  }).reverse().join('')
  const title='节点 '+String.fromCharCode(65+i)+' · '+(kind==='core'?'NPU':'CPU')
  const plot=`<svg role="img" viewBox="0 0 ${w} ${h}" aria-label="${title} 随时间的变化">${grid}${traces}
@@ -1996,6 +2071,33 @@ function sysDiagnosis(r){
    (r.work<25?'优先对照数据暂存、逐批读取和 CPU 耗时。':'结合节点曲线核对供数与计算节奏。')+
    '仅凭采样无法定位具体瓶颈，25% 为观察提示值。')
 }
+// 只生成当前选择的明细段。切换段落复用核过的观测，无额外请求或设备访问。
+const sysChunk=48
+function sysReadings(rows,offset=0){
+ return table(['北京时间','进程数','占卡 / 可观测','AI Core','占用卡 AI Core','CPU 核秒','逻辑读 MiB','逻辑写 MiB'],
+   rows.slice(Math.max(0,rows.length-offset-sysChunk),rows.length-offset).reverse().map(x=>[
+     sysClock(x[0]),x[1],x[2]?x[3]+' / '+x[2]:'—',sysPct(x[2]?x[4]/x[2]:null),
+     sysPct(x[3]?x[5]/x[3]:null),x[10]?num(x[11]/1000,2):'—',x[10]?x[12]:'—',x[10]?x[13]:'—']))
+}
+function sysGroup(g,item,minutes,short){
+ const name='节点 '+String.fromCharCode(65+g.i)
+ const options=[]
+ if(g.n>sysChunk)for(let i=0;i<g.n;i+=sysChunk){
+   const start=g.rows[Math.max(0,g.n-i-sysChunk)][0],end=g.rows[g.n-i-1][0]
+   options.push(`<option value="${i}">${sysClock(start)} 至 ${sysClock(end)}</option>`)
+ }
+ const picker=options.length?`<label class="sys-range">${name}明细时段
+   <select data-samples="${g.i}" data-key="${item.spec.key}" data-range="${short?-1:minutes}">${options.join('')}</select></label>`:''
+ return details(name+' · '+g.n+' 个采样点',g.n?picker+'<div class="sys-values">'+sysReadings(g.rows)+'</div>':sub('未覆盖'))
+}
+function sysChange(menu){
+ const item=sysItem(menu.dataset.key),i=Number(menu.dataset.samples),range=Number(menu.dataset.range)
+ if(!item||!Number.isInteger(i)||!item.b.pools[i]||![-1,0,30].includes(range))return
+ const r=systemMonitor.report(item.b,item.spec,Math.max(0,range),i,range<0)
+ const rows=r.groups[0].rows, offset=Number(menu.value)
+ if(offset<0||offset>=rows.length||offset%sysChunk!==0)return
+ menu.closest('details').querySelector('.sys-values').innerHTML=sysReadings(rows,offset)
+}
 function sysObservations(item,range){
  const {spec,b,regular,diag}=item
  const short=range==='diagnostic'||(!range&&!regular&&diag)
@@ -2015,10 +2117,7 @@ function sysObservations(item,range){
    g.latest?g.latest[1]+' 个':'—',g.latest?.[2]?g.latest[3]+' / '+g.latest[2]:'—',
    sysFraction(g.own,g.seen),sysPct(g.own?g.work/g.own:null),
    g.cpu!==null?sysDuration(g.cpu):'—',g.read===null?'—':num(g.read/1024,2),g.write===null?'—':num(g.write/1024,2)])
- const points=r.groups.map(g=>details('节点 '+String.fromCharCode(65+g.i)+' · '+g.n+' 个采样点',g.n?table(
-   ['北京时间','进程数','占卡 / 可观测','AI Core','占用卡 AI Core','CPU 核秒','逻辑读 MiB','逻辑写 MiB'],
-   g.rows.slice().reverse().map(x=>[sysClock(x[0]),x[1],x[2]?x[3]+' / '+x[2]:'—',sysPct(x[2]?x[4]/x[2]:null),
-   sysPct(x[3]?x[5]/x[3]:null),x[10]?num(x[11]/1000,2):'—',x[10]?x[12]:'—',x[10]?x[13]:'—'])):sub('未覆盖'))).join('')
+ const points=r.groups.map(g=>sysGroup(g,item,minutes,short)).join('')
  return `<div class="linehead"><h2>计算资源</h2>${filters}</div>
  <p class="sys-stamp">${sysClock(r.start)} 至 ${sysClock(r.end)} · 北京时间 ·
  ${short?'已结束的短时诊断，每 15 秒一次，与常规样本分开':'每 '+r.step/60+' 分钟一次，断线不补采'} · 仅代表采样时段</p>
@@ -2873,6 +2972,19 @@ function transformerPage(){
  <div class="links">${detail}${ext('https://arxiv.org/abs/2410.05258','Differential Transformer')}</div>
  </section>`
 }
+function nextMethods(){
+ const path=repo+'/blob/1e03fd31ec869f7963dc7b1b5c0268b902e1e471/doc/pwm/'
+ return '<section class="paper">'+intro('用户状态演化模型 / NEXT','历史分布预训练',
+   '这条分支只在合成数据上完成了实现核对。真实数据上的训练收益、跨期泛化和设备开销仍待验证。')+
+   '<h2>01　预测未来字段能否改善下游任务？</h2>'+
+   '<p>在观测窗内用每期的状态预测后续字段和事件，恢复被遮住的数值。用独立任务查询汇总历史。保持模型结构一致，分别比较随机初始化、预训练后微调、微调保留辅助目标。</p>'+
+   '<p>合成留出中，随机初始化的损失低于无辅助的预训练对照。小样本不足以认定预训练有效。真实任务仍需在相同用户、截止时间和配对种子下与原单网、两套强树比较。</p>'+
+   '<h2>02　跨期只传状态能否减少计算？</h2>'+
+   '<p>同期各槽相互可见。只保留以往有效状态作为跨期信息通道，用受限联合图检查输出与梯度。合成探针发现长窗的注意力分数明显减少，短窗并未同步提速。</p>'+
+   '<p>下一步分别检查真实时长、峰值内存和配对成绩。若实际长度下节省有限且没有可复核收益，停止沿此结构扩大容量。</p>'+
+   '<div class="links">'+ext(path+'next_full.md','机制、反例与实测')+ext(path+'next_full.json','基线配置')+
+   a('pwm/agenda','查看同路线假设')+a('routes','研究路线')+'</div></section>'
+}
 function agendaPage(focus){
  const recent=currentRound(),g=recent?.info??groupingInfo
  const count=g.rows.filter(r=>r.state==='settled').length
@@ -2901,6 +3013,7 @@ function agendaPage(focus){
    </article>`}).join('')
  return `${backToRoutes('用户状态演化模型','研究方向')}
   <h1>用户状态演化的研究进展</h1>
+  <div class="links">${a('pwm/next-full','NEXT · 历史分布预训练与分解注意力（合成验证） →')}</div>
   <p class="lead">目标是每个判定期与独立锁定期相对两种强树的 ΔAUC 都大于 0.200。下列第 19 周留出分数只用于开发。</p>
   ${branchNav()}${seriesResult()}
   <div class="agenda-link">${a('pwm/baseline-guide','强树怎么选？单网基准 E 和 J 从哪来？')}${lookupRound('axis')?a('pwm/transformer','图解双轴 Transformer →'):''}<span>查配方来源和三个种子的复训结果</span></div>
@@ -2965,6 +3078,7 @@ function routesPage(){
     ${groupingInfo?way('pwm/grouping','第三轮 · 字段分组','把 346 列按语义、均衡或单组聚合，用三个配对种子比较。',groupingBadge()):''}
     ${pilotInfo?.verified?way('pwm/bridge','第二轮 · 组均值与跨周传递','拆开同期令牌、消息来源和每周读出，查看五个问题的配对设计。',bridgeBadge()):''}
     ${pilotInfo?way('pwm/yambda','第一轮 · Yambda 五窗训练','三组主比较，四组结构消融。固定 3 个种子，只比较训练内留出。',badge(pilotStatus(),pilotInfo.stop?'bad':pilotInfo.verified?'good':'warn')):''}
+    ${way('pwm/next-full','NEXT · 历史分布预训练','检验多步预测、任务查询和跨期状态传递。真实数据验证待接入。',badge('仅合成验证'))}
     ${way('pwm/bundle','合成对照 · 整体替换','保持训练方法一致，把原有逐列网络换成多组状态模型。在两个合成时期都落后。',badge(pwmDirection(0),'bad'))}
     ${way('pwm/groups','合成对照 · 分组消融','保持参数量一致，比较单组与多组。两期都没有足够证据支持多组更好。',badge(pwmDirection(1)))}
     ${pilotInfo?'':way('decisions/pwm','下一步怎样选','为什么先查末期捷径，再查状态写入？哪项观察能否定这些解释？',badge('待检验'))}
@@ -3531,6 +3645,7 @@ function render(initial=false){
  const scoped=!!extra||k==='round'||k==='pwm'||k==='pilot'||(k==='bridge'&&!!bridgeInfo)||(k==='grouping'&&!!groupingInfo)
  if(route==='research-health'){nav=route;content=healthPage(k,p)}
  else if(route==='system-monitor'){nav=route;content=systemPage(k,p)}
+ else if(route==='pwm'&&k==='next-full'){nav='routes';title='历史分布预训练';content=nextMethods()}
  else if(route==='pwm'&&k==='window-study'){nav='routes';title='用户状态演化模型 · 窗口复验';content=windowPage(p)}
  else if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
  else if(route==='routes'&&k==='map'){nav='routes';title='研究路径图';content=researchMap(false,p)}
@@ -3609,6 +3724,7 @@ function interactions(){
  healthEvents(main)
  main.addEventListener('change',event=>{
    const menu=event.target
+   if(menu.matches('select[data-samples]')){sysChange(menu);return}
    if(menu.id!=='fork-compare')return
    const area=menu.closest('[data-measures]'),node=pathModel().nodes.find(n=>n.code===area.dataset.measures)
    if(!node||!node.known||!Object.hasOwn(node.arms,menu.value)||node.tag===menu.value)return
