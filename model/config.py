@@ -143,6 +143,8 @@ class ModelConfig:
     pwm_axis: str = "off"
     # 04 §4：仅在主任务读出端复用对照网络的活动分支，字段组和每周状态不读取它。
     pwm_volume: str = "off"
+    # 04 §4：按完整的时间路径检查额外的列内历史与周间传递，关闭时沿用原操作。
+    pwm_paths: str = "off"
 
     def __post_init__(self) -> None:
         if (self.pwm not in ("off", "block", "factored", "local")
@@ -150,6 +152,14 @@ class ModelConfig:
                 or type(self.pwm_state) is not bool or type(self.pwm_causal) is not bool
                 or type(self.pwm_bridge_mean) is not bool or type(self.pwm_readout_mean) is not bool):
             raise ConfigError("03 §1：PWM 的跨期通道、分组或布尔开关无效")
+        if (self.pwm_paths not in ("off", "flat", "self", "learn_point", "flat_point", "self_point")
+                or (self.pwm_paths != "off" and (
+                    self.pwm != "factored" or self.pwm_state or not self.pwm_causal
+                    or type(self.enc_layers) is not int or self.enc_layers < 1
+                    or type(self.kernel) is not int or self.kernel < 3 or not self.kernel % 2
+                    or self.use_shortcut or self.pwm_volume not in ("off", "full")
+                    or any(v != "off" for v in (self.pwm_window, self.pwm_change, self.pwm_match, self.pwm_memory))))):
+            raise ConfigError("04 §4：时间通路消融需要因果组均值、非平凡逐列卷积且无其他历史编码")
         if (self.pwm_volume not in ("off", "full", "total", "profile", "zero", "sorted")
                 or (self.pwm_volume != "off" and (
                     self.activity != "qualified" or self.pwm != "factored" or self.pwm_state
@@ -215,6 +225,8 @@ class ModelConfig:
         if self.first_week == "off":
             # 旧配方、省略此字段的权重继续沿用原先摘要。
             out.pop("first_week")
+        if self.pwm_paths == "off":
+            out.pop("pwm_paths")
         if self.pwm_volume == "off":
             out.pop("pwm_volume")
         if self.pwm_axis == "off":

@@ -73,17 +73,31 @@ def _check(net, other, batch):
     final = net.body(groups)[:, -1, 0]
     gradient, = torch.autograd.grad(final.sum(), groups)
     history = gradient[:, :-1].abs().max().item()
-    require(torch.isfinite(gradient).all().item() and (history == 0) == (net.cfg.pwm == "local")
+    scope = net.cfg.pwm_paths
+    local = net.cfg.pwm == "local" or scope in ("self", "self_point")
+    require(torch.isfinite(gradient).all().item() and (history == 0) == local
             and gradient[:, -1].abs().max().item() > 0, "04 §2：状态主体的历史通路与配方不符")
-    return dict(output_error=dy, gradient_error=dg, active_gradients=len(grads),
+    checks = {}
+    if scope != "off":
+        # 04 §4：抽出第一条路径，单独查前一期是否还能改变当期组。整网末端仍会汇总所有周。
+        column = net.input_stage(batch._replace(numeric=x))
+        g, = torch.autograd.grad(column[:, split - 1, :, 0].sum(), x)
+        visible = g[:, :split - 1].abs().max().item() > 0
+        require(torch.isfinite(g).all().item() and g[:, split:].abs().max().item() == 0
+                and g[:, split - 1].abs().max().item() > 0 and visible != scope.endswith("_point"),
+                "04 §4：列卷积中可见的历史与配方不符")
+        checks["column_history_visible"] = visible
+    return dict(output_error=dy, gradient_error=dg, active_gradients=len(grads), **checks,
                 future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0)
 
 
-def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False):
+def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False):
     """两条路径同一初始化、同一输入。计时不含初始化和向主机复制。"""
     # 04 §4：只接受所选计划内的状态模型。历史配方名称不能替代本轮实物。
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume)) <= 1, "04 §4：一次只能检查一份计划")
-    if volume:
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths)) <= 1, "04 §4：一次只能检查一份计划")
+    if paths:
+        pair = pwm_pilot.paths_proposal(directory)["pair"]
+    elif volume:
         pair = pwm_pilot.volume_proposal(directory)["pair"]
     elif axis:
         pair = pwm_pilot.axis_proposal(directory)["pair"]
@@ -178,6 +192,7 @@ if __name__ == "__main__":
     parser.add_argument("--recipes", type=Path, required=True)
     parser.add_argument("--arm", required=True, help="所选计划内的状态模型名称")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--paths", action="store_true", help="逐列时间编码与跨周注意力对照")
     version.add_argument("--volume", action="store_true", help="锚点计数读出对照")
     version.add_argument("--axis", action="store_true", help="分组跨周注意力对照")
     version.add_argument("--pool", action="store_true", help="核对组内动态与静态加权对照")
@@ -189,4 +204,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="核对分组对照，默认核对第二轮")
     args = parser.parse_args()
     print(canonical(probe(args.recipes, args.arm, grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths)).decode())

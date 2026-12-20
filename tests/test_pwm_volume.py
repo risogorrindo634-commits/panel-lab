@@ -10,7 +10,7 @@ torch = pytest.importorskip("torch", reason="03 §2：活动分支需要张量�
 from doc.pwm import pilot
 from doc.pwm.bridge_probe import _batch, _check, probe
 from doc.pwm.bridge_review import review
-from launcher import device_pool, pwm_training
+from launcher import device_pool
 from model.activity import Activity, _within_window, check_activity
 from model.config import ConfigError, ModelConfig, parse_recipe
 from model.errors import ModelError
@@ -122,8 +122,8 @@ def test_conflicting_columns_task_or_mode_are_rejected():
 
 
 def test_volume_binding_and_counterexamples():
-    v = pwm_training.proposal(ROOT)
-    q = pilot.proposal(ROOT / "recipes")
+    v = pwm_pilot.volume_proposal(ROOT / "recipes")
+    q = pilot.proposal(ROOT / "recipes", volume=True)
     old = pwm_pilot.axis_proposal(ROOT / "recipes")
     assert q["protocol"]["classes"] == v["classes"] and q["protocol"]["goal"] == v["goal"]
     assert q["pilot"]["trials"] == 24 and q["pilot"]["test_queries"] == 0
