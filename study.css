@@ -1363,6 +1363,28 @@ p.tree-line span,.tree-wait{font:14px/1.65 var(--sans);color:var(--soft)}
 .sys .stage-3{--stage:#727c9b}
 .sys .stage-4{--stage:var(--fern)}
 
+.sys-latest{background:var(--paper);border:1px solid var(--fine);border-radius:16px;margin:4px 0 18px;padding:16px 18px}
+.sys-last-title,.sys-key,.sys-key span{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.sys-last-title{justify-content:space-between}
+.sys-last-title b{font:550 16px var(--sans)}
+.sys-last-title span,.sys-key,.sys-latest p{color:var(--soft);font-size:13px;font-variant-numeric:tabular-nums}
+.sys-latest p{margin:8px 0 0}
+.sys-key{gap:5px 22px}
+.sys-key b{font:550 15px var(--mono);color:var(--ink)}
+.sys-key i{width:10px;height:10px;border-radius:2px}
+.sys-seats{display:flex;gap:4px;margin:13px 0}
+.sys-seats i{flex:1;height:16px;border-radius:4px}
+.sys-latest .busy{background:var(--fern)}
+.sys-latest .waiting{background:var(--copper)}
+.sys-latest .other{background:var(--fine)}
+.sys-latest .absent{background:repeating-linear-gradient(135deg,var(--shade) 0 3px,var(--soft) 3px 4px)}
+@media(max-width:560px){
+ .sys-latest{padding:13px 12px}
+ .sys-seats{gap:2px}
+ .sys-key{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+ .sys-key span{gap:4px;font-size:12px}
+}
+
 /* 07 §5.4。沿用研究手记的纸色、字体和间距。数字与证据链接始终成对显示。 */
 .bm{font-variant-numeric:tabular-nums;min-width:0}
 .bm .top{gap:18px;margin-bottom:28px}
