@@ -426,8 +426,8 @@ def followup_round(request, monkeypatch):
         import test_m9_pwm_training
         base_report = test_m9_pwm_training._report
         # 04 §4：合成场景用 10 和 20 区分两组额外参数，实配方的参数量另用建模算例断言。
-        def report(job):
-            raw = base_report(job)
+        def report(job, ends):
+            raw = base_report(job, ends)
             arm = job["arm"]
             if arm in ("pwm_volume_total", "pwm_volume_delta1", "pwm_volume_level1"):
                 raw["model"]["n_params"] += 10
