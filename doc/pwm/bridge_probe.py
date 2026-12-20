@@ -13,7 +13,7 @@ import torch
 from doc.pwm.pilot import _geometry
 from model.batch import TensorBatch
 from model.columns import return_indices
-from model.config import parse_recipe
+from model.config import BOUNDARY_VIEWS, parse_recipe
 from model.loop import peak_memory, resolve_device
 from model.net import PanelNet
 from panel_io.meta import meta_fingerprint
@@ -46,6 +46,17 @@ def _cadence_batch(n, plan):
     logs[4, [72, 75, 79, 81]] = 1
     logs[5] = 0
     values[:, :, ids] = logs.view(n, 12, 7)
+    return batch
+
+
+def _boundary_batch(n, plan):
+    """04 §4。人工例只改变前八周四周段内顺序，AV 分支原有的六个量相同。"""
+    batch = _batch(n, plan)
+    values = torch.randint(0, 21, (n, 12)).float()
+    values[4:6] = torch.tensor([
+        [1, 1, 1, 17, 17, 1, 1, 1, 10, 10, 10, 10],
+        [17, 1, 1, 1, 1, 1, 1, 17, 10, 10, 10, 10]])
+    batch.numeric[:, :, 2] = torch.log1p(values) * batch.present[:, :, 0]
     return batch
 
 
@@ -93,6 +104,21 @@ def _check(net, other, batch):
     require(torch.isfinite(gradient).all().item() and (history == 0) == local
             and gradient[:, -1].abs().max().item() > 0, "04 §2：状态主体的历史通路与配方不符")
     checks = {}
+    if net.cfg.pwm_volume in BOUNDARY_VIEWS:
+        # 用整数构造的独立参照同时核对严格等号和两个相对位置。
+        view = net.cfg.pwm_volume
+        with torch.no_grad():
+            features = net.activity.features(batch.numeric, batch.present).cpu()
+        counts = torch.tensor([[20, 36, 36, 36, 20], [20, 4, 4, 4, 20]]).float()
+        ref = counts * (2 if view.startswith("boundary_half") else 1)
+        gap = (40 - ref) / (41 + ref) if view != "boundary_windows" else torch.zeros_like(ref)
+        step = (40 > ref).float() if view.endswith("_step") else torch.zeros_like(ref)
+        expected = torch.cat((torch.ones_like(ref), counts.log1p(), gap, step, torch.zeros(2, 10)), dim=1)
+        error = (features[4:6, 6:] - expected).abs().max().item()
+        require(error <= 1e-5 and not features[:4, 6:].any().item()
+                and grads["activity.project.0.weight"][:, 6:16].abs().sum().item() > 0,
+                "04 §4：历史参照、减半边界、缺席遮罩或读出梯度不符")
+        checks["boundary_error"] = error
     if net.weekalign is not None:
         layer = net.weekalign
         with torch.no_grad():
@@ -177,12 +203,14 @@ def _check(net, other, batch):
                 future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0)
 
 
-def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False):
+def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False):
     """两条路径同一初始化、同一输入。计时不含初始化和向主机复制。"""
     # 04 §4：只接受所选计划内的状态模型。历史配方名称不能替代本轮实物。
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign)) <= 1, "04 §4：一次只能检查一份计划")
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign, boundary)) <= 1, "04 §4：一次只能检查一份计划")
     if projection:
         pair = pwm_pilot.projection_proposal(directory)["pair"]
+    elif boundary:
+        pair = pwm_pilot.boundary_proposal(directory)["pair"]
     elif weekalign:
         pair = pwm_pilot.weekalign_proposal(directory)["pair"]
     elif cadence:
@@ -255,7 +283,7 @@ def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=
         # 新增层初始为零。主动激活后再检验分块和梯度，避免把恒零误判为一致。
         with torch.random.fork_rng(devices=[]), torch.no_grad():
             net.weekalign.output.weight.normal_(std=.02)
-    sample = _cadence_batch if cadence or weekalign else _batch
+    sample = _boundary_batch if boundary else (_cadence_batch if cadence or weekalign else _batch)
     ref = sample(72, plan)
     ref = ref._replace(numeric=net.numeric_columns(ref.numeric))
     net.norm.fit_from_batches([ref])
@@ -315,6 +343,7 @@ if __name__ == "__main__":
     parser.add_argument("--recipes", type=Path, required=True)
     parser.add_argument("--arm", required=True, help="所选计划内的状态模型名称")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--boundary", action="store_true", help="比较历史四周分布和严格减半界线")
     version.add_argument("--weekalign", action="store_true", help="跨周同一日位注意力")
     version.add_argument("--projection", action="store_true", help="逐列投影与语义组对齐")
     version.add_argument("--cadence", action="store_true", help="日级回访间隔与截止日读出")
@@ -334,4 +363,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="核对分组对照，默认核对第二轮")
     args = parser.parse_args()
     print(canonical(probe(args.recipes, args.arm, grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign, boundary=args.boundary)).decode())

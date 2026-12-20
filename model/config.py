@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import Any
 
 #: 04 §4。匹配活动读出的四个变化量对照和一个只保留波动背景的对照。
+BOUNDARY_VIEWS = ("boundary_half_step", "boundary_half_smooth", "boundary_level_step",
+                  "boundary_level_smooth", "boundary_windows")
 RHYTHM_VIEWS = ("local_scaled", "local_plain", "lag_scaled", "lag_plain", "context")
 
 #: 04 §4。固定日位、逐周错位、开放所有日位和两项只保留出席与活跃状态的对照。
@@ -216,12 +218,19 @@ class ModelConfig:
                                                self.pwm_match, self.pwm_axis, self.pwm_pool, self.pwm_paths,
                                                self.pwm_contrast, self.pwm_refine)))):
             raise ConfigError("04 §4：回访间隔对照须使用总量读出和原因果组均值骨干")
+        if self.pwm_volume in BOUNDARY_VIEWS and (
+                self.pwm_grouping != "semantic" or type(self.n_layers) is not int or self.n_layers != 1
+                or self.pwm_span != 0 or self.pwm_grid != "default" or self.pwm_bridge_mean or self.pwm_readout_mean
+                or any(v != "off" for v in (self.pwm_window, self.pwm_axis, self.pwm_paths, self.pwm_contrast,
+                                            self.pwm_refine, self.pwm_change, self.pwm_match, self.pwm_memory,
+                                            self.pwm_pool, self.pwm_return, self.pwm_align, self.pwm_field_projection))):
+            raise ConfigError("04 §4：历史边界只比较同一总量读出下的五个先前四周段，不能叠加其他机制")
         if self.pwm_volume in RHYTHM_VIEWS and (
                 self.pwm_window != "off" or self.pwm_change != "off" or self.pwm_memory != "off"
                 or self.pwm_match != "off" or self.pwm_axis != "off" or self.pwm_pool != "off"
                 or self.pwm_bridge_mean or self.pwm_readout_mean or self.pwm_grid != "default"):
             raise ConfigError("04 §4：用户活动波动对照必须保留原组均值网络与输入")
-        if (self.pwm_volume not in ("off", "full", "total", "profile", "zero", "sorted", *RHYTHM_VIEWS)
+        if (self.pwm_volume not in ("off", "full", "total", "profile", "zero", "sorted", *RHYTHM_VIEWS, *BOUNDARY_VIEWS)
                 or (self.pwm_volume != "off" and (
                     self.activity != "qualified" or self.pwm != "factored" or self.pwm_state
                     or not self.pwm_causal or self.use_shortcut or self.tasks not in ((), ("drop_50",))))):

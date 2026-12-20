@@ -4,7 +4,7 @@ import torch
 from torch import nn
 
 from model.columns import check_activity
-from model.config import RHYTHM_VIEWS
+from model.config import BOUNDARY_VIEWS, RHYTHM_VIEWS
 from model.errors import ModelError
 
 
@@ -40,6 +40,30 @@ def _rhythm(logs, seen, mode):
             present.mean(-1), zero.sum(-1) / present.sum(-1).clamp_min(1))
 
 
+def _boundary(counts, present, view):
+    """01 §8、04 §4。只比较截止前的四周段，不构造标签，不回写前缀状态。"""
+    # 先逐周还原整数。先求和再取整可能使严格不等式在界线上翻转。
+    values = counts.reshape(-1, 12).round()
+    seen = (present[:, :, 0] > 0).to(values.dtype)
+
+    def rolling(x):
+        # 与最近四周互不相交的五个参照段。相邻段之间有重叠，不能当作五个独立样本。
+        return x[:, :5] + x[:, 1:6] + x[:, 2:7] + x[:, 3:8]
+
+    current = values[:, 8:].sum(1, keepdim=True)
+    history = rolling(values)
+    valid = ((rolling(seen) == 4) & (seen[:, 8:].sum(1, keepdim=True) == 4)).to(values.dtype)
+    zero = torch.zeros_like(history)
+    gap, step = zero, zero
+    if view != "boundary_windows":
+        reference = 2 * history if view in ("boundary_half_step", "boundary_half_smooth") else history
+        gap = (current - reference) / (1 + current + reference)
+        if view in ("boundary_half_step", "boundary_level_step"):
+            step = (current > reference).to(values.dtype)
+    # 保留 AV 的 36 个输入坐标，四个五维块后十项保留为零。有效零次和参照缺失有单独标志。
+    return torch.cat((valid, valid * torch.log1p(history), valid * gap, valid * step, zero, zero), dim=1)
+
+
 class Activity(nn.Module):
     """同一损失学习历史规模、相对变化和周内分布的联合表示，送入原任务头。"""
 
@@ -47,7 +71,7 @@ class Activity(nn.Module):
         super().__init__()
         if mode not in ("qualified", "multi"):
             raise ModelError("03 §1：未知的活动分支")
-        if (view not in ("off", "full", "total", "profile", "zero", "sorted", *RHYTHM_VIEWS)
+        if (view not in ("off", "full", "total", "profile", "zero", "sorted", *RHYTHM_VIEWS, *BOUNDARY_VIEWS)
                 or (view != "off" and mode != "qualified")):
             raise ModelError("04 §4：锚点计数消融要求已核验的有效次数支路")
         self.view = view
@@ -61,7 +85,7 @@ class Activity(nn.Module):
 
     def features(self, numeric, present):
         # 先屏蔽缺席期再还原计数。四周总量必须先求和再取对数。
-        if self.view in RHYTHM_VIEWS:
+        if self.view in RHYTHM_VIEWS or self.view in BOUNDARY_VIEWS:
             source = numeric[:, :, self.start : 3]
             logs = torch.where(present > 0, source, torch.zeros_like(source))
         else:
@@ -72,6 +96,8 @@ class Activity(nn.Module):
         change = torch.cat(
             (scale[:, 1:] - scale[:, :-1], scale[:, 2:] - scale[:, :1]), 1
         )
+        if self.view in BOUNDARY_VIEWS:
+            return torch.cat((scale.flatten(1), change.flatten(1), _boundary(counts, present, self.view)), dim=1)
         if self.view in RHYTHM_VIEWS:
             # 原总量读出已经有 36 个坐标。保留前六个量，用其余 30 个比较有条件的历史偏差。
             extra = _rhythm(logs, (present > 0).to(logs.dtype), self.view)
