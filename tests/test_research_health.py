@@ -39,6 +39,12 @@ def test_all_published_notes_match_frozen_proposals():
         assert not draft["note"]["test"] and draft["note"]["stop"] is None
         assert set(item["configs"]) == set(by_key[item["key"]]["arms"])
     assert set(by_key) >= {r["key"] for r in result["records"]} >= {"pilot", "volume", "refine", "weekpair"}
+    # 04 §4。混合方向下暂停组合，不能将暂停的管理决策补写成全负反证。
+    pair = next(r for r in result["records"] if r["key"] == "weekpair")
+    assert pair["note"]["reviewed"] and pair["note"]["action"] == "pause"
+    assert pair["note"]["previous"] == ["windows", "volume"]
+    assert pair["note"]["test"] == [[pair["primary"], name] for name in
+                                     ("pwm_volume_total", "pwm_delta1", "pwm_volume_level1")]
 
 
 def test_draft_has_no_side_effects(capsys, monkeypatch):

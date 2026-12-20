@@ -13,7 +13,7 @@ import re
 
 # 只绑定已公开研究手记的版本。锚点范围或模型输入改变时须另立范围，不能复用这些键。
 SCHEMA = 1
-DIGEST = "7e60a7bf1d0cc25016127874de2ae92079ce065dc32de757de63cdd07b580dec"
+DIGEST = "629b973d07fa62da46c54d9e5bc7c5115bfc5f36f4ad800eb40830db034f8f6b"
 METHODS = {"structure", "ablation", "factorial", "capacity", "replication", "exploration"}
 ACTIONS = {"continue", "revise", "repeat", "pause", "pivot", "end"}
 REASONS = {"control", "evidence", "retry", "unchanged"}

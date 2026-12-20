@@ -4,7 +4,7 @@
 
 本路线独立实现。原型只做监督学习。最小演练走合成面板、CPU、固定训练轮数和仓库评测器。真实开发、真实判定、锁定确认分别需要对应资格。下表的设计说明不构成资源授权。当前契约为 00–05@1.6，06、07 的版本均为 1.0。
 
-[研究路径与停止原因](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/refine) · [首轮完整记录与反例](round-01.md) · [Yambda 五窗训练](pilot.md) · [新数据与自动选窗](../operations/M9-WINDOWS.md)
+[研究路径与停止原因](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/weekpair) · [首轮完整记录与反例](round-01.md) · [Yambda 五窗训练](pilot.md) · [新数据与自动选窗](../operations/M9-WINDOWS.md)
 
 2026 年 12 月 19 日，契约 1.4 外网档的 [Yambda 五窗监督训练](https://risogorrindo634-commits.github.io/panel-lab/#pwm/yambda)完成全部 21 项。完整 PWM 在三个种子上均落后于容量对照 J，改用组均值后三次均有改善，仍未追平 J。按预登记规则停止追加完整配置。详见[五窗训练回顾与下一步](yambda-01.md)。本次只用于训练内选优，与旧版的跨期验证分开记账。
 
@@ -49,6 +49,8 @@
 [第 13 轮回顾](yambda-13.md) · [第 14 轮二次交互对照](refine.md)
 
 [第 14 轮回顾](yambda-14.md) · [第 15 轮总量与周变化对照](weekpair.md)
+
+[第 15 轮回顾](yambda-15.md) · [训练密度与跨数据复验](../operations/M9-WINDOWS.md)
 
 ## 机制差异
 
