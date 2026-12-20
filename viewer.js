@@ -429,7 +429,7 @@ function directionsHome(){
  ${routeProgress(pwm)}</article>`).join('')}</div>${agendaLink()}</section>`
 }
 // 07 §5.4。研究说明来自代码中已核对的清单，服务快照只能提供任务状态与完整的整批回传。
-const plans=[{"contrasts":[["D4","A4"],["D1","A1"],["D4","D1"],["A4","A1"],["D4","A4","D1","A1"],["Q4","D4"],["D4","N"],["A4","N"],["D4","J"],["D4","E"]],"criteria":[["变化量","两段均有观测时，D4 与 A4 能线性互换。只有 D4 对 A4 的三对种子、两项指标全部提高，才支持显式差分这种表示。"],["时间尺度","同时观察 D4 对 D1 和两组差分的交互差。两项与 D4 对 A4 均一致提高，才支持继续研究四周特有效应。"],["成本与参照","D4 和 A4 各增加 11,072 个参数。若两者都不能稳定超过 N，停止扩大类似窗口。D4 若对 J 全部落后，也停止追加 D4。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量对照",104577],["pwm_delta4","D4","两段四周 · 近期水平与差值",115769],["pwm_mean","N","上一轮保留的语义十组",104697],["pwm_level4","A4","两段四周 · 分别输入水平",115769],["pwm_relative4","Q4","两段四周 · 近期水平与有界差",115769],["pwm_delta1","D1","相邻两周 · 近期水平与差值",115769],["pwm_level1","A1","相邻两周 · 分别输入水平",115769]],"key":"windows","prior":"第三轮语义十组比单组的 AUC 高 0.001811，三个种子的 AP 也全部提高。改为均衡分组未超过语义分组，且相对 J 六项全负。保留语义组 N，检验能否通过近期行为变化缩小它与主网 E 的 0.002360 差距。","question":"显式差分能改善收听量下降预测吗？","release":"024763b9679b7bcd953ef3cbe7fce827e4d94e67","steps":31040,"study":"a84d4fdf3bd5fd2ab0685840b406ba525eb019ad1677ecb7f773cf09d0072455","summary":"固定字段分组，只使用相同的 12 周历史。把相邻两段的水平、差值和有界差分开比较，再看一周与四周是否不同。","title":"近期水平与变化","topic":1},{"contrasts":[["H","N"],["F","N"],["H","F"],["L","N"],["H","L"],["H","J"],["H","E"]],"criteria":[["分段拥挤","H 与原八段配方相比，若不能在三个种子的 AUC 和 AP 上均提高，就停止扩大刻度搜索。拥挤段数不能当作零值率。"],["逐列选择","若 H 对 F 没有一致优势，不能说按列选择更好。如果统一固定已优于原八段，优先考虑更简单的方案。"],["效果与成本","L 减少 19,376 个参数。L 和 F 少一遍统计读取，耗时差不能只归给网络计算。H 对 J 全面落后时停止追加。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_grid_sparse","H","八段中至少四段过窄的列改用固定刻度",104697],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_grid_linear","L","线性投影，不拟合分位点",85321],["pwm_grid_fixed","F","所有列固定为同样的八段",104697]],"key":"grid","prior":"第四轮的四周差分比一周差分低 0.000736 AUC，三种子 AUC 和 AP 全部下降。四周差分与水平输入都没能稳定胜过 N。保留语义十组 N，改查数值刻度。","question":"重复值很多时，分位数刻度还合适吗？","release":"4a7a451f93c8096e77366cd269269d4162717b3f","steps":31040,"study":"67d8917ec88fe1b668583c765b9b0dd0a3473565ca1680f6f81c02a8541b8e0b","summary":"保留分组、时间路径和主任务，单独改变八段编码的边界。再用标量投影检查额外计算的价值。","title":"数值分段刻度","topic":2},{"contrasts":[["F11","G11"],["F1","G1"],["F11","G11","F1","G1"],["F11","F1"],["G11","G1"],["F11","F0"],["F11","N"],["F1","F0"],["F1","N"],["F1","J"],["F1","E"],["F11","J"],["F11","E"]],"criteria":[["同组抵消","F11 对 G11 的三对种子、两项指标全部提高，才支持先逐列算幅度。二者参数相同，计算量不同。"],["历史长度","比较短窗、长窗和配对交互差。若长窗没有稳定优势，就不把收益归给更长历史。短历史改为紧邻一周。F1 也要和 F0 对照，排除当期投影本身的收益。"],["整体对照","与原配方相比，多了 128 个参数。F11 对 J 若六个差值全负，停止追加 F11。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_field11","F11","最多 11 周 · 先计算逐列幅度",104825],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_group11","G11","最多 11 周 · 先取组均值",104825],["pwm_field1","F1","只看前一周 · 先计算逐列幅度",104825],["pwm_group1","G1","只看前一周 · 先取组均值",104825],["pwm_field0","F0","同参数，只投影当期水平",104825]],"key":"history","prior":"第五轮的逐列回退对原编码没有一致收益，保留 N。第四轮一周差分稳定优于四周差分，所以短历史只看上一周，并和同参数的当期投影比较。","question":"各列一升一降，会在求均值时抵消吗？","release":"45bfb799367e3972593287534b1ffde5a396919a","steps":31040,"study":"575ee8d488ff1174708f6ff4cc05792cc63e3e51c73f4a44f17cacd49820816d","summary":"保留原有逐列时间卷积。改变计算变化幅度与合并字段的先后顺序，对比全部可见历史、上一周和当期投影。","title":"逐列变化幅度","topic":3},{"contrasts":[["FS","FF"],["FS","SS"],["FS","UU"],["SF","FF"],["SF","SS"],["SF","UU"],["FS","SF"],["FS","N"],["FS","J"],["FS","E"]],"criteria":[["时间尺度","分别比较 FS 和 SF 相对 FF、SS、UU 的表现。只有六组比较在三个种子上 AUC 与 AP 都提高，才支持快慢互补。"],["位置与容量","检查 FS − SF 的方向。同速通道也有独立的非线性变换。与原配方相比每种新结构都多 256 个参数。"],["整体对照","FS 对 J 若六个差值均为负，停止追加 FS。若差异取决于顺序，不把提升归因给时间尺度。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_fs","FS","并行快慢 · 半衰期一周与四周",104953],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_sf","SF","并行慢快 · 交换两个通道",104953],["pwm_ff","FF","双快 · 都是一周",104953],["pwm_ss","SS","双慢 · 都是四周",104953],["pwm_uu","UU","双等权 · 不按周距衰减",104953]],"key":"memory","prior":"第六轮先逐列算变化，相对先合并再算，11 周和 1 周的 AUC 在三个种子上都提高了，但 AP 不一致。两者都全面落后 J，保留原配方 N。","question":"用户近期行为与长期习惯能否互补？","release":"3213927a9c47dd9b92d9b01d9734a32e1382540b","steps":31040,"study":"02748c3d96b82d6c446819f04f9576bb00240404d7d87cb666de13c34197ac7a","summary":"保留原状态网络和读出，用两条并行通道总结历史。快通道每过一周权重减半，慢通道每过四周减半，并交换通道位置检查初始化的影响。","title":"快慢状态记忆","topic":4},{"contrasts":[["CM","CT"],["CS","CU"],["CM","CT","CS","CU"],["CM","CS"],["CT","CU"],["CM","CX"],["CM","N"],["CM","J"],["CM","E"]],"criteria":[["内容与时间","CM 对 CT、CS 对 CU 分别检验有无时距衰减时的相似度价值。两组都在三个种子的 AUC 与 AP 上提高，才支持稳定的相似度增益。"],["方向与交互","CM 和 CX 比较相似与相反方向。交互差大于零且三个种子两项指标一致才支持时距衰减放大相似度作用。"],["完整单网","若 CM 对 J 六项全负，停止追加 CM。已存在跨期注意力，不能把差异解释为历史的全部价值。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_combined","CM","相似度加周距衰减",104761],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_similar","CS","只按相似度",104761],["pwm_recent","CT","只按周距",104761],["pwm_flat","CU","等权",104761],["pwm_opposite","CX","反转相似度，保留周距",104761]],"key":"match","prior":"第七轮六组快慢配对中，只有 SF 对双慢 SS 在三个种子的 AUC 和 AP 上都提高。主候选 FS 未稳定超过双等权，保留 N。","question":"过去哪几周最能说明用户的当前状态？","release":"b7f65caa1cb25ed69b4c83a9615369a40231bdad","steps":31040,"study":"f74c3002c6620af599617a9441d8b75115f7b4352dcb853797fa279cfa9a0e6d","summary":"只在同一用户更早且有效的历史周上计算权重。把周距、余弦相似度和反向相似度分别比较，不引入外部行为或额外标签。","title":"相似周与邻近周","topic":5},{"contrasts":[["WD","WF"],["RD","RF"],["WD","WF","RD","RF"],["WD","RD"],["WF","RF"],["WD","WS"],["WD","N"],["WD","J"],["WD","E"]],"criteria":[["相对贡献","WD − WF 与 WD − WS 同时在三个种子的 AUC 和 AP 上为正，才支持动态选择。分组本身保持不变。"],["权重总量","对比不归一的 RD − RF 和配对交互。若归一权重与原始权重有分歧，则单独报告幅度的作用。"],["完整单网","WD 与原配方相比额外增加 346 个参数。WD 对 J 若六个差值均为负，停止追加 WD。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_dynamic","WD","按当周表示动态分配，组内归一",105043],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_fixed","WF","仅固定列权重，组内归一",105043],["pwm_dynamic_raw","RD","动态权重，保留幅度",105043],["pwm_fixed_raw","RF","固定权重，保留幅度",105043],["pwm_scale","WS","只缩放整组",105043]],"key":"pool","prior":"第八轮在时距上加入相似度后，AUC 均值提高 0.000243，AP 均值降低 0.000010。未稳定超过仅用时距的对照，保留 N。","question":"同一个语义组中的字段应该同等重要吗？","release":"bea093073e8c3ffa263c3c79cf4ccfc566e419cb","steps":31040,"study":"20a95e7fb93a4e80cd9e481d79a4c347d5356a84ce51f5fd718101380bf6c63e","summary":"保留原有语义组，分别验证每列的固定偏好、随当周表示变化的权重、总量归一和整组缩放。","title":"组内加权","topic":7},{"contrasts":[["XL","XV"],["XW","XS"],["XL","XV","XW","XS"],["XL","XW"],["XV","XS"],["XL","XS"],["XL","XP"],["XS","N"],["XL","N"],["XL","J"],["XL","E"]],"criteria":[["分开选周","比较 XL − XV 和 XW − XS。若两者没有一致改善，不能笼统地说每组都应该独立选周。"],["内容与投递","比较 XL − XW 和 XV − XS 分解内容贡献。若 XL − XP 没有一致优势，不能归因于消息传回对应组。"],["计算对照","XL 需同时稳定超过原配方与等计算的 XS，才继续分组扩展。XL 对 J 全面落后就停止。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_linked","XL","查询键与内容都按组，传给对应组",104697],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_weights","XW","按组选周，传递同期平均内容",104697],["pwm_values","XV","以均值选周，传递各组内容",104697],["pwm_shared","XS","以均值选周，传递同期平均内容",104697],["pwm_pooled","XP","各组选周和取值后，消息平均传回",104697]],"key":"axis","prior":"第九轮动态加权相对固定列偏好平均 AUC 降低 0.000437，AP 降低 0.000228。也未稳定超过仅缩放整组的对照，继续用组内均值 N。","question":"各组需要各自选择历史周、传回各自的内容吗？","release":"dbb7886d1a3d050f3fe9346e02aeb8c2435f4cc9","steps":31040,"study":"8494efd15d6a92106bd2990a99e34649c88a3862d5b24cb34be7c0163dd653d6","summary":"沿用同一组参数。拆开哪些组能单独选周、传递什么内容以及消息加回哪一组。保留本轮复训与同等计算消耗的对照。","title":"分组跨周注意力","topic":8}]
+const plans=[{"contrasts":[["D4","A4"],["D1","A1"],["D4","D1"],["A4","A1"],["D4","A4","D1","A1"],["Q4","D4"],["D4","N"],["A4","N"],["D4","J"],["D4","E"]],"criteria":[["变化量","两段均有观测时，D4 与 A4 能线性互换。只有 D4 对 A4 的三对种子、两项指标全部提高，才支持显式差分这种表示。"],["时间尺度","同时观察 D4 对 D1 和两组差分的交互差。两项与 D4 对 A4 均一致提高，才支持继续研究四周特有效应。"],["成本与参照","D4 和 A4 各增加 11,072 个参数。若两者都不能稳定超过 N，停止扩大类似窗口。D4 若对 J 全部落后，也停止追加 D4。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量对照",104577],["pwm_delta4","D4","两段四周 · 近期水平与差值",115769],["pwm_mean","N","上一轮保留的语义十组",104697],["pwm_level4","A4","两段四周 · 分别输入水平",115769],["pwm_relative4","Q4","两段四周 · 近期水平与有界差",115769],["pwm_delta1","D1","相邻两周 · 近期水平与差值",115769],["pwm_level1","A1","相邻两周 · 分别输入水平",115769]],"key":"windows","prior":"第三轮语义十组比单组的 AUC 高 0.001811，三个种子的 AP 也全部提高。改为均衡分组未超过语义分组，且相对 J 六项全负。保留语义组 N，检验能否通过近期行为变化缩小它与主网 E 的 0.002360 差距。","question":"显式差分能改善收听量下降预测吗？","release":"024763b9679b7bcd953ef3cbe7fce827e4d94e67","steps":31040,"study":"a84d4fdf3bd5fd2ab0685840b406ba525eb019ad1677ecb7f773cf09d0072455","summary":"固定字段分组，只使用相同的 12 周历史。把相邻两段的水平、差值和有界差分开比较，再看一周与四周是否不同。","title":"近期水平与变化","topic":1},{"contrasts":[["H","N"],["F","N"],["H","F"],["L","N"],["H","L"],["H","J"],["H","E"]],"criteria":[["分段拥挤","H 与原八段配方相比，若不能在三个种子的 AUC 和 AP 上均提高，就停止扩大刻度搜索。拥挤段数不能当作零值率。"],["逐列选择","若 H 对 F 没有一致优势，不能说按列选择更好。如果统一固定已优于原八段，优先考虑更简单的方案。"],["效果与成本","L 减少 19,376 个参数。L 和 F 少一遍统计读取，耗时差不能只归给网络计算。H 对 J 全面落后时停止追加。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_grid_sparse","H","八段中至少四段过窄的列改用固定刻度",104697],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_grid_linear","L","线性投影，不拟合分位点",85321],["pwm_grid_fixed","F","所有列固定为同样的八段",104697]],"key":"grid","prior":"第四轮的四周差分比一周差分低 0.000736 AUC，三种子 AUC 和 AP 全部下降。四周差分与水平输入都没能稳定胜过 N。保留语义十组 N，改查数值刻度。","question":"重复值很多时，分位数刻度还合适吗？","release":"4a7a451f93c8096e77366cd269269d4162717b3f","steps":31040,"study":"67d8917ec88fe1b668583c765b9b0dd0a3473565ca1680f6f81c02a8541b8e0b","summary":"保留分组、时间路径和主任务，单独改变八段编码的边界。再用标量投影检查额外计算的价值。","title":"数值分段刻度","topic":2},{"contrasts":[["F11","G11"],["F1","G1"],["F11","G11","F1","G1"],["F11","F1"],["G11","G1"],["F11","F0"],["F11","N"],["F1","F0"],["F1","N"],["F1","J"],["F1","E"],["F11","J"],["F11","E"]],"criteria":[["同组抵消","F11 对 G11 的三对种子、两项指标全部提高，才支持先逐列算幅度。二者参数相同，计算量不同。"],["历史长度","比较短窗、长窗和配对交互差。若长窗没有稳定优势，就不把收益归给更长历史。短历史改为紧邻一周。F1 也要和 F0 对照，排除当期投影本身的收益。"],["整体对照","与原配方相比，多了 128 个参数。F11 对 J 若六个差值全负，停止追加 F11。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_field11","F11","最多 11 周 · 先计算逐列幅度",104825],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_group11","G11","最多 11 周 · 先取组均值",104825],["pwm_field1","F1","只看前一周 · 先计算逐列幅度",104825],["pwm_group1","G1","只看前一周 · 先取组均值",104825],["pwm_field0","F0","同参数，只投影当期水平",104825]],"key":"history","prior":"第五轮的逐列回退对原编码没有一致收益，保留 N。第四轮一周差分稳定优于四周差分，所以短历史只看上一周，并和同参数的当期投影比较。","question":"各列一升一降，会在求均值时抵消吗？","release":"45bfb799367e3972593287534b1ffde5a396919a","steps":31040,"study":"575ee8d488ff1174708f6ff4cc05792cc63e3e51c73f4a44f17cacd49820816d","summary":"保留原有逐列时间卷积。改变计算变化幅度与合并字段的先后顺序，对比全部可见历史、上一周和当期投影。","title":"逐列变化幅度","topic":3},{"contrasts":[["FS","FF"],["FS","SS"],["FS","UU"],["SF","FF"],["SF","SS"],["SF","UU"],["FS","SF"],["FS","N"],["FS","J"],["FS","E"]],"criteria":[["时间尺度","分别比较 FS 和 SF 相对 FF、SS、UU 的表现。只有六组比较在三个种子上 AUC 与 AP 都提高，才支持快慢互补。"],["位置与容量","检查 FS − SF 的方向。同速通道也有独立的非线性变换。与原配方相比每种新结构都多 256 个参数。"],["整体对照","FS 对 J 若六个差值均为负，停止追加 FS。若差异取决于顺序，不把提升归因给时间尺度。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_fs","FS","并行快慢 · 半衰期一周与四周",104953],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_sf","SF","并行慢快 · 交换两个通道",104953],["pwm_ff","FF","双快 · 都是一周",104953],["pwm_ss","SS","双慢 · 都是四周",104953],["pwm_uu","UU","双等权 · 不按周距衰减",104953]],"key":"memory","prior":"第六轮先逐列算变化，相对先合并再算，11 周和 1 周的 AUC 在三个种子上都提高了，但 AP 不一致。两者都全面落后 J，保留原配方 N。","question":"用户近期行为与长期习惯能否互补？","release":"3213927a9c47dd9b92d9b01d9734a32e1382540b","steps":31040,"study":"02748c3d96b82d6c446819f04f9576bb00240404d7d87cb666de13c34197ac7a","summary":"保留原状态网络和读出，用两条并行通道总结历史。快通道每过一周权重减半，慢通道每过四周减半，并交换通道位置检查初始化的影响。","title":"快慢状态记忆","topic":4},{"contrasts":[["CM","CT"],["CS","CU"],["CM","CT","CS","CU"],["CM","CS"],["CT","CU"],["CM","CX"],["CM","N"],["CM","J"],["CM","E"]],"criteria":[["内容与时间","CM 对 CT、CS 对 CU 分别检验有无时距衰减时的相似度价值。两组都在三个种子的 AUC 与 AP 上提高，才支持稳定的相似度增益。"],["方向与交互","CM 和 CX 比较相似与相反方向。交互差大于零且三个种子两项指标一致才支持时距衰减放大相似度作用。"],["完整单网","若 CM 对 J 六项全负，停止追加 CM。已存在跨期注意力，不能把差异解释为历史的全部价值。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_combined","CM","相似度加周距衰减",104761],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_similar","CS","只按相似度",104761],["pwm_recent","CT","只按周距",104761],["pwm_flat","CU","等权",104761],["pwm_opposite","CX","反转相似度，保留周距",104761]],"key":"match","prior":"第七轮六组快慢配对中，只有 SF 对双慢 SS 在三个种子的 AUC 和 AP 上都提高。主候选 FS 未稳定超过双等权，保留 N。","question":"过去哪几周最能说明用户的当前状态？","release":"b7f65caa1cb25ed69b4c83a9615369a40231bdad","steps":31040,"study":"f74c3002c6620af599617a9441d8b75115f7b4352dcb853797fa279cfa9a0e6d","summary":"只在同一用户更早且有效的历史周上计算权重。把周距、余弦相似度和反向相似度分别比较，不引入外部行为或额外标签。","title":"相似周与邻近周","topic":5},{"contrasts":[["WD","WF"],["RD","RF"],["WD","WF","RD","RF"],["WD","RD"],["WF","RF"],["WD","WS"],["WD","N"],["WD","J"],["WD","E"]],"criteria":[["相对贡献","WD − WF 与 WD − WS 同时在三个种子的 AUC 和 AP 上为正，才支持动态选择。分组本身保持不变。"],["权重总量","对比不归一的 RD − RF 和配对交互。若归一权重与原始权重有分歧，则单独报告幅度的作用。"],["完整单网","WD 与原配方相比额外增加 346 个参数。WD 对 J 若六个差值均为负，停止追加 WD。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_dynamic","WD","按当周表示动态分配，组内归一",105043],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_fixed","WF","仅固定列权重，组内归一",105043],["pwm_dynamic_raw","RD","动态权重，保留幅度",105043],["pwm_fixed_raw","RF","固定权重，保留幅度",105043],["pwm_scale","WS","只缩放整组",105043]],"key":"pool","prior":"第八轮在时距上加入相似度后，AUC 均值提高 0.000243，AP 均值降低 0.000010。未稳定超过仅用时距的对照，保留 N。","question":"同一个语义组中的字段应该同等重要吗？","release":"bea093073e8c3ffa263c3c79cf4ccfc566e419cb","steps":31040,"study":"20a95e7fb93a4e80cd9e481d79a4c347d5356a84ce51f5fd718101380bf6c63e","summary":"保留原有语义组，分别验证每列的固定偏好、随当周表示变化的权重、总量归一和整组缩放。","title":"组内加权","topic":7},{"contrasts":[["XL","XV"],["XW","XS"],["XL","XV","XW","XS"],["XL","XW"],["XV","XS"],["XL","XS"],["XL","XP"],["XS","N"],["XL","N"],["XL","J"],["XL","E"]],"criteria":[["分开选周","比较 XL − XV 和 XW − XS。若两者没有一致改善，不能笼统地说每组都应该独立选周。"],["内容与投递","比较 XL − XW 和 XV − XS 分解内容贡献。若 XL − XP 没有一致优势，不能归因于消息传回对应组。"],["计算对照","XL 需同时稳定超过原配方与等计算的 XS，才继续分组扩展。XL 对 J 全面落后就停止。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_linked","XL","查询键与内容都按组，传给对应组",104697],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_weights","XW","按组选周，传递同期平均内容",104697],["pwm_values","XV","以均值选周，传递各组内容",104697],["pwm_shared","XS","以均值选周，传递同期平均内容",104697],["pwm_pooled","XP","各组选周和取值后，消息平均传回",104697]],"key":"axis","prior":"第九轮动态加权相对固定列偏好平均 AUC 降低 0.000437，AP 降低 0.000228。也未稳定超过仅缩放整组的对照，继续用组内均值 N。","question":"各组需要各自选择历史周、传回各自的内容吗？","release":"dbb7886d1a3d050f3fe9346e02aeb8c2435f4cc9","steps":31040,"study":"8494efd15d6a92106bd2990a99e34649c88a3862d5b24cb34be7c0163dd653d6","summary":"沿用同一组参数。拆开哪些组能单独选周、传递什么内容以及消息加回哪一组。保留本轮复训与同等计算消耗的对照。","title":"分组跨周注意力","topic":8},{"contrasts":[["AK","AZ"],["AK","N"],["AK","AD","AV","AZ"],["AK","AD"],["AV","AZ"],["AK","AV"],["AD","AZ"],["AK","AS"],["AZ","N"],["AK","J"],["AK","E"]],"criteria":[["整体增益","AK 必须同时在三个种子的 AUC 和 AP 上超过 AZ 与原模型，且不全面落后 J。未获支持就保留原模型。"],["信号来源","用 AK 对 AD、AV 对 AZ 看总量与变化。用 AK 对 AV、AD 对 AZ 查其余统计。每一组比较都须同向，差异才有方向性支持。"],["顺序与范围","AK 对 AS 只检验计数分支内的顺序。参数总数相同，屏蔽输入会减少有效自由度。此项不作迁移结论。"]],"design":[["joint_E","E","原主力单网",138197],["joint_J","J","容量参照",104577],["pwm_volume_full","AK","完整计数支路，与主网同一输入公式",111225],["pwm_mean","N","上轮保留的 N 原配方复训",104697],["pwm_volume_total","AV","四周总量及变化",111225],["pwm_volume_profile","AD","除总量及变化外的统计",111225],["pwm_volume_zero","AZ","输入置零，保留偏置与随机丢弃",111225],["pwm_volume_sorted","AS","每段四周内按取值排序",111225]],"key":"volume","prior":"第十轮分组跨周的 XL 对 N 训练内平均 AUC 低 0.000457、AP 低 0.001474。对相同计算量的 XS 也未能改善。保留 N，检查它和主网在计数读出上的差别。","question":"复用主网的计数分支后，状态模型还落后吗？","release":"8c32f8667e6c20dfd5900e9d97b9ca9df38605f3","steps":31040,"study":"4a6ed9bcd73c07f4eaaa957018df377cf5df442679c66eef664b6abe95a1e169","summary":"仅在锚点读出上对齐任务分支，分别屏蔽每四周的总量与变化、其余统计或全部输入。每段内按值排序单独检查先后次序。","title":"有效次数读出","topic":12}]
 let followups=[]
 const currentRound=()=>followups.at(-1)
 const lookupRound=key=>followups.find(t=>t.key===key)
@@ -533,7 +533,7 @@ function followPage(r,view='pwm'){
  const heading=view==='timeline'?info.rows.length+' 项逐次记录':view==='decisions'?'这一轮如何取舍？':r.question
  const head=(view==='pwm'?'':selectSeries(view,key))+backToRoutes('用户状态演化模型',number)+
     intro('Yambda 5B   /   契约 1.5   /   '+roundName(r),heading,safe(r.summary),roundBadge(r))
- const links=`<div class="links pilot-links">${roundLinks(r)}${a('pwm/'+r.previous,'上一轮')}${a('pwm/agenda','研究方向')}${a('pwm/baseline-guide','了解基准 E 和 J')}</div>`
+ const links=`<div class="links pilot-links">${roundLinks(r)}${a('pwm/'+r.previous,'上一轮')}${a('pwm/agenda','研究方向')}${a('pwm/baseline-guide','了解基准 E 和 J')}${lookupRound('axis')?a('pwm/transformer','图解注意力'):''}</div>`
  const rules=`<article class="paper bridge-plan"><h2>为何做这一轮</h2><p>${safe(r.prior)}</p>
  <div class="bridge-notes">${r.criteria.map(([h,b],i)=>`<section><h3>0${i+1}　${safe(h)}</h3><p>${safe(b)}</p></section>`).join('')}</div></article>`
  const source=`<article class="paper pilot-method"><h2>可追溯的训练证据</h2>
@@ -749,7 +749,17 @@ const studies=[
   '独立切换列卷积的历史输入，再对照按内容选周、前缀等权和仅当周消息。读出端仍能看整段历史。',
   '等权消息必须在三个种子的 AUC、AP 上都超过学习权重与仅本周的参照，且不全面落后 J。两种卷积设置结论相反时，各自报告。',
   '第二轮把时间注意力限制到同一周，仍然观察到组均值的相对改善。逐列卷积当时仍能读到以前的周。',
-  'https://aclanthology.org/P18-1166/','ACL · 前缀平均']
+  'https://aclanthology.org/P18-1166/','ACL · 前缀平均'],
+ ['跨周差分','注意力能同时保留长期水平和短期突变吗？','人工反例',
+  '四头中的两头保留完整历史。另两头在最近四周和更早的周内分别归一化，再作半差。与均值、段内等权、分散四周对照。',
+  '学习权重的差分头必须在三个种子的 AUC 和 AP 上都超过分段均值、固定等权差分和上一轮保留项，且未全面落后 J。',
+  '注意力打分相同时，八周都取 1 和前四周取 2、后四周取 0 的均值相同。半差分别为 0 与 −1。这只说明算子能区分两条序列。',
+  'https://arxiv.org/abs/2410.05258','Differential Transformer'],
+ ['二次交互','看过历史后，各组需要重新判断当周哪些字段重要吗？','研究提案',
+  '把同一个 Transformer 块执行两遍。第二次同期注意力可以更新查询键、值或两者。另用每一组相同的平均改变量做对照。',
+  '更新两者的主候选须在三个种子的 AUC 和 AP 上超过原方案、同样计算两次但注意力仍用原始输入的对照、共享改变量的对照，且不全面落后 J。',
+  '第十轮只有一个分解块，同期交互发生在跨周传递之前。再做一次允许用前一次的输出重新计算注意力，主体乘加翻倍，参数量不变。',
+  'https://arxiv.org/abs/1807.03819','Universal Transformers']
 ]
 // 04 §4。前两批由早期专页展示。与后续的登记清单合并，复用逐种子配对，不按最高分筛选。
 const initialPairs={"bridge":[["M","S"],["Lm","Ls"],["M","S","Lm","Ls"],["M","Lm"],["S","Ls"],["R","S"],["B","M"],["B","R"],["N","B"]],"grouping":[["G","N"],["G","U"],["N","U"]]}
@@ -878,6 +888,76 @@ function currentLedger(){
   <dl>${totals.map(([title,value,unit])=>`<div><dt>${title}</dt><dd><b>${value}</b> ${unit}</dd></div>`).join('')}</dl>
  </section>${reuse}`
 }
+// 04 §4。展示第十轮实际的注意力连接。标记指同期交互后可直接使用的令牌，不表示相关性或权重大小。
+const attentionCases=[
+ ['XL','XL · 按组传递','本组分别选择历史周和读取内容，结果送回本组。'],
+ ['N','N · 跨周前先求均值','每周先把十个组取均值，在一条序列上选周，结果加回各组。'],
+ ['XW','XW · 仅按组选周','每组独立选周。取值时，每周只有一个共享均值。'],
+ ['XV','XV · 仅按组取值','用各组均值选周。被选中的周只提供对应组的内容。'],
+ ['XS','XS · 重复共享均值','每组都使用相同的均值选周和取值。重复计算时训练的丢弃掩码可以不同。'],
+ ['XP','XP · 返回时平均','各组独立选周和取值。消息返回前取平均，所以接收组会收到所有组的贡献。']
+]
+function temporalMap(mode,week,group){
+ const row=attentionCases.find(c=>c[0]===mode)
+ if(!row||!Number.isInteger(week)||week<1||week>12||!Number.isInteger(group)||group<1||group>10)return ''
+ const keys=['N','XS','XV','XP'].includes(mode), values=['N','XS','XW','XP'].includes(mode)
+ const labels=['无直接连接','仅键','仅值','键与值','未来屏蔽']
+ const marks=['·','K','V','◆','×']
+ const range=n=>Array.from({length:n},(_,i)=>i+1)
+ const label=(v,on)=>'<span class="'+(on?'map-active':'')+'">'+v+'</span>'
+ const weekLabels=range(12).map(i=>label(i,i===week)).join('')
+ const grid=range(10).map(g=>label('G'+g,g===group)+range(12).map(t=>{
+   const j=t>week?4:Number(keys||group===g)+2*Number(values||group===g)
+   return '<i class="conn-'+j+'">'+marks[j]+'</i>'
+ }).join('')).join('')
+ const legend=[3,...(!keys&&!values?[0]:keys!==values?[keys?1:2]:[]),4].map(j=>'<span><i class="conn-'+j+'">'+marks[j]+'</i>'+labels[j]+'</span>').join('')
+ const all=range(10).map(g=>'<b class="'+(g===group?'reading':'')+'">G'+g+'</b>').join('')
+ const sources=k=>(k?10:1)*week
+ return `<div class="map-heading"><h3>① 同周交互</h3><span>第 ${week} 周 · 10 组相互可见</span></div>
+   <div class="same-week" aria-hidden="true">${all}</div>
+   <div class="map-heading"><h3>② 跨周消息</h3><span>${mode} · 第 ${week} 周 → G${group}</span></div>
+   <div class="attention-map" aria-hidden="true"><span>周</span>${weekLabels}${grid}</div>
+   <div class="map-legend">${legend}</div>
+   <p class="map-answer" aria-live="polite"><strong>${mode}　</strong>${row[2]}选中的 G${group} 可用前 ${week} 周。参与构造键的组令牌有 ${sources(keys)} 个，参与构造值的有 ${sources(values)} 个。</p>`
+}
+function transformerPage(){
+ const version=followups.find(r=>r.key==='axis')
+ const doc=repo+'/blob/'+version.release+'/'
+ const choices=(n,prefix,suffix='')=>Array.from({length:n},(_,i)=>[i+1,prefix+(i+1)+suffix])
+ const experiment=followups.find(r=>r.key==='contrast')
+ const detail=experiment?a('pwm/contrast','查看差分实验与结算情况'):a('pwm/agenda','查看研究提案与停止条件')
+ return `${backToRoutes('用户状态演化模型','注意力结构')}
+ <div class="eyebrow">第十轮　/　分组跨周注意力</div>
+ <h1>一个用户的 12 周，模型能看到什么？</h1>
+ <p class="lead">XL 先在同一周内交换字段信息，再沿每个组的时间轴选周。选择接收端，查看哪些组能把消息传给它。</p>
+ <div class="links pilot-links">${a('pwm/axis','真实实验')}${a('pwm/baseline-guide','固定基准')}${a('pwm/agenda','研究方向')}${ext(doc+'model/pwm.py#L400-L524','实现')}</div>
+ <div class="tx-flow">${[['01','输入','12 周 × 346 列','8 段分位数编码，每列 8 维'],['02','逐列卷积','1 层 · 核宽 3','仅用本周与更早两周'],['03','双轴 Transformer','1 个块 · 2 套四头注意力','10 个语义组，每组 64 维'],['04','读取用户状态','末周 ＋ 出席周均值','输出四周播放下降风险']].map(([n,k,t,u])=>`<div><small>${n}　${k}</small><b>${t}</b><span>${u}</span></div>`).join('')}</div>
+ <section class="paper tx-scope">
+   <div class="map-controls">
+   ${pick('tx-mode','实验配置',attentionCases,'XL')}
+   ${pick('tx-week','窗口内周次',choices(12,'第 ',' 周'),8)}
+   ${pick('tx-group','接收组',choices(10,'G'),4)}
+   </div>
+   <div id="tx-view">${temporalMap('XL',8,4)}</div>
+   ${sub('图中标记的是跨周层能直接使用的组令牌。同期层已经混合本周各组，查询 Q 与键 K 共同选择历史，V 提供值。G1 到 G10 是组编号。图中没有用户样本或实测权重。')}
+ </section>
+ <section class="paper tx-note"><span class="kicker">③ 前馈、残差与读出</span>
+ <h2>用什么代表这个用户？</h2>
+ <p>每个注意力子层带残差。前馈网络把 64 维扩展到 256 维，经 GELU 再回到 64 维。XL 以各组均值表示每周状态，没有单独的 STATE 令牌。将末周向量和按出席标记计算的历史均值拼接，再由任务头输出一个分数。预测锚点前后各四周用于定义目标，模型输入只覆盖截至锚点的历史。</p>
+ <p>XL 共 104,697 个参数。同场的主网 E 和参照 J 用数值投影、折线和计数读出，时间 Transformer 层数均为 0。仅 E 有分群专家。与它们比较的是整网。检验跨周路由要同时看 XL 对 N 和 XL 对 XS，以区分重复计算和分组信息。</p>
+ <div class="links">${ext(doc+'doc/pwm/axis.md','预登记')}${ext(doc+'model/net.py#L419-L449','任务读出')}${ext(doc+'recipes/joint_E.json','E 配方')}${ext(doc+'recipes/joint_J.json','J 配方')}</div>
+ </section>
+ <section class="paper tx-note"><span class="kicker">结构比较</span><h2>和 Qwen2-7B 有什么区别？</h2>
+ <p>Qwen2-7B 沿文本序列预测下一个词元，28 层，宽度 3,584。28 个查询头共享 4 个键值头，用旋转位置编码、RMSNorm 与 SwiGLU。XL 的分组指面板的字段组。它用可学习的周位置、LayerNorm 和 GELU，整个样本只有一个业务标签。两者都使用因果注意力。</p>
+ <div class="links">${ext('https://arxiv.org/html/2407.10671v4','Qwen2 技术报告')}${ext('https://huggingface.co/Qwen/Qwen2-7B/blob/main/config.json','官方配置')}</div>
+ </section>
+ <section class="paper tx-note"><span class="kicker">结构假设 · 人工反例</span>
+ <h2>平均水平相同，趋势可以相反</h2>
+ <p>若八周的注意力打分相同，连续八周取值都为 1，与前四周为 2、后四周为 0 的两段历史，前缀均值都为 1。将最近四周均值减去此前均值再除以二，结果分别是 0 和 −1。</p>
+ <p>保留两个头读取完整前缀，另两个头比较上述两段。这个例子只验证最后一步差分算子的表达能力。是否胜过内容加权均值，取决于真实配对结果。</p>
+ <div class="links">${detail}${ext('https://arxiv.org/abs/2410.05258','Differential Transformer')}</div>
+ </section>`
+}
 function agendaPage(){
  const recent=currentRound(),g=recent?.info??groupingInfo
  const count=g.rows.filter(r=>r.state==='settled').length
@@ -908,7 +988,7 @@ function agendaPage(){
   <h1>用户状态演化的研究进展</h1>
   <p class="lead">用同一训练窗的配对结果选择下一次实验。工程检查和研究提案单独展示。</p>
   ${seriesResult()}
-  <div class="agenda-link">${a('pwm/baseline-guide','基准 E 和 J 从哪来？')}<span>查配方来源和每轮三个种子的复训结果</span></div>
+  <div class="agenda-link">${a('pwm/baseline-guide','基准 E 和 J 从哪来？')}${lookupRound('axis')?a('pwm/transformer','图解双轴 Transformer →'):''}<span>查配方来源和三个种子的复训结果</span></div>
   <section class="paper agenda-now"><div class="linehead"><h2>${recent?safe(roundName(recent)):'第三轮 · 字段分组'}</h2>${recent?roundBadge(recent):groupingBadge()}</div>
    <div class="agenda-amount"><strong class="agenda-count">${count} / ${g.rows.length}</strong><span>已结算</span>
    <time datetime="${safe(g.date)}">${routeClock(g)} 北京时间核对</time></div>
@@ -1537,6 +1617,7 @@ function render(initial=false){
  else if(route==='pwm'&&!k&&bridgeInfo){nav='routes';title='用户状态演化模型 · 第二轮';content=bridgePage()}
  else if(route==='pwm'&&k==='bridge'){nav='routes';title='组均值与跨周传递';content=bridgePage(p)}
  else if(route==='pwm'&&(k==='yambda'||(!k&&pilotInfo))){nav='routes';title='用户状态演化模型 · Yambda';content=pilotPage()}
+ else if(route==='pwm'&&k==='transformer'&&lookupRound('axis')){nav='routes';title='双轴 Transformer 的计算路径';content=transformerPage()}
  else if(route==='pwm'&&k==='baseline-guide'&&groupingInfo){nav='routes';title='基准 E 和 J';content=referencePage(p)}
  else if(route==='pwm'&&k==='agenda'&&groupingInfo){nav='routes';title='用户状态演化模型 · 研究方向';content=agendaPage()}
  else if(route==='pwm'){nav='routes';title='用户状态演化模型 · 合成验证';content=pwmPage(k,p)}
@@ -1614,6 +1695,9 @@ function interactions(){
    }
  })
  main.addEventListener('change',({target:t})=>{
+   if(['tx-mode','tx-week','tx-group'].includes(t.id)){
+     $('tx-view').innerHTML=temporalMap($('tx-mode').value,Number($('tx-week').value),Number($('tx-group').value))
+   }
    if(t.id==='reference-picker')location.hash='pwm/baseline-guide'+(t.value?'/'+t.value:'')
    if(t.id==='series-picker')location.hash=t.value
    if(t.id==='compare')location.hash='question/'+selected+'/'+t.value
