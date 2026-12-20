@@ -50,6 +50,12 @@ const systemMonitor=(()=>{
  function payload(data){
    return [data.at,data.preparations,data.batches.map(b=>[b.progress.study,b.pools,b.phases])]
  }
+ // 04 §4。独立设计不增加旧五窗的轮数。键冲突时拒绝选择任何一份。
+ function plan(definitions,plans,spec){
+   const found=plans.concat(definitions.designs??[]).filter(p=>p.key===spec.design)
+   assert(found.length===1&&(!found[0].primary||found[0].primary===spec.primary))
+   return found[0]
+ }
  async function validate(data,old,definitions,plans,history,checkTraining,sha){
    if(data===undefined){assert(!old);return}
    exact(data,'schema at preparations batches digest')
@@ -77,7 +83,7 @@ const systemMonitor=(()=>{
    for(const [i,b] of data.batches.entries()){
      exact(b,'progress pools phases')
      const spec=definitions.studies[i], run=b.progress, was=retained?.batches[i]
-     const design=plans.find(p=>p.key===spec.design).design
+     const design=plan(definitions,plans,spec).design
      assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
      checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows))
      if(was){
@@ -207,5 +213,5 @@ const systemMonitor=(()=>{
    assert(rows.filter(r=>r.chosen).length===1)
    return {rows,sha:set.sha256}
  }
- return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection}
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan}
 })()

@@ -7,7 +7,7 @@ import time
 
 from tools import research_pages as pages
 
-CATALOG = "9ac4842e05f3dce7ba853ea532a84f8a6778d5eafd6fd51c1b04c126305e5ca7"
+CATALOG = "d6252de98ff57861a2386d48a2c2e63141bacd6fdbc64fc26d16d5cb91cea5a6"
 BAD = "系统观测缺少证据或超出登记范围"
 # 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
 WEEK = 7 * 24 * 3600
@@ -33,7 +33,16 @@ def catalog(source):
     raw = pages.read(source / "window-studies.json")
     pages.require(pages.digest(raw) == CATALOG, "窗口登记摘要不匹配")
     data = json.loads(raw, object_pairs_hook=pages._unique)
-    pages.exact(data, "preparations studies selections" if "selections" in data else "preparations studies")
+    pages.exact(data, "preparations studies" + "".join(
+        " " + k for k in ("selections", "designs") if k in data))
+    # 04 §4。首次在选窗后登记的机制不能塞进五窗历史。冻结臂名、顺序、预登记比较和说明。
+    extra = data.get("designs", [])
+    _check(type(extra) is list and len(extra) <= 1)
+    primary = {"weekpair": "pwm_volume_delta1"}
+    for design in extra:
+        _check(pages.digest(pages.encode(design).rstrip(b"\n")) ==
+               "c5c57a4686ee67043f908341cf2d1ea06a73a077a08a8d48bf91e9f2881b96a8")
+        primary[design["key"]] = design["primary"]
     specs = data["studies"]
     for item in data["preparations"]:
         _array(item, 3)
@@ -64,8 +73,9 @@ def catalog(source):
         _check(re.fullmatch("[a-z0-9-]+", spec["key"]) and re.fullmatch("[0-9a-f]{40}", spec["release"]))
         for k in ("study", "proposal"):
             _sha(spec[k])
-        _check(spec["task"] == "drop_50" and spec["version"] == "1.6" and spec["design"] == "weekpair"
-               and spec["primary"] == "pwm_volume_delta1")
+        _check(spec["task"] == "drop_50" and spec["version"] == "1.6"
+               and type(spec["design"]) is str and spec["design"] in primary
+               and spec["primary"] == primary[spec["design"]])
         _check(type(spec["pools"]) is list and spec["pools"])
         for cap in spec["pools"]:
             _integer(cap, 16, 1)
@@ -246,7 +256,9 @@ def validate(data, definitions, plans, history, *, incoming=False):
     previous = list(history)
     for batch, spec in zip(batches, definitions["studies"]):
         pages.exact(batch, "progress pools phases")
-        base = next(p for p in plans if p["key"] == spec["design"])
+        candidates = [p for p in (*plans, *definitions.get("designs", [])) if p["key"] == spec["design"]]
+        _check(len(candidates) == 1)
+        base, = candidates
         run = batch["progress"]
         # 配方顺序可复用，参数量、步数和回执不能跨窗口借用。整批成绩另绑定已核验的摘录摘要。
         _check(previous[-1]["verified"])

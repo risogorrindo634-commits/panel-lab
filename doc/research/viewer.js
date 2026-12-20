@@ -1555,7 +1555,7 @@ function nextMethods(){
    '<p>合成留出中，随机初始化的损失低于无辅助的预训练对照。小样本不足以认定预训练有效。真实任务仍需在相同用户、截止时间和配对种子下与原单网、两套强树比较。</p>'+
    '<h2>02　跨期只传状态能否减少计算？</h2>'+
    '<p>同期各槽相互可见。只保留以往有效状态作为跨期信息通道，用受限联合图检查输出与梯度。合成探针发现长窗的注意力分数明显减少，短窗并未同步提速。</p>'+
-   '<p>两组昇腾测量的方向一致。分解图在 12 期、每期 12 槽时稍慢，在 64 期、每期 26 槽时，含反向的耗时和新增显存都更低。只测了单人合成输入的六层骨干。两种图能看到的历史不同，仍须比较真实任务上的配对成绩。</p>'+
+   '<p>两组昇腾测量都使用合成输入。先测单人六层骨干，再测数值编码到双任务输出。64 期、700 列、每批 4 人时，分解图把单批前反向从约 1.1 秒降至约 0.155 秒。12 期、72 列、每批 32 人时反而稍慢。两种图能看到的历史不同，仍须比较真实任务上的配对成绩。</p>'+
    '<div class="links">'+ext(path+'next_full.md','机制、反例与实测')+ext(path+'next_full.json','基线配置')+
    ext(repo+'/blob/main/doc/pwm/next-ascend.md','昇腾耗时、显存与数值核对')+
    a('pwm/agenda','查看同路线假设')+a('routes','研究路线')+'</div></section>'
@@ -1616,7 +1616,7 @@ function selectSeries(tab,current='explore',batchId=null){
  options.push(...followups.map(r=>[tab+'/'+r.key,'用户状态演化 · '+roundName(r)]))
  for(const [i] of (monitorData?.batches??[]).entries()){
    const spec=systemCatalog.studies[i]
-   options.push([tab+'/window-study/'+spec.key,'窗口复验 · '+sysPrep(spec.prep)])
+   options.push([tab+'/window-study/'+spec.key,'窗口复验 · '+windowTitle(spec)])
  }
  const suffix=current==='explore'?(batchId?'/'+batchId:''):'/'+current
  const modes=[['timeline','实验时间线'],['decisions','决策回放']].map(([name,label])=>
@@ -2230,7 +2230,7 @@ function render(initial=false){
  else if((route==='timeline'||route==='decisions')&&k==='window-study'&&sysItem(p)){
    nav=route
    const spec=sysItem(p).spec
-   title=pages[route]+' · '+sysPrep(spec.prep)
+   title=pages[route]+' · '+windowTitle(spec)
    content=selectSeries(route,'window-study/'+spec.key)+(route==='timeline'?windowPage(spec.key):windowDecision(spec.key))
  }
  else if(route==='timeline'){

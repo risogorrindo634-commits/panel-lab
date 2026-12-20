@@ -55,7 +55,7 @@ function memoryArticle(hit){
 function memoryUse(spec,runs,checked,labels){
  const use=spec.memory.use
  if(use===null)return tip('未登记采纳情况','检索命中和配置相同都不能证明当时采用了建议。本轮不参与采纳统计。')
- if(!use.length)return sub('已明确登记未采用检索配对。')
+ if(!use.length)return sub(spec.design==='rhythm'?'过往总量与差分为问题提供了依据。本次改变了配对，未登记为原样复验。':'已明确登记未采用检索配对。')
  const line=use.map(([key,left,right])=>{
    const base=checked.get(key)
    const link=a(memoryPath(key),healthTitle(base))
@@ -110,19 +110,20 @@ function priorEvidence(spec,run,labels){
 function windowRecall(item){
  const {run,spec}=item
  const note=spec.memory,links=windowMemory[systemCatalog.studies.indexOf(spec)]
- const title=sysPrep(spec.prep)
+ const title=windowTitle(spec)
  const header=intro('研究方法 · 多窗训练内留出','研究记忆',
    '按真实提案找回五窗实验中的可复用对照。更换数据、窗口或输入时，原结论都要重新检验。',
    a('research-health','← RSI 研究评测'))
  const trail=sysTabs('research-health/memory',item)
  const records=healthData().flat().filter(r=>r.ready&&r.audited&&r.decision&&r.note?.reviewed)
  const byKey=new Map(records.map(r=>[r.key,r]))
- const back=a(memoryPath(spec.design),'查看原五窗提案 →')
- if(!note||!links||records.length<note.visible||!byKey.has(spec.design)||
+ const known=byKey.get(spec.design)
+ const back=known?a(memoryPath(spec.design),'查看原五窗提案 →'):windowOrigin(spec)
+ if(!note||!links||records.length<note.visible||(!known&&spec.design!=='rhythm')||
     !links.hits.every(x=>byKey.has(x.key)&&byKey.get(x.key).number<=note.visible)){
    return header+trail+tip('可核验证据不足','未能对齐提案、配对和旧依据。')+back
  }
- const labels=healthLabels(byKey.get(spec.design))
+ const labels=known?healthLabels(known):Object.fromEntries(windowPlan(spec).design.map(([k,t])=>[k,t]))
  const hits=links.hits.map(h=>memoryArticle({...h,r:byKey.get(h.key)})).join('')
  const n=note.use===null?'未登记是否采用':note.use.length?'明确采用 '+note.use.length+' 组对照':'明确未采用'
  const status=run.stop?'已中止':run.verified?'整批已核验':'整批尚未核验'

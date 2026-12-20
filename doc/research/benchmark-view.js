@@ -14,7 +14,7 @@ function bmData(){
    dataset,weeks,mode,state:monitorData?.preparations[i]?.[2]??null
  }))
  const windows=systemCatalog.studies.flatMap(spec=>{
-   const item=sysItem(spec.key),design=plans.find(p=>p.key===spec.design)?.design
+   const item=sysItem(spec.key),design=windowPlan(spec).design
    if(!item||!design)return []
    const means=item.run.verified&&!item.run.stop&&spec.audit?roundMeans({info:item.run,design}).map((v,i)=>({
      arm:design[i][0],tag:bmArm(design[i][0]).length===1?bmArm(design[i][0]):v.k.split(' · ')[0],

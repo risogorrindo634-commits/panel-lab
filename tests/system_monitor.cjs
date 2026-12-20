@@ -155,7 +155,7 @@ test('多窗汇总沿用预登记对照，步数和参数量只取新批次，�
  const code=view.slice(view.indexOf('function pairedRows('),view.indexOf('function previousResult('))+
    system.slice(system.indexOf('function windowPairs('),system.indexOf('function windowProgress('))
  const {windowMain,windowPairs}=vm.runInNewContext(code+';({windowMain,windowPairs})',{
-   sub:s=>s,safe:s=>s,num:v=>String(v),signed:x=>x.toFixed(6),plans:[plan],seeds,
+   sub:s=>s,safe:s=>s,num:v=>String(v),signed:x=>x.toFixed(6),windowPlan:spec=>monitor.plan({},[plan],spec),seeds,
    table:(headers,rows)=>{tables.push(rows);return ''}
  })
  const run={rows:plan.design.flatMap(([arm],i)=>seeds.map((seed,j)=>({arm,seed,expected_steps:177,
@@ -204,4 +204,35 @@ test('选窗依据只在同一末窗的完整批次出现，任一平手都不�
  }
  preparations[1][0]='other'
  assert.throws(read)
+})
+
+test('新设计只认冻结主候选，四个机制和两个主力都要按种子同时过线',()=>{
+ const vm=require('node:vm')
+ const read=name=>fs.readFileSync(path.join(__dirname,'../doc/research',name),'utf8')
+ const view=read('viewer.js'),system=read('system-view.js')
+ const defs=JSON.parse(read('window-studies.json'))
+ const spec=defs.studies.find(s=>s.design==='rhythm')
+ const plan=monitor.plan(defs,[],spec)
+ assert.throws(()=>monitor.plan(defs,[plan],spec))
+ assert.throws(()=>monitor.plan(defs,[],{...spec,primary:'pwm_context'}))
+ assert.throws(()=>monitor.plan({},[],spec))
+ const seeds=[17,29,43]
+ const code=view.slice(view.indexOf('function pairedRows('),view.indexOf('function previousResult('))+
+   system.slice(system.indexOf('function windowPairs('),system.indexOf('function windowProgress('))
+ const main=vm.runInNewContext(code+';windowMain',{
+   safe:s=>s,signed:x=>x.toFixed(6),windowPlan:s=>monitor.plan(defs,[],s),seeds
+ })
+ const run={rows:plan.design.flatMap(([arm])=>seeds.map(seed=>({arm,seed,
+   val_auc:arm===spec.primary ? .7 : .5,val_ap:arm===spec.primary ? .6 : .4})))}
+ assert.equal(main({run,spec}),'')
+ run.verified=true
+ assert.match(main({run,spec}),/建议换范围复验/)
+ const arm=k=>run.rows.find(r=>r.arm===k)
+ arm('joint_E').val_auc=.7
+ assert.match(main({run,spec}),/保留工作对照/)
+ arm('pwm_local_plain').val_ap=.601
+ assert.match(main({run,spec}),/停止加深这个组合。未稳定胜过 U/)
+ assert.doesNotMatch(main({run,spec}),/VD/)
+ run.stop=true
+ assert.equal(main({run,spec}),'')
 })
