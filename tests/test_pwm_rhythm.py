@@ -24,10 +24,16 @@ MAIN, BASE = plans.RHYTHM_MAIN, plans.RHYTHM_PARENT
 CONTROLS = tuple(plans.RHYTHM_CONTROLS)
 
 
+@pytest.fixture(autouse=True)
+def historical_plan(monkeypatch):
+    """在原提案上复核历史对照，不把下一轮的配方或结果带回。"""
+    monkeypatch.setattr(plans, "proposal", lambda code: plans.rhythm_proposal(code / "recipes"))
+
+
 def test_proposal_routes_and_control_family_are_bound():
     plan = pwm_training.proposal(ROOT)
     before = plans.weekpair_proposal(ROOT / "recipes")
-    p = pilot.proposal(ROOT / "recipes")
+    p = pilot.proposal(ROOT / "recipes", rhythm=True)
     assert p["protocol"]["goal"] == plan["goal"]
     assert p["protocol"]["classes"] == plan["classes"]
     assert p["pilot"]["trials"] == 24 and p["pilot"]["test_queries"] == 0

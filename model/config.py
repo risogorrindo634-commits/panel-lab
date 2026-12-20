@@ -47,7 +47,7 @@ PARAM_GROUPS: dict[str, tuple[str, ...]] = {
         "repertoire.", "listen_values.", "direct.", "taste.",
     ),
     "body": ("body.", "readout.", "residual.", "moe."),  # 共享
-    "head": ("head.", "aux_head.", "cuts.", "skip.", "activity.", "window.", "first_week."),  # 按任务
+    "head": ("head.", "aux_head.", "cuts.", "skip.", "activity.", "window.", "first_week.", "returns."),  # 按任务
     "norm": ("norm.",),  # 永远重拟合，不继承
 }
 
@@ -146,6 +146,8 @@ class ModelConfig:
     pwm_axis: str = "off"
     # 04 §4：仅在主任务读出端复用对照网络的活动分支，字段组和每周状态不读取它。
     pwm_volume: str = "off"
+    # 04 §4：沿用 AV，仅在末端读出比较完整日间隔与仍在持续的等待。
+    pwm_return: str = "off"
     # 04 §4：按完整的时间路径检查额外的列内历史与周间传递，关闭时沿用原操作。
     pwm_paths: str = "off"
     # 04 §4：分解式跨周注意力中，半数头保留原来的水平，半数头比较两个互斥时段。
@@ -184,6 +186,14 @@ class ModelConfig:
                     or self.use_shortcut or self.pwm_volume not in ("off", "full")
                     or any(v != "off" for v in (self.pwm_window, self.pwm_change, self.pwm_match, self.pwm_memory))))):
             raise ConfigError("04 §4：时间通路消融需要因果组均值、非平凡逐列卷积且无其他历史编码")
+        if self.pwm_return not in ("off", "both", "duration", "risk", "days", "bag") or (
+                self.pwm_return != "off" and (
+                    self.pwm_volume != "total" or self.pwm_grouping != "semantic"
+                    or self.pwm_grid != "default" or self.pwm_bridge_mean or self.pwm_readout_mean
+                    or any(v != "off" for v in (self.pwm_window, self.pwm_change, self.pwm_memory,
+                                               self.pwm_match, self.pwm_axis, self.pwm_pool, self.pwm_paths,
+                                               self.pwm_contrast, self.pwm_refine)))):
+            raise ConfigError("04 §4：回访间隔对照须使用总量读出和原因果组均值骨干")
         if self.pwm_volume in RHYTHM_VIEWS and (
                 self.pwm_window != "off" or self.pwm_change != "off" or self.pwm_memory != "off"
                 or self.pwm_match != "off" or self.pwm_axis != "off" or self.pwm_pool != "off"
@@ -260,6 +270,8 @@ class ModelConfig:
             out.pop("pwm_contrast")
         if self.pwm_paths == "off":
             out.pop("pwm_paths")
+        if self.pwm_return == "off":
+            out.pop("pwm_return")
         if self.pwm_volume == "off":
             out.pop("pwm_volume")
         if self.pwm_axis == "off":

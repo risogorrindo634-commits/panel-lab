@@ -313,7 +313,7 @@ def main(argv: list[str] | None = None) -> int:
             check_context(primary)
     check_session(primary, args.task, recipe.model.behavior)
     check_listens(primary, args.task, recipe.model.listen_mode)
-    check_activity(primary, args.task, recipe.model.activity, recipe.model.daily_encoder)
+    check_activity(primary, args.task, recipe.model.activity, recipe.model.daily_encoder, return_days=recipe.model.pwm_return != "off")
     plan = ColumnPlan.from_meta(primary, with_lags=recipe.model.pwm != "off")
     n_numeric = plan.n_numeric
     model = PanelNet(recipe.model, meta_fingerprint(primary), plan=plan)

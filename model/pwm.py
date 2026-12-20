@@ -325,6 +325,8 @@ class PwmMixer(DomainMixer):
             record.update(version=12, contrast=c.pwm_contrast, recent_weeks=4)
         if c.pwm_refine != "off":
             record.update(version=13, refine=c.pwm_refine, shared_passes=2)
+        if c.pwm_return != "off":
+            record.update(version=14, return_days=c.pwm_return)
         return record
 
     def _edges(self, edges):

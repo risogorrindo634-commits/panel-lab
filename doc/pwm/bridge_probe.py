@@ -12,6 +12,7 @@ import torch
 
 from doc.pwm.pilot import _geometry
 from model.batch import TensorBatch
+from model.columns import return_indices
 from model.config import parse_recipe
 from model.loop import peak_memory, resolve_device
 from model.net import PanelNet
@@ -32,6 +33,20 @@ def _batch(n, plan):
     x[2, :, 0] = 0
     return TensorBatch(np.arange(n).astype(str), x * seen, empty.long(), empty, empty, seen,
                        static, static.long(), None, torch.ones(n))
+
+
+def _cadence_batch(n, plan):
+    """04 §4。连续随机数会让每天都有回访。另放进恰好等于、超过和短于已等待天数的间隔。"""
+    batch = _batch(n, plan)
+    values = batch.numeric
+    ids = list(return_indices(plan))
+    logs = values[:, :, ids].reshape(n, 84)
+    logs[logs < .6] = 0
+    logs[4] = 0
+    logs[4, [72, 75, 79, 81]] = 1
+    logs[5] = 0
+    values[:, :, ids] = logs.view(n, 12, 7)
+    return batch
 
 
 def _gradients(net, batch):
@@ -124,11 +139,13 @@ def _check(net, other, batch):
                 future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0)
 
 
-def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False):
+def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False):
     """两条路径同一初始化、同一输入。计时不含初始化和向主机复制。"""
     # 04 §4：只接受所选计划内的状态模型。历史配方名称不能替代本轮实物。
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm)) <= 1, "04 §4：一次只能检查一份计划")
-    if rhythm:
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence)) <= 1, "04 §4：一次只能检查一份计划")
+    if cadence:
+        pair = pwm_pilot.cadence_proposal(directory)["pair"]
+    elif rhythm:
         pair = pwm_pilot.rhythm_proposal(directory)["pair"]
     elif weekpair:
         pair = pwm_pilot.weekpair_proposal(directory)["pair"]
@@ -185,11 +202,15 @@ def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=
     if net.mix.pool is not None:
         with torch.no_grad():
             net.mix.pool.slope.normal_(std=.3)
-    ref = _batch(72, plan)
+    if net.returns is not None:
+        with torch.random.fork_rng(devices=[]), torch.no_grad():
+            net.returns.readout[-1].weight.normal_(std=.02)
+    sample = _cadence_batch if cadence else _batch
+    ref = sample(72, plan)
     ref = ref._replace(numeric=net.numeric_columns(ref.numeric))
     net.norm.fit_from_batches([ref])
     net.norm.fit_bins_from_batches([ref])
-    batch = _batch(cfg.train.batch_size, plan)
+    batch = sample(cfg.train.batch_size, plan)
     batch = TensorBatch(*(v.to(device) if torch.is_tensor(v) else v for v in batch))
     chunks = replace(cfg.model, column_chunks=8, recompute_chunks=True)
     other = PanelNet(chunks, meta_fingerprint(metas[0]), plan=plan)
@@ -211,6 +232,17 @@ def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=
             times.append(time.perf_counter() - start)
     elapsed = median(times)
     peak = peak_memory(device)["peak_bytes"]
+    if net.returns is not None:
+        layer = net.returns
+        with torch.no_grad():
+            summary, _, _, sides = layer.features(batch.numeric, batch.present)
+            actual = sides[4].cpu()[[72, 75, 79, 81]].tolist()
+            expected = [0, 1, 1, -1] if layer.mode in ("both", "risk") else [0]*4
+            outputs = layer(batch.numeric, batch.present)
+        require(actual == expected and torch.isfinite(summary).all().item()
+                and not outputs[5].any().item() and outputs[4].abs().sum().item() > 0
+                and layer.query.weight.grad.abs().sum().item() > 0,
+                "04 §4：回访反例、有效查询或空白用户核对失败")
     require(peak and elapsed > 0, "03 §4：未取得有效计时或显存读数")
     forward = []
     net.eval()
@@ -233,6 +265,7 @@ if __name__ == "__main__":
     parser.add_argument("--recipes", type=Path, required=True)
     parser.add_argument("--arm", required=True, help="所选计划内的状态模型名称")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--cadence", action="store_true", help="日级回访间隔与截止日读出")
     version.add_argument("--rhythm", action="store_true", help="个人历史水平与波动尺度对照")
     version.add_argument("--weekpair", action="store_true", help="单周分窗与总量读出配对")
     version.add_argument("--refine", action="store_true", help="复用因果层的二次字段交互")
@@ -249,4 +282,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="核对分组对照，默认核对第二轮")
     args = parser.parse_args()
     print(canonical(probe(args.recipes, args.arm, grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence)).decode())
