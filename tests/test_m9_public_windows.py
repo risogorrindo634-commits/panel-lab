@@ -181,8 +181,13 @@ def test_nine_anchors_reach_real_training_entry(tmp_path):
     for name in names:
         args.extend(["--panel", str(Path(source["export"])/"views"/name)])
     held = set()
-    for arm in ("joint_E", "joint_J", plan["goal"]["primary"]):
-        cfg = deepcopy(plan["pair"][arm])
+    # 保留旧日位读出走九窗入口的回归验证，新边界对照也必须得到相同的人群与留出。
+    old = pwm_pilot.for_training_windows(pwm_pilot.weekalign_proposal(ROOT/"recipes"),
+                                         training_scope.from_evidence(evidence))
+    assert plan["goal"]["primary"] == pwm_pilot.BOUNDARY_MAIN
+    for source_plan, arm in [(old, pwm_pilot.ALIGN_MAIN), (plan, "joint_E"), (plan, "joint_J"),
+                             (plan, plan["goal"]["primary"])]:
+        cfg = deepcopy(source_plan["pair"][arm])
         cfg["train"]["epochs"] = 1
         cfg["train"]["batch_size"] = 32
         path, out = tmp_path/(arm+".json"), tmp_path/arm

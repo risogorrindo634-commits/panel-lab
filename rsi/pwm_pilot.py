@@ -608,6 +608,30 @@ def weekalign_proposal(directory):
     return _matched(old, ALIGN_MAIN, ALIGN_PARENT, main, ALIGN_CONTROLS, contrasts)
 
 
+BOUNDARY_PARENT = WEEKPAIR_PARENT
+BOUNDARY_MAIN = "pwm_boundary_half_step"
+BOUNDARY_CONTROLS = {"pwm_boundary_" + mode: dict(pwm_volume="boundary_" + mode)
+                     for mode in ("half_smooth", "level_step", "level_smooth", "windows")}
+
+
+def boundary_proposal(directory):
+    """04 §4。固定总量骨干和读出形状，隔离滑动四周、参照位置和严格阶跃。"""
+    old = weekpair_proposal(directory)
+    base = old["pair"][BOUNDARY_PARENT]
+    require(base["model"] == dict(old["pair"]["pwm_mean"]["model"], activity="qualified", pwm_volume="total")
+            and base["train"] == old["pair"]["joint_J"]["train"] == old["pair"]["joint_E"]["train"],
+            "04 §4：历史边界要求同配方的总量父项、主力和工作对照")
+    smooth, level, level_smooth, windows = BOUNDARY_CONTROLS
+    contrasts = dict(strict_half=[BOUNDARY_MAIN, smooth], strict_level=[level, level_smooth],
+                     position_step=[BOUNDARY_MAIN, level], position_smooth=[smooth, level_smooth],
+                     sliding=[BOUNDARY_MAIN, windows], windows_only=[windows, BOUNDARY_PARENT],
+                     smooth_half=[smooth, windows], smooth_level=[level_smooth, windows],
+                     original=[BOUNDARY_MAIN, BOUNDARY_PARENT], capacity=[BOUNDARY_MAIN, "joint_J"],
+                     incumbent=[BOUNDARY_MAIN, "joint_E"])
+    main = dict(base["model"], pwm_volume="boundary_half_step")
+    return _matched(old, BOUNDARY_MAIN, BOUNDARY_PARENT, main, BOUNDARY_CONTROLS, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return weekalign_proposal(code / "recipes")
+    return boundary_proposal(code / "recipes")

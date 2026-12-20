@@ -25,6 +25,12 @@ MAIN, BASE = "pwm_align_same", "pwm_volume_total"
 MODES = ("same", "shift", "all", "binary_same", "binary_shift")
 
 
+@pytest.fixture(autouse=True)
+def _weekalign(monkeypatch):
+    """04 §4。旧配对仍须按当时绑定的提案检查。"""
+    monkeypatch.setattr(plans, "proposal", lambda code: plans.weekalign_proposal(code / "recipes"))
+
+
 def _series(plan):
     # 只设置每周一天。规律用户与轮流用户每周总量完全相同。
     days = torch.zeros(2, 12, 7)
@@ -157,7 +163,7 @@ def test_reject_unmatched_conditions():
 def test_distinct_plan_and_matching_memory(monkeypatch):
     plan = pwm_training.proposal(ROOT)
     summary = pilot.proposal(DIR, weekalign=True)
-    assert summary == pilot.proposal(DIR)
+    assert summary["protocol"]["goal"]["primary"] == MAIN
     prior = plans.projection_proposal(DIR)
     assert plan == plans.weekalign_proposal(DIR)
     assert plan["classes"]["order"] == ["joint_E", "joint_J", MAIN, BASE,
