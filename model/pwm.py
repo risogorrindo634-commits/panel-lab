@@ -314,6 +314,8 @@ class PwmMixer(DomainMixer):
             record.update(version=7, match=c.pwm_match, half_life=4, cosine_ratio=4)
         if self.pool is not None:
             record.update(version=8, pool=c.pwm_pool, max_change=.95)
+        if c.pwm_axis != "off":
+            record.update(version=9, axis=c.pwm_axis)
         return record
 
     def _edges(self, edges):
@@ -405,9 +407,17 @@ class _Attention(nn.Module):
         self.proj = nn.Linear(d, d)
         self.drop = nn.Dropout(cfg.dropout)
 
-    def forward(self, x: torch.Tensor, blocked: torch.Tensor | None = None):
+    def forward(self, x: torch.Tensor, blocked: torch.Tensor | None = None, *, values=None):
         b, length, d = x.shape
-        qkv = self.qkv(self.norm(x)).reshape(b, length, 3, self.heads, self.width)
+        if values is None:
+            projected = self.qkv(self.norm(x))
+        else:
+            # 04 §4：复用原来同一套参数。五种对照都拆成相同的两次投影，按组独立取丢弃掩码。
+            w, bias = self.qkv.weight, self.qkv.bias
+            qk = nn.functional.linear(self.norm(x), w[:2 * d], bias[:2 * d])
+            value = nn.functional.linear(self.norm(values), w[2 * d:], bias[2 * d:])
+            projected = torch.cat((qk, value), dim=-1)
+        qkv = projected.reshape(b, length, 3, self.heads, self.width)
         q, k, v = (a.transpose(1, 2) for a in qkv.unbind(2))
         score = (q.float() @ k.float().transpose(-1, -2)) * (self.width ** -0.5)
         if blocked is not None:
@@ -437,11 +447,25 @@ class _Block(nn.Module):
         self.ff = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, 4 * d), nn.GELU(),
                                 nn.Linear(4 * d, d), nn.Dropout(cfg.dropout))
 
+    def _by_group(self, x, blocked):
+        """04 §4：先按组对齐历史。合并批与组两个轴，不在用户间或未来周之间传递消息。"""
+        b, p, t, d = x.shape
+        mode = self.cfg.pwm_axis
+        own = x.transpose(1, 2).reshape(b * t, p, d)
+        shared = x.mean(dim=2)[:, None].expand(b, t, p, d).reshape(b * t, p, d)
+        query_key = shared if mode in ("values", "shared") else own
+        values = shared if mode in ("weights", "shared") else own
+        message = self.bridge(query_key, blocked, values=values).reshape(b, t, p, d).transpose(1, 2)
+        # 组特有权重和内容都保留。仅在加到残差之前将各组的消息平均，作为去掉定向传递的对照。
+        return message.mean(dim=2, keepdim=True) if mode == "pooled" else message
+
     def forward(self, x, blocked):
         b, p, t, d = x.shape
         x = x + self.field(x.reshape(b * p, t, d)).reshape(b, p, t, d)
         if self.cfg.pwm == "block":
             x = x + self.bridge(x.reshape(b, p * t, d), blocked).reshape(b, p, t, d)
+        elif self.cfg.pwm_axis != "off":
+            x = x + self._by_group(x, blocked)
         else:
             # 组永远拿不到另一期的组令牌。去掉 STATE 时以组均值传递同宽消息。
             summary = _state(x, self.cfg.pwm_state, self.cfg.pwm_bridge_mean)
@@ -477,9 +501,10 @@ class PwmBody(nn.Module):
         t = self.tokens
         length = p * t if self.cfg.pwm == "block" else p
         # 两条通路的分数都为单精度。分数求和仅供比较，前向不一定同时持有两者。
-        entries = p * t ** 2 + length ** 2
+        tracks = t if self.cfg.pwm_axis != "off" else 1
+        entries = p * t ** 2 + tracks * length ** 2
         return dict(tokens_per_period=t, bridge_length=length,
-                    body_macs_per_user=self.cfg.n_layers * ((12 * p * t + 4 * length) * d ** 2 + 2 * d * entries),
+                    body_macs_per_user=self.cfg.n_layers * ((12 * p * t + 4 * tracks * length) * d ** 2 + 2 * d * entries),
                     score_bytes_per_layer=batch_size * self.cfg.n_heads * entries * 4,
                     note="理论乘加仅含主体线性层及注意力矩阵乘。分数张量字节数不能代替实测峰值。")
 

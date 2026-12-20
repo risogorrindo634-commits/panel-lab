@@ -139,6 +139,8 @@ class ModelConfig:
     pwm_match: str = "off"
     # 04 §4：保持字段组不变，只改变组内相对权重和幅度。
     pwm_pool: str = "off"
+    # 04 §4：在同期交互之后拆分各组的跨周注意力权重与消息内容。关闭时与原配方相同。
+    pwm_axis: str = "off"
 
     def __post_init__(self) -> None:
         if (self.pwm not in ("off", "block", "factored", "local")
@@ -146,6 +148,9 @@ class ModelConfig:
                 or type(self.pwm_state) is not bool or type(self.pwm_causal) is not bool
                 or type(self.pwm_bridge_mean) is not bool or type(self.pwm_readout_mean) is not bool):
             raise ConfigError("03 §1：PWM 的跨期通道、分组或布尔开关无效")
+        if (self.pwm_axis not in ("off", "linked", "weights", "values", "shared", "pooled")
+                or (self.pwm_axis != "off" and (self.pwm != "factored" or self.pwm_state or not self.pwm_causal))):
+            raise ConfigError("04 §4：分组跨周注意力须使用无独立状态令牌的因果分解网络")
         if (self.pwm_pool not in ("off", "dynamic", "fixed", "dynamic_raw", "fixed_raw", "scale")
                 or (self.pwm_pool != "off" and (self.pwm != "factored" or not self.pwm_causal))):
             raise ConfigError("04 §4：组内加权只允许因果分解模型的指定组合")
@@ -202,6 +207,8 @@ class ModelConfig:
         if self.first_week == "off":
             # 旧配方、省略此字段的权重继续沿用原先摘要。
             out.pop("first_week")
+        if self.pwm_axis == "off":
+            out.pop("pwm_axis")
         if self.pwm_pool == "off":
             out.pop("pwm_pool")
         if self.pwm_match == "off":

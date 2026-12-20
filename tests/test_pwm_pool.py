@@ -109,12 +109,12 @@ def test_pool_proposal_order_and_receipts():
     from doc.pwm import pilot
     from doc.pwm.bridge_probe import probe
     from doc.pwm.bridge_review import review
-    from launcher import device_pool, pwm_training
+    from launcher import device_pool
     from rsi import pwm_pilot, schema
 
     root = Path(__file__).resolve().parents[1]
-    v = pwm_training.proposal(root)
-    q = pilot.proposal(root / "recipes")
+    v = pwm_pilot.pool_proposal(root / "recipes")
+    q = pilot.proposal(root / "recipes", pool=True)
     old = pwm_pilot.match_proposal(root / "recipes")
     assert q["pilot"]["trials"] == 24 and q["pilot"]["test_queries"] == 0
     assert q["protocol"]["classes"] == v["classes"] and q["protocol"]["goal"] == v["goal"]

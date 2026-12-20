@@ -14,7 +14,7 @@ from test_m9_pwm_training import bridge_round, export, nodes, _wave
 from tools.mandate import apply
 
 
-def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False):
+def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False):
     raw = [dict(host="a", slot="cpu")]
     raw.extend(dict(host=h, slot=i) for h in ("a", "b") for i in range(8))
     root = Path(__file__).resolve().parents[1]
@@ -23,6 +23,8 @@ def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=Fal
         plan = dict(pwm_pilot.outline(pair, initial=True), pair=pair)
     elif bridge:
         plan = pwm_pilot.bridge_proposal(root)
+    elif pool:
+        plan = pwm_pilot.pool_proposal(root/"recipes")
     elif match:
         plan = pwm_pilot.match_proposal(root/"recipes")
     elif memory:
@@ -60,8 +62,8 @@ def test_authorized_family_includes_new_candidate_but_not_training_change():
     plan = pwm_pilot.proposal(Path(__file__).resolve().parents[1])
     family = device_pool.plan_family(plan)
     updated = deepcopy(plan)
-    updated["pair"][pwm_pilot.POOL_PARENT]["model"]["pwm"] = "block"
-    updated["goal"]["primary"] = pwm_pilot.POOL_PARENT
+    updated["pair"][pwm_pilot.AXIS_PARENT]["model"]["pwm"] = "block"
+    updated["goal"]["primary"] = pwm_pilot.AXIS_PARENT
     assert family == device_pool.plan_family(updated)
     assert schema.digest(plan) != schema.digest(updated)
     for key, value in (("seeds", [1, 2, 3]), ("task", "other"), ("labels", "test")):
@@ -73,7 +75,7 @@ def test_authorized_family_includes_new_candidate_but_not_training_change():
     assert family != device_pool.plan_family(other)
     for key in ("pwm", "input_layer"):
         other = deepcopy(plan)
-        other["pair"][pwm_pilot.POOL_PARENT]["model"][key] = "invalid"
+        other["pair"][pwm_pilot.AXIS_PARENT]["model"][key] = "invalid"
         with pytest.raises(core.LaunchError):
             device_pool.plan_family(other)
 
@@ -393,6 +395,7 @@ def test_prior_workload_cannot_be_relabelled_or_revived(tmp_path):
 _FOLLOWUP = {
     "windows": (pwm_pilot.window_proposal, "grouping", 24, "pwm_level1", {"span_interaction"}),
     "grid": (pwm_pilot.grid_proposal, "windows", 18, pwm_pilot.GRID_FIXED, set()),
+    "axis": (pwm_pilot.axis_proposal, "pool", 24, "pwm_pooled", {"axis_interaction"}),
     "pool": (pwm_pilot.pool_proposal, "match", 24, "pwm_scale", {"pool_interaction"}),
     "match": (pwm_pilot.match_proposal, "memory", 24, "pwm_opposite", {"match_interaction"}),
     "memory": (pwm_pilot.memory_proposal, "history", 24, "pwm_uu", set()),
@@ -403,7 +406,7 @@ _FOLLOWUP = {
 @pytest.fixture(params=_FOLLOWUP)
 def followup_round(request, monkeypatch):
     """验收保留旧版计划。只有在复算旧版时才替换入口。"""
-    if request.param != "pool":
+    if request.param != "axis":
         factory = _FOLLOWUP[request.param][0]
         monkeypatch.setattr(pwm_pilot, "proposal", lambda code: factory(code/"recipes"))
     return request.param
