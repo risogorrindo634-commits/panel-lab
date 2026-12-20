@@ -230,6 +230,7 @@ def test_catalog_and_navigation_retain_both_views(tmp_path):
 
 def test_cli_accepts_only_checked_aggregate_and_new_output(tmp_path, monkeypatch):
     data, _, _, runs = _case()
+    monkeypatch.setattr(monitor.time, "time", lambda: data["at"])
     latest, input_file, out = [tmp_path / file for file in ("public", "summary", "out")]
     latest.write_bytes(pages.encode(dict(schema=1, study=pages.REVIEWED, pilot=runs[0], bridge=runs[1],
                                         grouping=runs[2], followups=runs[3:])))
@@ -241,7 +242,136 @@ def test_cli_accepts_only_checked_aggregate_and_new_output(tmp_path, monkeypatch
     assert json.loads(out.read_bytes()) == data
     with pytest.raises(FileExistsError):
         monitor.main()
+    raw["at"] += monitor.WEEK
+    input_file.write_bytes(pages.encode(raw))
+    with pytest.raises(ValueError):
+        monitor.main()
+    raw["at"] = data["at"]
     raw["internal"] = "不应公开"
     input_file.write_bytes(pages.encode(raw))
     with pytest.raises(ValueError):
         monitor.main()
+
+
+def test_window_removes_only_expired_prefix_and_cross_boundary_deltas():
+    data, defs, plans, history = _case()
+    b = data["batches"][0]
+    rows = b["pools"][0]
+    start = rows[0][0]
+    rows.append([start+600] + rows[-1][1:])
+    data["digest"] = monitor.checksum(data)
+    before = copy.deepcopy(data)
+    at = start + 7 * 86400
+    warm = monitor.roll(data, at-1)
+    assert warm["batches"][0]["pools"][0] == rows
+    current = monitor.roll(data, at)
+    left = current["batches"][0]["pools"][0]
+    assert left == [rows[1][:9]+[0]*5, rows[2]]
+    assert current["preparations"][0] == [None, data["preparations"][0][1], "done", None]
+    assert current["batches"][0]["progress"] == b["progress"] and data == before
+    assert monitor.validate(current, defs, plans, history) == current
+    assert monitor.roll(current, at) == current
+    monitor.check_progress(data, current)
+    monitor.check_progress(warm, current)
+    assert monitor.roll(current, at+600)["batches"][0]["pools"] == [[], []]
+    with pytest.raises(ValueError):
+        monitor.roll(current, at-1)
+
+
+@pytest.mark.parametrize("bad", ["premature", "history", "delta", "resurrect", "duration", "cost", "tail"])
+def test_expiry_cannot_rewrite_retained_history_or_settlement(bad):
+    data, defs, plans, history = _case()
+    b = data["batches"][0]
+    b["progress"]["rows"][0].update(state="settled", card_hours=0.5, exit_code=0)
+    start = b["pools"][0][0][0]
+    data["digest"] = monitor.checksum(data)
+    new = monitor.roll(data, start + monitor.WEEK)
+    rows = new["batches"][0]["pools"][0]
+    if bad == "premature":
+        rows.clear()
+    elif bad == "history":
+        rows[0][7] += 100
+    elif bad == "delta":
+        rows[0][9:] = b["pools"][0][1][9:]
+    elif bad == "resurrect":
+        rows.insert(0, b["pools"][0][0])
+    elif bad == "duration":
+        new["preparations"][0] = data["preparations"][0]
+    elif bad == "cost":
+        new = copy.deepcopy(new)
+        new["batches"][0]["progress"]["rows"][0]["card_hours"] = 0.25
+    elif bad == "tail":
+        new["preparations"][0][1] -= 1
+    new["digest"] = monitor.checksum(new)
+    with pytest.raises(ValueError):
+        monitor.validate(new, defs, plans, history)
+        monitor.check_progress(data, new)
+
+
+def test_expire_without_new_sampling_preserves_evidence_and_input(tmp_path, monkeypatch):
+    data, defs, plans, history = _case()
+    b = data["batches"][0]
+    b["progress"]["rows"][0].update(state="settled", card_hours=0.5, exit_code=0)
+    b["phases"][0] = [300, 3000, 1500, 3100, 14000]
+    data["digest"] = monitor.checksum(data)
+    now = data["at"] + monitor.WEEK
+    latest, out = tmp_path/"latest", tmp_path/"out"
+    content = pages.encode(dict(schema=1, study=pages.REVIEWED, system=data, pilot=history[0],
+                                bridge=history[1], grouping=history[2], followups=history[3:]))
+    latest.write_bytes(content)
+    monkeypatch.setattr(monitor.time, "time", lambda: now)
+    monkeypatch.setattr(sys, "argv", ["monitor", "--source", str(SOURCE), "--latest", str(latest),
+                                      "--expire", "--out", str(out)])
+    monitor.main()
+    assert latest.read_bytes() == content
+    result = json.loads(out.read_bytes())
+    assert result["at"] == now
+    assert monitor.validate(result, defs, plans, history) == result
+    assert result["batches"][0] == dict(progress=b["progress"], pools=[[], []], phases=[None]*24)
+    assert result["preparations"][0] == [None, data["preparations"][0][1], "done", None]
+
+
+def test_raw_input_is_checked_before_trimming_old_points(tmp_path, monkeypatch):
+    data, defs, plans, history = _case()
+    latest, input_file, out = [tmp_path/n for n in ("public", "summary", "out")]
+    latest.write_bytes(pages.encode(dict(schema=1, study=pages.REVIEWED, system=data, pilot=history[0],
+                                        bridge=history[1], grouping=history[2], followups=history[3:])))
+    raw = {k: copy.deepcopy(v) for k, v in data.items() if k != "digest"}
+    raw["at"] += monitor.WEEK
+    monkeypatch.setattr(monitor.time, "time", lambda: raw["at"])
+    monkeypatch.setattr(sys, "argv", ["monitor", "--source", str(SOURCE), "--latest", str(latest),
+                                      "--summary", str(input_file), "--out", str(out)])
+    rows = raw["batches"][0]["pools"][0]
+    rows[0].append("不允许出现的旧字段")
+    input_file.write_bytes(pages.encode(raw))
+    with pytest.raises(ValueError):
+        monitor.main()
+    assert not out.exists()
+    rows[0].pop()
+    input_file.write_bytes(pages.encode(raw))
+    monitor.main()
+    new = json.loads(out.read_bytes())
+    assert new == monitor.roll(data, raw["at"])
+    assert monitor.validate(new, defs, plans, history)
+
+
+def test_two_pools_full_week_is_bounded_by_measurement_time():
+    # 先构造两周，确保产物中两池各有 2016 个常规点。以整数秒排序，不依赖日期或本地时区。
+    packet, defs, plans, history = _case()
+    b = packet["batches"][0]
+    base = b["pools"][0][0]
+    start = base[0]
+    packet["at"] = start + monitor.WEEK*2
+    b["progress"]["date"] = monitor.datetime.fromtimestamp(packet["at"], monitor.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+    count = monitor.WEEK//300
+    points = [[start+i*300, *base[1:]] for i in range(2*count+1)]
+    b["pools"] = [points, points]
+    packet["digest"] = monitor.checksum(packet)
+    monitor.validate(packet, defs, plans, history, incoming=True)
+    with pytest.raises(ValueError):
+        monitor.validate(packet, defs, plans, history)
+    recent = monitor.roll(packet, packet["at"])
+    assert monitor.validate(recent, defs, plans, history)
+    assert [len(s) for s in recent["batches"][0]["pools"]] == [2016, 2016]
+    assert len(pages.encode(recent)) < 500_000

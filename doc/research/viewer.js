@@ -2446,9 +2446,9 @@ async function refresh(manual=false){
    const grouping=next.grouping
    checkGrouping(grouping,bridge,pilot,groupingInfo)
    const latest=checkFollowups(next.followups===undefined?[]:next.followups,pilot,bridge,grouping)
-   const resources=await systemMonitor.validate(next.system,monitorData,systemCatalog,plans,
+   const resources=await systemMonitor.validate(next.system,monitorSnapshot,systemCatalog,plans,
      [pilot,bridge,grouping,...latest.map(r=>r.info)],checkTraining,checksum)
-   const telemetryChanged=JSON.stringify(resources)!==JSON.stringify(monitorData)
+   const telemetryChanged=JSON.stringify(systemMonitor.visible(resources,Math.floor(Date.now()/1000)))!==JSON.stringify(monitorData)
    const checkedReview=await matchesReview(pilot)
    const aligned=await checkedTreeRuns([bridge,grouping,...latest.map(item=>item.info)])
    const pilotChanged=JSON.stringify(pilot)!==JSON.stringify(pilotInfo)||JSON.stringify(bridge)!==JSON.stringify(bridgeInfo)||
@@ -2468,7 +2468,7 @@ async function refresh(manual=false){
    bridgeInfo=bridge
    groupingInfo=grouping
    followups=latest
-   monitorData=resources
+   setMonitor(resources)
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
