@@ -137,7 +137,8 @@ def test_bundled_assets_and_private_boundary():
     assert b".rh-methods" in sources["study.css"]
     assert b'href="#research-health"' in sources["index.html"]
     assert b"connect-src 'self'" in sources["index.html"]
-    for name in ("health.js", "health-view.js"):
+    assert "const memoryLinks=" in script and "function memoryPage(" in script
+    for name in ("health.js", "health-view.js", "memory-view.js"):
         source = (ROOT / name).read_text(encoding="utf-8")
         for blocked in ("fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "localStorage", "sessionStorage",
                         "train_report.json", "access_log.json", "private_key", "eval(", "document.cookie"):

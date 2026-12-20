@@ -436,6 +436,7 @@ function healthCorrection(d){
 }
 
 function healthPage(key,range){
+ if(key==='memory')return memoryPage(range)
  const {analysis:d,span,series}=healthSelection(key,range)
  const title='RSI 研究评测'
  if(!d)return intro('Panel Lab / 研究方法',title,'尚无可用的训练内研究记录。')+healthFormal(series)
@@ -447,7 +448,9 @@ function healthPage(key,range){
  const sub='训练内留出 · '+d.scope.dataset+' · 契约 '+d.scope.contract+' · '+healthRange(d.rounds)
  const brief=healthCorrection(d)
  const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / '+sub,title,'',healthControls(series,d,span))+
-   other+healthStatusList(d,series)+healthOverview(d)+healthSignals(d)+
+   other+healthStatusList(d,series)+healthOverview(d)+
+   '<a class="rm-entry" href="#research-health/memory"><b>研究记忆</b><span>回看一轮提案能参考哪些旧证据，之后怎样取舍</span><strong>按轮追溯 →</strong></a>'+
+   healthSignals(d)+
    '<div class="rh-correction">'+brief+'</div>'+healthDirections(d)+healthTrends(d)+healthCosts(d)+
    healthMethods(d)+healthAuditTrail(d)+healthFormal(series)+
    '<div class="rh-end">'+a('method','口径与公开证据')+' · '+ext(repo+'/blob/main/doc/research/health.md','指标、限制与登记方式')+

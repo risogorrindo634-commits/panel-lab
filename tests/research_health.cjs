@@ -254,3 +254,27 @@ test('拆分命题、改名、无证据自报及跨窗口重引不能增加研�
  rows[5].decision=null
  assert.equal(analyze(rows).decisions.findings.length,0)
 })
+
+// 旧快照缺一轮时，不把它或后续轮的证据提前显示，也不能把上轮当作独立命中。
+test('研究记忆只选择当前快照已核验的旧记录',()=>{
+ const source=fs.readFileSync(path.resolve(__dirname,'../doc/research/memory-view.js'),'utf8')
+ const links=[{key:'a',hits:[],matches:0},{key:'b',hits:[],matches:0},
+              {key:'c',hits:[{key:'a'},{key:'future'}],matches:2}]
+ const retrieve=vm.runInNewContext(source+';memorySource',{memoryLinks:links})
+ const valid=(number,key)=>({number,key,ready:true,audited:true,decision:'取舍',note:{reviewed:true,previous:[]}})
+ const first=valid(1,'a'),second=valid(2,'b'),third=valid(3,'c'),future=valid(4,'future')
+ third.note.previous=['a','b','future']
+ const all=retrieve([first,second,third,future],'c')
+ assert.equal(all.visible,2)
+ assert.equal(all.predecessor.key,'b')
+ assert.equal(all.previous.length,2)
+ assert.equal(all.hits.length,1)
+ assert.equal(all.hits[0].key,'a')
+ for(const edit of [{audited:false},{decision:null},{ready:false},{note:{reviewed:false}}]){
+   assert.equal(retrieve([{...first,...edit},third],'c').hits.length,0)
+   assert.equal(retrieve([first,{...second,...edit},third],'c').predecessor,undefined)
+ }
+ assert.equal(retrieve([first],'c').target,undefined)
+ assert.equal(retrieve([first]).target.key,'a')
+ assert.equal(retrieve([]).target,undefined)
+})
