@@ -18,9 +18,17 @@ def requires_vk_canary(meta: PanelMeta) -> bool:
     )
 
 
+def is_training_view(meta: PanelMeta) -> bool:
+    """00§5.3：识别经准备端声明第三列为有效次数的整人训练视图。"""
+    return (meta.contract_version == "1.6" and meta.schema_version == "panel-2"
+            and meta.anchor == f"W{meta.feature_end}" and set(meta.tasks) == {"drop_50"}
+            and meta.tasks["drop_50"].eval_users is None and len(meta.columns) >= 3
+            and meta.columns[2].group == "有效次数")
+
+
 def uses_feature_parts(meta: PanelMeta) -> bool:
     """01 §6、03 §4.1：只给明确登记的整人分片布局启用流式读取。"""
-    return meta.dataset in (YAMBDA_LARGE, YAMBDA_MEDIUM, VK_SAMPLE)
+    return meta.dataset in (YAMBDA_LARGE, YAMBDA_MEDIUM, VK_SAMPLE) or is_training_view(meta)
 
 
 def training_order(meta: PanelMeta, requested: str) -> str:

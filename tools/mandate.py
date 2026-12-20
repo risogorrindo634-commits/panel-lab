@@ -35,7 +35,7 @@ def transition(previous, action, record, instruction):
               and re.fullmatch("[A-Za-z0-9_-]{1,80}", scope["budget_id"]), "授权格式或时限不符")
     valid(action == ("advance" if previous else "register"), "只允许首次登记或停机后版本结转")
     if previous:
-        valid(scope == previous["scope"], "禁止修改目标、数据、额度或调度主机")
+        valid(device_pool.continues(previous["scope"], scope), "禁止改变研究、额度、调度主机或未登记的数据范围")
     event = dict(scope=scope, authorization=auth, prior=prior, action=action,
                  previous=sha(previous), seq=previous["seq"]+1 if previous else 1,
                  receipt=instruction["receipt"])
@@ -56,15 +56,15 @@ def apply(directory, record, instruction=None, closing=None, *, stage=False):
 
 def _unseen(directory, event):
     """03§4.2：同一研究账本中逐代查重。只在切批时读取已有编号记录，不另建状态库。"""
-    expected = event["previous"]
+    expected, successor = event["previous"], event["scope"]
     for seq in range(event["seq"]-1, 0, -1):
         path = directory / str(seq)
         valid(not path.is_symlink() and path.is_file(), "历史登记缺失")
         prior = json.loads(path.read_bytes())
-        valid(sha(prior) == expected and prior["seq"] == seq and prior["scope"] == event["scope"]
+        valid(sha(prior) == expected and prior["seq"] == seq and device_pool.continues(prior["scope"], successor)
               and re.fullmatch("[0-9a-f]{64}", prior.get("workload_sha256", "")), "历史登记链异常")
         valid(prior["workload_sha256"] != event["workload_sha256"], "同一训练方案已经登记，禁止换批重复执行")
-        expected = prior["previous"]
+        expected, successor = prior["previous"], prior["scope"]
     valid(expected == sha(None), "历史登记起点不符")
 
 

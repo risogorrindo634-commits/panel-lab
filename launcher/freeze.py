@@ -1,4 +1,4 @@
-"""00§5.1、01§8：受保护准备端按范围冻结七窗开发面板或仅五窗训练投影，不解码独立标签库。"""
+"""00§5.1、01§8：受保护准备端按范围冻结开发面板或只读训练投影，不解码独立标签库。"""
 
 import os
 from pathlib import Path
@@ -6,7 +6,7 @@ import hashlib
 import tempfile
 
 from evaluator.development_vault import _projection
-from launcher import core, round_jobs
+from launcher import core, round_jobs, training_scope
 from panel_io import taste
 from panel_io.tables import ParquetSource
 from panel_io.views import manifest, verify_view, view_digest
@@ -46,9 +46,21 @@ def sources(value):
 
 def _build(source, root, names, *, training_only=False):
     schedule = [(role, end, aliases) for role, group in taste.DEVELOPMENT.items() for end, aliases in group.items()]
+    public = False
+    dataset = "yambda_5b"
     if training_only:
         require("export" in source, "01§8：训练内研究仅接受显式投影")
-        schedule = [item for item in schedule if item[0] == "train"]
+        manifest_data = read(plain(source["export"] / "coverage.json"))
+        public = manifest_data.get("schema_version") == training_scope.MANIFEST
+        if public:
+            scope = training_scope.from_evidence(manifest_data)
+            declared = read(plain(source["export"] / "catalog.json"))
+            require(names == training_scope.validate_rows(scope, declared),
+                    "01§8：冻结名称与实际训练范围不符")
+            dataset = scope["dataset"]
+            schedule = [("train", end, ()) for end in scope["train_ends"]]
+        else:
+            schedule = [item for item in schedule if item[0] == "train"]
     # 校验全部名字在任何面板访问之前。禁止从父目录发现测试、备用或锁定锚点。
     require(isinstance(names, list) and len(names) == len(schedule)
             and all(name in (*aliases, f"W{end}") for name, (_, end, aliases) in zip(names, schedule)),
@@ -62,12 +74,15 @@ def _build(source, root, names, *, training_only=False):
                 and all({p.name for p in source[k].iterdir()} == set(names[-2:]) for k in ("truth", "vault")),
                 "01§4：交付窗口与批准范围不一致")
     evidence = read(root / "evidence.json")
-    windows.verify(evidence)
+    if public:
+        require(digest(evidence) == scope["evidence_sha256"], "01§10：准备期间覆盖摘要变化")
+    else:
+        windows.verify(evidence)
     rows, truth = [], {}
     for name, (role, end, _) in zip(names, schedule, strict=True):
         if split:
             projected = plain(export / "views" / name)
-            require(verify_view(projected, "yambda_5b/" + name, role), "01§10：缺少视图回执")
+            require(verify_view(projected, dataset + "/" + name, role), "01§10：缺少视图回执")
             panel = projected if role == "train" else plain(source["truth"] / name)
         else:
             panel = plain(export / "panel" / name)
@@ -98,7 +113,7 @@ def _build(source, root, names, *, training_only=False):
         require(files == core.tree_digests(panel), "01§10：冻结期间面板变化")
         raw = read((view if training else full) / "meta.json")
         save(view / "meta.json", _projection(raw), replace=True)
-        save(view / "receipt.json", dict(validated="yambda_5b/"+name, role=role, files=manifest(view)))
+        save(view / "receipt.json", dict(validated=dataset+"/"+name, role=role, files=manifest(view)))
         receipt = view_digest(view)
         if split:
             require(receipt == view_digest(projected), "01§10：交付投影与冻结内容不一致")
@@ -107,7 +122,9 @@ def _build(source, root, names, *, training_only=False):
     catalog = dict(evidence_sha256=digest(evidence), views=rows)
     if split:
         origin = read(plain(export / "catalog.json"))
-        if training_only:
+        if public:
+            require(digest(origin) == digest(declared), "01§10：冻结期间训练视图清单变化")
+        elif training_only:
             # 01§8：允许复用原开发交付的公开清单。只按五个事先校验的名字打开投影。
             fields(origin, "evidence_sha256 views")
             require(isinstance(origin["views"], list) and len(origin["views"]) in (5, 7),

@@ -9,7 +9,7 @@ import json
 import math
 import re
 
-from launcher import core
+from launcher import core, training_scope
 
 
 INTAKE = "m9-intake-devices-v1"
@@ -72,12 +72,13 @@ def accounting(series_id, closing, workers):
 def binding(record):
     """跨批固定研究和隔离边界。物理卡随本批部署发现结果变动，受本批完整签名约束。"""
     b, t, workers = record["budget"], record["template"], record["workers"]
+    public = training_scope.public(t.get("training_only"))
     _check(set(b) == {"policy", "budget_id", "cards", "family_sha256", "goal_sha256",
                       "classes_sha256", "closing_sha256", "commit", "spec_sha256", "workload_sha256",
                       *("prior_"+k for k in COUNTERS)}
            and active(b) and record["schema_version"] == "m9-campaign-v2"
-           and t.get("training_only") == "pwm-yambda-v1" and t.get("truth_sha256") == {}
-           and t["expires"] is None, "仅允许已登记的五窗训练设备范围，不得混用限额或真值")
+           and t.get("truth_sha256") == {}
+           and t["expires"] is None, "仅允许已登记的训练设备范围，不得混用限额或真值")
     roster = devices(workers)
     _check(type(b["cards"]) is int and b["cards"] == len(roster)
            and type(b["budget_id"]) is str and re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,79}", b["budget_id"])
@@ -90,13 +91,53 @@ def binding(record):
            and type(t["site"]["seconds"]) is int and 0 < t["site"]["seconds"] <= 7200,
            "设备清单、历史用量、批次摘要或单次时限不符")
     _check(all(w["acceptance_sha256"] == station_hash(t, w) for w in workers), "设备和验收身份不符")
-    return dict(policy=POLICY, budget_id=b["budget_id"], scheduler=workers[0]["host"],
-                family=b["family_sha256"], data=t["catalog_sha256"], env=t["env_id"],
-                protected=t["protected_sha256"], site=core.record_digest(t["site"]), memory=t["memory_bytes"])
+    bound = dict(policy=POLICY, budget_id=b["budget_id"], scheduler=workers[0]["host"],
+                 family=b["family_sha256"], data=t["catalog_sha256"], env=t["env_id"],
+                 protected=t["protected_sha256"], site=core.record_digest(t["site"]), memory=t["memory_bytes"])
+    if public:
+        _check("inputs_sha256" in t["training_only"], "公开训练必须绑定实际视图")
+    version = t.get("protected_version")
+    if public or version is not None:
+        _check(type(version) is str and re.fullmatch("[1-9][0-9]*", version), "缺外网正式受保护包版本")
+        bound.update(revision=int(version), route=training_scope.PUBLIC if public else training_scope.LEGACY)
+    return bound
+
+
+def continues(previous, current):
+    """03§4.2：每批完整留存自身绑定，跨批只允许独立交付的新包和新登记的训练视图。
+
+    已有常设限额与无版本的历史账本不接受就地修改。首次衔接必须使用带版本的交付。
+    历史记录不补写、不改号。调用方还须验证链、签发范围与清账原件。
+    """
+    if previous == current:
+        return True
+    if not (active(previous) and active(current)):
+        return False
+    base = {"policy", "budget_id", "scheduler", "family", "data", "env", "protected", "site", "memory"}
+    versioned = base | {"revision", "route"}
+    if set(previous) not in (base, versioned) or set(current) != versioned:
+        return False
+    if any(previous[k] != current[k] for k in base - {"data", "protected"}):
+        return False
+    route = current["route"]
+    if route not in (training_scope.LEGACY, training_scope.PUBLIC):
+        return False
+    if route == training_scope.LEGACY and (previous["data"] != current["data"]
+                                           or previous.get("route") == training_scope.PUBLIC):
+        return False
+    old, new = previous.get("revision"), current["revision"]
+    if type(new) is not int or new < 1:
+        return False
+    if old is None:
+        # 最新无版本登记来自 1.5。只允许由 1.6 的新部署接续，不能用旧记录倒退。
+        return set(previous) == base and new >= 8 and previous["protected"] != current["protected"]
+    return (type(old) is int and old > 0 and previous["route"] in (training_scope.LEGACY, training_scope.PUBLIC)
+            and ((new == old and previous["protected"] == current["protected"])
+                 or (new > old and previous["protected"] != current["protected"])))
 
 
 def plan_family(plan):
-    """仅在监督方案内变动状态模型结构。主对照、训练配方、输入和时间边界不可跨批偷换。"""
+    """按原登记核对任务、方法和对照。每批的实际数据与时点仍由目标、清单和任务图分别锁定。"""
     goal, pair = plan["goal"], plan["pair"]
     fixed = {k: v for k, v in goal.items() if k != "primary"}
     _check(goal["reference"] == "joint_J" and goal["primary"] not in ("joint_E", "joint_J")
@@ -109,6 +150,12 @@ def plan_family(plan):
         _check(model.get("input_layer") == "columns" and model.get("pwm") in ("factored", "block", "local")
                and recipe["train"] == controls["joint_J"]["train"],
                "自动调度只接受已登记输入与训练方法的状态模型")
+    if goal["route"] == training_scope.PUBLIC:
+        # 用首版范围复算既有账本的研究身份。实际训练范围始终取本批清单，不能从这里反推。
+        for key in ("dataset", "evidence_sha256", "inputs_sha256"):
+            fixed.pop(key)
+        fixed.update(route=training_scope.LEGACY, train_ends=list(training_scope.LEGACY_ENDS))
+        controls = {name: dict(cfg, train=dict(cfg["train"], joint=True)) for name, cfg in controls.items()}
     return core.record_digest(dict(task=fixed, controls=controls, category="supervised-pwm"))
 
 
@@ -129,7 +176,11 @@ def workload(plan):
         code[path.relative_to(root).as_posix()] = hashlib.sha256(ast.dump(tree).encode()).hexdigest()
     configs = [core.record_digest({k: v for k, v in r.items() if k != "name"}) for r in plan["pair"].values()]
     _check(len(set(configs)) == len(configs), "同批存在仅名称不同的重复配方")
-    return core.record_digest([code, sorted(configs), sorted(plan["goal"]["seeds"])])
+    identity = [code, sorted(configs), sorted(plan["goal"]["seeds"])]
+    if plan["goal"]["route"] == training_scope.PUBLIC:
+        _check(_hash(plan["goal"].get("inputs_sha256")), "缺少本次实际输入")
+        identity.append(plan["goal"]["inputs_sha256"])
+    return core.record_digest(identity)
 
 
 def job_hours(plan, seconds):
@@ -168,12 +219,20 @@ def workers(nodes, evidence):
 
 def release_pin(commit, release, catalog, plan, seconds):
     """00§5.3：发布服务由合入提交、安装预检、固定窗口和已安装的计划自动计算，无人工确认字段。"""
-    rows = catalog["views"]
-    _check(len(rows) in (5, 7) and [r["feature_end"] for r in rows[:5]] == [11, 13, 15, 17, 19]
-           and all(r["role"] == "train" and r["eval_users_sha256"] is None for r in rows[:5])
-           and release["test_only"] is False, "需要正式安装与五个训练窗")
+    _check(release["test_only"] is False, "需要正式安装")
+    goal = plan["goal"]
+    if goal["route"] == training_scope.PUBLIC:
+        scope = {k: goal[k] for k in ("route", "task", "dataset", "evidence_sha256", "train_ends", "inputs_sha256")}
+        training_scope.validate_rows(scope, catalog)
+        selected = catalog
+    else:
+        rows = catalog["views"]
+        _check(goal["route"] == training_scope.LEGACY and len(rows) in (5, 7)
+               and [r["feature_end"] for r in rows[:5]] == list(training_scope.LEGACY_ENDS)
+               and all(r["role"] == "train" and r["eval_users_sha256"] is None for r in rows[:5]),
+               "原版须为五个训练窗")
+        selected = dict(catalog, views=rows[:5])
     installed(commit, release)
-    selected = dict(catalog, views=rows[:5])
     return dict(commit=commit, env_id=release["env_id"], protected_sha256=release["protected_sha256"],
                 catalog_sha256=hashlib.sha256(core.canonical(selected)+b"\n").hexdigest(),
                 family_sha256=plan_family(plan), workload_sha256=workload(plan), goal_sha256=core.record_digest(plan["goal"]),
@@ -215,11 +274,15 @@ def verify_delivery(spec, draft, directory, frozen):
            "设备训练需要部署端只读配置")
     binding(draft)
     pin, t = spec["release"], draft["template"]
+    scope = spec["template"]["training_only"]
+    if training_scope.public(scope):
+        _check(spec["anchors"] == training_scope.anchors(scope), "交付锚点与本批范围不符")
+    else:
+        _check(len(spec["anchors"]) == len(set(spec["anchors"])) == 5, "旧版须为五个训练窗")
     _check(set(pin) == {"commit", "catalog_sha256", "family_sha256", "env_id", "protected_sha256",
                         "goal_sha256", "classes_sha256", "workload_sha256", "max_card_hours"}
            and set(spec["template"]) == {"round_id", "site", "memory_bytes", "training_only"}
-           and len(spec["anchors"]) == len(set(spec["anchors"])) == 5
-           and spec["paths"]["code"] == str(integrity.repo_root()), "发布或五窗配置不完整")
+           and spec["paths"]["code"] == str(integrity.repo_root()), "发布或训练配置不完整")
     installed(pin["commit"], t)
     # 真实标签只作权限反例，签发端不打开任何一份业务文件。
     root = directory / "snapshot"
@@ -258,11 +321,21 @@ def assemble(site, nodes):
 
     code = Path(site["paths"]["code"])
     release = handoff._external(code, Path(site["paths"]["trust"]))
-    plan = pwm_training.proposal(code)
-    catalog = read(Path(site["source"]["export"])/"catalog.json")
+    export = Path(site["source"]["export"])
+    catalog = read(export/"catalog.json")
+    scope = site["template"]["training_only"]
+    if scope == training_scope.PUBLIC:
+        # 只消费系统指定投影的覆盖摘要。交给签发端的是精确的有序窗口和摘要。
+        scope = training_scope.for_catalog(read(export/"coverage.json"), catalog)
+        names = training_scope.validate_rows(scope, catalog)
+        site = dict(site, template=dict(site["template"], training_only=scope))
+    else:
+        _check(scope == training_scope.LEGACY, "未知部署范围")
+        names = [r["anchor"] for r in catalog["views"][:5]]
+    plan = pwm_training.proposal(code, scope=scope)
     pin = release_pin(site["commit"], release, catalog, plan, site["template"]["site"]["seconds"])
     return dict(schema_version=INTAKE, workers=roster, release=pin,
-                anchors=[r["anchor"] for r in catalog["views"][:5]],
+                anchors=names,
                 **{k: v for k, v in site.items() if k not in ("commit", "evidence")})
 
 

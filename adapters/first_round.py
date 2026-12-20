@@ -156,10 +156,10 @@ def coverage(value):
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
-def clean_history(base, end):
+def clean_history(base, end, *, training=False):
     """01§3.1：随周表加入一列月末发布、整月回填的金丝雀。剔除后才构造滚动特征。"""
     require(
-        end in ANCHORS.values()
+        (early.END <= end <= min(INFERENCE_ENDS.values()) - 4 if training else end in ANCHORS.values())
         and base.ndim == 3
         and base.shape[2] == len(yambda.FIELDS)
         and base.shape[1] >= end + 1
@@ -176,7 +176,7 @@ def clean_history(base, end):
     return cleaned
 
 
-def feature_block(base, details, end):
+def feature_block(base, details, end, *, training=False):
     """只接受本窗及以前可见的行为特征。复听的前四周不能引用窗外的 28 日历史。"""
     require(
         details.ndim == 3
@@ -185,7 +185,7 @@ def feature_block(base, details, end):
         and details.shape[2] == len(DETAILS),
         "周内明细维度错误",
     )
-    raw = clean_history(base, end)
+    raw = clean_history(base, end, training=training)
     core, present = panels.features(raw)
     more = details[:, end - HISTORY + 1 : end + 1].copy()
     more[:, :4, P:R] = 0

@@ -1,4 +1,4 @@
-"""00§4–5：五窗设备训练按部署配置自动冻结、签发。其他范围保留独立复核。"""
+"""00§4–5：训练内监督按部署配置自动冻结、签发。其他范围保留独立复核。"""
 
 import argparse
 import hashlib
@@ -66,7 +66,7 @@ def _draft(spec, out, *, deadline=0):
            + ("series_id closing release" if devices else "budget"))
     fields(spec["paths"], "code planner trust state inbox work")
     pilot = service.training_only(spec)
-    require(not devices or pilot, "00§5.3：设备清单只适用于五窗训练")
+    require(not devices or pilot, "00§5.3：设备清单只适用于训练内监督")
     fields(spec["template"], "round_id memory_bytes site" + ("" if devices else " max_card_hours expires")
            + (" training_only" if pilot else ""))
     fields(spec["template"]["site"], "runtime bwrap bwrap_sha256 dev proc env seconds")
@@ -80,7 +80,7 @@ def _draft(spec, out, *, deadline=0):
     template = spec["template"]
     if devices:
         from launcher import pwm_training
-        plan = pwm_training.proposal(paths["code"])
+        plan = pwm_training.proposal(paths["code"], scope=template["training_only"])
         budget = device_pool.accounting(identifier(spec["series_id"]), spec["closing"], spec["workers"])
         budget.update(spec_sha256=digest(spec), commit=spec["release"]["commit"],
                       workload_sha256=device_pool.workload(plan),
@@ -150,7 +150,7 @@ def _setup(args):
 
 
 def _mode(args, devices):
-    """00§5.3：五窗设备模式只消费系统配置。常规复核和设备交付不可互相替代。"""
+    """00§5.3：训练设备模式只消费系统配置。常规复核和设备交付不可互相替代。"""
     if devices:
         if args.review is not None or not getattr(args, "spec", None):
             raise core.LaunchError("00§5.3：设备训练只接收部署端配置，不接受人工采纳或复核文件")

@@ -319,9 +319,17 @@ class PanelMeta:
             raise MetaError(f"01 §4：{path} 不存在")
         data = json.loads(path.read_text(encoding="utf-8"))
         # 01§5：只有模型入口与启动器允许加载投影。完整面板始终强制登记名单。
-        projected = (allow_view and data.get("dataset") == "yambda_5b"
-                     and data.get("contract_version") == "1.1" and data.get("schema_version") == "panel-2"
-                     and (path.parent / "receipt.json").is_file())
+        receipt = path.parent / "receipt.json"
+        projected = (allow_view and data.get("contract_version") in ("1.1", "1.6")
+                     and data.get("schema_version") == "panel-2" and receipt.is_file())
+        if projected and data.get("contract_version") == "1.1":
+            projected = data.get("dataset") == "yambda_5b"
+        elif projected:
+            # 00§5.3：新增域只扩展训练投影。不能据此接受其他域的推理、完整面板或测试名单。
+            proof = json.loads(receipt.read_bytes())
+            projected = (not receipt.is_symlink() and type(proof) is dict
+                         and proof.get("role") == "train"
+                         and proof.get("validated") == f"{data.get('dataset')}/{data.get('anchor')}")
         return cls.from_json(data, projected=projected)
 
 

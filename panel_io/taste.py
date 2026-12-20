@@ -25,7 +25,7 @@ DEVELOPMENT = {
 
 def is_development_layout(meta):
     """不能靠删除最后一组的分组名跳过坐标校验。"""
-    return (meta.contract_version == "1.1" and meta.dataset == YAMBDA_LARGE
+    return (meta.contract_version in ("1.1", "1.6") and meta.dataset == YAMBDA_LARGE
             and (len(meta.columns) == WIDTH or any(c.group == GROUP for c in meta.columns)))
 
 
@@ -33,8 +33,13 @@ def check_development(meta, role):
     """01§5、§9：角色由调用入口给定，不能由面板自报。单个视图不决定整轮排布。"""
     e = meta.feature_end
     aliases = DEVELOPMENT.get(role, {}).get(e)
+    if meta.contract_version == "1.6":
+        # 新训练投影按首窗坐标和首个判定时点推导可用区间，旧七窗清单仍逐名核对。
+        if (role != "train" or meta.anchor != f"W{e}" or e < END or e + 4 > min(DEVELOPMENT["inference"])):
+            raise ValueError("01§8：新训练窗越过冻结坐标或原问题的判定时点")
+        aliases = (meta.anchor,)
     if (not aliases or meta.anchor not in (*aliases, f"W{e}") or meta.dataset != YAMBDA_LARGE
-            or meta.contract_version != "1.1" or meta.schema_version != "panel-2"
+            or meta.contract_version not in ("1.1", "1.6") or meta.schema_version != "panel-2"
             or meta.feature_start != e - 11 or meta.n_periods != 12 or meta.period_unit != "week"
             or meta.static or len(meta.columns) != WIDTH or set(meta.tasks) != {"drop_50"}):
         raise ValueError("01§3、§5、02§5：首轮开发视图的角色、时间窗、版本或列布局不符")
@@ -62,6 +67,8 @@ def check_digest(value):
 
 def check_frozen(meta):
     """列名相同但方向不同的两套向量不能在多窗训练、推理或独立对照间替换。"""
+    if meta.contract_version == "1.6":
+        return check_development(meta, "train")
     if meta.contract_version == "1.1":
         # 指纹只核对结构与坐标。实际挂载还要用请求的角色核对，不能用末周替代授权。
         role = "train" if meta.feature_end in DEVELOPMENT["train"] else "inference"

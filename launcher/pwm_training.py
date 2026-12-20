@@ -3,23 +3,30 @@
 from copy import deepcopy
 import math
 
-from launcher import core, device_pool, round_jobs, service
+from launcher import core, device_pool, round_jobs, service, training_scope
 from panel_io import integrity
-from rsi import first_round, pwm_pilot, study, windows
+from panel_io import taste
+from rsi import first_round, guard, pwm_pilot, study, windows
 from rsi.recorded import valid_hash
 from rsi.schema import canonical, digest, identifier, number, plain, read, recipe, require
 
 
-def proposal(code, budget=None):
+def proposal(code, budget=None, *, scope=training_scope.LEGACY):
     """00§4：启动器从实际配方复算两个摘要，须与独立服务绑定的本批内容一致。"""
     plan = pwm_pilot.proposal(code)
+    public = training_scope.public(scope)
+    if public:
+        plan = pwm_pilot.for_training_windows(plan, scope)
+        require(all(canonical(plan["goal"][k]) == canonical(v) for k, v in scope.items()),
+                "01§8：计划与冻结的训练范围不符")
     goal, classes, pair = plan["goal"], plan["classes"], plan["pair"]
     if budget is not None:
         require(all(digest(plan[k]) == budget[k + "_sha256"] for k in ("goal", "classes")),
                 "00§4：目标、允许变更或配方与授权不符")
     seeds = goal["seeds"]
-    require(goal["route"] == "pwm-yambda-v1" and goal["task"] == round_jobs.TASK
-            and goal["train_ends"] == [11, 13, 15, 17, 19] and goal["labels"] == "train"
+    require((public or (goal["route"] == training_scope.LEGACY
+                        and goal["train_ends"] == list(training_scope.LEGACY_ENDS)))
+            and goal["task"] == round_jobs.TASK and goal["labels"] == "train"
             and goal["metric_source"] == "last_epoch_train_holdout" and not goal["test_queries"]
             and not goal["promoted"] and len(seeds) == len(set(seeds)) >= 3
             and all(type(s) is int for s in seeds), "01§8、02§6：仅允许训练窗配对监督")
@@ -32,7 +39,7 @@ def proposal(code, budget=None):
         recipe(config)
         train = config["train"]
         require(identifier(name) == config["name"] and train == pair[goal["reference"]]["train"]
-                and train["joint"] is True and not train.get("pretrain_epochs")
+                and train["joint"] is (len(goal["train_ends"]) > 1) and not train.get("pretrain_epochs")
                 and train["stream_order"] == "shard" and train["val_fraction"] == 0.25
                 and not config["model"].get("tasks") and not config["model"].get("use_shortcut"),
                 "04§2：仅允许配对的主任务纯单网训练")
@@ -46,7 +53,7 @@ def check_scope(record):
         require(all(digest(plan[k]) != b[k + "_sha256"] for k in ("goal", "classes")),
                 "00§4：训练内范围不能用于普通跨期任务")
         return
-    plan = proposal(integrity.repo_root(), b)
+    plan = proposal(integrity.repo_root(), b, scope=t["training_only"])
     if device_pool.active(b):
         require(b["family_sha256"] == device_pool.plan_family(plan)
                 and b["workload_sha256"] == device_pool.workload(plan)
@@ -59,18 +66,52 @@ def check_scope(record):
             "00§4、03§4：禁止真值，须在授权余额和周模型时限内完成配对")
 
 
+def _public_views(views, catalog, evidence, scope):
+    """01§5、§9：角色先于目录访问。容量边界由当前配方决定，不把它写成数据权限。"""
+    names = training_scope.validate_rows(scope, catalog)
+    # 现有 E、J 的活动读出按三个四周段计算。其他历史长度须先实现匹配对照。
+    require(evidence["history_weeks"] == 12, "04§3：当前主力单网需要十二周历史")
+    inputs, layouts = [], set()
+    for name, row in zip(names, catalog["views"], strict=True):
+        end = row["feature_end"]
+        info = guard.panel_spec(views, scope["dataset"] + "/" + name, "train", scope["task"])
+        meta = first_round._document(views / name / "meta.json")
+        task = meta["tasks"][0]
+        require(info["contract_version"] == "1.6" and info["view_sha256"] == row["view_sha256"]
+                and meta["feature_end"] == end and meta["feature_start"] == end - 11
+                and meta["period_unit"] == "week" and not meta["static"]
+                and len(meta["columns"]) >= 3
+                and (meta["columns"][2].get("group") == "有效次数"
+                     or (meta["dataset"] == "yambda_5b" and meta["columns"][2].get("group") == "活跃"
+                         and len(meta["columns"]) == taste.WIDTH))
+                and task["label_start"] == end + 1 and task["label_end"] == end + 4
+                and info["available_at"] == evidence["available_at"][str(end)]
+                and [(c["name"], c["kind"], c.get("transform")) for c in meta["columns"][:3]]
+                == [(f"c_{i:03}", "numeric", "log1p") for i in range(3)],
+                "01§3、§8、§9：活动字段、历史窗口或监督可用期与覆盖摘要不符")
+        layouts.add(digest([info["columns_sha256"], meta.get("fitted", [])]))
+        inputs.append(info)
+    require(len(layouts) == 1, "01§9：跨窗输入列或拟合来源变化")
+    return inputs
+
+
 def build(*, code, round_id, max_card_hours, evidence, views, catalog):
-    """01§8：先核对五个名称、窗口与角色。只打开这五个投影，不构造预测或评测请求。"""
-    coverage = windows.verify(evidence)
-    train = [w for w in coverage["windows"] if w["use"] == "training"]
-    require([w["feature_end"] for w in train] == [11, 13, 15, 17, 19]
-            and all(row["role"] == "train" for row in catalog["views"]),
-            "01§8：仅接受五个训练窗")
-    inputs = first_round._views(plain(views), catalog, dict(coverage, windows=train), evidence)
+    """01§8：按冻结范围只打开训练投影，不构造预测或评测请求。"""
+    scope = training_scope.LEGACY
+    if evidence.get("schema_version") == training_scope.MANIFEST:
+        scope = training_scope.for_catalog(evidence, catalog)
+        inputs = _public_views(plain(views), catalog, evidence, scope)
+    else:
+        coverage = windows.verify(evidence)
+        train = [w for w in coverage["windows"] if w["use"] == "training"]
+        require([w["feature_end"] for w in train] == list(training_scope.LEGACY_ENDS)
+                and all(row["role"] == "train" for row in catalog["views"]),
+                "01§8：旧版仅接受五个训练窗")
+        inputs = first_round._views(plain(views), catalog, dict(coverage, windows=train), evidence)
     require({p.name for p in views.iterdir()} == {r["anchor"] for r in catalog["views"]},
             "01§8：冻结快照含额外视图")
-    round_jobs._check_inputs(dict(views=views), catalog["views"], {})
-    plan = proposal(code)
+    round_jobs._check_inputs(dict(views=views), catalog["views"], {}, scope=scope)
+    plan = proposal(code, scope=scope)
     require(number(max_card_hours) > 0, "03§4：单轮额度须为正数")
     context = digest([identifier(round_id), number(max_card_hours), catalog, inputs, plan])
     # 主比较优先，随后分配消融。同一批准中途不因分数改变任务。
@@ -123,7 +164,8 @@ def check_book(ctx, book):
     require(book["phase"] == "pwm_train" and ctx.judge is None and current is not None
             and ctx.tune["study_sha256"] == ctx.permit["study_sha256"]
             and digest(book["graph"]) == digest(current)
-            and digest(book["proposal"]) == digest(proposal(ctx.paths["code"], b))
+            and digest(book["proposal"]) == digest(proposal(ctx.paths["code"], b, scope=getattr(
+                ctx, "training_scope", training_scope.LEGACY)))
             and not done.intersection(pending) and prior <= done
             and (done - prior) | pending <= {j["fingerprint"] for j in current["jobs"]}
             and book["queries"] == b["prior_queries"]
@@ -136,7 +178,8 @@ def check_job(ctx, job):
             and ctx.tune["study_sha256"] == ctx.permit["study_sha256"]
             and any(canonical(job) == canonical(approved) for approved in ctx.tune["jobs"])
             and digest(ctx.pair[job["arm"]]) == job["recipe_sha256"]
-            and [v["role"] for v in ctx.settings["catalog"]["views"]] == ["train"] * 5,
+            and job["view_sha256"] and [v["view_sha256"] for v in ctx.settings["catalog"]["views"]]
+            == job["view_sha256"] and all(v["role"] == "train" for v in ctx.settings["catalog"]["views"]),
             "00§4、01§8：派发任务不在核准的训练范围内")
 
 
@@ -150,18 +193,18 @@ def check_trial(registry, log):
             "03§1.1、§4.2：登记行或权重来源不符")
 
 
-def diagnostic(report, job, train):
+def diagnostic(report, job, train, *, window_count=len(training_scope.LEGACY_ENDS)):
     """03§3：只摘取末轮训练内诊断。保持原精度，不在启动器计算评测指标或选择轮次。"""
     epochs, metrics = report["epochs"], report["metrics"]
     counts = [number(a["n_train"], integer=True, minimum=1) for a in report["anchors"]]
     n_val = number(metrics["n_val"], integer=True, minimum=1)
     steps = number(train["epochs"], integer=True, minimum=1)
     size = number(train["batch_size"], integer=True, minimum=1)
-    require(len(counts) == 5 and [e["epoch"] for e in epochs] == list(range(1, steps + 1))
+    require(len(counts) == window_count > 0 and [e["epoch"] for e in epochs] == list(range(1, steps + 1))
             and all(e["n_train"] == sum(counts) and e["n_val"] == n_val for e in epochs)
             and metrics["n_train"] == report["val_split"]["n_train"] == sum(counts)
             and report["val_split"]["n_val"] == n_val and report["val_split"]["fraction"] == 0.25
-            and report["training_order"] == ["shard"] * 5 and not report["pretrain_panels"]
+            and report["training_order"] == ["shard"] * window_count and not report["pretrain_panels"]
             and all(not a["auxiliary"] for a in report["anchors"]),
             "03§3、04§2：窗口、配对步数、留出或目标不符")
     values = {}
@@ -170,7 +213,7 @@ def diagnostic(report, job, train):
         require(value <= 1 and round(value, 6) == epochs[-1][name], "04§3：验证指标不属于末轮")
         values[name] = value
     order = {k: valid_hash(report["order_fingerprint"][k]) for k in ("train", "val")}
-    # 逐窗凑批，不能对五窗总人数只向上取整一次。该值是按输入复核的预期步数。
+    # 逐窗凑批，不能对全部窗口的总人数只向上取整一次。该值是按输入复核的预期步数。
     return dict(arm=job["arm"], seed=job["seed"], fingerprint=job["fingerprint"],
                 recipe_sha256=job["recipe_sha256"], population=round_jobs.population(report),
                 order=order, n_train=sum(counts), n_val=n_val, expected_steps=steps*sum((n+size-1)//size for n in counts),
@@ -217,7 +260,9 @@ def publish(ctx, book):
                 and canonical(dispatch._message(ctx, "settled-" + key)) == canonical(log)
                 and done[key] == dict(receipt=receipt, cost=charge, exit_code=0),
                 "03§4.2：封存训练、签名结算和账本不一致")
-        row = diagnostic(report, job, ctx.pair[job["arm"]]["train"])
+        row = diagnostic(report, job, ctx.pair[job["arm"]]["train"], window_count=len(job["view_sha256"]))
+        if book["proposal"]["goal"]["route"] == training_scope.PUBLIC:
+            row["holdout_sha256"] = valid_hash(report["val_split"]["sha256"])
         require(orders.setdefault(job["seed"], row["order"]) == row["order"]
                 and sizes.setdefault(job["arm"], row["parameters"]) == row["parameters"],
                 "03§3：同种子读序或同臂参数量不符")
@@ -236,6 +281,10 @@ def publish(ctx, book):
                   registration_sha256=book["registration"], env_id=ctx.record["env_id"],
                   protected_sha256=ctx.record["protected_sha256"], trials=len(current), card_hours=own,
                   predictions=0, queries=0, registrable=False, promoted=False)
+    if book["proposal"]["goal"]["route"] == training_scope.PUBLIC:
+        require(len({r["holdout_sha256"] for r in rows}) == 1, "04§4：同批末窗验证人群不一致")
+        packet["evidence_sha256"] = ctx.settings["catalog"]["evidence_sha256"]
+        packet["holdout_sha256"] = rows[0]["holdout_sha256"]
     item = dict(arms=arms, graph=graph["graph_sha256"], proposal=book["proposal"], feedback=digest(packet),
                 own_trials=len(current), own_hours=own, trials=book["trials"], hours=book["hours"],
                 queries=book["queries"])

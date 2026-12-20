@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 from statistics import fmean
 
-from rsi import pwm_pilot
+from rsi import pwm_pilot, window_search
 from rsi.recorded import bounded, valid_hash
 from rsi.schema import canonical, digest, fields, number, read, require
 
@@ -64,7 +64,7 @@ def _paired(rows, contrasts, seeds):
             for name, measures in pairs.items()}
 
 
-def review(code, deliveries, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False):
+def review(code, deliveries, *, training_scope=None, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False):
     """接收同一计划的一轮或多轮已核验回传。只输出汇总、来源摘要和费用，不回显原始记录。"""
     require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine)) <= 1, "04 §4：一次只能回看一份计划")
     if refine:
@@ -93,6 +93,15 @@ def review(code, deliveries, *, grouping=False, windows=False, grid=False, histo
         plan = pwm_pilot.grouping_proposal(code / "recipes")
     else:
         plan = pwm_pilot.bridge_proposal(code)
+    # 04 §4：预期范围来自独立部署端已经核验的冻结记录，不从待核对的反馈反推。
+    public = training_scope is not None
+    if public:
+        fields(training_scope, "route dataset task train_ends evidence_sha256 inputs_sha256")
+        require(training_scope["route"] == "pwm-public-v1" and training_scope["task"] == plan["goal"]["task"]
+                and len(deliveries) == 1, "01 §8：每种训练排布必须单独复核完整批次")
+        valid_hash(training_scope["inputs_sha256"])
+        valid_hash(training_scope["evidence_sha256"])
+        plan = pwm_pilot.for_training_windows(plan, training_scope)
     classes, seeds = plan["classes"], plan["goal"]["seeds"]
     expected = [(name, seed) for name in classes["order"] for seed in seeds]
     rows, orders, sizes = {}, {}, {}
@@ -104,7 +113,8 @@ def review(code, deliveries, *, grouping=False, windows=False, grid=False, histo
         fields(delivery, "packet summary budget_id promoted")
         packet, item = delivery["packet"], delivery["summary"]
         fields(packet, "schema_version split rows graph_sha256 study_sha256 registration_sha256 env_id "
-                       "protected_sha256 trials card_hours predictions queries registrable promoted")
+                       "protected_sha256 trials card_hours predictions queries registrable promoted"
+                       + (" evidence_sha256 holdout_sha256" if public else ""))
         require(delivery["promoted"] is False and packet["promoted"] is False
                 and packet["registrable"] is False and packet["split"] == "train_holdout"
                 and packet["schema_version"] == "m9-pwm-pilot-feedback-v1"
@@ -112,6 +122,9 @@ def review(code, deliveries, *, grouping=False, windows=False, grid=False, histo
                 "01 §8：只接受未晋级、零查询的训练内回传")
         require(digest(item["proposal"]) == digest(plan) and digest(packet) == item["feedback"]
                 and item["graph"] == packet["graph_sha256"], "04 §4：计划、任务图或回传摘要不符")
+        if public:
+            window_search.paired_report(packet, item)
+            valid_hash(packet["holdout_sha256"])
         feedback.append(item["feedback"])
         scope.add(digest([delivery["budget_id"], valid_hash(packet["study_sha256"]),
                           packet["env_id"], valid_hash(packet["protected_sha256"])]))
@@ -123,7 +136,7 @@ def review(code, deliveries, *, grouping=False, windows=False, grid=False, histo
                 "03 §4.2：须按完整的配对种子组结算")
         for row in part:
             fields(row, "arm seed fingerprint recipe_sha256 population order n_train n_val expected_steps "
-                        "parameters peak_bytes val_auc val_ap receipt card_hours")
+                        "parameters peak_bytes val_auc val_ap receipt card_hours" + (" holdout_sha256" if public else ""))
             key = row["arm"], number(row["seed"], integer=True)
             require(len(rows) < len(expected) and key == expected[len(rows)]
                     and row["recipe_sha256"] == classes["recipes"][key[0]],
@@ -187,6 +200,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--code", type=Path, required=True, help="对应计划的只读代码目录")
     parser.add_argument("--feedback", type=Path, nargs="+", required=True, help="按轮次排序的服务回传")
+    parser.add_argument("--training-scope", type=Path, help="1.6 执行端冻结的本批 training_only 对象")
     version = parser.add_mutually_exclusive_group()
     version.add_argument("--refine", action="store_true", help="复用因果层的二次字段交互")
     version.add_argument("--contrast", action="store_true", help="长期水平与短期突变注意力对照")
@@ -202,4 +216,5 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="仅核对字段分组对照的回传")
     args = parser.parse_args()
     print(canonical(review(args.code, [read(p) for p in args.feedback], grouping=args.grouping,
+                    training_scope=read(args.training_scope) if args.training_scope else None,
                     windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine)).decode())

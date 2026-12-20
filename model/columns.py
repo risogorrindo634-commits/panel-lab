@@ -136,7 +136,9 @@ class ColumnPlan:
 
 
 def check_activity(meta, task, mode, daily_encoder=False):
-    """两个桥数据适配器的有效次数都位于第三列，其他面板不能套用这一假设。"""
+    """历史桥数据沿用原语义。新训练视图须明确声明有效次数，不按列号猜测。"""
+    from panel_io.bridge import is_training_view
+
     if daily_encoder and (
         mode != "qualified" or meta.dataset != "yambda_500m"
         or len(meta.columns) != 85
@@ -152,7 +154,8 @@ def check_activity(meta, task, mode, daily_encoder=False):
     if (
         mode not in ("qualified", "multi")
         or task != "drop_50"
-        or meta.dataset not in ("vk_ur01_eighth", "yambda_500m", "yambda_50m", "yambda_5b")
+        or (meta.dataset not in ("vk_ur01_eighth", "yambda_500m", "yambda_50m", "yambda_5b")
+            and not (mode == "qualified" and is_training_view(meta)))
         or meta.n_periods != 12
         or meta.period_unit != "week"
         or [(c.name, c.kind, c.transform) for c in meta.columns[:3]]

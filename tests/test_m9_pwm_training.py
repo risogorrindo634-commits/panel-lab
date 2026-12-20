@@ -94,13 +94,14 @@ def test_no_wrong_input_opened(export, tmp_path, monkeypatch, issue):
     assert not root.exists()
 
 
-def _report(job):
+def _report(job, ends=(11, 13, 15, 17, 19)):
     """不计算评测指标。固定小数仅检验训练诊断的取值来源、配对与顺序。"""
-    metrics = dict(val_auc=0.6, val_ap=0.4, n_train=3450, n_val=17)
+    total = 690 * len(ends)
+    metrics = dict(val_auc=0.6, val_ap=0.4, n_train=total, n_val=17)
     return dict(anchors=[dict(panel=str(i), n_train=690, cutoff=i+4, sha256="a"*64, auxiliary=[])
-                         for i in (11, 13, 15, 17, 19)], training_population=dict(rows=3450),
-                training_order=["shard"]*5, pretrain_panels=[], model=dict(n_params=200),
-                val_split=dict(n_train=3450, n_val=17, fraction=0.25, sha256="d"*64),
+                         for i in ends], training_population=dict(rows=total),
+                training_order=["shard"]*len(ends), pretrain_panels=[], model=dict(n_params=200),
+                val_split=dict(n_train=total, n_val=17, fraction=0.25, sha256="d"*64),
                 order_fingerprint=dict(train=schema.digest(job["seed"]), val="c"*64),
                 metrics=metrics, epochs=[dict(metrics, epoch=i) for i in range(1, 11)],
                 memory=dict(peak_bytes=1234567))
@@ -126,7 +127,8 @@ def nodes(export, tmp_path, pool, monkeypatch):
         dev.backend = "npu"
         cards.append(dev)
     def inspect(ctx, job):
-        return ctx.logs[job["fingerprint"]], _report(job)
+        ends = [r["feature_end"] for r in ctx.settings["catalog"]["views"]]
+        return ctx.logs[job["fingerprint"]], _report(job, ends)
     monkeypatch.setattr(round_jobs, "inspect", inspect)
     monkeypatch.setattr(round_jobs, "evaluate", lambda *a: pytest.fail("01§8：不得发起评测"))
     return [cpu, *cards]
@@ -146,7 +148,8 @@ def _wave(nodes, book, commit):
             node.pair = grant["pair"]
             req = round_jobs.request(node, job)
             assert req.recipe.stem == req.registry.name == job["fingerprint"] and req.formal and req.model is None
-            assert req.extra_args == ["--quiet", "--require-npu"] and len(req.panels) == 5
+            assert req.extra_args == ["--quiet", "--require-npu"] and len(req.panels) == len(job["view_sha256"])
+            assert [p.name for p in req.panels] == [r["anchor"] for r in node.settings["catalog"]["views"]]
             assert schema.digest(schema.read(req.recipe)) == job["recipe_sha256"]
             dispatch._execute(node, node.ticket, grant)
             wave.append(job["arm"])

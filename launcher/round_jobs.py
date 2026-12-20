@@ -5,7 +5,7 @@ from pathlib import Path
 from evaluator.access import check_access_logs
 from evaluator.development_vault import check_snapshot
 from evaluator.premise import RunDir
-from launcher import core
+from launcher import core, training_scope
 from launcher.sandbox import Sandbox
 from panel_io import integrity, taste
 from panel_io.meta import PanelMeta, meta_fingerprint
@@ -25,15 +25,27 @@ def preflight_inputs(paths, rows, truth):
     _check_inputs(paths, rows, truth)
 
 
-def _check_inputs(paths, rows, truth):
+def _check_inputs(paths, rows, truth, *, scope=training_scope.LEGACY):
     """01§8：角色和窗口先由各路线限定。按所给的每个角色重新核对可读文件。"""
+    public = training_scope.public(scope)
+    if public:
+        require(truth == {}, "01§8：纯训练不得挂载真值")
+        training_scope.validate_rows(scope, dict(views=rows, evidence_sha256=scope["evidence_sha256"]))
     try:
         fingerprints = set()
         for row in rows:
             anchor, role = row["anchor"], row["role"]
             view = plain(paths["views"] / anchor)
             meta = PanelMeta.load(view, allow_view=True)
-            taste.check_development(meta, role)
+            if public:
+                require(meta.dataset == scope["dataset"] and role == "train"
+                        and meta.contract_version == "1.6" and meta.schema_version == "panel-2"
+                        and set(meta.tasks) == {scope["task"]} and meta.period_unit == "week"
+                        and not meta.static, "01§5、§8：非已登记的主任务训练投影")
+                if taste.is_development_layout(meta):
+                    taste.check_development(meta, role)
+            else:
+                taste.check_development(meta, role)
             fingerprints.add(meta_fingerprint(meta))
             require(meta.anchor == anchor and meta.feature_end == row["feature_end"],
                     "01§5：首轮视图与登记的锚点不符", "PREMISE_FAILED")
