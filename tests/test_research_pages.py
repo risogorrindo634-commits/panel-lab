@@ -541,6 +541,15 @@ def test_ongoing_work_is_separate_from_completed_rounds(tmp_path, monkeypatch):
         js = (dest/"viewer.js").read_text()
         assert "/*__ROUNDS__*/" not in js and all(p["study"] in js and p["release"] in js for p in plans)
         assert "evidenceTrail()" in js and "每轮主候选与主网 E 的距离" in js
+        # 04 §4：不能从未核验轮、旧版本、控制组或四舍五入后的平均差推出逐种子方向。
+        rounds = js.split("function primaryRounds(){", 1)[1].split("function seriesResult(){", 1)[0]
+        assert "pilotInfo" not in rounds and "bridgeInfo" in rounds and "groupingInfo" in rounds
+        assert "r.design[2][0]" in rounds
+        series = js.split("function seriesResult(){", 1)[1].split("function evidenceTrail(){", 1)[0]
+        assert "run?.verified&&!run.stop" in series and "complete.at(-1)" in series
+        assert "['val_auc','val_ap'].every" in series and ".every(d=>d>0)" in series
+        assert "row.seed===seed&&row.arm===name" in series and "roundMeans(" not in series
+        assert "最近一轮主候选" in js and "${seriesResult()}" in js
         assert "if(!run.verified)return '—'" in js
         assert "if(!r.info.verified)return ''" in js and "comparisonRows(r)" in js
         # 04 §4：只读直接前序的核验结果，不能从在途项或多个历史主候选中挑分。
