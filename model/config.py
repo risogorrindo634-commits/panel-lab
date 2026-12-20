@@ -30,6 +30,7 @@ BOUNDARY_VIEWS = ("boundary_half_step", "boundary_half_smooth", "boundary_level_
 RHYTHM_VIEWS = ("local_scaled", "local_plain", "lag_scaled", "lag_plain", "context")
 
 #: 04 §4。固定日位、逐周错位、开放所有日位和两项只保留出席与活跃状态的对照。
+ANALOG_MODES = ("follow", "rotated", "binary", "binary_rotated", "uniform")
 ALIGN_MODES = ("same", "shift", "all", "binary_same", "binary_shift")
 
 #: `train` 输出的文件名（03 §1）。
@@ -52,7 +53,7 @@ PARAM_GROUPS: dict[str, tuple[str, ...]] = {
         "repertoire.", "listen_values.", "direct.", "taste.",
     ),
     "body": ("body.", "readout.", "residual.", "moe."),  # 共享
-    "head": ("head.", "aux_head.", "cuts.", "skip.", "activity.", "window.", "first_week.", "returns.", "weekalign."),  # 按任务
+    "head": ("head.", "aux_head.", "cuts.", "skip.", "activity.", "window.", "first_week.", "returns.", "weekalign.", "analog."),  # 按任务
     "norm": ("norm.",),  # 永远重拟合，不继承
 }
 
@@ -155,6 +156,8 @@ class ModelConfig:
     pwm_return: str = "off"
     # 04 §4。截止时按日查询前八周，不改变逐期编码。
     pwm_align: str = "off"
+    #: 只在末窗检索同一用户更早的两周片段，汇总其后已经完整观测的四周。
+    pwm_analog: str = "off"
     # 04 §4：增量通过同期令牌和因果骨干，不建立到任务头的捷径。
     pwm_field_projection: str = "off"
     # 04 §4：按完整的时间路径检查额外的列内历史与周间传递，关闭时沿用原操作。
@@ -197,11 +200,14 @@ class ModelConfig:
             raise ConfigError("04 §4：时间通路消融需要因果组均值、非平凡逐列卷积且无其他历史编码")
         if self.pwm_align not in ("off", *ALIGN_MODES):
             raise ConfigError("04 §4：不支持的周内日位对照")
-        if self.pwm_align != "off" and self.pwm_field_projection != "off":
-            raise ConfigError("04 §4：日位对齐和逐列投影必须分别检验")
-        # 两批提案都只允许原 AV 骨干。只在一处检查其他额外路径。
+        if self.pwm_analog not in ("off", *ANALOG_MODES):
+            raise ConfigError("04 §4：不支持的历史片段后续读出")
+        extras = sum(v != "off" for v in (self.pwm_align, self.pwm_field_projection, self.pwm_analog))
+        if extras > 1:
+            raise ConfigError("04 §4：日位对齐、逐列投影和片段后续必须分别检验")
+        # 各提案只允许原 AV 骨干。只在一处检查其他额外路径。
         if (self.pwm_field_projection not in ("off", "local", "shared", "magnitude", "magnitude_shared", "rotated")
-                or ((self.pwm_field_projection != "off" or self.pwm_align != "off") and (
+                or (extras and (
                     self.pwm != "factored" or self.pwm_state or not self.pwm_causal or self.use_shortcut
                     or type(self.n_layers) is not int or self.n_layers != 1 or self.pwm_grouping != "semantic"
                     or self.pwm_volume != "total" or self.pwm_grid != "default"
@@ -209,7 +215,7 @@ class ModelConfig:
                     or any(v != "off" for v in (self.pwm_window, self.pwm_axis, self.pwm_paths, self.pwm_contrast,
                                                 self.pwm_refine, self.pwm_change, self.pwm_match, self.pwm_memory,
                                                 self.pwm_pool, self.pwm_return))))):
-            raise ConfigError("04 §4：逐列投影或日位对齐只接受总量读出、原语义组与单层因果骨干")
+            raise ConfigError("04 §4：逐列投影、日位对齐或片段后续只接受总量读出、原语义组与单层因果骨干")
         if self.pwm_return not in ("off", "both", "duration", "risk", "days", "bag") or (
                 self.pwm_return != "off" and (
                     self.pwm_volume != "total" or self.pwm_grouping != "semantic"
@@ -287,8 +293,8 @@ class ModelConfig:
 
     @property
     def needs_daily_counts(self) -> bool:
-        """01 §5、§9。两类新读出使用同一份完整日级声明。"""
-        return self.pwm_return != "off" or self.pwm_align != "off"
+        """01 §5、§9。多种读出使用同一份完整日级声明。"""
+        return self.pwm_return != "off" or self.pwm_align != "off" or self.pwm_analog != "off"
 
     def to_json(self) -> dict[str, Any]:
         out = asdict(self)
@@ -308,6 +314,8 @@ class ModelConfig:
             out.pop("pwm_paths")
         if self.pwm_field_projection == "off":
             out.pop("pwm_field_projection")
+        if self.pwm_analog == "off":
+            out.pop("pwm_analog")
         if self.pwm_align == "off":
             out.pop("pwm_align")
         if self.pwm_return == "off":

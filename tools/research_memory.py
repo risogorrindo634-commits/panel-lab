@@ -188,7 +188,7 @@ def _window_basis(source, spec, visible):
     if single:
         _check(spec["design"] == "boundary" and spec["primary"] == "pwm_boundary_half_step"
                and spec.get("memory", {"use": []})["use"] == [], "末窗不能继承容量核对或多窗配对")
-    if single or (origin is None and spec["design"] in ("rhythm", "cadence", "projection", "weekalign", "boundary")):
+    if single or (origin is None and spec["design"] in ("rhythm", "cadence", "projection", "weekalign", "boundary", "analog")):
         # 第一次换机制时只复算冻结的提案，不能把它放进既有研究历史或捏造结果。
         code = source.resolve().parents[1]
         draft = records._proposal(code, spec["design"])
@@ -245,7 +245,8 @@ def window_note(code, scope, proposal, use=None, *, historical_weekpair=False, s
     main = pwm_pilot.WEEKPAIR_MAIN if historical_weekpair else pwm_pilot.proposal(code)["goal"]["primary"]
     names = {pwm_pilot.WEEKPAIR_MAIN: "weekpair", pwm_pilot.RHYTHM_MAIN: "rhythm",
              pwm_pilot.CADENCE_MAIN: "cadence", pwm_pilot.PROJECTION_MAIN: "projection",
-             pwm_pilot.ALIGN_MAIN: "weekalign", pwm_pilot.BOUNDARY_MAIN: "boundary"}
+             pwm_pilot.ALIGN_MAIN: "weekalign", pwm_pilot.BOUNDARY_MAIN: "boundary",
+             pwm_pilot.ANALOG_MAIN: "analog"}
     _check(main in names, "尚未登记该主候选的结构")
     name = names[main]
     plan = pwm_pilot.for_training_windows(records._proposal(code, name), scope)

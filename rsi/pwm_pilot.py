@@ -632,6 +632,29 @@ def boundary_proposal(directory):
     return _matched(old, BOUNDARY_MAIN, BOUNDARY_PARENT, main, BOUNDARY_CONTROLS, contrasts)
 
 
+ANALOG_PARENT = WEEKPAIR_PARENT
+ANALOG_MAIN = "pwm_analog_follow"
+ANALOG_CONTROLS = {"pwm_analog_" + mode: dict(pwm_analog=mode)
+                   for mode in ("rotated", "binary", "binary_rotated", "uniform")}
+
+
+def analog_proposal(directory):
+    """04 §4。过往同类片段之后的轨迹，能否超过错配后续、均值和只用活跃标记的检索？"""
+    old = weekpair_proposal(directory)
+    base = old["pair"][ANALOG_PARENT]
+    require(base["model"] == dict(old["pair"]["pwm_mean"]["model"], activity="qualified", pwm_volume="total")
+            and base["train"] == old["pair"]["joint_J"]["train"] == old["pair"]["joint_E"]["train"],
+            "04 §4：历史片段后续读出要求同配方的总量父项、主力和工作对照")
+    rotated, binary, binary_rotated, uniform = ANALOG_CONTROLS
+    contrasts = dict(follow=[ANALOG_MAIN, rotated], follow_binary=[binary, binary_rotated],
+                     amplitude=[ANALOG_MAIN, binary], reversed_amplitude=[rotated, binary_rotated],
+                     retrieval=[ANALOG_MAIN, uniform], averaging=[uniform, ANALOG_PARENT],
+                     rotation=[rotated, ANALOG_PARENT], original=[ANALOG_MAIN, ANALOG_PARENT],
+                     capacity=[ANALOG_MAIN, "joint_J"], incumbent=[ANALOG_MAIN, "joint_E"])
+    main = dict(base["model"], pwm_analog="follow")
+    return _matched(old, ANALOG_MAIN, ANALOG_PARENT, main, ANALOG_CONTROLS, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return boundary_proposal(code / "recipes")
+    return analog_proposal(code / "recipes")

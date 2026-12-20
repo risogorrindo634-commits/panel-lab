@@ -44,6 +44,10 @@ def _paired(rows, contrasts, seeds):
         pairs["axis_interaction"] = {
             k: [a - b for a, b in zip(pairs["own_keys"][k], pairs["mean_keys"][k], strict=True)]
             for k in ("val_auc", "val_ap")}
+    if "follow" in contrasts:
+        pairs["analog_interaction"] = {
+            k: [a - b for a, b in zip(pairs["follow"][k], pairs["follow_binary"][k], strict=True)]
+            for k in ("val_auc", "val_ap")}
     if "strict_half" in contrasts:
         pairs["boundary_interaction"] = {
             k: [a - b for a, b in zip(pairs["strict_half"][k], pairs["strict_level"][k], strict=True)]
@@ -96,6 +100,11 @@ def _rhythm_decision(paired):
     return _paired_decision(paired, ("original", "innovation", "adaptive", "center"))
 
 
+def _analog_decision(paired):
+    """04 §4。分别要求超过原父项、错配、均值和仅用活跃标志检索。"""
+    return _paired_decision(paired, ("original", "follow", "retrieval", "amplitude"))
+
+
 def _boundary_decision(paired):
     """04 §4。滑动段本身、阶跃与界线分别有直接对照，只检验固定主候选。"""
     return _paired_decision(paired, ("original", "sliding", "strict_half", "position_step"))
@@ -139,11 +148,13 @@ def _paired_decision(paired, tests):
                 test_queries=0, promoted=False, registrable=False)
 
 
-def review(code, deliveries, *, training_scope=None, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False):
+def review(code, deliveries, *, training_scope=None, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False, analog=False):
     """接收同一计划的一轮或多轮已核验回传。只输出汇总、来源摘要和费用，不回显原始记录。"""
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign, boundary)) <= 1, "04 §4：一次只能回看一份计划")
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign, boundary, analog)) <= 1, "04 §4：一次只能回看一份计划")
     if projection:
         plan = pwm_pilot.projection_proposal(code / "recipes")
+    elif analog:
+        plan = pwm_pilot.analog_proposal(code / "recipes")
     elif boundary:
         plan = pwm_pilot.boundary_proposal(code / "recipes")
     elif weekalign:
@@ -260,7 +271,11 @@ def review(code, deliveries, *, training_scope=None, grouping=False, windows=Fal
             "03 §4.2、04 §4：未完成、重复结算或跨计划、人群、步数发生变化")
     # 第二轮 N 减少了 64 个参数。分组对照全部沿用 N，单组也须匹配。
     excluded = set(pwm_pilot.BASELINES)
-    if weekalign:
+    if analog:
+        excluded.add(pwm_pilot.ANALOG_PARENT)
+        require(sizes[pwm_pilot.ANALOG_MAIN] - sizes[pwm_pilot.ANALOG_PARENT] == 9216,
+                "04 §4：历史片段后续读出的参数量与提案不符")
+    elif weekalign:
         excluded.add(pwm_pilot.ALIGN_PARENT)
         require(sizes[pwm_pilot.ALIGN_MAIN] - sizes[pwm_pilot.ALIGN_PARENT] == 6848,
                 "04 §4：周内对齐新增读出的参数量与提案不符")
@@ -301,6 +316,8 @@ def review(code, deliveries, *, training_scope=None, grouping=False, windows=Fal
     report = dict(scope="train_holdout", signature_verified_here=False, registrable=False, promoted=False,
                   seeds=seeds, feedback=feedback, trials=len(rows), card_hours=math.fsum(costs),
                   contrasts=classes["contrasts"], paired=_paired(rows, classes["contrasts"], seeds))
+    if analog:
+        report["analog_decision"] = _analog_decision(report["paired"])
     if boundary:
         report["boundary_decision"] = _boundary_decision(report["paired"])
     if weekalign:
@@ -320,6 +337,7 @@ if __name__ == "__main__":
     parser.add_argument("--feedback", type=Path, nargs="+", required=True, help="按轮次排序的服务回传")
     parser.add_argument("--training-scope", type=Path, help="1.6 执行端冻结的本批 training_only 对象")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--analog", action="store_true", help="比较相似两周和它之后已见的四周")
     version.add_argument("--boundary", action="store_true", help="比较历史四周分布和严格减半界线")
     version.add_argument("--weekalign", action="store_true", help="跨周同一日位注意力")
     version.add_argument("--projection", action="store_true", help="逐列投影与语义组对齐")
@@ -341,4 +359,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     print(canonical(review(args.code, [read(p) for p in args.feedback], grouping=args.grouping,
                     training_scope=read(args.training_scope) if args.training_scope else None,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign, boundary=args.boundary)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign, boundary=args.boundary, analog=args.analog)).decode())

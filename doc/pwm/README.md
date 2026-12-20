@@ -4,7 +4,7 @@
 
 本路线独立实现。现有登记队列只做监督学习。[NEXT-01 历史分布预训练](next_full.md) 是本路线的独立合成研究分支，保留自己的配方、成本、对照和证据。最小演练走合成面板、CPU、固定训练轮数和仓库评测器。真实开发、真实判定、锁定确认分别需要对应资格。下表的设计说明不构成资源授权。当前契约为 00–05@1.6，06、07 的版本均为 1.0。
 
-[两份数据分别检验减半经历](terminal-window.md) · [历史四周与减半界线](boundary.md) · [跨周同一日位](weekalign.md) · [逐列投影与组内压缩](projection.md) · [日级回访间隔](cadence.md) · [个人波动](rhythm.md) · [研究路径与停止原因](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/weekpair) · [首轮完整记录与反例](round-01.md) · [Yambda 五窗训练](pilot.md) · [新数据与自动选窗](../operations/M9-WINDOWS.md)
+[相似片段的后续](analog.md) · [两份数据分别检验减半经历](terminal-window.md) · [历史四周与减半界线](boundary.md) · [跨周同一日位](weekalign.md) · [逐列投影与组内压缩](projection.md) · [日级回访间隔](cadence.md) · [个人波动](rhythm.md) · [研究路径与停止原因](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/weekpair) · [首轮完整记录与反例](round-01.md) · [Yambda 五窗训练](pilot.md) · [新数据与自动选窗](../operations/M9-WINDOWS.md)
 
 2026 年 12 月 19 日，契约 1.4 外网档的 [Yambda 五窗监督训练](https://risogorrindo634-commits.github.io/panel-lab/#pwm/yambda)完成全部 21 项。完整 PWM 在三个种子上均落后于容量对照 J，改用组均值后三次均有改善，仍未追平 J。按预登记规则停止追加完整配置。详见[五窗训练回顾与下一步](yambda-01.md)。本次只用于训练内选优，与旧版的跨期验证分开记账。
 

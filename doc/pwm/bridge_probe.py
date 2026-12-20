@@ -119,6 +119,18 @@ def _check(net, other, batch):
                 and grads["activity.project.0.weight"][:, 6:16].abs().sum().item() > 0,
                 "04 §4：历史参照、减半边界、缺席遮罩或读出梯度不符")
         checks["boundary_error"] = error
+    if net.analog is not None:
+        layer = net.analog
+        with torch.no_grad():
+            q, keys, values, valid = layer.features(batch.numeric, batch.present)
+            _, _, weights = layer.attend(q, keys, values, valid)
+            signal = layer(batch.numeric, batch.present)
+        # 第一行缺席，第六行全零但有效，后者十五个键距离一样。逐头检查屏蔽行。
+        require(not valid[0].any().item() and not weights[0].any().item() and not signal[0].any().item()
+                and valid[5].all().item() and (weights[5] - 1/15).abs().max().item() <= 1e-5
+                and signal[5].abs().sum().item() > 0 and grads["analog.metric.weight"].abs().sum().item() > 0,
+                "04 §4：片段缺席、全零或后续检索梯度异常")
+        checks["analog_spans"] = int(valid[5].sum().item())
     if net.weekalign is not None:
         layer = net.weekalign
         with torch.no_grad():
@@ -203,12 +215,14 @@ def _check(net, other, batch):
                 future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0)
 
 
-def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False):
+def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False, analog=False):
     """两条路径同一初始化、同一输入。计时不含初始化和向主机复制。"""
     # 04 §4：只接受所选计划内的状态模型。历史配方名称不能替代本轮实物。
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign, boundary)) <= 1, "04 §4：一次只能检查一份计划")
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign, boundary, analog)) <= 1, "04 §4：一次只能检查一份计划")
     if projection:
         pair = pwm_pilot.projection_proposal(directory)["pair"]
+    elif analog:
+        pair = pwm_pilot.analog_proposal(directory)["pair"]
     elif boundary:
         pair = pwm_pilot.boundary_proposal(directory)["pair"]
     elif weekalign:
@@ -283,7 +297,11 @@ def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=
         # 新增层初始为零。主动激活后再检验分块和梯度，避免把恒零误判为一致。
         with torch.random.fork_rng(devices=[]), torch.no_grad():
             net.weekalign.output.weight.normal_(std=.02)
-    sample = _boundary_batch if boundary else (_cadence_batch if cadence or weekalign else _batch)
+    if net.analog is not None:
+        # 只在合成探针中将零起步残差激活，避免未训练的输出掩盖检索路径错误。
+        with torch.random.fork_rng(devices=[]), torch.no_grad():
+            net.analog.output.weight.normal_(std=.02)
+    sample = _boundary_batch if boundary else (_cadence_batch if cadence or weekalign or analog else _batch)
     ref = sample(72, plan)
     ref = ref._replace(numeric=net.numeric_columns(ref.numeric))
     net.norm.fit_from_batches([ref])
@@ -343,6 +361,7 @@ if __name__ == "__main__":
     parser.add_argument("--recipes", type=Path, required=True)
     parser.add_argument("--arm", required=True, help="所选计划内的状态模型名称")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--analog", action="store_true", help="比较相似两周和它之后已见的四周")
     version.add_argument("--boundary", action="store_true", help="比较历史四周分布和严格减半界线")
     version.add_argument("--weekalign", action="store_true", help="跨周同一日位注意力")
     version.add_argument("--projection", action="store_true", help="逐列投影与语义组对齐")
@@ -363,4 +382,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="核对分组对照，默认核对第二轮")
     args = parser.parse_args()
     print(canonical(probe(args.recipes, args.arm, grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign, boundary=args.boundary)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign, boundary=args.boundary, analog=args.analog)).decode())
