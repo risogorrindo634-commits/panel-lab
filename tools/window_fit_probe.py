@@ -1,4 +1,4 @@
-"""03 §3–4.1。用合成分片比较多窗统计拟合，核对全部状态。无设备训练或业务数据。"""
+"""03 §3–4.1。用合成分片比较多窗统计拟合或单批预取，核对各自结果。无设备训练或业务数据。"""
 
 from __future__ import annotations
 
@@ -22,7 +22,49 @@ from panel_io.synth import SynthConfig, make_panel
 from train import _stage_training
 
 
-def measure(out, *, windows=9, users=4096, columns=96, batch=256, bins=8, repeat=3):
+def _probe_prefetch(readers, repeat):
+    """03 §3–4.1。复用训练暂存读序和真实批转换，计算列变换与和，不训练、不估计卡速。"""
+    from contextlib import nullcontext
+
+    from model.joint import AnchorBatches
+    from model.loop import _ahead, _prefetchable, iter_tensor_batches
+
+    reader = AnchorBatches(readers, 17)
+    cpu = torch.device("cpu")
+    order = reader.order_fingerprint()
+
+    def clock(ahead):
+        t0, c0 = time.perf_counter(), time.process_time()
+        checks, wait = [], 0.0
+        stream = (_ahead(reader, cpu) if ahead else nullcontext(iter_tensor_batches(reader, cpu)))
+        with stream as batches:
+            while True:
+                started = time.perf_counter()
+                batch = next(batches, None)
+                wait += time.perf_counter()-started
+                if batch is None:
+                    break
+                # 固定执行真实张量运算，不用休眠模拟设备速度。
+                value = torch.nan_to_num(batch.numeric).tanh().sum().item()
+                checks.append((value, batch.present.sum().item(), batch.pad_mask.sum().item(),
+                               torch.nan_to_num(batch.label).sum().item()))
+        return checks, (time.perf_counter()-t0, time.process_time()-c0, wait)
+
+    expected, _ = clock(False)
+    timings = {"serial": [], "ahead": []}
+    for trial in range(repeat+1):
+        for ahead in (bool(trial % 2), not bool(trial % 2)):
+            actual, elapsed = clock(ahead)
+            if expected != actual or order != reader.order_fingerprint() or len(actual) != len(reader.order):
+                raise ValueError("03 §3：合成暂存的批次指纹、批数或校验值有差异")
+            if trial:
+                timings["ahead" if ahead else "serial"].append(elapsed)
+    return dict(eligible=_prefetchable(reader), batches=len(expected), same_checks=True,
+                seconds=["wall", "cpu", "next"], timings=timings,
+                speedup=median(x[0] for x in timings["serial"])/median(x[0] for x in timings["ahead"]))
+
+
+def measure(out, *, windows=9, users=4096, columns=96, batch=256, bins=8, repeat=3, prefetch=False):
     """窗口仅复用相同的合成源，逐个登记独立读取器。速度仅说明本机这一种工作量。"""
     if windows < 2 or min(users, columns, batch, repeat) <= 0 or bins < 0:
         raise ValueError("03 §4.1：至少两窗，各项规模和重复次数须为正，分箱数不能为负")
@@ -48,6 +90,10 @@ def measure(out, *, windows=9, users=4096, columns=96, batch=256, bins=8, repeat
         started = time.perf_counter()
         _stage_training(stack, root, readers, stats, validation, npu=True)
         stage = time.perf_counter()-started
+
+        if prefetch:
+            return dict(synthetic=True, training=False, windows=windows, users=users, columns=columns, batch=batch,
+                        staging_seconds=stage, **_probe_prefetch(readers, repeat))
 
         def clock(parallel):
             norm = PerPositionNormalizer(columns, 12, n_bins=bins)
@@ -86,6 +132,7 @@ def main():
     for k, default in (("windows", 9), ("users", 4096), ("columns", 96),
                        ("batch", 256), ("bins", 8), ("repeat", 3)):
         parser.add_argument("--" + k, type=int, default=default)
+    parser.add_argument("--prefetch", action="store_true", help="比较训练暂存读取与单批预取，跳过统计拟合")
     torch.set_num_threads(1)
     print(json.dumps(measure(**vars(parser.parse_args())), ensure_ascii=False, allow_nan=False))
 

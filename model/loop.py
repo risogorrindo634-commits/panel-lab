@@ -20,6 +20,7 @@ import importlib
 import importlib.util
 import math
 import time
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Iterator
 
@@ -218,6 +219,58 @@ def iter_tensor_batches(
         return
     for batch in reader:
         yield to_tensors(batch, device=device)
+
+
+# 小批的线程往返可能更慢。合成读序的校准和复核范围见 doc/operations/window-fit.md。
+_PREFETCH_MIN_CELLS = 1 << 17
+
+
+def _prefetchable(reader) -> bool:
+    """03 §4.1。只并行已进入训练暂存作用域的读序，最多多保留一批主机数据。"""
+    readers = reader.readers if isinstance(reader, AnchorBatches) else (reader,)
+    if not readers or len({id(r) for r in readers}) != len(readers):
+        return False
+    batches = 0
+    for r in readers:
+        if (not isinstance(r, PanelReader) or r.split != "train" or r.task is None or not r.shuffle
+                or r.stream_order not in ("global", "shard")):
+            return False
+        # 按最大批、整行解码、补位、静态列、历史已知掩码和标签的工作区保守估计。
+        width = (len(r.meta.columns) + 1) * r.meta.n_periods + len(r.meta.static) + len(r.auxiliary) + 4
+        cells = r.batch_size * r.meta.n_periods * len(r.meta.columns)
+        if cells < _PREFETCH_MIN_CELLS or width * r.batch_size * 64 > 256 * 2**20:
+            return False
+        batches += len(r)
+    return batches >= 8
+
+
+@contextmanager
+def _ahead(reader, device):
+    """01 §8、03 §3。一个线程顺序取 NumPy 批，张量、随机数和设备调用仍在主线程。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    stream, end = iter(reader), object()
+
+    def consume(pool):
+        task = pool.submit(next, stream, end)
+        while True:
+            batch = task.result()
+            if batch is end:
+                return
+            # 一次只发一个请求，读取失败在对应的训练步前抛出。设备上不排队第二批。
+            task = pool.submit(next, stream, end)
+            yield to_tensors(batch, device=device)
+
+    # 训练异常时也等在途读取结束，再让外层退出暂存、关闭文件。
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        yield consume(pool)
+
+
+def _epoch_stream(reader, device):
+    # CPU、设备缓存及普通读序保持原路径。验证、统计和推理不进入此函数。
+    if device.type == "npu" and _prefetchable(reader):
+        return _ahead(reader, device)
+    return nullcontext(iter_tensor_batches(reader, device))
 
 
 def usable_mask(batch: TensorBatch) -> torch.Tensor:
@@ -501,46 +554,47 @@ def train_epochs(
         prior_updates = ema.updates if ema is not None else 0
         total, main_total, n_total = 0.0, 0.0, 0.0
         history_pairs = None
-        for batch in iter_tensor_batches(train_reader, device):
-            optimizer.zero_grad(set_to_none=True)
-            if cfg.aux_weight:
-                history_only = batch._replace(label=None)
-                if model.cfg.first_week != "off":
-                    logits, terms = model(history_only, all_tasks=True, week_terms=True)
-                    loss, n = first_week_loss(logits, terms, batch.label, batch.pad_mask,
-                                              model.cfg.first_week, cfg.aux_weight)
+        with _epoch_stream(train_reader, device) as batches:
+            for batch in batches:
+                optimizer.zero_grad(set_to_none=True)
+                if cfg.aux_weight:
+                    history_only = batch._replace(label=None)
+                    if model.cfg.first_week != "off":
+                        logits, terms = model(history_only, all_tasks=True, week_terms=True)
+                        loss, n = first_week_loss(logits, terms, batch.label, batch.pad_mask,
+                                                  model.cfg.first_week, cfg.aux_weight)
+                    else:
+                        logits = model(history_only, all_tasks=True)
+                        if model.cfg.ordinal != "off":
+                            loss, n = ordinal_loss(logits, batch.label, batch.pad_mask,
+                                                   model.cfg.ordinal, cfg.aux_weight)
+                        else:
+                            loss, n = joint_loss(logits, batch.label, batch.pad_mask, cfg.aux_weight)
+                    # 沿用同一次前向的主头，不改变梯度和随机数序列。总目标还可能包含区间监督。
+                    main, n_main = masked_bce(logits[:, 0].detach(), batch)
+                    if n_main != n:
+                        raise TrainError("01 §8：联合监督与主任务损失的有效人数不同")
                 else:
-                    logits = model(history_only, all_tasks=True)
-                    if model.cfg.ordinal != "off":
-                        loss, n = ordinal_loss(logits, batch.label, batch.pad_mask,
-                                               model.cfg.ordinal, cfg.aux_weight)
-                    else:
-                        loss, n = joint_loss(logits, batch.label, batch.pad_mask, cfg.aux_weight)
-                # 沿用同一次前向的主头，不改变梯度和随机数序列。总目标还可能包含区间监督。
-                main, n_main = masked_bce(logits[:, 0].detach(), batch)
-                if n_main != n:
-                    raise TrainError("01 §8：联合监督与主任务损失的有效人数不同")
-            else:
-                # 与联合训练保持一致，当前标签只交给损失函数（01 §8）。
-                loss, n = masked_bce(model(batch._replace(label=None)), batch)
-                main = loss.detach()
-            if n > 0:
-                if cfg.forecast_weight:
-                    if cfg.forecast_target == "log_change":
-                        extra = historical_loss(model, batch)
-                    else:
-                        extra, pairs = eligible_history_loss(model, batch, cfg.forecast_target)
-                        # 只在轮末同步，避免为统计有效对数而在每个批次阻塞设备。
-                        pairs = pairs.long()
-                        history_pairs = pairs if history_pairs is None else history_pairs + pairs
-                    loss = loss + cfg.forecast_weight * extra
-                loss.backward()
-                optimizer.step()
-                if ema is not None:
-                    ema.record(n)
-            total += float(loss.item()) * n
-            main_total += float(main.item()) * n
-            n_total += n
+                    # 与联合训练保持一致，当前标签只交给损失函数（01 §8）。
+                    loss, n = masked_bce(model(batch._replace(label=None)), batch)
+                    main = loss.detach()
+                if n > 0:
+                    if cfg.forecast_weight:
+                        if cfg.forecast_target == "log_change":
+                            extra = historical_loss(model, batch)
+                        else:
+                            extra, pairs = eligible_history_loss(model, batch, cfg.forecast_target)
+                            # 只在轮末同步，避免为统计有效对数而在每个批次阻塞设备。
+                            pairs = pairs.long()
+                            history_pairs = pairs if history_pairs is None else history_pairs + pairs
+                        loss = loss + cfg.forecast_weight * extra
+                    loss.backward()
+                    optimizer.step()
+                    if ema is not None:
+                        ema.record(n)
+                total += float(loss.item()) * n
+                main_total += float(main.item()) * n
+                n_total += n
         if n_total <= 0:
             raise TrainError(
                 "训练集里没有一个可用样本：检查 --panel 的 labels 表里 split = 'train'"

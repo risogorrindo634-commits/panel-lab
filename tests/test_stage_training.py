@@ -271,7 +271,7 @@ def test_single_or_cpu_staging_uses_original_thread(tmp_path, npu, count, monkey
     ("global", False, range(0, 10, 2)), ("shard", True, range(0, 10, 2)), ("shard", True, range(9)),
 ])
 def test_window_staging_does_not_change_training(tmp_path, monkeypatch, mode, parallel_fit, starts):
-    """03 §3：同种子跑两次人工五窗或九窗。验证分组和统计并行不改变任何权重。"""
+    """03 §3：同种子跑两次人工五窗或九窗。验证分组、统计并行及单批预取不改变任何权重。"""
     import json
 
     torch = pytest.importorskip("torch")
@@ -302,9 +302,19 @@ def test_window_staging_does_not_change_training(tmp_path, monkeypatch, mode, pa
     from model import loop
     from types import SimpleNamespace
 
-    # 人工训练在处理器执行。只让统计拟合选择昇腾上会用的并行路径，不代替单卡验收。
+    # 人工训练在处理器执行。让统计拟合和单批预取选择昇腾上会用的并行路径，不代替单卡验收。
     # 小样本只验证九窗分组等价性。单独测试生产阈值，避免用微型测例决定真实策略。
     monkeypatch.setattr(loop, "_DENSE_MIN_CELLS", 0)
+    monkeypatch.setattr(loop, "_PREFETCH_MIN_CELLS", 1)
+    original_stream, original_ahead = loop._epoch_stream, loop._ahead
+    calls = []
+
+    def on_host(reader, device):
+        assert device.type == "npu"
+        calls.append(reader.order_fingerprint())
+        return original_ahead(reader, torch.device("cpu"))
+
+    monkeypatch.setattr(loop, "_ahead", on_host)
     serial_fit = loop.fit_normalizer
     monkeypatch.setattr(train, 'resolve_device', lambda devices: torch.device('cpu'))
     original = train._stage_training
@@ -321,11 +331,16 @@ def test_window_staging_does_not_change_training(tmp_path, monkeypatch, mode, pa
             target = SimpleNamespace(type="npu") if parallel_fit and parallel else device
             return serial_fit(model, readers, target)
 
+        def epoch(reader, device):
+            return original_stream(reader, SimpleNamespace(type="npu") if parallel else device)
+
+        monkeypatch.setattr(loop, "_epoch_stream", epoch)
         monkeypatch.setattr(loop, "fit_normalizer", fit)
         monkeypatch.setattr(train, "_stage_training", staging)
         train.main([*args, "--out", str(dest)])
         results.append((json.loads((dest/"train_report.json").read_text()),
                         weights.load_file(dest/"model.safetensors")))
+    assert len(calls) == 2 and calls[0] == calls[1]
     (a, w), (b, v) = results
     assert all(d.get("split") != "test" for d in a["data_usage"])
     for key in ("order_fingerprint", "data_usage", "training_population", "anchors", "metrics"):
@@ -493,3 +508,108 @@ def test_probe_preserves_bins_and_warns_for_small_inputs(tmp_path):
     assert not list(tmp_path.iterdir())
     with pytest.raises(ValueError, match="03 §4.1"):
         measure(tmp_path, windows=1)
+
+@pytest.mark.parametrize("mode", ["shard", "global"])
+@pytest.mark.parametrize("numeric", [True, False])
+def test_one_batch_ahead_preserves_every_field_and_ledger(tmp_path, monkeypatch, mode, numeric):
+    torch = pytest.importorskip("torch")
+    from contextlib import ExitStack
+    import threading
+
+    from model import loop
+    from model.joint import AnchorBatches
+
+    if numeric:
+        path = tmp_path / "numeric"
+        _split(path)
+    else:
+        _, path = _parts(tmp_path)
+    with ExitStack() as stack:
+        streams = []
+        for _ in range(4):
+            ledger, train, stats, val = _readers(path, mode=mode, numeric=numeric)
+            assert not loop._prefetchable(stats) and not loop._prefetchable(val)
+            stack.enter_context(train.stage_training(tmp_path, stats=stats, validation=val))
+            streams.append((train, ledger, ledger.stamp()))
+        reader = AnchorBatches([s[0] for s in streams], 29)
+        assert not loop._prefetchable(reader)
+        monkeypatch.setattr(loop, "_PREFETCH_MIN_CELLS", 1)
+        assert loop._prefetchable(reader)
+        assert not loop._prefetchable(AnchorBatches([train, train], 29))
+        assert not loop._prefetchable(AnchorBatches([train, val], 29))
+        order = reader.order_fingerprint()
+        cpu = torch.device("cpu")
+        expected = list(loop.iter_tensor_batches(reader, cpu))
+        original = loop.to_tensors
+
+        def check_thread(*args, **kwargs):
+            assert threading.current_thread() is threading.main_thread()
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(loop, "to_tensors", check_thread)
+        before = torch.random.get_rng_state()
+        for _ in range(2):
+            with loop._ahead(reader, cpu) as source:
+                _identical(expected, list(source))
+            assert reader.order_fingerprint() == order
+            assert torch.equal(before, torch.random.get_rng_state())
+            assert all(ledger.stamp() == stamp for _, ledger, stamp in streams)
+        monkeypatch.setattr(train, "batch_size", 2**30)
+        assert not loop._prefetchable(reader)
+
+
+def test_prefetch_never_runs_two_batches_ahead_and_joins_on_error(monkeypatch):
+    pytest.importorskip("torch")
+    import threading
+    from model import loop
+
+    ready = threading.Event()
+    touched = []
+
+    def source():
+        for i in range(5):
+            touched.append((i, threading.current_thread()))
+            if i == 1:
+                ready.set()
+            yield i
+
+    monkeypatch.setattr(loop, "to_tensors", lambda x, device: x)
+    with pytest.raises(RuntimeError, match="模拟训练故障"):
+        with loop._ahead(source(), None) as batches:
+            assert next(batches) == 0
+            assert ready.wait(3)
+            raise RuntimeError("模拟训练故障")
+    assert [row[0] for row in touched] == [0, 1]
+    worker = touched[0][1]
+    assert worker is touched[1][1] and not worker.is_alive()
+
+
+def test_prefetch_propagates_read_failure_before_next_update(monkeypatch):
+    pytest.importorskip("torch")
+    from model import loop
+
+    def source():
+        yield 1
+        raise OSError("模拟暂存文件截断")
+
+    monkeypatch.setattr(loop, "to_tensors", lambda x, device: x)
+    with loop._ahead(source(), None) as batches:
+        assert next(batches) == 1
+        with pytest.raises(OSError, match="模拟暂存文件截断"):
+            next(batches)
+    with loop._ahead([], None) as batches:
+        assert list(batches) == []
+
+def test_batch_probe_verifies_real_read_order(tmp_path):
+    pytest.importorskip("torch")
+    from tools.window_fit_probe import measure
+
+    result = measure(tmp_path, windows=3, users=128, columns=5, batch=32, repeat=1, prefetch=True)
+    assert result["synthetic"] and result["same_checks"] and not result["training"]
+    assert not result["eligible"] and result["batches"] > 0
+    assert result["seconds"] == ["wall", "cpu", "next"]
+    for key in ("serial", "ahead"):
+        (row,) = result["timings"][key]
+        assert 0 < row[2] <= row[0] and row[1] >= 0
+    assert result["speedup"] > 0
+    assert not list(tmp_path.iterdir())
