@@ -9,7 +9,7 @@ import argparse
 from pathlib import Path
 
 from rsi.recorded import valid_hash
-from rsi.schema import canonical, digest, fields, identifier, number, read, require
+from rsi.schema import canonical, digest, fields, identifier, number, plain, read, require, save
 
 
 def schedules(source):
@@ -190,12 +190,47 @@ def select(source, feedback):
                 training_authorized=False, registrable=False)
 
 
+def _preparation(plan):
+    """03§4.2。冻结候选和整份来源，预生成清单只为准备端减少等待，不主张已获执行资格。"""
+    names = list(plan["choices"])
+    index = dict(schema_version="m9-window-preparation-v1", source_sha256=plan["source_sha256"],
+                 holdout_week=plan["holdout_week"], order=names,
+                 choices={k: digest(v) for k, v in plan["choices"].items()},
+                 training_authorized=False, registrable=False)
+    entries = {identifier(k)+".json": canonical(v)+b"\n" for k, v in plan["choices"].items()}
+    # 最后写入索引，避免中断的半批交给选窗。相同内容重放时不改原文件。
+    return {**entries, "index.json": canonical(index)+b"\n"}
+
+
+def _prepared(root, plan, *, create=False):
+    root = plain(root)
+    wanted = _preparation(plan)
+    if create:
+        root.mkdir(parents=True, exist_ok=True)
+    require(root.is_dir(), "03§1：找不到窗口准备目录")
+    present = {p.name for p in root.iterdir()}
+    require(present <= wanted.keys() and (present == wanted.keys() or (create and "index.json" not in present)),
+            "03§4.2：窗口准备目录不完整或存在其他内容")
+    for name in present:
+        path = plain(root/name)
+        require(path.is_file() and not path.is_symlink() and path.read_bytes() == wanted[name],
+                "01§8、04§4：准备清单与本次来源或候选不符")
+    if create:
+        for name, body in wanted.items():
+            if name not in present:
+                save(root/name, body)
+        _prepared(root, plan)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--source", required=True, type=Path, help="已核对的训练覆盖摘要")
     parser.add_argument("--feedback", type=Path, help="可选的已核验训练内反馈")
     parser.add_argument("--next", action="store_true", help="只输出下一批的训练清单供准备端独立复核")
     parser.add_argument("--memory-out", type=Path, help="另存只读研究交接，不改变标准输出或选窗结果")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--prepare-out", type=Path, help="提前写出全部合法的训练侧准备清单，不派发任务")
+    group.add_argument("--prepared", type=Path, help="核对已准备的全套候选，仍按已验证的反馈选窗")
     args = parser.parse_args(argv)
     source = read(args.source)
     plan = schedules(source)
@@ -207,9 +242,12 @@ def main(argv=None):
         result = plan["choices"][choice]
     else:
         result = plan if args.feedback is None else select(source, feedback)
+    if args.prepared is not None:
+        _prepared(args.prepared, plan)
+    if args.prepare_out is not None:
+        _prepared(args.prepare_out, plan, create=True)
     if args.memory_out is not None:
         from rsi.memory import window_record
-        from rsi.schema import save
         save(args.memory_out, window_record(source, verified))
     print(canonical(result).decode())
 

@@ -267,9 +267,11 @@ def test_single_or_cpu_staging_uses_original_thread(tmp_path, npu, count, monkey
         assert all(reader._staged is not None for reader in (*readers, *stats, held[-1]))
 
 
-@pytest.mark.parametrize("mode,parallel_fit", [("global", False), ("shard", True)])
-def test_five_window_staging_does_not_change_training(tmp_path, monkeypatch, mode, parallel_fit):
-    """03 §3：同种子跑两次人工五窗。比较暂存调度，再检查并行拟合不改变任何权重。"""
+@pytest.mark.parametrize("mode,parallel_fit,starts", [
+    ("global", False, range(0, 10, 2)), ("shard", True, range(0, 10, 2)), ("shard", True, range(9)),
+])
+def test_window_staging_does_not_change_training(tmp_path, monkeypatch, mode, parallel_fit, starts):
+    """03 §3：同种子跑两次人工五窗或九窗。验证分组和统计并行不改变任何权重。"""
     import json
 
     torch = pytest.importorskip("torch")
@@ -279,7 +281,7 @@ def test_five_window_staging_does_not_change_training(tmp_path, monkeypatch, mod
     from panel_io.views import export_view
 
     args = []
-    for start in range(0, 10, 2):
+    for start in starts:
         anchor = f"T{start}"
         panel = make_panel(SynthConfig(
             dataset="yambda_5b", n_users=112, n_numeric=7, n_enum=0, n_static_numeric=0,
@@ -301,6 +303,8 @@ def test_five_window_staging_does_not_change_training(tmp_path, monkeypatch, mod
     from types import SimpleNamespace
 
     # 人工训练在处理器执行。只让统计拟合选择昇腾上会用的并行路径，不代替单卡验收。
+    # 小样本只验证九窗分组等价性。单独测试生产阈值，避免用微型测例决定真实策略。
+    monkeypatch.setattr(loop, "_DENSE_MIN_CELLS", 0)
     serial_fit = loop.fit_normalizer
     monkeypatch.setattr(train, 'resolve_device', lambda devices: torch.device('cpu'))
     original = train._stage_training
@@ -327,6 +331,14 @@ def test_five_window_staging_does_not_change_training(tmp_path, monkeypatch, mod
     for key in ("order_fingerprint", "data_usage", "training_population", "anchors", "metrics"):
         assert a[key] == b[key]
     assert w.keys() == v.keys() and all(torch.equal(w[name], v[name]) for name in w)
+    for report in (a, b):
+        timing = report["timing"]
+        phases = [timing[k+"_seconds"] for k in ("input_setup", "staging", "normalization",
+                                                "device_setup", "train_loop")]
+        assert min(phases) >= 0 and sum(phases) <= timing["total_seconds"] + 0.001
+        cpu = timing["cpu_seconds"]
+        assert set(cpu) == {"input_setup", "staging", "normalization", "device_setup", "train_loop"}
+        assert min(cpu.values()) >= 0 and cpu["train_loop"] > 0
 
 
 @pytest.mark.parametrize("bins", [0, 8])
@@ -402,3 +414,82 @@ def test_partial_fit_never_reaches_final_bins(tmp_path, monkeypatch, failure):
     with pytest.raises(OSError if failure == "second" else loop.TrainError, match="01 §9"):
         loop.fit_normalizer(model, readers, SimpleNamespace(type="npu"))
     assert not model.norm.bins.is_fitted
+
+
+def test_dense_windows_keep_five_worker_budget_and_order(tmp_path, monkeypatch):
+    """03 §3–4。并发只看同时存活的组。九窗的约束适用于整个处理链而非前五窗。"""
+    from model import loop
+    from model.norm import PerPositionNormalizer
+
+    path = tmp_path / "many"
+    _split(path)
+    readers = [_readers(path, numeric=True)[2] for _ in range(10)]
+    for r in readers:
+        monkeypatch.setattr(r, "batch_size", 512)
+    small = PerPositionNormalizer(72, 12, n_bins=8)
+    assert not loop._fit_groups(small, readers)
+    assert list(map(len, loop._fit_groups(small, readers[:5]))) == [5]
+    norm = PerPositionNormalizer(346, 12, n_bins=8)
+    # 模拟每窗批数，分箱容量仍取真实定义。超限时应保留流式实现。
+    batches = 650
+    monkeypatch.setattr(type(readers[0]), "__len__", lambda self: batches)
+    groups = loop._fit_groups(norm, readers)
+    assert list(map(len, groups)) == [5, 5]
+    assert [r for g in groups for r in g] == readers
+    assert list(map(len, loop._fit_groups(norm, readers[:-1]))) == [5, 4]
+    assert not loop._fit_groups(norm, [*readers, readers[0]])
+    batches = 1200
+    assert list(map(len, loop._fit_groups(norm, readers))) == [3, 3, 3, 1]
+    batches = 8193
+    assert not loop._fit_groups(norm, readers)
+    batches = 650
+    monkeypatch.setattr(readers[-1], "batch_size", 2**27)
+    assert not loop._fit_groups(norm, readers)
+
+
+@pytest.mark.parametrize("phase", ["first", "second"])
+def test_dense_window_failure_in_second_group_is_not_ignored(tmp_path, monkeypatch, phase):
+    """01 §9、03 §3。末组失败不可发布半成品或从中断处继续。"""
+    from threading import Lock
+    from types import SimpleNamespace
+
+    from model import loop
+    from model.norm import PerPositionNormalizer
+
+    path = tmp_path / "many"
+    _split(path)
+    readers = [_readers(path, numeric=True)[2] for _ in range(9)]
+    monkeypatch.setattr(loop, "_DENSE_MIN_CELLS", 0)
+    model = SimpleNamespace(norm=PerPositionNormalizer(7, 12, n_bins=8), numeric_columns=lambda x: x)
+    original = loop.iter_tensor_batches
+    seen, lock = set(), Lock()
+
+    def faulty(reader, device):
+        index = readers.index(reader)
+        stage = "second" if model.norm.is_fitted else "first"
+        with lock:
+            if index >= 5:
+                assert all((stage, i) in seen for i in range(5))
+        if index == 8 and stage == phase:
+            raise OSError("03 §3：模拟后续窗口失败")
+        yield from original(reader, device)
+        with lock:
+            seen.add((stage, index))
+
+    monkeypatch.setattr(loop, "iter_tensor_batches", faulty)
+    with pytest.raises(OSError, match="模拟后续窗口失败"):
+        loop.fit_normalizer(model, readers, SimpleNamespace(type="npu"))
+    assert not model.norm.bins.is_fitted
+
+
+def test_probe_preserves_bins_and_warns_for_small_inputs(tmp_path):
+    """03 §3。小样本强制测两种拟合，只比较结果正确性，不设机器相关的速度断言。"""
+    from tools.window_fit_probe import measure
+
+    result = measure(tmp_path, windows=9, users=112, columns=9, batch=32, bins=8, repeat=1)
+    assert result["groups"] == [5, 4] and result["production_groups"] == []
+    assert result["same_tensors"] and result["synthetic"] and not result["training"]
+    assert result["speedup"] > 0 and result["steps"]["bins"] == result["steps"]["norm_stats"] > 0
+    assert not list(tmp_path.iterdir())
+    with pytest.raises(ValueError, match="03 §4.1"):
+        measure(tmp_path, windows=1)

@@ -382,6 +382,12 @@ def test_public_batch_reaches_paired_feedback(nodes, tmp_path, capsys):
     window_search.main(base_args)
     original = capsys.readouterr().out
     assert schema.decode(original.encode()) == window_search.schedules(coverage())["choices"]["disjoint_targets"]
+    # 预生成所有合法清单再回传。选择仍由相同的整批验证反馈驱动。
+    pending = tmp_path / "pending"
+    window_search.main(["--source", str(source), "--prepare-out", str(pending)])
+    capsys.readouterr()
+    window_search.main(base_args + ["--prepared", str(pending)])
+    assert capsys.readouterr().out == original == (pending/"disjoint_targets.json").read_text()
     from rsi.memory import window_record
     memory = tmp_path / "memory.json"
     for _ in range(2):
@@ -424,3 +430,75 @@ def test_public_batch_reaches_paired_feedback(nodes, tmp_path, capsys):
             window_search.deliveries(coverage(), {"dense": bad})
         with pytest.raises(schema.Blocked):
             window_record(coverage(), {"dense": bad})
+
+
+@pytest.mark.parametrize("last", [15, 23, 24])
+def test_preparation_reuses_only_identical_files(tmp_path, capsys, last):
+    source, out = tmp_path/"source", tmp_path/"out"
+    data = coverage(last)
+    schema.save(source, data)
+    args = ["--source", str(source), "--next"]
+    window_search.main(args+["--prepare-out", str(out)])
+    launch = capsys.readouterr().out
+    before = {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in out.iterdir()}
+    plans = window_search.schedules(data)
+    index = schema.read(out/"index.json")
+    assert not index["registrable"] and not index["training_authorized"]
+    assert index["order"] == list(plans["choices"])
+    assert index["source_sha256"] == schema.digest(data)
+    assert len(before) == len(plans["choices"])+1
+    for name, plan in plans["choices"].items():
+        assert (out/(name+".json")).read_bytes() == schema.canonical(plan)+b"\n"
+        assert index["choices"][name] == schema.digest(plan)
+    window_search.main(args+["--prepare-out", str(out)])
+    assert capsys.readouterr().out == launch
+    assert before == {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in out.iterdir()}
+    window_search.main(args+["--prepared", str(out)])
+    assert capsys.readouterr().out == launch == (out/"dense.json").read_text()
+
+
+@pytest.mark.parametrize("issue", ["source", "population", "dataset", "extra", "swapped", "absent",
+                                  "flag", "changed", "symlink", "alias", "incomplete"])
+def test_preparation_rejects_stale_or_overwritten_choices(tmp_path, capsys, issue):
+    src, dest = tmp_path/"source", tmp_path/"out"
+    data = coverage()
+    schema.save(src, data)
+    args = ["--source", str(src), "--next"]
+    window_search.main(args+["--prepare-out", str(dest)])
+    capsys.readouterr()
+    a, b, index = dest/"dense.json", dest/"recent.json", dest/"index.json"
+    if issue == "source":
+        schema.save(src, dict(data, source_sha256="c"*64), replace=True)
+    if issue == "population":
+        schema.save(src, dict(data, population_sha256="e"*64), replace=True)
+    if issue == "dataset":
+        schema.save(src, dict(data, dataset="other_bridge"), replace=True)
+    if issue == "extra":
+        schema.save(dest/"extra", {})
+    if issue == "swapped":
+        a.write_bytes(b.read_bytes())
+    if issue == "absent":
+        b.unlink()
+    if issue == "flag":
+        schema.save(index, dict(schema.read(index), training_authorized=True), replace=True)
+    if issue == "changed":
+        b.write_bytes(b.read_bytes()+b"\n")
+    if issue == "symlink":
+        tmp = tmp_path/"other"
+        b.rename(tmp)
+        b.symlink_to(tmp)
+    if issue == "alias":
+        alias = tmp_path/"alias"
+        alias.symlink_to(dest, target_is_directory=True)
+        dest = alias
+    if issue == "incomplete":
+        index.unlink()
+    with pytest.raises(schema.Blocked):
+        window_search.main(args+["--prepared", str(dest)])
+    assert not capsys.readouterr().out
+    if issue != "incomplete":
+        with pytest.raises(schema.Blocked):
+            window_search.main(args+["--prepare-out", str(dest)])
+    else:
+        window_search.main(args+["--prepare-out", str(dest)])
+        assert index.exists()

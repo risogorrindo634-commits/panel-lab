@@ -228,6 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.device_cache_mib < 0:
         raise TrainError("03 §4.1：--device-cache-mib 必须为非负整数")
     started = time.perf_counter()
+    cpu_started = time.process_time()
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -320,8 +321,15 @@ def main(argv: list[str] | None = None) -> int:
     # 03 §1、§4.1：临时数据仅在本次训练期间、仅在 --out 所在文件系统内存在。
     cache_report = None
     with ExitStack() as stack:
+        # 03 §1、§4.2。区分读取准备、临时写入、拟合与正式训练，不能用任务在途时长代替设备忙时。
+        stage_start = time.perf_counter()
+        cpu_stage = time.process_time()
         _stage_training(stack, out, readers, norm_readers, val_reader, npu=device.type == "npu")
+        fit_start = time.perf_counter()
+        cpu_fit = time.process_time()
         norm_batches = fit_normalizer(model, norm_readers, device)
+        device_start = time.perf_counter()
+        cpu_device = time.process_time()
         model.to(device)
 
         # 3. --init：按组继承权重，并把那个模型登记的 data_usage 原样挂进来（01 §9）。
@@ -352,9 +360,13 @@ def main(argv: list[str] | None = None) -> int:
                 "limit_bytes": budget, "train": training.summary(),
                 "validation": None if validation is None else validation.summary(),
             }
+        train_start = time.perf_counter()
+        cpu_train = time.process_time()
         history = train_epochs(
             model, train_reader=training, val_reader=validation, cfg=recipe.train, device=device,
         )
+        train_end = time.perf_counter()
+        cpu_end = time.process_time()
         with torch.no_grad():
             routing = _routing(model, validation, device) if model.moe is not None and validation is not None else None
         del training, validation
@@ -426,6 +438,21 @@ def main(argv: list[str] | None = None) -> int:
         "timing": {
             "total_seconds": round(time.perf_counter() - started, 3),
             "epoch_seconds": [round(r.seconds, 3) for r in history],
+            # 主机单调时钟的连续区间。建模、校验在首段，设备准备含初始化和可选缓存。
+            # 尾部的路由、保存等继续计入 total_seconds。没有为计时额外同步加速器。
+            "input_setup_seconds": round(stage_start - started, 6),
+            "staging_seconds": round(fit_start - stage_start, 6),
+            "normalization_seconds": round(device_start - fit_start, 6),
+            "device_setup_seconds": round(train_start - device_start, 6),
+            "train_loop_seconds": round(train_end - train_start, 6),
+            # 03 §4。进程 CPU 时间包含全部线程，不含等待或子进程，不与墙钟时间相加。
+            "cpu_seconds": {
+                "input_setup": round(cpu_stage - cpu_started, 6),
+                "staging": round(cpu_fit - cpu_stage, 6),
+                "normalization": round(cpu_device - cpu_fit, 6),
+                "device_setup": round(cpu_train - cpu_device, 6),
+                "train_loop": round(cpu_end - cpu_train, 6),
+            },
             "norm_stats_batches": norm_batches["norm_stats"],
             "bin_edges_batches": norm_batches["bins"],
         },
