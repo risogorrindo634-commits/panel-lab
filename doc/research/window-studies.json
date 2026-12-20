@@ -168,6 +168,29 @@
         ],
         "visible": 15
       }
+    },
+    {
+      "key": "y9r",
+      "prep": 0,
+      "version": "1.6",
+      "release": "2dfb5fd8c42f49bbd208684707a54f6441f89514",
+      "study": "17c9e19fc7ac1f4fe936cf0977dd02bbc7428f3bfdd85dae24a054432d134936",
+      "proposal": "24ff8eebf343497a79b155cb0c7dc3af3f86cd84f89a9fdf2ffaabb0b98d76d7",
+      "pools": [
+        8,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "rhythm",
+      "primary": "pwm_local_scaled",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "retrieval": "714456ea9dd277d37defc19d82ef11e072d6fa8a3b5bf734935c04247ca79c4b",
+        "use": [],
+        "visible": 15
+      }
     }
   ],
   "selections": [
@@ -187,6 +210,98 @@
         "training_authorized": false
       },
       "sha256": "56ea93d838492e41607215694ec6fb50183a54bf146d94352b9d9fbaf6d675c8"
+    }
+  ],
+  "designs": [
+    {
+      "key": "rhythm",
+      "primary": "pwm_local_scaled",
+      "design": [
+        [
+          "joint_E",
+          "E",
+          "主力单网"
+        ],
+        [
+          "joint_J",
+          "J",
+          "工作对照"
+        ],
+        [
+          "pwm_local_scaled",
+          "R",
+          "相对四周均值，按个人波动缩放"
+        ],
+        [
+          "pwm_volume_total",
+          "AV",
+          "仅四周总量"
+        ],
+        [
+          "pwm_local_plain",
+          "U",
+          "相对四周均值，不缩放"
+        ],
+        [
+          "pwm_lag_scaled",
+          "L",
+          "相对上周，按个人波动缩放"
+        ],
+        [
+          "pwm_lag_plain",
+          "D",
+          "相对上周，不缩放"
+        ],
+        [
+          "pwm_context",
+          "C",
+          "总量加波动与出席信息，不含偏差"
+        ]
+      ],
+      "contrasts": [
+        [
+          "R",
+          "U"
+        ],
+        [
+          "L",
+          "D"
+        ],
+        [
+          "R",
+          "L"
+        ],
+        [
+          "U",
+          "D"
+        ],
+        [
+          "R",
+          "C"
+        ],
+        [
+          "C",
+          "AV"
+        ],
+        [
+          "R",
+          "AV"
+        ],
+        [
+          "R",
+          "J"
+        ],
+        [
+          "R",
+          "E"
+        ],
+        [
+          "R",
+          "U",
+          "L",
+          "D"
+        ]
+      ]
     }
   ]
 }

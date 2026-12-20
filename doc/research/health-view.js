@@ -444,12 +444,12 @@ function healthWindows(){
    const n=q.settled+q.failed
    const use=spec.memory?.use
    const adopted=use?use.length+' 组':'未登记'
-   return [a('pwm/window-study/'+spec.key,sysPrep(spec.prep)),safe(spec.version),
+   return [a('pwm/window-study/'+spec.key,windowTitle(spec)),safe(spec.version),
      sysState(run),n+' / '+run.rows.length,n?num(q.cost,3):'—',
      a(memoryPath(spec.key),adopted+' →'),a('decisions/window-study/'+spec.key,'复盘')]
  })
  return '<details class="rh-window-note"><summary>另有 '+list.length+' 批独立窗口实验 · '+
-   sysPrep(latest.spec.prep)+' 已结算 '+(latest.q.settled+latest.q.failed)+' / '+latest.run.rows.length+
+   windowTitle(latest.spec)+' 已结算 '+(latest.q.settled+latest.q.failed)+' / '+latest.run.rows.length+
    '</summary><p>以下各批的监督行不同，单独看本批的配对证据。卡时包含失败。采纳数只统计出结果前明确登记的历史对照。</p>'+
    table(['研究范围','契约','进度','结算','卡时','记忆采纳','决策'],line,'rh-grid')+
    '<p>这些批次未并入五窗趋势、成本或风险统计，换窗训练也不计作跨期复现。</p></details>'

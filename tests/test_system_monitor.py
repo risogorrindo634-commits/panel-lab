@@ -517,3 +517,63 @@ def test_window_choice_excludes_invalid_sets(bad):
     with pytest.raises(ValueError):
         monitor._approved_sets(definitions)
         monitor._verify_decisions(data, definitions)
+
+
+def test_independent_design_preserves_the_five_window_history():
+    """04 §4。只从冻结提案复核臂顺序和交互，不能把新方案插入五窗历史。"""
+    from tools.research_records import _proposal
+    from tools.research_memory import window_links
+
+    packet, catalog, plans, history = _case()
+    extra, = catalog["designs"]
+    spec = next(s for s in catalog["studies"] if s["design"] == extra["key"])
+    plan = _proposal(SOURCE.parents[1], "rhythm")
+    tags = {arm: name for arm, name, _ in extra["design"]}
+    assert len(tags) == len(set(tags.values())) == 8
+    assert list(tags) == list(plan["pair"]) == plan["classes"]["order"]
+    assert plan["goal"]["primary"] == spec["primary"] == extra["primary"]
+    assert [[tags[a], tags[b]] for a, b in plan["classes"]["contrasts"].values()] == extra["contrasts"][:-1]
+    assert extra["contrasts"][-1] == ["R", "U", "L", "D"]
+    assert spec["memory"]["use"] == []
+    assert window_links(SOURCE, spec)["matches"] > 0
+    assert extra["key"] not in {p["key"] for p in plans}
+    # 合成运行快照仅复用本例事件时间，替换登记的设计。不向外发布测试数据。
+    catalog["studies"] = [dict(spec, study=packet["batches"][0]["progress"]["study"])]
+    catalog["selections"] = []
+    batch = packet["batches"][0]
+    batch["pools"] = [[], []]
+    packet["digest"] = monitor.checksum(packet)
+    with pytest.raises(ValueError):
+        monitor.validate(packet, catalog, plans, history)
+    run = batch["progress"]
+    for i, row in enumerate(run["rows"]):
+        row["arm"] = extra["design"][i // len(pages.SEEDS)][0]
+    packet["digest"] = monitor.checksum(packet)
+    assert monitor.validate(packet, catalog, plans, history) == packet
+    catalog["designs"].append(extra)
+    with pytest.raises(ValueError):
+        monitor.validate(packet, catalog, plans, history)
+
+
+@pytest.mark.parametrize("bad", ["primary", "design", "order", "contrast", "external", "missing"])
+def test_registered_design_is_bound_to_the_question(monkeypatch, tmp_path, bad):
+    catalog = monitor.catalog(SOURCE)
+    spec = next(s for s in catalog["studies"] if s["design"] == "rhythm")
+    design, = catalog["designs"]
+    if bad == "primary":
+        spec["primary"] = "pwm_lag_plain"
+    elif bad == "design":
+        spec["design"] = "weekpair"
+    elif bad == "order":
+        design["design"].reverse()
+    elif bad == "contrast":
+        design["contrasts"][-1].reverse()
+    elif bad == "external":
+        design["source"] = "不应出现的外部字段"
+    elif bad == "missing":
+        catalog.pop("designs")
+    raw = pages.encode(catalog)
+    monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
+    (tmp_path/"window-studies.json").write_bytes(raw)
+    with pytest.raises(ValueError):
+        monitor.catalog(tmp_path)

@@ -40,6 +40,12 @@ function sysPrep(i){
  const [dataset,mode,weeks]=systemCatalog.preparations[i]
  return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对'})[mode]
 }
+const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
+const windowTitle=spec=>sysPrep(spec.prep)+(spec.design==='rhythm'?' · 个人波动':'')
+const windowOrigin=spec=>spec.design==='rhythm'?
+ ext(repo+'/blob/'+spec.release+'/doc/pwm/rhythm.md','个人波动假设与反例 →'):a('pwm/weekpair','原五窗证据')
+const windowQuestion=spec=>spec.design==='rhythm'?
+ '相同幅度的活跃下降，对平时稳定和波动大的用户是否意义不同？':'窗口改变后，VD 相对 AV 的差分收益是否稳定？'
 function sysItem(key){
  if(!monitorData?.batches.length)return null
  const list=monitorData.batches
@@ -53,7 +59,7 @@ function sysItem(key){
 function sysTabs(kind,item){
  return `<div class="sys-tabs" aria-label="已登记的不同窗口">${monitorData.batches.map((_,i)=>{
    const s=systemCatalog.studies[i]
-   return `<a href="#${kind}/${s.key}"${s===item.spec?' aria-current="page"':''}>${sysPrep(s.prep)}</a>`
+   return `<a href="#${kind}/${s.key}"${s===item.spec?' aria-current="page"':''}>${windowTitle(s)}</a>`
  }).join('')}</div>`
 }
 function sysState(run){
@@ -71,7 +77,7 @@ function sysQueue(item){
 // 04 §4。沿用冻结的配对与交互项，不给切换后的窗口借用老样本的步数、参数量或强树。
 function windowPairs(run,design,spec){
  if(!run.verified||run.stop)return ''
- const origin=plans.find(p=>p.key===spec.design)
+ const origin=windowPlan(spec)
  const trial={info:run,design,contrasts:origin.contrasts}
  const pairs=pairedRows(trial)
  const means=roundMeans(trial).map(({k,desc,auc,ap,cost,peak},i)=>[
@@ -85,7 +91,17 @@ function windowPairs(run,design,spec){
 function windowMain(item){
  const {run,spec}=item
  if(!run.verified||run.stop)return ''
- const design=plans.find(p=>p.key===spec.design).design
+ const design=windowPlan(spec).design
+ if(spec.design==='rhythm'){
+   const checks=['AV','C','U','L','E','J']
+   const rows=pairedRows({info:run,design,contrasts:checks.map(k=>['R',k])})
+   const missed=checks.filter((_,i)=>rows[i*2][6]!=='全部提高')
+   const unmet=missed.filter(k=>!['E','J'].includes(k))
+   const action=unmet.length?'停止加深这个组合。未稳定胜过 '+unmet.join('、')+'。':
+     missed.length?'保留工作对照。机制检验通过，未稳定胜过 '+missed.join('、')+'。':'建议换范围复验。六组对照均稳定提高。'
+   return `<p><strong>${action}</strong> 主候选 R 对总量 AV 的平均 ΔAUC ${rows[0][5]}、ΔAP ${rows[1][5]}，对主力 E 的平均 ΔAUC ${rows[8][5]}、ΔAP ${rows[9][5]}。</p>
+   <p>每组均要求三个种子的 AUC 和 AP 全部严格提高。结论只覆盖本次训练内留出，未判定跨期和强树差距。</p>`
+ }
  const contrasts=[['VD','AV'],['AV','N'],['D1','A1']]
  const rows=pairedRows({info:run,design,contrasts})
  return `<p>有效总量上增加差分，VD 对 AV 平均 ΔAUC ${rows[0][5]}、ΔAP ${rows[1][5]}，六项${rows[0][6]}。总量读出 AV 对组均值 N 六项${rows[2][6]}。单周差分 D1 对两周水平 A1 六项${rows[4][6]}。</p>
@@ -95,16 +111,16 @@ function windowProgress(){
  const item=sysItem(),{spec,run,q}=item
  return `<div class="route-progress"><div class="route-meta">${sysState(run)}<span>测试查询 ${run.queries} 次</span>
  <time datetime="${safe(run.date)}">${routeClock(run)} 北京时间</time></div>
- ${progressLine(sysPrep(spec.prep)+'已结算',q.settled+q.failed,run.rows.length)}
- ${windowMain(item)||`<p>窗口改变后，VD 相对 AV 的差分收益是否稳定？在途 ${q.started} 项，排队 ${q.queued} 项。比较只在本批训练内留出进行。</p>`}
- <p>${a('pwm/window-study/'+spec.key,'窗口复验 →')}　${a('system-monitor/'+spec.key,'系统监控')}　${a('pwm/weekpair','原五窗证据')}</p></div>`
+ ${progressLine(windowTitle(spec)+'已结算',q.settled+q.failed,run.rows.length)}
+ ${windowMain(item)||`<p>${windowQuestion(spec)}在途 ${q.started} 项，排队 ${q.queued} 项。比较只在本批训练内留出进行。</p>`}
+ <p>${a('pwm/window-study/'+spec.key,'窗口复验 →')}　${a('system-monitor/'+spec.key,'系统监控')}　${windowOrigin(spec)}</p></div>`
 }
 function windowPage(k){
  const item=sysItem(k)
  if(!item)return intro('用户状态演化模型','窗口复验','当前快照尚未收录这个窗口。'+a('pwm/weekpair','查看原五窗证据'))
  const {spec,run}=item
  const weeks=systemCatalog.preparations[spec.prep][2]
- const design=plans.find(x=>x.key===spec.design).design
+ const design=windowPlan(spec).design
  const matrix=design.map(([arm,label,desc])=>{
    const rows=run.rows.filter(r=>r.arm===arm)
    return [`<b>${safe(label)}</b> · ${safe(desc)}`,...rows.map(r=>run.verified?
@@ -116,13 +132,14 @@ function windowPage(k){
    '完整回传核验前不展示任何单次指标。失败尝试的结算卡时计入成本。')
  return `<section class="sys">${intro('用户状态演化模型 · 训练内留出','窗口复验',base)}
  ${sysTabs('pwm/window-study',item)}
- <div class="linehead"><h2>${sysPrep(spec.prep)}</h2>${a('system-monitor/'+spec.key,'查看系统监控 →')}</div>
- <p>契约 ${safe(spec.version)} · ${code(spec.task)} · 训练截止周 ${weeks.map(w=>'W'+w).join('、')} · 预登记主候选 VD</p>
+ <div class="linehead"><h2>${windowTitle(spec)}</h2>${a('system-monitor/'+spec.key,'查看系统监控 →')}</div>
+ <p>契约 ${safe(spec.version)} · ${code(spec.task)} · 训练截止周 ${weeks.map(w=>'W'+w).join('、')} · 预登记主候选 ${safe(design.find(row=>row[0]===spec.primary)[1])}</p>
+ <p>${windowQuestion(spec)}</p>
  <p>${a(memoryPath(spec.key),'研究记忆 · 检索到的对照与实际采纳 →')}</p>
  ${sysQueue(item)}
  <p class="note">队列更新于 ${stamp(run.date)} 北京时间。在途包括数据准备和等待核账，测试查询 ${run.queries} 次。</p>
  ${windowMain(item)}${windowSelection(k)}${contrasts}
- <div class="linehead"><h2>逐种子记录</h2>${a('pwm/weekpair','五窗实验设计 →')}</div>
+ <div class="linehead"><h2>逐种子记录</h2>${windowOrigin(spec)}</div>
  ${table(['配置',...seeds.map(s=>'种子 '+s+(run.verified?' · AUC / AP':'')),'结算卡时'],matrix)}
  ${details('登记与核对依据',`<p>代码 ${ext(repo+'/tree/'+spec.release,spec.release.slice(0,10))}</p>
  <p>提案摘要 ${code(spec.proposal)}</p><p>任务图摘要 ${code(run.study)}</p>`)}
@@ -133,7 +150,7 @@ function systemTeaser(){
  if(!item)return ''
  const r=systemMonitor.report(item.b,item.spec,0,-1,!item.regular)
  return `<a class="sys-teaser" href="#system-monitor"><b>系统监控</b>
- <span>${sysPrep(item.spec.prep)} · ${item.q.started} 项在途 / ${item.q.queued} 项排队</span>
+ <span>${windowTitle(item.spec)} · ${item.q.started} 项在途 / ${item.q.queued} 项排队</span>
  <span>${r.end?sysClock(r.end)+' 前'+(item.regular?'常规':'短时')+'采样 · AI Core 均值 '+sysPct(r.load):'无设备读数'}</span>
  <b>查看详情 ↗</b></a>`
 }
@@ -298,14 +315,25 @@ function windowSelection(key){
 }
 function windowDecision(key){
  const {spec,run,q}=sysItem(key)
- const design=plans.find(x=>x.key===spec.design).design
+ const design=windowPlan(spec).design
+ const rhythm=spec.design==='rhythm'
+ // 只链接实际选出的同一份准备记录。缺少已完成的前序批次时不推断窗口依据。
+ const chosen=systemCatalog.selections?.find(group=>group.members.every(k=>sysItem(k)?.run.verified)
+   && group.members.some(k=>sysItem(k).spec.prep===spec.prep
+     && systemCatalog.preparations[spec.prep][1]===group.decision.selected))
+ const prior=chosen?a('decisions/window-study/'+chosen.members.at(-1),'选窗依据 →'):''
+ const introText=rhythm?'保留总量输入，分开检验个人参照点和缩放。':
+   '保持模型和种子配对，改变合法训练窗口。复验差分信号能否在新的监督范围内保留贡献。'
+ const hypothesis=rhythm?`<p>${windowQuestion(spec)}主候选 R 以个人过去四周均值为参照，按波动缩放偏差。</p>
+   <p>先看 R 对总量 AV、关闭偏差 C、不缩放 U 和上周参照 L。任一配对有一个种子的一项指标未提高，停止加深该组合。四组均通过后，再检查能否稳定胜过 E 和 J。交互项只用于解释。</p>
+   <p>${windowOrigin(spec)}　${prior}</p>`:
+   `<p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
+   <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>`
  const summary=run.verified?windowPairs(run,design,spec):tip(run.stop?'执行已停止':'等待整批证据',
    '已结算 '+(q.settled+q.failed)+' 项，失败 '+q.failed+' 项。完整指标核对之前不据此取舍。')
- return `<section class="sys">${intro('窗口复验 · '+sysPrep(spec.prep),'决策回放',
-   '保持模型和种子配对，改变合法训练窗口。复验差分信号能否在新的监督范围内保留贡献。')}
+ return `<section class="sys">${intro('窗口复验 · '+windowTitle(spec),'决策回放',introText)}
  <h2>当时的问题</h2>
- <p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
- <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>
+ ${hypothesis}
  <p>本批提案摘要 ${code(spec.proposal)} · 种子 ${seeds.join('、')}</p>
  ${windowMain({spec,run})}
  ${windowSelection(key)}
