@@ -14,7 +14,7 @@ from test_m9_pwm_training import bridge_round, export, nodes, _wave
 from tools.mandate import apply
 
 
-def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False, analog=False):
+def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False, analog=False, query=False):
     raw = [dict(host="a", slot="cpu")]
     raw.extend(dict(host=h, slot=i) for h in ("a", "b") for i in range(8))
     root = Path(__file__).resolve().parents[1]
@@ -23,6 +23,8 @@ def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=Fal
         plan = dict(pwm_pilot.outline(pair, initial=True), pair=pair)
     elif bridge:
         plan = pwm_pilot.bridge_proposal(root)
+    elif query:
+        plan = pwm_pilot.query_proposal(root/"recipes")
     elif analog:
         plan = pwm_pilot.analog_proposal(root/"recipes")
     elif boundary:
@@ -417,6 +419,7 @@ def test_prior_workload_cannot_be_relabelled_or_revived(tmp_path):
 
 # 03 §4.2：每次增加计划，都从紧邻的上一批承接余额，并保留历次回传的反例。
 _FOLLOWUP = {
+    "survival": (pwm_pilot.survival_proposal, "query", 15, "pwm_wait_geometric", set()),
     "query": (pwm_pilot.query_proposal, "analog", 15, "pwm_query_mean", set()),
     "analog": (pwm_pilot.analog_proposal, "boundary", 24, "pwm_analog_uniform", {"analog_interaction"}),
     "boundary": (pwm_pilot.boundary_proposal, "weekalign", 24, "pwm_boundary_windows", {"boundary_interaction"}),
@@ -511,7 +514,7 @@ def followup_round(request, monkeypatch):
             return raw
 
         monkeypatch.setattr(test_m9_pwm_training, "_report", query_report)
-    if request.param != "query":
+    if request.param != "survival":
         factory = _FOLLOWUP[request.param][0]
         monkeypatch.setattr(pwm_pilot, "proposal", lambda code: factory(code/"recipes"))
     return request.param
@@ -562,7 +565,7 @@ def test_followup_has_new_plan_and_inherits_costs(followup_round, nodes, tmp_pat
     assert feedback == dispatch._message(cpu, "round-1")
     flag = {followup_round: True}
     result = review(cpu.paths["code"], [feedback], **flag)
-    if followup_round in ("weekalign", "boundary", "analog", "query"):
+    if followup_round in ("weekalign", "boundary", "analog", "query", "survival"):
         assert result[followup_round + "_decision"]["action"] in ("stop_variant", "keep_control", "replicate")
     assert result["trials"] == count and result["card_hours"] == pytest.approx(count*.01)
     assert set(result["paired"]) == set(plan["classes"]["contrasts"]) | extra

@@ -250,7 +250,8 @@ test('回访、投影和对齐分别核对预先登记的比较，持平不能�
    ['weekalign','PS',['AV','PX','PA','BS'],'BX'],
    ['boundary','TH',['AV','TW','TC','LH'],'LC'],
    ['analog','TF',['AV','TX','UF','BF'],'BX'],
-   ['query','QG',['AV','QM'],null]]
+   ['query','QG',['AV','QM'],null],
+   ['survival','WE',['AV','WG'],null]]
  for(const [key,candidate,checks,extra] of cases){
    const spec={design:key,primary:candidate}
    const others=[...checks,'E','J',extra].filter(Boolean)

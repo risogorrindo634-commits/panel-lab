@@ -119,6 +119,16 @@ def _check(net, other, batch):
                 and grads["activity.project.0.weight"][:, 6:16].abs().sum().item() > 0,
                 "04 §4：历史参照、减半边界、缺席遮罩或读出梯度不符")
         checks["boundary_error"] = error
+    if net.activity is not None and net.activity.wait is not None:
+        # 人工样本 4 中三个间隔为 3、4、2 天，等待 2 天。相等的一项已经结束。
+        with torch.no_grad():
+            f = net.activity.features(batch.numeric, batch.present)
+            target = 2/3 if net.activity.wait.empirical else 4/9
+            error = (f[4, 9] - target).abs().item()
+        require(error <= 1e-6 and not f[[0, 5], 6:].any().item() and not f[:, 10:].any().item()
+                and grads["activity.project.0.weight"][:, 9].abs().sum().item() > 0,
+                "04 §4：回访间隔的严格界线、不可估计情况或任务梯度不符")
+        checks["survival_error"] = error
     if net.group_query is not None:
         layer = net.group_query
         with torch.no_grad():
@@ -228,12 +238,14 @@ def _check(net, other, batch):
                 future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0)
 
 
-def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False, analog=False, query=False):
+def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False, analog=False, query=False, survival=False):
     """两条路径同一初始化、同一输入。计时不含初始化和向主机复制。"""
     # 04 §4：只接受所选计划内的状态模型。历史配方名称不能替代本轮实物。
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign, boundary, analog, query)) <= 1, "04 §4：一次只能检查一份计划")
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign, boundary, analog, query, survival)) <= 1, "04 §4：一次只能检查一份计划")
     if projection:
         pair = pwm_pilot.projection_proposal(directory)["pair"]
+    elif survival:
+        pair = pwm_pilot.survival_proposal(directory)["pair"]
     elif query:
         pair = pwm_pilot.query_proposal(directory)["pair"]
     elif analog:
@@ -320,7 +332,7 @@ def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=
         # 只在不更新权重的人工探针激活残差，核查查询和骨干之间的梯度。
         with torch.random.fork_rng(devices=[]), torch.no_grad():
             net.group_query.output.weight.normal_(std=.02)
-    sample = _boundary_batch if boundary else (_cadence_batch if cadence or weekalign or analog or query else _batch)
+    sample = _boundary_batch if boundary else (_cadence_batch if cadence or weekalign or analog or query or survival else _batch)
     ref = sample(72, plan)
     ref = ref._replace(numeric=net.numeric_columns(ref.numeric))
     net.norm.fit_from_batches([ref])
@@ -380,6 +392,7 @@ if __name__ == "__main__":
     parser.add_argument("--recipes", type=Path, required=True)
     parser.add_argument("--arm", required=True, help="所选计划内的状态模型名称")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--survival", action="store_true", help="比较个人回访间隔与固定日回访率")
     version.add_argument("--query", action="store_true", help="比较末窗查询的独立组键与组均值键")
     version.add_argument("--analog", action="store_true", help="比较相似两周和它之后已见的四周")
     version.add_argument("--boundary", action="store_true", help="比较历史四周分布和严格减半界线")
@@ -402,4 +415,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="核对分组对照，默认核对第二轮")
     args = parser.parse_args()
     print(canonical(probe(args.recipes, args.arm, grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign, boundary=args.boundary, analog=args.analog, query=args.query)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign, boundary=args.boundary, analog=args.analog, query=args.query, survival=args.survival)).decode())

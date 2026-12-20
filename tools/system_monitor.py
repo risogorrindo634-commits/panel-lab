@@ -13,6 +13,7 @@ BAD = "系统观测缺少证据或超出登记范围"
 WEEK = 7 * 24 * 3600
 # 04 §4。分别冻结每个新问题的主候选、臂序和比较。允许先有方法，窗口登记只收实际执行的设计。
 WINDOW_DESIGNS = {
+    "survival": "07d790d974f18e4bfa8eb8b774f35f2d890eafdc8934b6b1d01517ef417411c9",
     "rhythm": "c5c57a4686ee67043f908341cf2d1ea06a73a077a08a8d48bf91e9f2881b96a8",
     "cadence": "a14d9a6062b5e5fb77a8ce49a0206b602c36c9fb47a4ecd378087343239e525c",
     "projection": "f0d8ccad301aacf5c101445e62683a59d0d8f9f70be52aca3d17f9b5e481de65",
