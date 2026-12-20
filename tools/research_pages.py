@@ -282,7 +282,7 @@ def _plans(raw):
 # 每轮绑定整批公开的配方名、种子、回执、AUC 与 AP。补录不改变预登记选优条件。
 # 只绑定当时复核的两轮，不跟随其他来源的进度数据切换。
 TREE_INITIAL = (BRIDGE_STUDY, GROUPING_STUDY)
-TREE_DIGEST = "5606d9433d3e93075e3a2cdc652869504b45f30c96475320b0ecae8e43b4ac0d"
+TREE_DIGEST = "0d5cece7773d0a65306af2bdc0c4835cc6f59d93f0822a9a811987474145cf41"
 
 
 def _tree_reference(raw, plans):
