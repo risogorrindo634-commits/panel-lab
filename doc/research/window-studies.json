@@ -226,11 +226,34 @@
       "task": "drop_50",
       "design": "cadence",
       "primary": "pwm_return_both",
-      "audit": null,
+      "audit": "da503559698cb347e077e9ff110425534f51020552ae8e7a4b19f7b2bd59ff41",
       "diagnostic_until": 0,
       "memory": {
         "visible": 15,
         "retrieval": "1dcfcc197dab34d836764da05a79858c70979a4649f431b379252e8c52315368",
+        "use": []
+      }
+    },
+    {
+      "key": "y9z",
+      "prep": 0,
+      "version": "1.6",
+      "release": "b223ff76ad0cf825d4cbf1f020c09a42930496a3",
+      "study": "f65929d1ac3a2fdab69c7ee41fb98819c35d9df822185c0c8fa86177cfe81bc1",
+      "proposal": "a6dc7d2f563b7d07f71c887958a2629f58ab99cddc364d379788a02196d11aa8",
+      "pools": [
+        8,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "projection",
+      "primary": "pwm_projection_local",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "visible": 15,
+        "retrieval": "b07b0b410697b67a37db63df48f1b55181dadce8988009ca017272e4095f9f0d",
         "use": []
       }
     }
@@ -440,6 +463,100 @@
           "RG",
           "RB",
           "RD"
+        ]
+      ]
+    },
+    {
+      "key": "projection",
+      "primary": "pwm_projection_local",
+      "design": [
+        [
+          "joint_E",
+          "E",
+          "主力单网"
+        ],
+        [
+          "joint_J",
+          "J",
+          "工作对照"
+        ],
+        [
+          "pwm_projection_local",
+          "ZL",
+          "按正负方向投影到原组"
+        ],
+        [
+          "pwm_volume_total",
+          "AV",
+          "仅四周总量"
+        ],
+        [
+          "pwm_projection_shared",
+          "ZG",
+          "各组投影取均值广播"
+        ],
+        [
+          "pwm_projection_magnitude",
+          "ML",
+          "绝对偏差投影到原组"
+        ],
+        [
+          "pwm_projection_magnitude_shared",
+          "MG",
+          "绝对偏差投影取均值广播"
+        ],
+        [
+          "pwm_projection_rotated",
+          "ZR",
+          "保留方向，循环错置一组"
+        ]
+      ],
+      "contrasts": [
+        [
+          "ZL",
+          "ZG"
+        ],
+        [
+          "ML",
+          "MG"
+        ],
+        [
+          "ZL",
+          "AV"
+        ],
+        [
+          "ZL",
+          "ZR"
+        ],
+        [
+          "ZL",
+          "ML"
+        ],
+        [
+          "ZG",
+          "MG"
+        ],
+        [
+          "ZG",
+          "AV"
+        ],
+        [
+          "ZR",
+          "ZG"
+        ],
+        [
+          "ZL",
+          "J"
+        ],
+        [
+          "ZL",
+          "E"
+        ],
+        [
+          "ZL",
+          "ZG",
+          "ML",
+          "MG"
         ]
       ]
     }
