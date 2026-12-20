@@ -1,0 +1,152 @@
+"""04§3、02§7：多窗训练的强树对照草案。只读覆盖和已核验的训练汇总。
+
+调参前冻结四个特征族、叶数和种子，选择只复用首轮方案。核验服务另行检查原始
+回执及访问记录。本模块没有执行、发令、签名或判定能力，不调用训练或评测入口。
+"""
+
+import argparse
+from pathlib import Path
+import sys
+
+from rsi import first_round, window_search
+from rsi.policy import SEEDS
+from rsi.recorded import training_choice, valid_hash
+from rsi.schema import (Blocked, TARGET_CONTRACT_SET, canonical, digest, fields, identifier,
+                        number, plain, read, recipe, require)
+
+
+def _search(code, ends):
+    """04§3：单窗也用原八套参数，只按训练入口要求关闭联合开关。"""
+    grid = first_round._grid(plain(code) / "recipes")
+    if len(ends) == 1:
+        for row in grid:
+            row["recipe"] = dict(row["recipe"], joint=False)
+            row["recipe_sha256"] = digest(row["recipe"])
+    return first_round.tree_search(grid, ends[-1])
+
+
+def _protocol(code, manifest):
+    # model.columns.check_activity 和 gbdt.activity 共用十二周历史。训练锚点数仍由来源决定。
+    require(manifest["history_weeks"] == 12, "01§3、04§3：当前有效次数特征族需要十二周历史")
+    ends = manifest["train_ends"]
+    return dict(contract_set=TARGET_CONTRACT_SET, evidence_sha256=digest(manifest),
+                dataset=manifest["dataset"], task=manifest["task"], train_ends=ends,
+                anchors=[f"W{end}" for end in ends], split="train_holdout", seeds=SEEDS.copy(),
+                tree_search=_search(code, ends), required_references=["frozen", "same_input"],
+                predictions=0, test_queries=0, share_authorized=False,
+                state="draft", training_authorized=False, registrable=False, promoted=False)
+
+
+def plan(code, source):
+    """04§4：按来源一次给出所有候选的搜索规则，不依据模型得分增删配置。"""
+    choices = window_search.schedules(source)["choices"]
+    return {layout: _protocol(code, manifest) for layout, manifest in choices.items()}
+
+
+def _bind(protocol, delivery):
+    """复用已核验的单网训练人群摘要。视图、监督行和留出名单三个维度分别核对。"""
+    packet, summary = delivery["packet"], delivery["summary"]
+    proposal = summary["proposal"]
+    goal, pair = proposal["goal"], proposal["pair"]
+    require(goal["seeds"] == SEEDS and all(type(s) is int for s in goal["seeds"])
+            and number(summary["queries"], integer=True) == 0
+            and {"joint_E", "joint_J"} < set(pair) and goal["primary"] in pair
+            and goal["reference"] in pair and goal["primary"] != goal["reference"],
+            "04§3：须同时具备原主力单网、容量对照和登记的配对种子")
+    require(number(packet["predictions"], integer=True) == 0 and number(packet["queries"], integer=True) == 0
+            and number(packet["trials"], integer=True) == len(packet["rows"]),
+            "01§8、04§3：只接收无推理、无查询的完整训练摘要")
+    train = pair[goal["primary"]]["train"]
+    for name, config in pair.items():
+        recipe(config)
+        require(config["name"] == name and config["train"] == train
+                and train["val_fraction"] == protocol["tree_search"]["fraction"]
+                and not config["model"].get("tasks") and not train.get("pretrain_epochs"),
+                "04§3：树对照只匹配相同留出比例的主任务单网监督")
+    rows = packet["rows"]
+    sizes = {(number(row["n_train"], integer=True, minimum=1),
+              number(row["n_val"], integer=True, minimum=1)) for row in rows}
+    require(len(sizes) == 1, "04§3：单网各臂的监督行数或留出人数不同")
+    trained, held = sizes.pop()
+    bound = dict(protocol, schema_version="m9-window-control-draft-v1",
+                protocol_sha256=digest(protocol), inputs_sha256=valid_hash(goal["inputs_sha256"]),
+                population_sha256=valid_hash(rows[0]["population"]),
+                validation_sha256=valid_hash(packet["holdout_sha256"]),
+                n_train=trained, n_val=held, primary=identifier(goal["primary"]),
+                working_control=identifier(goal["reference"]),
+                study_sha256=valid_hash(packet["study_sha256"]),
+                registration_sha256=valid_hash(packet["registration_sha256"]),
+                feedback_sha256=digest(packet))
+    requests = {role: digest(dict(proposal=bound, reference=role))
+                for role in protocol["required_references"]}
+    return dict(bound, requests=requests)
+
+
+def bind(code, source, verified):
+    """输入须为执行端核验过的整批回传。缺排布可先准备其余对照，不让部分结果参与选窗。"""
+    planned = plan(code, source)
+    reports = window_search.deliveries(source, verified)
+    # 同一个实验若已交付多种排布，留出和候选的核对与原选窗入口相同。
+    window_search.select(source, reports)
+    require(verified, "04§3：没有已核验的训练批次，不能声明有匹配树对照")
+    return {key: _bind(planned[key], verified[key]) for key in planned if key in verified}
+
+
+def nominate(code, source, verified, layout, reports):
+    """02§7：每次重建请求。不得拿别的排布、对照身份或留出名单的回执补数。"""
+    proposals = bind(code, source, verified)
+    require(identifier(layout) in proposals, "04§3：没有相同排布的单网完整回传")
+    proposal = proposals[layout]
+    fields(reports, "reference inputs_sha256 tuning")
+    role = reports["reference"]
+    require(role in proposal["required_references"] and reports["inputs_sha256"] == proposal["inputs_sha256"],
+            "04§3：强树身份或有序视图与本次对照不符")
+    # 即使两组树的基础网格相同，角色也要分别绑定。此入口无权判定签名产物可共享。
+    request = proposal["requests"][role]
+    tuning = reports["tuning"]
+    grid, scores, evidence = first_round.tuning_scores(request, proposal["tree_search"], tuning)
+    require(tuning["validation_sha256"] == proposal["validation_sha256"]
+            and all(r["population_sha256"] == proposal["population_sha256"] for r in tuning["trials"]),
+            "04§3：树与单网的逐窗监督行或末窗留出名单不同")
+    network = {r["receipt"] for r in verified[layout]["packet"]["rows"]}
+    require(network.isdisjoint(r["record_sha256"] for r in tuning["trials"]),
+            "04§2：独立强树不得复用单网训练回执")
+    selected = training_choice(scores, candidates=list(grid), seeds=proposal["seeds"])
+    return dict(state="draft", reference=role, selection=selected, recipe_sha256=grid[selected],
+                proposal_sha256=request, reports_sha256=evidence, training_authorized=False,
+                share_authorized=False, registrable=False, promoted=False)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--code", type=Path, required=True)
+    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--feedback", type=Path)
+    parser.add_argument("--layout")
+    parser.add_argument("--reports", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        require((args.reports is None) == (args.layout is None)
+                and (args.reports is None or args.feedback is not None),
+                "04§3：复核调参须同时提供完整回传、排布和独立树回执")
+        source = read(plain(args.source))
+        if args.feedback is None:
+            result = plan(args.code, source)
+        else:
+            feedback = read(plain(args.feedback))
+            if args.reports is None:
+                result = bind(args.code, source, feedback)
+            else:
+                result = nominate(args.code, source, feedback, args.layout, read(plain(args.reports)))
+        print(canonical(result).decode())
+    except Blocked as exc:
+        print(f"04§3：无法核对多窗强树对照（{exc.code}）", file=sys.stderr)
+        return 2
+    except (ValueError, OSError, KeyError, TypeError, AttributeError, IndexError) as exc:
+        print(f"04§3：无法核对多窗强树对照（{type(exc).__name__}）", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,239 @@
+"""04§3：多窗强树只接收配对的训练汇总，所有反例均为内存合成或临时文件。"""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import pytest
+
+from rsi import pwm_pilot, window_controls as controls, window_search
+from rsi.schema import Blocked, digest
+
+CODE = Path(__file__).resolve().parents[1]
+
+
+def _source(last=23):
+    return dict(dataset="example", data_version="example-1", history_weeks=12,
+                training_cutoff=last, complete_weeks=list(range(last+1)), task="drop_50",
+                qualified_column="c_002", source_sha256="a"*64, population_sha256="b"*64,
+                available_at={str(e): e+4 for e in range(11, last-3)},
+                negatives_observable={str(e): True for e in range(11, last-3)})
+
+
+def _batch(source, name="dense"):
+    manifest = window_search.schedules(source)["choices"][name]
+    scope = {k: manifest[k] for k in ("dataset", "task", "train_ends")}
+    scope.update(route="pwm-public-v1", evidence_sha256=digest(manifest),
+                 inputs_sha256=digest(["views", name]))
+    plan = pwm_pilot.for_training_windows(pwm_pilot.weekpair_proposal(CODE/"recipes"), scope)
+    rows = [dict(arm=arm, seed=seed, fingerprint=digest(["job", arm, seed, name]),
+                 receipt=digest(["receipt", seed, arm, name]), recipe_sha256=digest(cfg),
+                 n_train=200, n_val=25, population=digest(["train", name]),
+                 holdout_sha256=digest("validation"), val_auc=0.71, val_ap=0.35)
+            for arm, cfg in plan["pair"].items() for seed in plan["goal"]["seeds"]]
+    packet = dict(schema_version="m9-pwm-pilot-feedback-v1", split="train_holdout", rows=rows,
+                  study_sha256=digest(["study", name]), graph_sha256=digest(["graph", name]),
+                  registration_sha256=digest(["registered", name]), env_id="test",
+                  protected_sha256="d"*64, trials=len(rows), card_hours=2, predictions=0,
+                  queries=0, registrable=False, promoted=False, evidence_sha256=digest(manifest),
+                  holdout_sha256=digest("validation"))
+    item = dict(arms=list(plan["pair"]), graph=packet["graph_sha256"], proposal=plan,
+                feedback=digest(packet), own_trials=len(rows), own_hours=2, trials=len(rows),
+                hours=2, queries=0)
+    return dict(packet=packet, summary=item, budget_id="example", promoted=False)
+
+
+def _reports(plan, role="same_input"):
+    rows = []
+    for arm in plan["tree_search"]["grid"]:
+        for seed in plan["seeds"]:
+            name = arm["arm"] + "_" + str(seed)
+            rows.append(dict(arm=arm["arm"], seed=seed, run_id=name, recipe_sha256=arm["recipe_sha256"],
+                             record_sha256=digest(name), val_auc=0.65,
+                             population_sha256=plan["population_sha256"],
+                             validation_sha256=plan["validation_sha256"]))
+    return dict(reference=role, inputs_sha256=plan["inputs_sha256"],
+                tuning=dict(proposal_sha256=plan["requests"][role], split="train_holdout",
+                            anchor_end=plan["tree_search"]["anchor_end"],
+                            validation_sha256=plan["validation_sha256"], trials=rows))
+
+
+@pytest.mark.parametrize("last,windows", [(15, 1), (23, 9), (24, 10)])
+def test_controls_use_exact_layout_without_execution(last, windows):
+    source = _source(last)
+    verified = {k: _batch(source, k) for k in window_search.schedules(source)["choices"]}
+    proposals = controls.bind(CODE, source, verified)
+    assert set(proposals) == set(controls.plan(CODE, source))
+    assert len(proposals["dense"]["anchors"]) == windows
+    for name, row in proposals.items():
+        assert controls.bind(CODE, source, {name: verified[name]})[name] == row
+        assert row["protocol_sha256"] == digest(controls.plan(CODE, source)[name])
+        assert row["anchors"] == [f"W{e}" for e in row["train_ends"]]
+        assert row["n_train"] == 200 and row["n_val"] == 25
+        assert row["requests"]["same_input"] != row["requests"]["frozen"]
+        assert row["test_queries"] == row["predictions"] == 0
+        assert not any(row[k] for k in ("training_authorized", "registrable", "promoted", "share_authorized"))
+        search = row["tree_search"]
+        assert search["anchor_end"] == last-4 and not search["early_stop"]
+        assert search["trials"] == 24 and search["backend"] == "cpu"
+        assert {m["arm"] for m in search["grid"]} == {
+            f"{f}_{s}" for f in ("history", "statistics", "qualified", "qualified_statistics")
+            for s in (31, 63)}
+        for model in search["grid"]:
+            assert digest(model["recipe"]) == model["recipe_sha256"]
+            assert model["recipe"]["joint"] is (len(row["train_ends"]) > 1)
+
+
+def test_matching_tree_choice_is_not_a_challenge_verdict():
+    source = _source(24)
+    verified = {"dense": _batch(source)}
+    proposal = controls.bind(CODE, source, verified)["dense"]
+    for role in ("same_input", "frozen"):
+        report = _reports(proposal, role)
+        out = controls.nominate(CODE, source, verified, "dense", report)
+        assert out["selection"] == "history_31"
+        assert out["reference"] == role and out["state"] == "draft"
+        assert not any(out[k] for k in ("training_authorized", "registrable", "promoted", "share_authorized"))
+        report["tuning"]["trials"].reverse()
+        assert controls.nominate(CODE, source, verified, "dense", report) == out
+        report["tuning"]["trials"][0]["val_auc"] = 0.7
+        assert controls.nominate(CODE, source, verified, "dense", report)["selection"] == "qualified_statistics_63"
+
+
+@pytest.mark.parametrize("bad", [
+    "views", "population", "holdout", "split", "anchor", "reference", "missing", "alias",
+    "seed", "nan", "foreign", "recipe", "extra", "layout", "moved", "changed_data",
+])
+def test_same_last_week_does_not_let_other_tree_receipts_through(bad):
+    source = _source()
+    verified = {k: _batch(source, k) for k in ("dense", "recent")}
+    pair = controls.bind(CODE, source, verified)
+    report = _reports(pair["dense"])
+    tuning = report["tuning"]
+    rows = tuning["trials"]
+    if bad == "views":
+        report["inputs_sha256"] = pair["recent"]["inputs_sha256"]
+    elif bad == "population":
+        for r in rows:
+            r["population_sha256"] = pair["recent"]["population_sha256"]
+    elif bad == "holdout":
+        tuning["validation_sha256"] = "e"*64
+        for r in rows:
+            r["validation_sha256"] = tuning["validation_sha256"]
+    elif bad == "split":
+        tuning["split"] = "test"
+    elif bad == "anchor":
+        tuning["anchor_end"] -= 1
+    elif bad == "reference":
+        report["reference"] = "frozen"
+    elif bad == "missing":
+        rows.pop()
+    elif bad == "alias":
+        rows[-1]["record_sha256"] = verified["dense"]["packet"]["rows"][1]["receipt"]
+    elif bad == "seed":
+        rows[0]["seed"] = rows[1]["seed"]
+    elif bad == "nan":
+        rows[-1]["val_auc"] = float("nan")
+    elif bad == "foreign":
+        rows[0]["record_sha256"] = rows[-1]["record_sha256"]
+    elif bad == "recipe":
+        rows[1]["recipe_sha256"] = rows[-1]["recipe_sha256"]
+    elif bad == "extra":
+        tuning["predictions"] = []
+    elif bad == "layout":
+        report = _reports(pair["recent"])
+    elif bad == "moved":
+        verified["dense"]["summary"]["proposal"]["goal"]["inputs_sha256"] = "1"*64
+    else:
+        source["data_version"] = "another"
+    with pytest.raises(Blocked):
+        controls.nominate(CODE, source, verified, "dense", report)
+
+
+@pytest.mark.parametrize("bad", ["unverified", "leak", "joint", "held", "train", "labels", "seed", "queries", "aux"])
+def test_bad_neural_summary_cannot_claim_a_matched_comparison(bad):
+    source = _source()
+    raw = _batch(source)
+    packet, summary = raw["packet"], raw["summary"]
+    if bad == "unverified":
+        packet["rows"][0]["n_train"] -= 1
+    elif bad == "leak":
+        packet["predictions"] = 1
+    elif bad == "held":
+        packet["rows"][1]["n_val"] += 1
+    elif bad == "train":
+        packet["rows"][1]["n_train"] += 1
+    elif bad == "labels":
+        summary["proposal"]["goal"]["labels"] = "test"
+    elif bad == "seed":
+        summary["proposal"]["goal"]["seeds"] = [43, 17, 29]
+    elif bad == "queries":
+        summary["queries"] = 1
+    else:
+        cfg = summary["proposal"]["pair"]["joint_E"]
+        if bad == "joint":
+            cfg["train"]["joint"] = False
+        else:
+            cfg["model"]["tasks"] = ["extra"]
+        summary["proposal"]["classes"]["recipes"]["joint_E"] = digest(cfg)
+        for r in packet["rows"]:
+            if r["arm"] == "joint_E":
+                r["recipe_sha256"] = digest(cfg)
+    if bad != "unverified":
+        summary["feedback"] = digest(packet)
+    with pytest.raises(Blocked):
+        controls.bind(CODE, source, {"dense": raw})
+
+
+def test_development_draft_does_not_depend_on_high_score_or_change_receipts():
+    source = _source()
+    raw = _batch(source)
+    before = deepcopy(raw)
+    planned = controls.plan(CODE, source)
+    protocol = controls.bind(CODE, source, {"dense": raw})["dense"]
+    assert raw == before
+    raw["packet"]["rows"][0]["val_auc"] = 0.01
+    raw["summary"]["feedback"] = digest(raw["packet"])
+    changed = controls.bind(CODE, source, {"dense": raw})["dense"]
+    assert changed["tree_search"] == protocol["tree_search"]
+    assert changed["requests"] != protocol["requests"]
+    assert changed["protocol_sha256"] == protocol["protocol_sha256"] == digest(planned["dense"])
+    with pytest.raises(Blocked):
+        controls.bind(CODE, source, {})
+
+
+def test_cli_only_accepts_complete_train_feedback(tmp_path, capsys):
+    def put(name, data):
+        path = tmp_path/name
+        path.write_text(json.dumps(data))
+        return str(path)
+    source = _source()
+    args = ["--source", put("input", source), "--code", str(CODE)]
+    assert controls.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == controls.plan(CODE, source)
+    args += ["--feedback", put("feedback", {"dense": _batch(source)})]
+    assert controls.main(args) == 0
+    draft = json.loads(capsys.readouterr().out)["dense"]
+    args += ["--reports", put("reports", _reports(draft))]
+    assert controls.main(args) == 2
+    assert "04§3" in capsys.readouterr().err
+    assert controls.main(args+["--layout", "dense"]) == 0
+    assert json.loads(capsys.readouterr().out)["selection"] == "history_31"
+    assert controls.main(args+["--layout", "recent"]) == 2
+    assert "04§3" in capsys.readouterr().err
+
+
+def test_unimplemented_history_width_is_not_a_window_count_limit():
+    with pytest.raises(Blocked, match="十二周"):
+        controls.plan(CODE, dict(_source(), history_weeks=10))
+    assert len(controls.plan(CODE, _source(36))["dense"]["anchors"]) == 22
+
+
+@pytest.mark.parametrize("key,value", [("queries", False), ("predictions", 0.0)])
+def test_query_count_is_an_integer(key, value):
+    source = _source()
+    raw = _batch(source)
+    raw["packet"][key] = value
+    raw["summary"]["feedback"] = digest(raw["packet"])
+    with pytest.raises(Blocked):
+        controls.bind(CODE, source, {"dense": raw})
