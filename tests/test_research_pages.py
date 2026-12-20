@@ -937,3 +937,46 @@ def test_branch_navigation_covers_every_question_once_and_uses_registered_primar
     assert "r.info.stop||!r.info.verified" in entry
     assert "r.design[2]" in entry and "treeDifferences(r.info,arm)" in entry
     assert "等待强树配对" in entry and "Math.max" not in entry
+
+
+def _path_rows(name):
+    """只读取独立登记的取舍表。这个表不能带入种子成绩，也不能扩大候选范围。"""
+    root, _ = _follow_plan()
+    js = pages.read(root / "viewer.js").decode()
+    body = js.split("const "+name+"=", 1)[1].split("\n]", 1)[0]+"]"
+    return json.loads(body.replace("'", '"'))
+
+
+def test_research_path_never_substitutes_an_ablation_for_the_primary():
+    """04 §4。图中同批可有一项停止、一项保留，须分别指向自己的配方和对照。"""
+    main = _path_rows("researchDecisions")
+    extra = _path_rows("reusedRecipes")
+    _, plans = _follow_plan()
+    assert [(r[0], r[1]) for r in main[:3]] == [("pilot", "S"), ("bridge", "M"), ("grouping", "G")]
+    assert len(main) == len(set(row[0] for row in main))
+    assert [(k, tag) for k, tag, *_ in main[3:]] == [
+        (plan["key"], plan["design"][2][1]) for plan in plans[:len(main)-3]]
+    labels = {p["key"]: {row[1] for row in p["design"]} for p in plans}
+    labels.update(pilot={"S", "J", "N"}, bridge={"M", "S"}, grouping={"G", "N"})
+    for key, arm, title, ref, reason in main + extra:
+        assert {arm, ref} <= labels[key] and arm != ref and title and reason
+    assert [(r[0], r[1]) for r in extra] == [("pilot", "N"), ("windows", "D1"), ("volume", "AV")]
+    assert len({tuple(x[:2]) for x in main + extra}) == len(main)+len(extra)
+    assert ("refine", "RR", "N") in [(r[0], r[1], r[3]) for r in main]
+
+
+def test_research_path_separates_execution_from_research_evidence():
+    """07 §5.4。停发、待核验与研究上停止追加不能共用标记。换回执不得沿用回顾。"""
+    root, _ = _follow_plan()
+    js = pages.read(root / "viewer.js").decode()
+    block = js.split("function pathRounds(){", 1)[1].split("function researchTopics(){", 1)[0]
+    for condition in ("pairable=treeEligible(info)", "reviewMatches:!!treeDifferences(info,design[2][0])",
+                      "info.stop?'halt'", "r.known&&decision", "state:fresh?'end':r.state",
+                      "r?.known&&r.arms[tag]&&r.arms[ref]", "carry.length===3", "joined&&!future",
+                      "if(!n.known||!n.ref)", "a.length!==seeds.length", "v.seed!==seeds[i]",
+                      "treeDifferences(n.info,n.arms[n.tag])", "pathDelta(n,reference)"):
+        assert condition in block
+    assert "data-fork=" in block and "aria-pressed=" in block and "routes/map/" in block
+    assert "study.groups.filter(q=>q.style===style)" in block
+    assert "pathCallout(key)" in js and "content=researchMap(false,p)" in js
+    assert "currentPath.startsWith('routes/map')" in js
