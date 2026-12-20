@@ -436,6 +436,32 @@ def contrast_proposal(directory):
     return _matched(old, CONTRAST_MAIN, CONTRAST_PARENT, main, CONTRAST_CONTROLS, contrasts)
 
 
+# 04 §4：以重复使用一种权重控制参数量。第二次同期交互从前一次输出中选取查询键和值。
+REFINE_PARENT = CONTRAST_PARENT
+REFINE_MAIN = "pwm_refine_both"
+REFINE_CONTROLS = {"pwm_refine_" + mode: dict(pwm_refine=mode)
+                   for mode in ("keys", "values", "neither", "global")}
+
+
+def refine_proposal(directory):
+    """比较相同的两个计算深度，仅改变第二次组间注意力是否使用更新后的查询键和值。"""
+    old = contrast_proposal(directory)
+    require(REFINE_PARENT in (CONTRAST_PARENT, CONTRAST_MAIN), "04 §4：二次注意力必须来自上轮保留范围")
+    base = old["pair"][REFINE_PARENT]
+    require(base["model"].get("pwm_refine", "off") == "off" and base["model"]["n_layers"] == 1
+            and base["model"]["pwm"] == "factored" and base["model"]["pwm_causal"]
+            and not base["model"]["pwm_state"], "04 §4：只复用完整的单层因果分解块")
+    main = dict(base["model"], pwm_refine="both")
+    keys, values, neither, shared = REFINE_CONTROLS
+    contrasts = dict(revisit=[REFINE_MAIN, neither], original=[REFINE_MAIN, REFINE_PARENT],
+                     refresh_with=[REFINE_MAIN, values], refresh_alone=[keys, neither],
+                     contents_with=[REFINE_MAIN, keys], contents_alone=[values, neither],
+                     resolved=[REFINE_MAIN, shared], global_only=[shared, neither],
+                     depth_control=[neither, REFINE_PARENT],
+                     capacity=[REFINE_MAIN, "joint_J"], incumbent=[REFINE_MAIN, "joint_E"])
+    return _matched(old, REFINE_MAIN, REFINE_PARENT, main, REFINE_CONTROLS, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return contrast_proposal(code / "recipes")
+    return refine_proposal(code / "recipes")

@@ -46,6 +46,8 @@
 
 [第 12 轮回顾](yambda-12.md) · [第 13 轮跨周差分对照](contrast.md)
 
+[第 13 轮回顾](yambda-13.md) · [第 14 轮二次交互对照](refine.md)
+
 ## 机制差异
 
 | 路径 | M4 逐列网络及 smoke | 登记的 E / J | PWM 监督原型 |

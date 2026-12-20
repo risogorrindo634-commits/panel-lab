@@ -323,6 +323,8 @@ class PwmMixer(DomainMixer):
             record.update(version=11, paths=c.pwm_paths)
         if c.pwm_contrast != "off":
             record.update(version=12, contrast=c.pwm_contrast, recent_weeks=4)
+        if c.pwm_refine != "off":
+            record.update(version=13, refine=c.pwm_refine, shared_passes=2)
         return record
 
     def _edges(self, edges):
@@ -513,9 +515,24 @@ class _Block(nn.Module):
         # 组特有权重和内容都保留。仅在加到残差之前将各组的消息平均，作为去掉定向传递的对照。
         return message.mean(dim=2, keepdim=True) if mode == "pooled" else message
 
-    def forward(self, x, blocked):
+    def _second_field(self, current, original):
+        """04 §4：第二次同期交互。所有臂都保留第一次输出到第二次的残差和梯度。"""
+        mode = self.cfg.pwm_refine
+        if mode == "global":
+            # 只共享每周的平均改变量。初始组别差异仍保留，不能用更新后的均值直接替换。
+            keys = values = original + (current - original).mean(dim=2, keepdim=True)
+        else:
+            keys = current if mode in ("both", "keys") else original
+            values = current if mode in ("both", "values") else original
+        b, p, t, d = current.shape
+        return self.field(keys.reshape(b * p, t, d), values=values.reshape(b * p, t, d)).reshape(b, p, t, d)
+
+    def forward(self, x, blocked, *, original=None):
         b, p, t, d = x.shape
-        x = x + self.field(x.reshape(b * p, t, d)).reshape(b, p, t, d)
+        if original is None:
+            x = x + self.field(x.reshape(b * p, t, d)).reshape(b, p, t, d)
+        else:
+            x = x + self._second_field(x, original)
         if self.cfg.pwm == "block":
             x = x + self.bridge(x.reshape(b, p * t, d), blocked).reshape(b, p, t, d)
         elif self.cfg.pwm_axis != "off":
@@ -538,6 +555,8 @@ class PwmBody(nn.Module):
         self.blocks = nn.ModuleList(_Block(cfg, periods) for _ in range(cfg.n_layers))
         self.final = nn.LayerNorm(cfg.d_model)
         self.tokens = groups + int(cfg.pwm_state)
+        if cfg.pwm_refine != "off" and groups < 2:
+            raise ModelError("04 §4：二次组间注意力至少需要两个可区分的字段组")
         axis = torch.arange(periods)
         if cfg.pwm == "block":
             axis = axis.repeat_interleave(self.tokens)
@@ -564,6 +583,9 @@ class PwmBody(nn.Module):
         if self.cfg.pwm_contrast != "off":
             # 两个半头分数阵各多一次归一化。记录其元素总量，不推算分配器峰值。
             cost["extra_softmax_cells_per_layer"] = batch_size * self.cfg.n_heads * tracks * p ** 2
+        if self.cfg.pwm_refine != "off":
+            cost["shared_passes"] = 2
+            cost["body_macs_per_user"] *= 2
         return cost
 
     def forward(self, groups: torch.Tensor) -> torch.Tensor:
@@ -571,6 +593,10 @@ class PwmBody(nn.Module):
         if self.state is not None:
             x = torch.cat([x, self.state.expand(*x.shape[:2], 1, -1)], dim=2)
         x = x + self.position[None, :, None, :]
+        original = x if self.cfg.pwm_refine != "off" else None
         for block in self.blocks:
             x = block(x, self.blocked)
+        if self.cfg.pwm_refine != "off":
+            # 不复制权重，也不叠加第二份位置向量。两个深度共享同一个因果掩码。
+            x = self.blocks[0](x, self.blocked, original=original)
         return self.final(_state(x, self.state is not None, self.cfg.pwm_readout_mean))

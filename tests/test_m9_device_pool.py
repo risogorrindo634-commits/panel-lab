@@ -14,7 +14,7 @@ from test_m9_pwm_training import bridge_round, export, nodes, _wave
 from tools.mandate import apply
 
 
-def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False):
+def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False):
     raw = [dict(host="a", slot="cpu")]
     raw.extend(dict(host=h, slot=i) for h in ("a", "b") for i in range(8))
     root = Path(__file__).resolve().parents[1]
@@ -23,6 +23,8 @@ def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=Fal
         plan = dict(pwm_pilot.outline(pair, initial=True), pair=pair)
     elif bridge:
         plan = pwm_pilot.bridge_proposal(root)
+    elif contrast:
+        plan = pwm_pilot.contrast_proposal(root/"recipes")
     elif paths:
         plan = pwm_pilot.paths_proposal(root/"recipes")
     elif volume:
@@ -68,8 +70,8 @@ def test_authorized_family_includes_new_candidate_but_not_training_change():
     plan = pwm_pilot.proposal(Path(__file__).resolve().parents[1])
     family = device_pool.plan_family(plan)
     updated = deepcopy(plan)
-    updated["pair"][pwm_pilot.CONTRAST_PARENT]["model"]["pwm"] = "block"
-    updated["goal"]["primary"] = pwm_pilot.CONTRAST_PARENT
+    updated["pair"][pwm_pilot.REFINE_PARENT]["model"]["pwm"] = "block"
+    updated["goal"]["primary"] = pwm_pilot.REFINE_PARENT
     assert family == device_pool.plan_family(updated)
     assert schema.digest(plan) != schema.digest(updated)
     for key, value in (("seeds", [1, 2, 3]), ("task", "other"), ("labels", "test")):
@@ -81,7 +83,7 @@ def test_authorized_family_includes_new_candidate_but_not_training_change():
     assert family != device_pool.plan_family(other)
     for key in ("pwm", "input_layer"):
         other = deepcopy(plan)
-        other["pair"][pwm_pilot.CONTRAST_PARENT]["model"][key] = "invalid"
+        other["pair"][pwm_pilot.REFINE_PARENT]["model"][key] = "invalid"
         with pytest.raises(core.LaunchError):
             device_pool.plan_family(other)
 
@@ -401,6 +403,7 @@ def test_prior_workload_cannot_be_relabelled_or_revived(tmp_path):
 _FOLLOWUP = {
     "windows": (pwm_pilot.window_proposal, "grouping", 24, "pwm_level1", {"span_interaction"}),
     "grid": (pwm_pilot.grid_proposal, "windows", 18, pwm_pilot.GRID_FIXED, set()),
+    "refine": (pwm_pilot.refine_proposal, "contrast", 24, "pwm_refine_global", {"refine_interaction"}),
     "contrast": (pwm_pilot.contrast_proposal, "paths", 24, "pwm_contrast_spaced", {"contrast_interaction"}),
     "paths": (pwm_pilot.paths_proposal, "volume", 24, "pwm_paths_self_point", {"paths_interaction"}),
     "volume": (pwm_pilot.volume_proposal, "axis", 24, "pwm_volume_sorted", {"volume_interaction"}),
@@ -415,7 +418,7 @@ _FOLLOWUP = {
 @pytest.fixture(params=_FOLLOWUP)
 def followup_round(request, monkeypatch):
     """验收保留旧版计划。只有在复算旧版时才替换入口。"""
-    if request.param != "contrast":
+    if request.param != "refine":
         factory = _FOLLOWUP[request.param][0]
         monkeypatch.setattr(pwm_pilot, "proposal", lambda code: factory(code/"recipes"))
     return request.param

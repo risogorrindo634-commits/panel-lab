@@ -78,6 +78,22 @@ def _check(net, other, batch):
     require(torch.isfinite(gradient).all().item() and (history == 0) == local
             and gradient[:, -1].abs().max().item() > 0, "04 §2：状态主体的历史通路与配方不符")
     checks = {}
+    if net.cfg.pwm_refine != "off":
+        # 04 §4：从第二次同期注意力的两组输入直接复算。逐一排除只改配方名或仍执行一次。
+        with torch.no_grad():
+            mode = net.cfg.pwm_refine
+            layer = net.body.blocks[0]
+            before = groups.detach() + net.body.position[None, :, None, :]
+            after = layer(before, net.body.blocked)
+            shared = before + (after - before).mean(dim=2, keepdim=True)
+            key = shared if mode == "global" else before if mode in ("values", "neither") else after
+            value = shared if mode == "global" else before if mode in ("keys", "neither") else after
+            expected = layer.field(key.flatten(0, 1), values=value.flatten(0, 1)).reshape_as(after)
+            delta = (expected - layer._second_field(after, before)).abs().max().item()
+            single = net.body.final(after.mean(dim=2))
+            require(delta <= 1e-5 and not torch.equal(single, net.body(groups.detach())),
+                    "04 §4：二次交互的输入有误或重复计算没有生效")
+            checks["refine_error"] = delta
     if net.cfg.pwm_contrast != "off":
         # 04 §4：用全零打分核对本轮的符号、支持位置与前四周回退。先构造独立的解析参照。
         mode = net.cfg.pwm_contrast
@@ -108,11 +124,13 @@ def _check(net, other, batch):
                 future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0)
 
 
-def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False):
+def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False):
     """两条路径同一初始化、同一输入。计时不含初始化和向主机复制。"""
     # 04 §4：只接受所选计划内的状态模型。历史配方名称不能替代本轮实物。
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast)) <= 1, "04 §4：一次只能检查一份计划")
-    if contrast:
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine)) <= 1, "04 §4：一次只能检查一份计划")
+    if refine:
+        pair = pwm_pilot.refine_proposal(directory)["pair"]
+    elif contrast:
         pair = pwm_pilot.contrast_proposal(directory)["pair"]
     elif paths:
         pair = pwm_pilot.paths_proposal(directory)["pair"]
@@ -211,6 +229,7 @@ if __name__ == "__main__":
     parser.add_argument("--recipes", type=Path, required=True)
     parser.add_argument("--arm", required=True, help="所选计划内的状态模型名称")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--refine", action="store_true", help="复用因果层的二次字段交互")
     version.add_argument("--contrast", action="store_true", help="长期水平与短期突变注意力对照")
     version.add_argument("--paths", action="store_true", help="逐列时间编码与跨周注意力对照")
     version.add_argument("--volume", action="store_true", help="锚点计数读出对照")
@@ -224,4 +243,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="核对分组对照，默认核对第二轮")
     args = parser.parse_args()
     print(canonical(probe(args.recipes, args.arm, grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine)).decode())
