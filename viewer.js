@@ -1134,13 +1134,51 @@ function memoryUse(spec,runs,checked,labels){
    const base=checked.get(key)
    const link=a(memoryPath(key),healthTitle(base))
    const name=safe(labels[left]+' − '+labels[right])
-   if(!runs.verified)return [link,name,runs.stop?'技术中止':'已登记 · 等待整批核验','—','—']
+   if(!runs.verified||runs.stop)return [link,name,runs.stop?'技术中止':'已登记 · 等待整批核验','—','—']
    const paired=seeds.map(s=>[left,right].map(arm=>runs.rows.find(r=>r.arm===arm&&r.seed===s)))
    const avg=k=>paired.reduce((v,[l,r])=>v+l[k]-r[k],0)/paired.length
    return [link,name,'已按登记完成复验',signed(avg('val_auc')),signed(avg('val_ap'))]
  })
  return table(['来源','复验配对','核对状态','本批 ΔAUC','本批 ΔAP'],line)+
    sub('仅列提案阶段明确采用的配对。执行完成只表示按计划做了对照，不能据此认定假设成立。')
+}
+
+// 04 §4。只回看同一数据集、末期、任务与发布版本的更早排布。
+// 各批在本批内相减，不能把另一批的配对当成本批用过的历史依据。
+function previousLayout(spec,definitions,get){
+ const i=definitions.studies.indexOf(spec)
+ if(i<1||!spec.memory?.use?.length)return null
+ const [dataset,,weeks]=definitions.preparations[spec.prep]
+ for(let j=i-1;j>=0;j--){
+   const old=definitions.studies[j]
+   const [data,,ends]=definitions.preparations[old.prep]
+   if(data!==dataset||ends.at(-1)!==weeks.at(-1)||
+      !['version','release','design','primary','task'].every(k=>old[k]===spec[k]))continue
+   const entry=get(old.key)
+   // 证据缺口不能跳过，以免展示更早且无关的方向。
+   if(!entry?.run.verified||entry.run.stop||entry.run.study!==old.study||!old.audit)return null
+   return entry
+ }
+ return null
+}
+
+function memoryDirections(rows,left,right){
+ const values=seeds.map(s=>[left,right].map(arm=>rows.find(r=>r.seed===s&&r.arm===arm)))
+ const directions=k=>values.map(([l,r])=>l[k]>r[k]?'+':l[k]<r[k]?'−':'0').join(' ')
+ return directions('val_auc')+' / '+directions('val_ap')
+}
+
+function priorEvidence(spec,run,labels){
+ const prior=previousLayout(spec,systemCatalog,sysItem)
+ if(!prior)return ''
+ const link=a('pwm/window-study/'+prior.spec.key,sysPrep(prior.spec.prep))
+ const rows=spec.memory.use.map(([,left,right])=>[
+   safe(labels[left]+' − '+labels[right]),memoryDirections(prior.run.rows,left,right),
+   run.stop?'技术中止':run.verified?memoryDirections(run.rows,left,right):'待核验'])
+ return '<h3>上一排布的对照方向</h3><p>回看 '+link+'。每组先看 AUC，再看 AP，依次列出种子 '+
+   seeds.join('、')+'。正号表示左侧较高，负号表示较低，0 表示持平。</p>'+
+   table(['本次选用','上一排布','本次排布'],rows)+
+   sub('仅在各批内部配对。训练行与步数随窗口改变，方向相同也不能证明跨期复现。')
 }
 
 function windowRecall(item){
@@ -1168,7 +1206,7 @@ function windowRecall(item){
    '<p>检索按提案的配置和对照匹配，下面的结论来自各自原始轮次，不计为这个窗口的新发现。</p>'+
    '<div class="rm-sources">'+hits+'</div></section>'+
    '<section class="paper rh-section rm-lead">'+healthPanelTitle('02','这次实际采用了什么',a('pwm/window-study/'+spec.key,'查看执行矩阵 →'))+
-   memoryUse(spec,run,byKey,labels)+'<p class="rh-foot">'+status+' · '+
+   memoryUse(spec,run,byKey,labels)+priorEvidence(spec,run,labels)+'<p class="rh-foot">'+status+' · '+
    a('decisions/window-study/'+spec.key,'核对研究取舍')+'　'+a('system-monitor/'+spec.key,'系统监控')+'</p>'+
    details('核对检索和提案','<p>检索摘要 '+code(note.retrieval)+'</p><p>提案摘要 '+code(spec.proposal)+'</p>'+
    ext(repo+'/blob/main/doc/research/memory.md','登记与核对方法'))+'</section></div>'
@@ -1654,6 +1692,26 @@ function healthCorrection(d){
    '<button class="rh-choose" type="button" id="rh-choose">选中全文</button>')
 }
 
+// 在五窗的可比范围外提示新排布。仅用本批次结算，不进入旧范围的趋势和风险分母。
+function healthWindows(){
+ if(!monitorData?.batches.length)return ''
+ const list=monitorData.batches.map((_,i)=>sysItem(systemCatalog.studies[i].key)).reverse()
+ const latest=list[0]
+ const line=list.map(({run,spec,q})=>{
+   const n=q.settled+q.failed
+   const use=spec.memory?.use
+   const adopted=use?use.length+' 组':'未登记'
+   return [a('pwm/window-study/'+spec.key,sysPrep(spec.prep)),safe(spec.version),
+     sysState(run),n+' / '+run.rows.length,n?num(q.cost,3):'—',
+     a(memoryPath(spec.key),adopted+' →'),a('decisions/window-study/'+spec.key,'复盘')]
+ })
+ return '<details class="rh-window-note"><summary>另有 '+list.length+' 批独立窗口实验 · '+
+   sysPrep(latest.spec.prep)+' 已结算 '+(latest.q.settled+latest.q.failed)+' / '+latest.run.rows.length+
+   '</summary><p>以下各批的监督行不同，单独看本批的配对证据。卡时包含失败。采纳数只统计出结果前明确登记的历史对照。</p>'+
+   table(['研究范围','契约','进度','结算','卡时','记忆采纳','决策'],line,'rh-grid')+
+   '<p>这些批次未并入五窗趋势、成本或风险统计，换窗训练也不计作跨期复现。</p></details>'
+}
+
 function healthPage(key,range){
  if(key==='memory')return memoryPage(range)
  const {analysis:d,span,series}=healthSelection(key,range)
@@ -1667,7 +1725,7 @@ function healthPage(key,range){
  const sub='训练内留出 · '+d.scope.dataset+' · 契约 '+d.scope.contract+' · '+healthRange(d.rounds)
  const brief=healthCorrection(d)
  const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / '+sub,title,'',healthControls(series,d,span))+
-   other+healthStatusList(d,series)+healthOverview(d)+
+   other+healthWindows()+healthStatusList(d,series)+healthOverview(d)+
    '<a class="rm-entry" href="#research-health/memory"><b>研究记忆</b><span>回看一轮提案能参考哪些旧证据，之后怎样取舍</span><strong>按轮追溯 →</strong></a>'+
    healthSignals(d)+
    '<div class="rh-correction">'+brief+'</div>'+healthDirections(d)+healthTrends(d)+healthCosts(d)+
@@ -1697,8 +1755,8 @@ function healthEvents(main){
  })
 }
 
-const systemCatalog={"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]],["vk_lsvd","disjoint_targets",[12,16,20]],["vk_lsvd","recent",[17,18,19,20]]],"studies":[{"audit":null,"design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","memory":{"retrieval":"549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f","use":null,"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"}]};
-const windowMemory=[{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3}];
+const systemCatalog={"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]],["vk_lsvd","disjoint_targets",[12,16,20]],["vk_lsvd","recent",[17,18,19,20]]],"studies":[{"audit":"74d7f100ec93662556d394790dfe00d02fcb7d0db0ba0cc90443ce395b2ac65e","design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","memory":{"retrieval":"549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f","use":null,"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"},{"audit":null,"design":"weekpair","diagnostic_until":0,"interval":300,"key":"y3","memory":{"retrieval":"8509ff6a4bc2f9bbaf10df69df2da46ab62de28f3a0806212f62abecf26ed3fe","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":2,"primary":"pwm_volume_delta1","proposal":"2323c9f58cc87ce3aa69d74f23d70e22d696c720b1543ed3b2694b4652447aed","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"3eaa2473dae6d809f58113b650686efb070543708de3a375875556af1ebc1448","task":"drop_50","version":"1.6"}]};
+const windowMemory=[{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3},{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3}];
 // 07§5.4。只统计离线摘录中实际可观测的卡和实际覆盖的进程区间，不补零。
 const systemMonitor=(()=>{
  const assert=ok=>{if(!ok)throw Error('系统观测与登记、时间或历史不符')}
@@ -1949,12 +2007,35 @@ function sysQueue(item){
    <span>在途 <b>${q.started}</b></span><span>结算 <b>${completed} / ${run.rows.length}</b></span>
    <span>失败 <b>${q.failed}</b></span><span>已结算 <b>${completed?num(q.cost,3):'—'}</b> 卡时</span></div>`
 }
+// 04 §4。沿用冻结的配对与交互项，不给切换后的窗口借用老样本的步数、参数量或强树。
+function windowPairs(run,design,spec){
+ if(!run.verified||run.stop)return ''
+ const origin=plans.find(p=>p.key===spec.design)
+ const trial={info:run,design,contrasts:origin.contrasts}
+ const pairs=pairedRows(trial)
+ const means=roundMeans(trial).map(({k,desc,auc,ap,cost,peak},i)=>[
+   safe(k),safe(desc),num(auc),num(ap),run.rows.find(r=>r.arm===design[i][0]).parameters,
+   num(peak,2),num(cost,3)])
+ return `<h2>同批单网对照</h2>${sub('固定末轮，三次独立训练取指标均值。每次训练 '+run.rows[0].expected_steps+' 步。显存取三个种子中框架分配量的最大峰值。设备整体 HBM 占用见系统监控。')}
+ ${table(['配置','机制','AUC','AP','参数量','峰值 GiB','总卡时'],means)}
+ <h2>预登记的比较与交互</h2>${sub('每个种子单独比较，变化方向同时检查三个种子的 AUC 和 AP。所有差值都来自这个窗口组合。')}
+ ${table(['对照','指标',...seeds.map(s=>'种子 '+s),'平均差','六项方向'],pairs)}`
+}
+function windowMain(item){
+ const {run,spec}=item
+ if(!run.verified||run.stop)return ''
+ const design=plans.find(p=>p.key===spec.design).design
+ const contrasts=[['VD','AV'],['AV','N'],['D1','A1']]
+ const rows=pairedRows({info:run,design,contrasts})
+ return `<p>有效总量上增加差分，VD 对 AV 平均 ΔAUC ${rows[0][5]}、ΔAP ${rows[1][5]}，六项${rows[0][6]}。总量读出 AV 对组均值 N 六项${rows[2][6]}。单周差分 D1 对两周水平 A1 六项${rows[4][6]}。</p>
+ <p>同范围强树与跨期证据尚未齐备，不能判断 +0.200 挑战是否通过。</p>`
+}
 function windowProgress(){
  const item=sysItem(),{spec,run,q}=item
  return `<div class="route-progress"><div class="route-meta">${sysState(run)}<span>测试查询 ${run.queries} 次</span>
  <time datetime="${safe(run.date)}">${routeClock(run)} 北京时间</time></div>
  ${progressLine(sysPrep(spec.prep)+'已结算',q.settled+q.failed,run.rows.length)}
- <p>窗口改变后，VD 相对 AV 的差分收益是否稳定？在途 ${q.started} 项，排队 ${q.queued} 项。比较只在本批训练内留出进行。</p>
+ ${windowMain(item)||`<p>窗口改变后，VD 相对 AV 的差分收益是否稳定？在途 ${q.started} 项，排队 ${q.queued} 项。比较只在本批训练内留出进行。</p>`}
  <p>${a('pwm/window-study/'+spec.key,'窗口复验 →')}　${a('system-monitor/'+spec.key,'系统监控')}　${a('pwm/weekpair','原五窗证据')}</p></div>`
 }
 function windowPage(k){
@@ -1969,7 +2050,7 @@ function windowPage(k){
      num(r.val_auc)+' / '+num(r.val_ap):pilotState[r.state]),
      rows.some(r=>r.card_hours!=null)?num(rows.reduce((s,r)=>s+(r.card_hours??0),0),3):'—']
  })
- const base='窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。原五窗强树未在这个窗口范围重建，暂不报告对树收益。'
+ const base='窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。当前快照缺少该范围的配对强树，暂不报告对树收益。'
  const contrasts=run.verified?windowPairs(run,design,spec):tip('只显示执行进度',
    '完整回传核验前不展示任何单次指标。失败尝试的结算卡时计入成本。')
  return `<section class="sys">${intro('用户状态演化模型 · 训练内留出','窗口复验',base)}
@@ -1979,23 +2060,12 @@ function windowPage(k){
  <p>${a(memoryPath(spec.key),'研究记忆 · 检索到的对照与实际采纳 →')}</p>
  ${sysQueue(item)}
  <p class="note">队列更新于 ${stamp(run.date)} 北京时间。在途包括数据准备和等待核账，测试查询 ${run.queries} 次。</p>
- ${contrasts}
+ ${windowMain(item)}${contrasts}
  <div class="linehead"><h2>逐种子记录</h2>${a('pwm/weekpair','五窗实验设计 →')}</div>
  ${table(['配置',...seeds.map(s=>'种子 '+s+(run.verified?' · AUC / AP':'')),'结算卡时'],matrix)}
  ${details('登记与核对依据',`<p>代码 ${ext(repo+'/tree/'+spec.release,spec.release.slice(0,10))}</p>
  <p>提案摘要 ${code(spec.proposal)}</p><p>任务图摘要 ${code(run.study)}</p>`)}
  </section>`
-}
-function windowPairs(run,design,spec){
- const primary=run.rows.filter(x=>x.arm===spec.primary)
- const summary=design.filter(([arm])=>arm!==spec.primary).map(([arm,label])=>{
-   const rows=run.rows.filter(x=>x.arm===arm)
-   const diff=(name,i)=>primary[i][name]-rows[i][name]
-   const mean=name=>seeds.reduce((s,_,i)=>s+diff(name,i),0)/seeds.length
-   return ['VD 对 '+safe(label),...seeds.map((_,i)=>signed(diff('val_auc',i))),signed(mean('val_auc')),signed(mean('val_ap'))]
- })
- return `<h2>主候选与配对对照</h2>${sub('只汇总同批已核验的种子差值。没有时间外或锁定判定。')}
- ${table(['配置',...seeds.map(s=>s+' · ΔAUC'),'平均 ΔAUC','平均 ΔAP'],summary)}`
 }
 function systemTeaser(){
  const item=sysItem()
@@ -2161,6 +2231,7 @@ function windowDecision(key){
  <p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
  <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>
  <p>本批提案摘要 ${code(spec.proposal)} · 种子 ${seeds.join('、')}</p>
+ ${windowMain({spec,run})}
  ${details('展开执行证据与限制',summary+sub('仅记录执行端已核验的训练内留出结果。决策记录尚未回传时不从页面推断继续或停止。'))}
  <p>${a('timeline/window-study/'+spec.key,'查看这一批的逐项记录 →')}　${a('system-monitor/'+spec.key,'系统监控 →')}</p></section>`
 }

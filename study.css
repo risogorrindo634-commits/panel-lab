@@ -1256,6 +1256,10 @@ p.tree-line span,.tree-wait{font:14px/1.65 var(--sans);color:var(--soft)}
 .rm-previous p,.rm-previous b{color:var(--ink)}
 .rm-previous p{font-size:14px;margin-top:5px}
 
+.rh-window-note{margin:14px 0 22px;border-block:1px solid var(--fine);padding:14px 0;line-height:1.6}
+.rh-window-note summary{font-size:15px;color:var(--fern);cursor:pointer}
+.rh-window-note p{font-size:14px;color:var(--soft);margin:12px 0}
+
 /* 07§5。主导航与训练记录在窄屏上允许换行，表格自行横向滚动。 */
 .mast a[data-page="research-health"]:before{content:"";height:16px;width:1px;background:var(--fine);position:absolute;left:clamp(-27px,-1.65vw,-10px)}
 .process-tabs{display:flex;align-items:center;gap:3px;padding:4px;border-radius:12px;background:var(--shade);max-width:100%}
