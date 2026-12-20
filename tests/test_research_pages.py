@@ -661,10 +661,10 @@ def test_linked_topics_are_bounded(monkeypatch):
     """07 §5.4：每一项新实验都必须绑定研究问题。超过已列出的问题数时拒绝。"""
     import hashlib
     _, plans = _follow_plan()
-    for n in [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 0, True]:
+    for n in [*range(1, pages.TOPIC_COUNT + 2), 0, True, 1.5]:
         raw = json.dumps([dict(plans[0], topic=n)], ensure_ascii=False).encode()
         monkeypatch.setattr(pages, "PLAN_DIGEST", hashlib.sha256(raw).hexdigest())
-        if n in (7, 8, 9, 10, 11, 12, 13, 14, 15):
+        if type(n) is int and 1 <= n <= pages.TOPIC_COUNT:
             assert pages._plans(raw)[0]["topic"] == n
         else:
             with pytest.raises(ValueError):
@@ -774,6 +774,26 @@ def test_attention_results_are_bound_to_the_axis_reports_and_not_the_selected_we
     assert "https://huggingface.co/blog/qwen4" in js and "没有参加这次 Yambda 训练" in js
 
 
+def test_model_names_and_first_appearance_in_tree_summary():
+    """04 §3、§4。按批次核对强树，对重复的配方不重复计数，不能把消融成绩替换主候选。"""
+    root, plans = _follow_plan()
+    ref = pages._tree_reference(pages.read(root / "tree-reference.json"), plans)
+    js = pages.read(root / "viewer.js").decode()
+    summary = js.split("function trainingTreeTally(){", 1)[1].split("function trainingTreeEvidence(){", 1)[0]
+    for test in ("run.study!==study", "!treeEligible(run)", "info[2][0]!==primary", "treeDifferences(run,arm)",
+                 "seen.get(arm).trace!==trace", "arm===primary", "primaries!==matched.length", "r.gain>0.200",
+                 "r.delta.every(x=>x>0)"):
+        assert test in summary
+    assert ".sort(" not in summary and ".toFixed(" not in summary
+    assert "+note+trainingTreeEvidence()" in js
+    # 第 2、3 轮另有固定结构。其余已对齐的轮次必须按首见次序逐项标记同名参数与代号。
+    first = {}
+    for plan in plans[:len(ref["coverage"])-2]:
+        for arm, tag, _, parameters in plan["design"]:
+            assert first.setdefault(arm, (tag, parameters)) == (tag, parameters)
+    assert "pwm_mean" in first and {"joint_E", "joint_J"} <= first.keys()
+
+
 def test_strong_tree_holdout_is_only_paired_after_verification():
     """04 §3–4。对照只来自原先选参聚合。同名模型、错配轮次、未通过核验的整批都不能借分。"""
     from rsi import first_round
@@ -852,3 +872,13 @@ def test_home_topics_show_the_latest_run_only_and_link_to_unexecuted_hypotheses(
     route = js.split("function directionsHome(){", 1)[1].split("const treeSource=", 1)[0]
     assert route.index("researchHome()") < route.index('class="path-grid"')
     assert [p["topic"] for p in plans[:8]] == [1, 2, 3, 4, 5, 7, 8, 12]
+
+
+def test_weekpair_has_its_own_topic_and_original_evidence():
+    """04 §4。提案须列出原始证据与反例。进度由服务交付的快照决定。"""
+    root, _ = _follow_plan()
+    js = pages.read(root / "viewer.js").decode()
+    proposals = js.split("const studies=[", 1)[1].split("\n]", 1)[0]
+    assert proposals.count("\n ['") == pages.TOPIC_COUNT >= 16
+    assert "['总量与周变化','已知有效播放总量" in proposals
+    assert "单项差值不能相加" in proposals and "doc/pwm/yambda-11.md" in proposals
