@@ -970,7 +970,7 @@ def test_research_path_never_substitutes_an_ablation_for_the_primary():
         assert {arm, ref} <= labels[key] and arm != ref and title and reason
     assert [(r[0], r[1]) for r in extra] == [("pilot", "N"), ("windows", "D1"), ("volume", "AV")]
     assert len({tuple(x[:2]) for x in main + extra}) == len(main)+len(extra)
-    assert ("refine", "RR", "N") in [(r[0], r[1], r[3]) for r in main]
+    assert {("refine", "RR", "N"), ("weekpair", "VD", "AV")} <= {(r[0], r[1], r[3]) for r in main}
 
 
 def test_research_path_separates_execution_from_research_evidence():

@@ -746,8 +746,8 @@
           ]
         ],
         "stop": null,
-        "reviewed": false,
-        "action": null,
+        "reviewed": true,
+        "action": "pause",
         "repeat": {}
       }
     }
