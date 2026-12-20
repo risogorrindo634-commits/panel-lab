@@ -20,13 +20,13 @@ def _source(last=23):
                 negatives_observable={str(e): True for e in range(11, last-3)})
 
 
-def _batch(source, name="dense"):
+def _batch(source, name="dense", *, factory=pwm_pilot.weekpair_proposal):
     manifest = (window_capacity.manifest(source) if name == "capacity"
                 else window_search.schedules(source)["choices"][name])
     scope = {k: manifest[k] for k in ("dataset", "task", "train_ends")}
     scope.update(route="pwm-public-v1", evidence_sha256=digest(manifest),
                  inputs_sha256=digest(["views", name]))
-    plan = pwm_pilot.for_training_windows(pwm_pilot.weekpair_proposal(CODE/"recipes"), scope)
+    plan = pwm_pilot.for_training_windows(factory(CODE/"recipes"), scope)
     rows = [dict(arm=arm, seed=seed, fingerprint=digest(["job", arm, seed, name]),
                  receipt=digest(["receipt", seed, arm, name]), recipe_sha256=digest(cfg),
                  n_train=200, n_val=25, population=digest(["train", name]),
@@ -346,3 +346,60 @@ def test_measurement_command(tmp_path, capsys):
         window_capacity.main(["--source", str(source), "--feedback", str(feedback)])
     window_capacity.main(["--source", str(source), "--code", str(CODE), "--feedback", str(feedback)])
     assert json.loads(capsys.readouterr().out) == window_capacity.review(CODE, _source(24), _measurement(_source(24)))
+
+def _single_inputs():
+    source = dict(_source(24), dataset="vk_lsvd")
+    batch = _batch(source, "capacity", factory=pwm_pilot.boundary_proposal)
+    goal = batch["summary"]["proposal"]["goal"]
+    scope = {k: goal[k] for k in ("dataset", "route", "task", "train_ends", "inputs_sha256", "evidence_sha256")}
+    return source, scope, {"single_boundary": batch}
+
+
+def test_single_window_binds_exact_new_question_before_learning(tmp_path, capsys):
+    source, scope, verified = _single_inputs()
+    registered = controls.single(CODE, source, scope)
+    frozen = verified["single_boundary"]["summary"]["proposal"]
+    assert registered["proposal_sha256"] == digest(frozen)
+    assert registered["train_ends"] == [20] and registered["purpose"] == "single_boundary"
+    assert not registered["selection_eligible"] and not registered["training_authorized"]
+    plan = controls.single(CODE, source, scope, verified)
+    assert plan["primary"] == pwm_pilot.BOUNDARY_MAIN and plan["protocol_sha256"] == digest(registered)
+    assert set(plan["requests"]) == {"frozen", "same_input"} and not plan["share_authorized"]
+    assert not plan["registrable"] and not plan["promoted"]
+    assert all(not row["recipe"]["joint"] for row in plan["tree_search"]["grid"])
+    args = ["--code", str(CODE)]
+    for k, data in [("source", source), ("single-scope", scope), ("feedback", verified)]:
+        file = tmp_path/(k + ".json")
+        file.write_text(json.dumps(data))
+        args.extend(["--"+k, str(file)])
+    assert controls.main(args) == 0
+    assert json.loads(capsys.readouterr().out) == plan
+    assert controls.main([*args, "--layout", "dense", "--reports", str(file)]) == 2
+    with pytest.raises(Blocked):
+        window_search.select(source, verified)
+
+
+@pytest.mark.parametrize("bad", ["capacity", "cost_role", "different_scope", "different_input",
+                                "different_design", "missing", "changed_anchor", "score_only"])
+def test_cannot_relabel_prior_measurement_or_weaken_controls(bad):
+    source, scope, data = _single_inputs()
+    entry = data["single_boundary"]
+    if bad == "capacity":
+        data = {"single_boundary": _measurement(source)["capacity"]}
+    elif bad == "cost_role":
+        data = {"capacity": entry}
+    elif bad == "different_scope":
+        scope["evidence_sha256"] = "5"*64
+    elif bad == "different_input":
+        scope["inputs_sha256"] = "5"*64
+    elif bad == "different_design":
+        entry["summary"]["proposal"]["goal"]["primary"] = "joint_J"
+    elif bad == "missing":
+        entry["packet"]["rows"].pop()
+        entry["summary"]["feedback"] = digest(entry["packet"])
+    elif bad == "changed_anchor":
+        scope["train_ends"] = [19]
+    elif bad == "score_only":
+        data = entry["packet"]
+    with pytest.raises(Blocked):
+        controls.single(CODE, source, scope, data)

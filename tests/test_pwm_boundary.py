@@ -192,3 +192,29 @@ def test_interaction_and_stop_on_one_paired_tie_only():
     pairs["strict_half"]["val_auc"]["per_seed"].pop()
     with pytest.raises(schema.Blocked):
         _boundary_decision(pairs)
+
+
+def test_lone_window_memory_tracks_its_own_recipe(monkeypatch):
+    """04 §4。相同末周也要重新检索，不能套用同源多窗配方或采用其他来源的旧对照。"""
+    monkeypatch.setattr(plans, "proposal", lambda code: plans.boundary_proposal(code/"recipes"))
+    source = ROOT/"doc"/"research"
+    scope = dict(route="pwm-public-v1", dataset="vk_lsvd", task="drop_50", train_ends=[20],
+                 evidence_sha256="2"*64, inputs_sha256="3"*64)
+    proposal = plans.for_training_windows(plans.boundary_proposal(DIR), scope)
+    sha = schema.digest(proposal)
+    note = research_memory.window_note(ROOT, scope, sha, [], same_window_as="vc")
+    spec = dict(design="boundary", primary=MAIN, proposal=sha, memory=note, same_window_as="vc")
+    hits = research_memory.window_links(source, spec)["hits"]
+    assert note["use"] == [] and hits and all(h["status"] == "transfer" for h in hits)
+    assert all(not c["train"]["joint"] for c in proposal["pair"].values())
+    for change, key, pairs in [({}, None, []), ({}, "y9", []), ({}, "vc", None), ({}, "vc", [["x", MAIN, BASE]]),
+                               ({"train_ends": [19]}, "vc", []), ({"train_ends": [19, 20]}, "vc", []),
+                               ({"dataset": "yambda_5b"}, "vc", [])]:
+        diff = dict(scope, **change)
+        digest = schema.digest(plans.for_training_windows(plans.boundary_proposal(DIR), diff))
+        with pytest.raises(ValueError):
+            research_memory.window_note(ROOT, diff, digest, pairs, same_window_as=key)
+    with pytest.raises(ValueError):
+        research_memory.window_links(source, dict(spec, memory=dict(note, use=None)))
+    with pytest.raises(ValueError):
+        research_memory.window_note(ROOT, scope, "a"*64, [], same_window_as="vc")

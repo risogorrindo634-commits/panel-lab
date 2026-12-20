@@ -687,3 +687,79 @@ def test_capacity_has_no_study_credit_or_memory(tmp_path, monkeypatch):
     monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
     with pytest.raises(ValueError):
         monitor.catalog(tmp_path)
+
+
+def _separate_window():
+    """先模拟一个没有成绩的容量批次，再从锁定的末窗配方为新问题生成独立试验。"""
+    from tools.research_records import _proposal
+
+    (data, defs, plans, history), full, _ = _capacity_case()
+    cost, = defs["studies"]
+    spec = dict(cost, same_window_as=cost["key"], key="second", study="c"*64, proposal="d"*64,
+                design="boundary", primary="pwm_boundary_half_step", audit=None,
+                memory=dict(visible=1, retrieval="e"*64, use=[]))
+    defs["studies"].append(spec)
+    proposal = _proposal(SOURCE.parents[1], "boundary")
+    names = dict(zip(proposal["classes"]["order"], ("E", "J", "TH", "AV", "TC", "LH", "LC", "TW"), strict=True))
+    axes = [[names[a], names[b]] for a, b in proposal["classes"]["contrasts"].values()]
+    defs["designs"] = [dict(key="boundary", primary=spec["primary"], contrasts=axes+[axes[0]+axes[1]],
+                            design=[[k, v, v] for k, v in names.items()])]
+    run = dict(full, study=spec["study"])
+    for i, (row, arm) in enumerate(zip(run["rows"], (a for a in names for _ in pages.SEEDS), strict=True)):
+        row.update(arm=arm, receipt=pages.digest(f"独立复验{i}".encode()))
+    spec["audit"] = monitor.audit(run["rows"])
+    data["batches"].append(dict(progress=run, pools=[[], []], phases=[None]*len(run["rows"])))
+    data["digest"] = monitor.checksum(data)
+    return data, defs, plans, history
+
+
+def test_single_shares_only_a_training_view(tmp_path, monkeypatch):
+    data, defs, plans, history = _separate_window()
+    extra, = defs["designs"]
+    # 测试设计说明只含短名，登记摘要也仅在本例里替换。正式目录仍使用自己的固定摘要。
+    monkeypatch.setitem(monitor.WINDOW_DESIGNS, "boundary", pages.digest(pages.encode(extra).rstrip()))
+    raw = pages.encode(defs)
+    (tmp_path/"window-studies.json").write_bytes(raw)
+    monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
+    assert monitor.catalog(tmp_path) == defs
+    assert monitor.validate(data, defs, plans, history) == data
+    assert "val_auc" not in data["batches"][0]["progress"]["rows"][0]
+    assert "val_auc" in data["batches"][1]["progress"]["rows"][0]
+
+
+@pytest.mark.parametrize("bad", ["missing", "unknown", "unverified", "same_proposal", "same_study",
+                                  "same_audit", "borrowed", "prep", "primary", "task", "cost", "adopt", "chain"])
+def test_single_never_reclassifies_a_prior_batch(bad):
+    data, defs, plans, history = _separate_window()
+    old, new = defs["studies"]
+    if bad == "missing":
+        del new["same_window_as"]
+    elif bad == "unknown":
+        new["same_window_as"] = "absent"
+    elif bad == "unverified":
+        old["audit"] = None
+    elif bad.startswith("same_"):
+        k = bad.split("_")[1]
+        new[k] = old[k]
+    elif bad == "borrowed":
+        previous, current = [b["progress"] for b in data["batches"]]
+        current["rows"][0]["receipt"] = previous["rows"][0]["receipt"]
+        new["audit"] = monitor.audit(current["rows"])
+    elif bad == "prep":
+        new["prep"] = 0
+    elif bad == "primary":
+        new["primary"] = "joint_E"
+    elif bad == "task":
+        new["task"] = "other"
+    elif bad == "cost":
+        old["same_window_as"] = new["key"]
+    elif bad == "adopt":
+        new["memory"]["use"] = [["old", "x", "y"]]
+    elif bad == "chain":
+        defs["studies"].append(dict(new, same_window_as=new["key"], key="chain"))
+        with pytest.raises(ValueError):
+            monitor._capacity(defs, 2)
+        return
+    data["digest"] = monitor.checksum(data)
+    with pytest.raises(ValueError):
+        monitor.validate(data, defs, plans, history)

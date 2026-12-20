@@ -178,16 +178,24 @@ def public_map(source):
 
 
 def _window_basis(source, spec, visible):
-    """多窗仅复用已登记的整组联合训练配方。目标换了输入，不能沿用原范围的反例。"""
+    """重建提案冻结时的配置。单窗须用实际的非联合训练指纹，跨范围只作线索。"""
     history = _public_history(source)
     _check(type(visible) is int and 1 <= visible <= len(history), "可见历史长度无效")
     history = history[:visible]
     _check([r["number"] for r in history] == list(range(1, visible+1)), "历史证据不连续")
     origin = next((r for r in history if r["key"] == spec["design"]), None)
-    if origin is None and spec["design"] in ("rhythm", "cadence", "projection", "weekalign", "boundary"):
+    single = "same_window_as" in spec
+    if single:
+        _check(spec["design"] == "boundary" and spec["primary"] == "pwm_boundary_half_step"
+               and spec.get("memory", {"use": []})["use"] == [], "末窗不能继承容量核对或多窗配对")
+    if single or (origin is None and spec["design"] in ("rhythm", "cadence", "projection", "weekalign", "boundary")):
         # 第一次换机制时只复算冻结的提案，不能把它放进既有研究历史或捏造结果。
         code = source.resolve().parents[1]
         draft = records._proposal(code, spec["design"])
+        if single:
+            from rsi import pwm_pilot
+            # 这里仅计算配方指纹。实际截止周由登记表和提案摘要共同绑定。
+            draft = pwm_pilot.for_training_windows(draft, {"train_ends": draft["goal"]["train_ends"][-1:]})
         anchor = records._proposal(code, "pilot")["pair"]["pwm_mean"]
         origin = dict(design=memory.describe(draft, anchor),
                       pairs=[dict(a=a, b=b) for a, b in draft["classes"]["contrasts"].values()])
@@ -225,13 +233,14 @@ def window_links(source, spec):
     return brief
 
 
-def window_note(code, scope, proposal, use=None, *, historical_weekpair=False):
+def window_note(code, scope, proposal, use=None, *, historical_weekpair=False, same_window_as=None):
     """在开发反馈之前记录选用的线索。缺失与明确未采用分开，不能从命中或结果补填。"""
     from rsi import pwm_pilot
 
     source = code / "doc" / "research"
     result = proposed(code, scope, historical_weekpair=historical_weekpair)
-    _check(result["proposal"] == proposal and len(scope["train_ends"]) > 1, "提案或联合训练范围不符")
+    _check(result["proposal"] == proposal and (len(scope["train_ends"]) == 1) == (same_window_as is not None),
+           "提案或联合训练范围不符")
     # 04 §4。实际执行入口只选一份提案。旧版回放必须显式指明，不能按摘要试遍所有版本。
     main = pwm_pilot.WEEKPAIR_MAIN if historical_weekpair else pwm_pilot.proposal(code)["goal"]["primary"]
     names = {pwm_pilot.WEEKPAIR_MAIN: "weekpair", pwm_pilot.RHYTHM_MAIN: "rhythm",
@@ -242,6 +251,16 @@ def window_note(code, scope, proposal, use=None, *, historical_weekpair=False):
     plan = pwm_pilot.for_training_windows(records._proposal(code, name), scope)
     _check(digest(plan) == proposal, "提案摘要与登记设计不一致")
     spec = dict(design=name, primary=plan["goal"]["primary"], proposal=proposal)
+    if same_window_as is not None:
+        from tools import system_monitor
+        # 此处允许在容量核对结束前做提案前检索。公开登记另须前序摘要和不同的回执。
+        catalog = system_monitor.catalog(source)
+        prior = next((p for p in catalog["studies"] if p["key"] == same_window_as), None)
+        _check(prior is not None and prior["design"] == "weekpair" and prior["memory"] is None
+               and prior["task"] == scope["task"] and name == "boundary" and use == []
+               and catalog["preparations"][prior["prep"]] == [scope["dataset"], "capacity", scope["train_ends"]],
+               "末窗与前序全人群准备范围不符或借用了旧配对")
+        spec["same_window_as"] = same_window_as
     _, origin, _ = _window_basis(source, spec, result["visible"])
     _check(origin["design"]["configs"] == {arm: memory.fingerprint(c) for arm, c in plan["pair"].items()},
            "窗口配置已改变，不能按旧设计登记")
@@ -395,7 +414,8 @@ def main(argv=None):
     command.add_argument("--refresh", type=Path, help="从经核验的公开最新快照输出追加后的索引")
     command.add_argument("--check", type=Path, help="核对公开最新快照和全量索引")
     parser.add_argument("--limit", type=int, default=4)
-    parser.add_argument("--window-note", action="store_true", help="输出已冻结多窗提案的公开记忆登记")
+    parser.add_argument("--window-note", action="store_true", help="输出已冻结窗口提案的公开记忆登记")
+    parser.add_argument("--same-window-as", help="独立末窗所用训练视图的容量核对编号，只关联输入")
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--use-pair", nargs=3, action="append", metavar=("来源", "候选", "对照"),
                         help="提案阶段明确采用的检索配对，可重复指定")
@@ -407,11 +427,12 @@ def main(argv=None):
     source = args.code / "doc" / "research"
     _check(args.proposal_sha256 is None or args.scope is not None, "仅能在现场范围核对冻结提案")
     _check(not args.historical_weekpair or args.window_note, "旧配方仅供原多窗记录复算")
+    _check(args.same_window_as is None or args.window_note, "末窗来源仅供窗口提案登记")
     if args.window_note:
         _check(args.scope and args.proposal_sha256 and args.limit == 4 and not args.text,
                "多窗登记需要现场范围、提案摘要和默认检索条件")
         result = window_note(args.code, read(args.scope), args.proposal_sha256, [] if args.no_pairs else args.use_pair,
-                             historical_weekpair=args.historical_weekpair)
+                             historical_weekpair=args.historical_weekpair, same_window_as=args.same_window_as)
         print(pages.encode(result).decode(), end="")
         return
     _check(args.use_pair is None and not args.no_pairs, "只能为冻结多窗登记选择配对")

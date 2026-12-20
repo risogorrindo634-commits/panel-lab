@@ -20,7 +20,7 @@ function bmData(){
      arm:design[i][0],tag:bmArm(design[i][0]).length===1?bmArm(design[i][0]):v.k.split(' · ')[0],
      auc:v.auc,ap:v.ap
    })):[]
-   return [researchBenchmark.windowStudy(spec,systemCatalog.preparations[spec.prep],item.run,means,windowMechanism(spec)?.label)]
+   return [researchBenchmark.windowStudy(spec,systemMonitor.studyWindow(systemCatalog,spec),item.run,means,windowMechanism(spec)?.label)]
  })
  return researchBenchmark.assemble(benchmarkCatalog,statusInfo,
    researchBenchmark.history(healthData(),researchHealth.scopeKey),windows,preparations)

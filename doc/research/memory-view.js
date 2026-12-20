@@ -111,7 +111,7 @@ function windowRecall(item){
  const {run,spec}=item
  const note=spec.memory,links=windowMemory[systemCatalog.studies.indexOf(spec)]
  const title=windowTitle(spec)
- const header=intro('研究方法 · 多窗训练内留出','研究记忆',
+ const header=intro('研究方法 · 训练内留出','研究记忆',
    '按真实提案找回五窗实验中的可复用对照。更换数据、窗口或输入时，原结论都要重新检验。',
    a('research-health','← RSI 研究评测'))
  const trail=sysTabs('research-health/memory',item)

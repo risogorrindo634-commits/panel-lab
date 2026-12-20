@@ -247,7 +247,8 @@ test('回访、投影和对齐分别核对预先登记的比较，持平不能�
  const seeds=[17,29,43],cases=[
    ['cadence','RT',['AV','RD','RG','RB'],'RW'],
    ['projection','ZL',['AV','ZG','ZR'],'ML'],
-   ['weekalign','PS',['AV','PX','PA','BS'],'BX']]
+   ['weekalign','PS',['AV','PX','PA','BS'],'BX'],
+   ['boundary','TH',['AV','TW','TC','LH'],'LC']]
  for(const [key,candidate,checks,extra] of cases){
    const spec={design:key,primary:candidate}
    const design=[candidate,...checks,'E','J',extra].map(k=>[k,k,k])
@@ -392,4 +393,29 @@ test('末次色条按观测分类显示，没有物理卡号，不把全缺测�
  const s=monitor.report({pools:[[[t,4,0,0,0,0,0,0,0,0,0,0,0,0]],[]]},spec).latest
  assert.match(render(s),/没有可判断的设备读数/)
  assert.doesNotMatch(render(s),/0 张可观测卡|本轮有计算 <b>0|NaN|undefined/)
+})
+
+test('共享训练视图仍须另立课题，容量记录和基准成绩不相混',()=>{
+ const spec={key:'cost',prep:0,study:'a',proposal:'p',design:'weekpair',memory:null,
+   version:'1.6',task:'drop_50',audit:'1'}
+ const ref={...spec,key:'test',study:'b',proposal:'q',design:'boundary',primary:'pwm_boundary_half_step',
+   same_window_as:'cost',memory:{use:[]},audit:null}
+ const defs={preparations:[['vk_lsvd','capacity',[20]],['vk_lsvd','dense',[19,20]]],studies:[spec,ref]}
+ const window=()=>monitor.studyWindow(defs,defs.studies[1])
+ assert.deepEqual(window(),['vk_lsvd','single',[20]])
+ assert.deepEqual(monitor.studyWindow(defs,spec),['vk_lsvd','capacity',[20]])
+ const bm=Function(fs.readFileSync(path.join(__dirname,'../doc/research/benchmark.js'),'utf8')+
+   '\nreturn researchBenchmark')()
+ assert.equal(bm.windowStudy(spec,monitor.studyWindow(defs,spec),{study:'a'},[]),null)
+ const group=bm.windowStudy(ref,window(),{study:'b',verified:false},[],'减半界线')
+ assert.match(group.name,/独立末窗/)
+ assert.equal(group.points[0].metrics,null)
+ for(const patch of [{same_window_as:'no'},{prep:1},{task:'other'},{version:'1.7'},{study:'a'},
+   {proposal:'p'},{audit:'1'},{primary:'joint_E'},{design:'weekpair'},{memory:{use:null}}]){
+   defs.studies[1]={...ref,...patch}
+   assert.throws(window)
+ }
+ defs.studies[1]=ref
+ spec.audit=null
+ assert.throws(window)
 })

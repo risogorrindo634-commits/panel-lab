@@ -58,6 +58,24 @@ const systemMonitor=(()=>{
    assert(found.length===1&&(!found[0].primary||found[0].primary===spec.primary))
    return found[0]
  }
+ // 04 §4。同一末窗可有新问题，只共享训练视图，不能把容量批次改称模型验证。
+ function studyWindow(definitions,spec){
+   const fields=definitions.preparations[spec.prep]
+   const i=definitions.studies.indexOf(spec)
+   assert(i>=0)
+   const prior=definitions.studies.slice(0,i).filter(s=>s.prep===spec.prep)
+   if(!Object.hasOwn(spec,'same_window_as')){
+     if(fields[1]==='capacity')assert(!prior.length&&spec.design==='weekpair'&&spec.memory===null)
+     return fields
+   }
+   const old=prior[0]
+   assert(fields[1]==='capacity'&&prior.length===1&&old.key===spec.same_window_as&&
+     old.design==='weekpair'&&old.memory===null&&old.audit&&old.audit!==spec.audit&&
+     old.version===spec.version&&old.task===spec.task&&
+     ['key','study','proposal'].every(k=>old[k]!==spec[k])&&
+     spec.design==='boundary'&&spec.primary==='pwm_boundary_half_step'&&same(spec.memory?.use,[]))
+   return [fields[0],'single',fields[2]]
+ }
  async function validate(data,old,definitions,plans,history,checkTraining,sha){
    if(data===undefined){assert(!old);return}
    exact(data,'schema at preparations batches digest')
@@ -87,8 +105,7 @@ const systemMonitor=(()=>{
      const spec=definitions.studies[i], run=b.progress, was=retained?.batches[i]
      const design=plan(definitions,plans,spec).design
      assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
-     const capacity=definitions.preparations[spec.prep][1]==='capacity'
-     if(capacity)assert(spec.design==='weekpair'&&spec.memory===null)
+     const capacity=studyWindow(definitions,spec)[1]==='capacity'
      checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity)
      if(was){
        const order={queued:0,reserved:1,started:2,settled:3,failed:3}
@@ -241,5 +258,5 @@ const systemMonitor=(()=>{
    if(!total)return null
    return {parts,before,total,count:rows.length,settled:batch.progress.rows.filter(r=>r.state==='settled').length}
  }
- return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan,timing}
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan,timing,studyWindow}
 })()
