@@ -54,9 +54,9 @@ def _shape(config, metas, plan):
     return info
 
 
-def proposal(directory: Path, *, initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False):
+def proposal(directory: Path, *, initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False):
     """给出各阶段备选数量，不能用作可执行图或跨阶段额度。"""
-    require(sum((bridge, initial, grouping, windows, grid, history, memory, match, pool, axis, volume, paths, contrast)) <= 1, "04 §4：只能复算一份已命名的提案")
+    require(sum((bridge, initial, grouping, windows, grid, history, memory, match, pool, axis, volume, paths, contrast, refine)) <= 1, "04 §4：只能复算一份已命名的提案")
     if not (bridge or initial):
         factory = (pwm_pilot.grouping_proposal if grouping else
                    pwm_pilot.window_proposal if windows else
@@ -68,7 +68,8 @@ def proposal(directory: Path, *, initial=False, bridge=False, grouping=False, wi
                    pwm_pilot.axis_proposal if axis else
                    pwm_pilot.volume_proposal if volume else
                    pwm_pilot.paths_proposal if paths else
-                   pwm_pilot.contrast_proposal if contrast else pwm_pilot.refine_proposal)
+                   pwm_pilot.contrast_proposal if contrast else
+                   pwm_pilot.refine_proposal if refine else pwm_pilot.weekpair_proposal)
         item = factory(directory)
         models, goal, classes = item["pair"], item["goal"], item["classes"]
         plan_summary = dict(goal=goal, classes=classes, goal_sha256=digest(goal), classes_sha256=digest(classes),
@@ -99,6 +100,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--recipes", type=Path, required=True, help="已检出的配方目录")
     which = parser.add_mutually_exclusive_group()
+    which.add_argument("--refine", action="store_true", help="只复算第十四轮二次字段交互提案")
     which.add_argument("--contrast", action="store_true", help="只复算第十三轮差分注意力提案")
     which.add_argument("--paths", action="store_true", help="只复算第十二轮时间通路提案")
     which.add_argument("--volume", action="store_true", help="只复算第十一轮计数分支提案")
@@ -114,4 +116,4 @@ if __name__ == "__main__":
     which.add_argument("--initial", action="store_true", help="只复算首轮七组历史提案，不切换执行计划")
     args = parser.parse_args()
     print(canonical(proposal(args.recipes, initial=args.initial, bridge=args.bridge, grouping=args.grouping,
-                             windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast)).decode())
+                             windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine)).decode())
