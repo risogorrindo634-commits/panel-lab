@@ -425,8 +425,13 @@ def _grouping(monkeypatch, verified=True):
     next(r for r in records["records"] if r["key"] == "grouping")["study"] = study
     body = pages.encode(records)
     read = pages.read
-    monkeypatch.setattr(pages, "read", lambda path: body if path == source else read(path))
+    # 合成任务图没有正式研究记忆，同时隔离摘录及索引摘要。
+    from tools import research_memory
+    empty = research_memory.encode([])
+    lookup = {source: body, source.with_name("memory-cases.json"): empty}
+    monkeypatch.setattr(pages, "read", lambda path: lookup[path] if path in lookup else read(path))
     monkeypatch.setattr(pages.research_records, "DIGEST", pages.digest(body))
+    monkeypatch.setattr(research_memory, "CASES_SHA256", pages.digest(empty))
     rows = []
     for arm in pages.GROUPING_ARMS:
         for seed in pages.SEEDS:
@@ -1019,3 +1024,39 @@ def test_weekpair_page_matches_supervised_proposal():
         pair for pair in spec["contrasts"] if len(pair) == 2]
     assert [pair for pair in spec["contrasts"] if len(pair) == 4] == [
         ["VD", "AV", "D1", "N"], ["VA", "AV", "A1", "N"], ["VD", "VA", "D1", "A1"]]
+
+
+def test_memory_extraction_needs_exact_paired_publication(tmp_path, monkeypatch):
+    """07 §5.4。用合成样例独立构造公开证据，不让实际历史替测试放行。"""
+    from tools import research_memory as memory
+
+    src = Path(__file__).resolve().parents[1] / "doc" / "research"
+    path = tmp_path / "public.json"
+    packet = dict(schema=1, shell="a"*16, study=pages.REVIEWED, formal=_final())
+    path.write_bytes(pages.encode(packet))
+    assert memory.extract(src, path) == []
+    with pytest.raises(ValueError, match="旧证据缺失"):
+        memory.main(["--code", str(src.parents[1]), "--refresh", str(path)])
+    packet.update(pilot=_pilot(False))
+    path.write_bytes(pages.encode(packet))
+    assert memory.extract(src, path) == []
+    packet.update(pilot=_pilot())
+    path.write_bytes(pages.encode(packet))
+    with pytest.raises(ValueError, match="原配对凭据"):
+        memory.extract(src, path)
+    rows = packet["pilot"]["rows"]
+    proof = memory.digest([[r[k] for k in ("arm", "seed", "receipt", "val_auc", "val_ap")] for r in rows])
+    read = pages.read
+    before = memory._inputs(src)[-1][pages.PILOT_STUDY]
+    monkeypatch.setattr(pages, "read", lambda p: read(p).replace(before.encode(), proof.encode())
+                        if p.name == "viewer.js" else read(p))
+    index = memory.extract(src, path)
+    assert index == [["pilot", proof, ["pwm_state"], [["pwm_base", "joint_J", "000", "000"]]]]
+    rows[0]["val_auc"] += 0.001
+    path.write_bytes(pages.encode(packet))
+    with pytest.raises(ValueError, match="原配对凭据"):
+        memory.extract(src, path)
+    rows[0]["private"] = "额外记录"
+    path.write_bytes(pages.encode(packet))
+    with pytest.raises(ValueError):
+        memory.extract(src, path)

@@ -216,7 +216,14 @@ def main():
     else:
         spec = next((p for p in specs if p["key"] == args.key), None)
         _require(spec is not None, "没有登记的任务图")
-    print(json.dumps(draft(args.code, spec), ensure_ascii=False, indent=2))
+    card = draft(args.code, spec)
+    # 04 §4。提案前给 Agent 留一份独立交接。标准输出的草稿仍只含原计划，不替 Agent 认领引用。
+    if args.next:
+        import sys
+        from tools import research_memory
+
+        print(research_memory.explain(research_memory.preview(args.code, spec)), file=sys.stderr)
+    print(json.dumps(card, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

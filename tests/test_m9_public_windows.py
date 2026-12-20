@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from pathlib import Path
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -377,8 +378,28 @@ def test_public_batch_reaches_paired_feedback(nodes, tmp_path, capsys):
     schema.save(source, coverage())
     schema.save(feedback, {"dense": delivery})
     capsys.readouterr()
-    window_search.main(["--source", str(source), "--feedback", str(feedback), "--next"])
-    assert schema.decode(capsys.readouterr().out.encode()) == window_search.schedules(coverage())["choices"]["disjoint_targets"]
+    base_args = ["--source", str(source), "--feedback", str(feedback), "--next"]
+    window_search.main(base_args)
+    original = capsys.readouterr().out
+    assert schema.decode(original.encode()) == window_search.schedules(coverage())["choices"]["disjoint_targets"]
+    from rsi.memory import window_record
+    memory = tmp_path / "memory.json"
+    for _ in range(2):
+        window_search.main(base_args + ["--memory-out", str(memory)])
+        assert capsys.readouterr().out == original
+    note = schema.read(memory)
+    assert note == window_record(coverage(), {"dense": delivery})
+    assert not note["registrable"] and not note["training_authorized"]
+    assert note["decision"]["next_trial"] == "disjoint_targets" and note["decision"]["selected"] is None
+    assert not ({"packet", "receipt", "budget_id", "population", "val_auc", "val_ap"} &
+                set(re.findall(r'"([a-z_]+)":', memory.read_text())))
+    entry, = note["entries"]
+    assert entry["trials"] == total and entry["proposal"] == schema.digest(delivery["summary"]["proposal"])
+    assert entry["evidence"] == schema.digest(delivery["packet"])
+    assert all(len(pair[3]) == len(pair[4]) == 3 for pair in entry["pairs"])
+    with pytest.raises(schema.Blocked, match="冻结内容冲突"):
+        window_search.main(["--source", str(source), "--memory-out", str(memory)])
+    assert schema.read(memory) == note
     with pytest.raises(schema.Blocked):
         window_search.deliveries(coverage(), {"dense": report})
     for issue in ("错图", "缺种子", "换留出", "换窗口", "查询", "晋级", "重放"):
@@ -401,3 +422,5 @@ def test_public_batch_reaches_paired_feedback(nodes, tmp_path, capsys):
         summary["feedback"] = schema.digest(packet)
         with pytest.raises(schema.Blocked):
             window_search.deliveries(coverage(), {"dense": bad})
+        with pytest.raises(schema.Blocked):
+            window_record(coverage(), {"dense": bad})

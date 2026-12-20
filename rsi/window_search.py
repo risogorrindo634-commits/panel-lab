@@ -195,16 +195,22 @@ def main(argv=None):
     parser.add_argument("--source", required=True, type=Path, help="已核对的训练覆盖摘要")
     parser.add_argument("--feedback", type=Path, help="可选的已核验训练内反馈")
     parser.add_argument("--next", action="store_true", help="只输出下一批的训练清单供准备端独立复核")
+    parser.add_argument("--memory-out", type=Path, help="另存只读研究交接，不改变标准输出或选窗结果")
     args = parser.parse_args(argv)
     source = read(args.source)
     plan = schedules(source)
-    feedback = {} if args.feedback is None else deliveries(source, read(args.feedback))
+    verified = {} if args.feedback is None else read(args.feedback)
+    feedback = deliveries(source, verified)
     if args.next:
         choice = select(source, feedback)["next_trial"]
         require(choice is not None, "04§4：已完成此轮全部排布，不重复派发")
         result = plan["choices"][choice]
     else:
         result = plan if args.feedback is None else select(source, feedback)
+    if args.memory_out is not None:
+        from rsi.memory import window_record
+        from rsi.schema import save
+        save(args.memory_out, window_record(source, verified))
     print(canonical(result).decode())
 
 

@@ -341,7 +341,11 @@ def _health_assets(source, files, plans):
     data = research_records.checked(read(source / "health-records.json"), health_catalog(plans), TOPIC_COUNT)
     marker = b"/*__RESEARCH_HEALTH__*/"
     require(files["viewer.js"].count(marker) == 1, "缺少研究评测入口")
+    from tools.research_memory import public_map
+    links = encode(public_map(source)).rstrip()
+    require(b"<" not in links and b"&" not in links, "研究记忆含非公开字段")
     parts = (b"const healthCatalog=" + encode(data).rstrip() + b";", read(source / "health.js"),
+             b"const memoryLinks=" + links + b";", read(source / "memory-view.js"),
              read(source / "health-view.js"))
     files["viewer.js"] = files["viewer.js"].replace(marker, b"\n".join(parts))
     files["study.css"] += b"\n" + read(source / "health.css")
