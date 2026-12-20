@@ -6,6 +6,12 @@
 
 用公开数据上的 Yambda 5B 首批消融演示如何复核研究过程。主干保存静态页源文件和校验器。独立的 [Pages 分支](https://github.com/risogorrindo634-commits/panel-lab/tree/public-pages) 只放七个可公开的文件。它不参与研究安装、外网档签发、预算审批或版本切换。
 
+## RSI 研究评测
+
+[负责人速览](https://risogorrindo634-commits.github.io/panel-lab/#research-health)按同口径训练范围分开显示。打开[契约 1.5 最近五轮](https://risogorrindo634-commits.github.io/panel-lab/#research-health/1.5/5)，点开 A、B、C 查看投入、模型效果和可复核结论，再点回研究问题、实验或决策。管理建议和本地笔记不会改变研究任务。
+
+[指标与登记](health.md)说明可计算项、历史缺口、反例和后续记录流程。页面读取原有公开摘录、配对结果、计划和结算。新增的[公开索引](health-records.json)由研究 Agent 在整理研究手记时更新，不要求负责人逐轮填表。构建器把两段脚本、样式和核过摘要的索引打进现有资源，保留七文件发布方式以及旧深链接。
+
 ## 怎么读
 
 - [研究路径图](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/refine)把执行进度和研究取舍分开。实线表示已经复用的配置，虚线表示计划组合，红色 × 仅表示停止追加该项配方。技术中止、尚未核验或回传摘要不匹配时不得显示这份结论。选择节点可以查看理由、切换单网对照和逐种子差值，或打开整轮记录。按种子相减，强树差值只来自有配对依据的训练内留出。

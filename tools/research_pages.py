@@ -15,6 +15,8 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+from tools import research_records
+
 
 # 只认已按允许字段逐列检查过的内容。修改讲解或换一份训练集摘要需独立核对后更新。
 EDITION = "yambda-5b-20261219"
@@ -328,6 +330,23 @@ def validate_followup(run, plan, history):
             require(row["expected_steps"] == plan["steps"], "步数与预登记不符")
 
 
+def health_catalog(plans):
+    """只从对应的公开实验清单引用任务图，不使用服务器路径或执行日志。"""
+    return research_records.catalog(plans, ((PILOT_STUDY, PILOT_ARMS), (BRIDGE_STUDY, BRIDGE_ARMS),
+                                            (GROUPING_STUDY, GROUPING_ARMS)))
+
+
+def _health_assets(source, files, plans):
+    """07 §5.4。只合入固定的展示代码和核对后的研究索引，发布目录仍然只有七个文件。"""
+    data = research_records.checked(read(source / "health-records.json"), health_catalog(plans), TOPIC_COUNT)
+    marker = b"/*__RESEARCH_HEALTH__*/"
+    require(files["viewer.js"].count(marker) == 1, "缺少研究评测入口")
+    parts = (b"const healthCatalog=" + encode(data).rstrip() + b";", read(source / "health.js"),
+             read(source / "health-view.js"))
+    files["viewer.js"] = files["viewer.js"].replace(marker, b"\n".join(parts))
+    files["study.css"] += b"\n" + read(source / "health.css")
+
+
 def build(source: Path, study: Path, progress: Path, out: Path, check: bool = False, *,
           pilot: Path | None = None, bridge: Path | None = None, grouping: Path | None = None,
           followup: list[Path] | None = None):
@@ -350,6 +369,7 @@ def build(source: Path, study: Path, progress: Path, out: Path, check: bool = Fa
     tree_marker = b"/*__TREE__*/null"
     require(files["viewer.js"].count(tree_marker) == 1, "强树留出占位符无效")
     files["viewer.js"] = files["viewer.js"].replace(tree_marker, encode(reference).rstrip())
+    _health_assets(source, files, plans)
     # 代码与记录各自版本化。页面更新时若脚本版本不再兼容，提示完整刷新。
     build_id = digest(encode({k: digest(v) for k, v in files.items()}))[:16]
     require(files["index.html"].count(b"__REV__") == 3, "资源版本占位符无效")
