@@ -1129,7 +1129,7 @@ function memoryArticle(hit){
 function memoryUse(spec,runs,checked,labels){
  const use=spec.memory.use
  if(use===null)return tip('未登记采纳情况','检索命中和配置相同都不能证明当时采用了建议。本轮不参与采纳统计。')
- if(!use.length)return sub('已明确登记未采用检索配对。')
+ if(!use.length)return sub(spec.design==='rhythm'?'过往总量与差分为问题提供了依据。本次改变了配对，未登记为原样复验。':'已明确登记未采用检索配对。')
  const line=use.map(([key,left,right])=>{
    const base=checked.get(key)
    const link=a(memoryPath(key),healthTitle(base))
@@ -1184,19 +1184,20 @@ function priorEvidence(spec,run,labels){
 function windowRecall(item){
  const {run,spec}=item
  const note=spec.memory,links=windowMemory[systemCatalog.studies.indexOf(spec)]
- const title=sysPrep(spec.prep)
+ const title=windowTitle(spec)
  const header=intro('研究方法 · 多窗训练内留出','研究记忆',
    '按真实提案找回五窗实验中的可复用对照。更换数据、窗口或输入时，原结论都要重新检验。',
    a('research-health','← RSI 研究评测'))
  const trail=sysTabs('research-health/memory',item)
  const records=healthData().flat().filter(r=>r.ready&&r.audited&&r.decision&&r.note?.reviewed)
  const byKey=new Map(records.map(r=>[r.key,r]))
- const back=a(memoryPath(spec.design),'查看原五窗提案 →')
- if(!note||!links||records.length<note.visible||!byKey.has(spec.design)||
+ const known=byKey.get(spec.design)
+ const back=known?a(memoryPath(spec.design),'查看原五窗提案 →'):windowOrigin(spec)
+ if(!note||!links||records.length<note.visible||(!known&&spec.design!=='rhythm')||
     !links.hits.every(x=>byKey.has(x.key)&&byKey.get(x.key).number<=note.visible)){
    return header+trail+tip('可核验证据不足','未能对齐提案、配对和旧依据。')+back
  }
- const labels=healthLabels(byKey.get(spec.design))
+ const labels=known?healthLabels(known):Object.fromEntries(windowPlan(spec).design.map(([k,t])=>[k,t]))
  const hits=links.hits.map(h=>memoryArticle({...h,r:byKey.get(h.key)})).join('')
  const n=note.use===null?'未登记是否采用':note.use.length?'明确采用 '+note.use.length+' 组对照':'明确未采用'
  const status=run.stop?'已中止':run.verified?'整批已核验':'整批尚未核验'
@@ -1701,12 +1702,12 @@ function healthWindows(){
    const n=q.settled+q.failed
    const use=spec.memory?.use
    const adopted=use?use.length+' 组':'未登记'
-   return [a('pwm/window-study/'+spec.key,sysPrep(spec.prep)),safe(spec.version),
+   return [a('pwm/window-study/'+spec.key,windowTitle(spec)),safe(spec.version),
      sysState(run),n+' / '+run.rows.length,n?num(q.cost,3):'—',
      a(memoryPath(spec.key),adopted+' →'),a('decisions/window-study/'+spec.key,'复盘')]
  })
  return '<details class="rh-window-note"><summary>另有 '+list.length+' 批独立窗口实验 · '+
-   sysPrep(latest.spec.prep)+' 已结算 '+(latest.q.settled+latest.q.failed)+' / '+latest.run.rows.length+
+   windowTitle(latest.spec)+' 已结算 '+(latest.q.settled+latest.q.failed)+' / '+latest.run.rows.length+
    '</summary><p>以下各批的监督行不同，单独看本批的配对证据。卡时包含失败。采纳数只统计出结果前明确登记的历史对照。</p>'+
    table(['研究范围','契约','进度','结算','卡时','记忆采纳','决策'],line,'rh-grid')+
    '<p>这些批次未并入五窗趋势、成本或风险统计，换窗训练也不计作跨期复现。</p></details>'
@@ -1755,8 +1756,8 @@ function healthEvents(main){
  })
 }
 
-const systemCatalog={"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]],["vk_lsvd","disjoint_targets",[12,16,20]],["vk_lsvd","recent",[17,18,19,20]],["vk_lsvd","capacity",[20]]],"selections":[{"decision":{"better_than_dense":[],"feedback_sha256":"9557c8c4ddc4f499e8a1b88d1726912ce8c2c2c4d6f305ffcfd69f2b4a9117e7","missing":[],"next_trial":null,"registrable":false,"selected":"dense","training_authorized":false},"members":["y9","y3","y4"],"sha256":"56ea93d838492e41607215694ec6fb50183a54bf146d94352b9d9fbaf6d675c8"}],"studies":[{"audit":"74d7f100ec93662556d394790dfe00d02fcb7d0db0ba0cc90443ce395b2ac65e","design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","memory":{"retrieval":"549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f","use":null,"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"},{"audit":"30a187225dab124540ed178b20499892b0b1d05d473c6ec35263df6fc861ccc2","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y3","memory":{"retrieval":"8509ff6a4bc2f9bbaf10df69df2da46ab62de28f3a0806212f62abecf26ed3fe","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":2,"primary":"pwm_volume_delta1","proposal":"2323c9f58cc87ce3aa69d74f23d70e22d696c720b1543ed3b2694b4652447aed","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"3eaa2473dae6d809f58113b650686efb070543708de3a375875556af1ebc1448","task":"drop_50","version":"1.6"},{"audit":"81bc2089b160f392a95351fe5aba5d642c3eb04ed6891dcf31feb7c8a29dc963","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y4","memory":{"retrieval":"53fdf4ff35e2f912fca402c0ab75332fb16eb5daad0c2345c3c51c4290d350a5","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":3,"primary":"pwm_volume_delta1","proposal":"7e8e2679bb10a6db1aec7cdf0c4fff23961338ee138ba65cf9d8a3c7e8aaab79","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"cca57a841a8b8df30184d4619e504a3e7898a6f3357e0023cfbf171315796393","task":"drop_50","version":"1.6"}]};
-const windowMemory=[{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3},{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3},{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3}];
+const systemCatalog={"designs":[{"contrasts":[["R","U"],["L","D"],["R","L"],["U","D"],["R","C"],["C","AV"],["R","AV"],["R","J"],["R","E"],["R","U","L","D"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_local_scaled","R","相对四周均值，按个人波动缩放"],["pwm_volume_total","AV","仅四周总量"],["pwm_local_plain","U","相对四周均值，不缩放"],["pwm_lag_scaled","L","相对上周，按个人波动缩放"],["pwm_lag_plain","D","相对上周，不缩放"],["pwm_context","C","总量加波动与出席信息，不含偏差"]],"key":"rhythm","primary":"pwm_local_scaled"}],"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]],["vk_lsvd","disjoint_targets",[12,16,20]],["vk_lsvd","recent",[17,18,19,20]],["vk_lsvd","capacity",[20]]],"selections":[{"decision":{"better_than_dense":[],"feedback_sha256":"9557c8c4ddc4f499e8a1b88d1726912ce8c2c2c4d6f305ffcfd69f2b4a9117e7","missing":[],"next_trial":null,"registrable":false,"selected":"dense","training_authorized":false},"members":["y9","y3","y4"],"sha256":"56ea93d838492e41607215694ec6fb50183a54bf146d94352b9d9fbaf6d675c8"}],"studies":[{"audit":"74d7f100ec93662556d394790dfe00d02fcb7d0db0ba0cc90443ce395b2ac65e","design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","memory":{"retrieval":"549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f","use":null,"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"},{"audit":"30a187225dab124540ed178b20499892b0b1d05d473c6ec35263df6fc861ccc2","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y3","memory":{"retrieval":"8509ff6a4bc2f9bbaf10df69df2da46ab62de28f3a0806212f62abecf26ed3fe","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":2,"primary":"pwm_volume_delta1","proposal":"2323c9f58cc87ce3aa69d74f23d70e22d696c720b1543ed3b2694b4652447aed","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"3eaa2473dae6d809f58113b650686efb070543708de3a375875556af1ebc1448","task":"drop_50","version":"1.6"},{"audit":"81bc2089b160f392a95351fe5aba5d642c3eb04ed6891dcf31feb7c8a29dc963","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y4","memory":{"retrieval":"53fdf4ff35e2f912fca402c0ab75332fb16eb5daad0c2345c3c51c4290d350a5","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":3,"primary":"pwm_volume_delta1","proposal":"7e8e2679bb10a6db1aec7cdf0c4fff23961338ee138ba65cf9d8a3c7e8aaab79","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"cca57a841a8b8df30184d4619e504a3e7898a6f3357e0023cfbf171315796393","task":"drop_50","version":"1.6"},{"audit":null,"design":"rhythm","diagnostic_until":0,"interval":300,"key":"y9r","memory":{"retrieval":"714456ea9dd277d37defc19d82ef11e072d6fa8a3b5bf734935c04247ca79c4b","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_local_scaled","proposal":"24ff8eebf343497a79b155cb0c7dc3af3f86cd84f89a9fdf2ffaabb0b98d76d7","release":"2dfb5fd8c42f49bbd208684707a54f6441f89514","study":"17c9e19fc7ac1f4fe936cf0977dd02bbc7428f3bfdd85dae24a054432d134936","task":"drop_50","version":"1.6"}]};
+const windowMemory=[{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3},{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3},{"hits":[{"components":["pwm_volume_total","pwm_delta1","pwm_level1","pwm_volume_level1"],"key":"weekpair","mechanisms":["activity","pwm_span","pwm_volume","pwm_window"],"pairs":[["pwm_volume_delta1","pwm_delta1"],["pwm_volume_delta1","pwm_volume_level1"],["pwm_volume_delta1","pwm_volume_total"]],"roles":["pwm_volume_delta1"],"status":"transfer"},{"components":["pwm_delta1","pwm_level1"],"key":"windows","mechanisms":["pwm_span","pwm_window"],"pairs":[["pwm_delta1","pwm_level1"],["pwm_delta4","pwm_delta1"],["pwm_level4","pwm_level1"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":3},{"hits":[{"components":["pwm_volume_total"],"key":"weekpair","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_mean"],["pwm_volume_delta1","pwm_volume_total"],["pwm_volume_level1","pwm_volume_total"]],"roles":[],"status":"transfer"},{"components":["pwm_volume_total"],"key":"volume","mechanisms":["activity","pwm_volume"],"pairs":[["pwm_volume_total","pwm_volume_zero"],["pwm_volume_full","pwm_volume_total"],["pwm_volume_full","pwm_mean"]],"roles":[],"status":"transfer"}],"key":"scheduled","matches":2}];
 // 07§5.4。只统计离线摘录中实际可观测的卡和实际覆盖的进程区间，不补零。
 const systemMonitor=(()=>{
  const assert=ok=>{if(!ok)throw Error('系统观测与登记、时间或历史不符')}
@@ -1809,6 +1810,12 @@ const systemMonitor=(()=>{
  function payload(data){
    return [data.at,data.preparations,data.batches.map(b=>[b.progress.study,b.pools,b.phases])]
  }
+ // 04 §4。独立设计不增加旧五窗的轮数。键冲突时拒绝选择任何一份。
+ function plan(definitions,plans,spec){
+   const found=plans.concat(definitions.designs??[]).filter(p=>p.key===spec.design)
+   assert(found.length===1&&(!found[0].primary||found[0].primary===spec.primary))
+   return found[0]
+ }
  async function validate(data,old,definitions,plans,history,checkTraining,sha){
    if(data===undefined){assert(!old);return}
    exact(data,'schema at preparations batches digest')
@@ -1836,7 +1843,7 @@ const systemMonitor=(()=>{
    for(const [i,b] of data.batches.entries()){
      exact(b,'progress pools phases')
      const spec=definitions.studies[i], run=b.progress, was=retained?.batches[i]
-     const design=plans.find(p=>p.key===spec.design).design
+     const design=plan(definitions,plans,spec).design
      assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
      checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows))
      if(was){
@@ -1966,7 +1973,7 @@ const systemMonitor=(()=>{
    assert(rows.filter(r=>r.chosen).length===1)
    return {rows,sha:set.sha256}
  }
- return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection}
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan}
 })()
 
 // 07§5.4。观测不驱动调度。卡时、累计 CPU 时间和设备采样分别展示。
@@ -2011,6 +2018,12 @@ function sysPrep(i){
  const [dataset,mode,weeks]=systemCatalog.preparations[i]
  return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对'})[mode]
 }
+const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
+const windowTitle=spec=>sysPrep(spec.prep)+(spec.design==='rhythm'?' · 个人波动':'')
+const windowOrigin=spec=>spec.design==='rhythm'?
+ ext(repo+'/blob/'+spec.release+'/doc/pwm/rhythm.md','个人波动假设与反例 →'):a('pwm/weekpair','原五窗证据')
+const windowQuestion=spec=>spec.design==='rhythm'?
+ '相同幅度的活跃下降，对平时稳定和波动大的用户是否意义不同？':'窗口改变后，VD 相对 AV 的差分收益是否稳定？'
 function sysItem(key){
  if(!monitorData?.batches.length)return null
  const list=monitorData.batches
@@ -2024,7 +2037,7 @@ function sysItem(key){
 function sysTabs(kind,item){
  return `<div class="sys-tabs" aria-label="已登记的不同窗口">${monitorData.batches.map((_,i)=>{
    const s=systemCatalog.studies[i]
-   return `<a href="#${kind}/${s.key}"${s===item.spec?' aria-current="page"':''}>${sysPrep(s.prep)}</a>`
+   return `<a href="#${kind}/${s.key}"${s===item.spec?' aria-current="page"':''}>${windowTitle(s)}</a>`
  }).join('')}</div>`
 }
 function sysState(run){
@@ -2042,7 +2055,7 @@ function sysQueue(item){
 // 04 §4。沿用冻结的配对与交互项，不给切换后的窗口借用老样本的步数、参数量或强树。
 function windowPairs(run,design,spec){
  if(!run.verified||run.stop)return ''
- const origin=plans.find(p=>p.key===spec.design)
+ const origin=windowPlan(spec)
  const trial={info:run,design,contrasts:origin.contrasts}
  const pairs=pairedRows(trial)
  const means=roundMeans(trial).map(({k,desc,auc,ap,cost,peak},i)=>[
@@ -2056,7 +2069,17 @@ function windowPairs(run,design,spec){
 function windowMain(item){
  const {run,spec}=item
  if(!run.verified||run.stop)return ''
- const design=plans.find(p=>p.key===spec.design).design
+ const design=windowPlan(spec).design
+ if(spec.design==='rhythm'){
+   const checks=['AV','C','U','L','E','J']
+   const rows=pairedRows({info:run,design,contrasts:checks.map(k=>['R',k])})
+   const missed=checks.filter((_,i)=>rows[i*2][6]!=='全部提高')
+   const unmet=missed.filter(k=>!['E','J'].includes(k))
+   const action=unmet.length?'停止加深这个组合。未稳定胜过 '+unmet.join('、')+'。':
+     missed.length?'保留工作对照。机制检验通过，未稳定胜过 '+missed.join('、')+'。':'建议换范围复验。六组对照均稳定提高。'
+   return `<p><strong>${action}</strong> 主候选 R 对总量 AV 的平均 ΔAUC ${rows[0][5]}、ΔAP ${rows[1][5]}，对主力 E 的平均 ΔAUC ${rows[8][5]}、ΔAP ${rows[9][5]}。</p>
+   <p>每组均要求三个种子的 AUC 和 AP 全部严格提高。结论只覆盖本次训练内留出，未判定跨期和强树差距。</p>`
+ }
  const contrasts=[['VD','AV'],['AV','N'],['D1','A1']]
  const rows=pairedRows({info:run,design,contrasts})
  return `<p>有效总量上增加差分，VD 对 AV 平均 ΔAUC ${rows[0][5]}、ΔAP ${rows[1][5]}，六项${rows[0][6]}。总量读出 AV 对组均值 N 六项${rows[2][6]}。单周差分 D1 对两周水平 A1 六项${rows[4][6]}。</p>
@@ -2066,16 +2089,16 @@ function windowProgress(){
  const item=sysItem(),{spec,run,q}=item
  return `<div class="route-progress"><div class="route-meta">${sysState(run)}<span>测试查询 ${run.queries} 次</span>
  <time datetime="${safe(run.date)}">${routeClock(run)} 北京时间</time></div>
- ${progressLine(sysPrep(spec.prep)+'已结算',q.settled+q.failed,run.rows.length)}
- ${windowMain(item)||`<p>窗口改变后，VD 相对 AV 的差分收益是否稳定？在途 ${q.started} 项，排队 ${q.queued} 项。比较只在本批训练内留出进行。</p>`}
- <p>${a('pwm/window-study/'+spec.key,'窗口复验 →')}　${a('system-monitor/'+spec.key,'系统监控')}　${a('pwm/weekpair','原五窗证据')}</p></div>`
+ ${progressLine(windowTitle(spec)+'已结算',q.settled+q.failed,run.rows.length)}
+ ${windowMain(item)||`<p>${windowQuestion(spec)}在途 ${q.started} 项，排队 ${q.queued} 项。比较只在本批训练内留出进行。</p>`}
+ <p>${a('pwm/window-study/'+spec.key,'窗口复验 →')}　${a('system-monitor/'+spec.key,'系统监控')}　${windowOrigin(spec)}</p></div>`
 }
 function windowPage(k){
  const item=sysItem(k)
  if(!item)return intro('用户状态演化模型','窗口复验','当前快照尚未收录这个窗口。'+a('pwm/weekpair','查看原五窗证据'))
  const {spec,run}=item
  const weeks=systemCatalog.preparations[spec.prep][2]
- const design=plans.find(x=>x.key===spec.design).design
+ const design=windowPlan(spec).design
  const matrix=design.map(([arm,label,desc])=>{
    const rows=run.rows.filter(r=>r.arm===arm)
    return [`<b>${safe(label)}</b> · ${safe(desc)}`,...rows.map(r=>run.verified?
@@ -2087,13 +2110,14 @@ function windowPage(k){
    '完整回传核验前不展示任何单次指标。失败尝试的结算卡时计入成本。')
  return `<section class="sys">${intro('用户状态演化模型 · 训练内留出','窗口复验',base)}
  ${sysTabs('pwm/window-study',item)}
- <div class="linehead"><h2>${sysPrep(spec.prep)}</h2>${a('system-monitor/'+spec.key,'查看系统监控 →')}</div>
- <p>契约 ${safe(spec.version)} · ${code(spec.task)} · 训练截止周 ${weeks.map(w=>'W'+w).join('、')} · 预登记主候选 VD</p>
+ <div class="linehead"><h2>${windowTitle(spec)}</h2>${a('system-monitor/'+spec.key,'查看系统监控 →')}</div>
+ <p>契约 ${safe(spec.version)} · ${code(spec.task)} · 训练截止周 ${weeks.map(w=>'W'+w).join('、')} · 预登记主候选 ${safe(design.find(row=>row[0]===spec.primary)[1])}</p>
+ <p>${windowQuestion(spec)}</p>
  <p>${a(memoryPath(spec.key),'研究记忆 · 检索到的对照与实际采纳 →')}</p>
  ${sysQueue(item)}
  <p class="note">队列更新于 ${stamp(run.date)} 北京时间。在途包括数据准备和等待核账，测试查询 ${run.queries} 次。</p>
  ${windowMain(item)}${windowSelection(k)}${contrasts}
- <div class="linehead"><h2>逐种子记录</h2>${a('pwm/weekpair','五窗实验设计 →')}</div>
+ <div class="linehead"><h2>逐种子记录</h2>${windowOrigin(spec)}</div>
  ${table(['配置',...seeds.map(s=>'种子 '+s+(run.verified?' · AUC / AP':'')),'结算卡时'],matrix)}
  ${details('登记与核对依据',`<p>代码 ${ext(repo+'/tree/'+spec.release,spec.release.slice(0,10))}</p>
  <p>提案摘要 ${code(spec.proposal)}</p><p>任务图摘要 ${code(run.study)}</p>`)}
@@ -2104,7 +2128,7 @@ function systemTeaser(){
  if(!item)return ''
  const r=systemMonitor.report(item.b,item.spec,0,-1,!item.regular)
  return `<a class="sys-teaser" href="#system-monitor"><b>系统监控</b>
- <span>${sysPrep(item.spec.prep)} · ${item.q.started} 项在途 / ${item.q.queued} 项排队</span>
+ <span>${windowTitle(item.spec)} · ${item.q.started} 项在途 / ${item.q.queued} 项排队</span>
  <span>${r.end?sysClock(r.end)+' 前'+(item.regular?'常规':'短时')+'采样 · AI Core 均值 '+sysPct(r.load):'无设备读数'}</span>
  <b>查看详情 ↗</b></a>`
 }
@@ -2269,14 +2293,25 @@ function windowSelection(key){
 }
 function windowDecision(key){
  const {spec,run,q}=sysItem(key)
- const design=plans.find(x=>x.key===spec.design).design
+ const design=windowPlan(spec).design
+ const rhythm=spec.design==='rhythm'
+ // 只链接实际选出的同一份准备记录。缺少已完成的前序批次时不推断窗口依据。
+ const chosen=systemCatalog.selections?.find(group=>group.members.every(k=>sysItem(k)?.run.verified)
+   && group.members.some(k=>sysItem(k).spec.prep===spec.prep
+     && systemCatalog.preparations[spec.prep][1]===group.decision.selected))
+ const prior=chosen?a('decisions/window-study/'+chosen.members.at(-1),'选窗依据 →'):''
+ const introText=rhythm?'保留总量输入，分开检验个人参照点和缩放。':
+   '保持模型和种子配对，改变合法训练窗口。复验差分信号能否在新的监督范围内保留贡献。'
+ const hypothesis=rhythm?`<p>${windowQuestion(spec)}主候选 R 以个人过去四周均值为参照，按波动缩放偏差。</p>
+   <p>先看 R 对总量 AV、关闭偏差 C、不缩放 U 和上周参照 L。任一配对有一个种子的一项指标未提高，停止加深该组合。四组均通过后，再检查能否稳定胜过 E 和 J。交互项只用于解释。</p>
+   <p>${windowOrigin(spec)}　${prior}</p>`:
+   `<p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
+   <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>`
  const summary=run.verified?windowPairs(run,design,spec):tip(run.stop?'执行已停止':'等待整批证据',
    '已结算 '+(q.settled+q.failed)+' 项，失败 '+q.failed+' 项。完整指标核对之前不据此取舍。')
- return `<section class="sys">${intro('窗口复验 · '+sysPrep(spec.prep),'决策回放',
-   '保持模型和种子配对，改变合法训练窗口。复验差分信号能否在新的监督范围内保留贡献。')}
+ return `<section class="sys">${intro('窗口复验 · '+windowTitle(spec),'决策回放',introText)}
  <h2>当时的问题</h2>
- <p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
- <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>
+ ${hypothesis}
  <p>本批提案摘要 ${code(spec.proposal)} · 种子 ${seeds.join('、')}</p>
  ${windowMain({spec,run})}
  ${windowSelection(key)}
@@ -2352,7 +2387,7 @@ const researchBenchmark=(()=>{
    const ok=training(run)&&!!spec.audit&&scores(main)&&scores(e)&&means.every(scores)&&
      new Set(means.map(x=>x.arm)).size===means.length
    const label=({dense:'连续',disjoint_targets:'错开目标周',recent:'最近'})[layout]||'单独登记'
-   const name=label+' · '+weeks.length+' 窗'
+   const name=label+' · '+weeks.length+' 窗'+(spec.design==='rhythm'?' · 个人波动':'')
    const point={id:spec.key,study:spec.study,name,candidate:spec.primary,tag:main?.tag||spec.primary,
      date:run.date,route:'timeline/window-study/'+spec.key,decision:'decisions/window-study/'+spec.key,
      metrics:ok?{auc:main.auc,ap:main.ap}:null,
@@ -2427,7 +2462,7 @@ function bmData(){
    dataset,weeks,mode,state:monitorData?.preparations[i]?.[2]??null
  }))
  const windows=systemCatalog.studies.flatMap(spec=>{
-   const item=sysItem(spec.key),design=plans.find(p=>p.key===spec.design)?.design
+   const item=sysItem(spec.key),design=windowPlan(spec).design
    if(!item||!design)return []
    const means=item.run.verified&&!item.run.stop&&spec.audit?roundMeans({info:item.run,design}).map((v,i)=>({
      arm:design[i][0],tag:bmArm(design[i][0]).length===1?bmArm(design[i][0]):v.k.split(' · ')[0],
@@ -3430,7 +3465,7 @@ function nextMethods(){
    '<p>合成留出中，随机初始化的损失低于无辅助的预训练对照。小样本不足以认定预训练有效。真实任务仍需在相同用户、截止时间和配对种子下与原单网、两套强树比较。</p>'+
    '<h2>02　跨期只传状态能否减少计算？</h2>'+
    '<p>同期各槽相互可见。只保留以往有效状态作为跨期信息通道，用受限联合图检查输出与梯度。合成探针发现长窗的注意力分数明显减少，短窗并未同步提速。</p>'+
-   '<p>两组昇腾测量的方向一致。分解图在 12 期、每期 12 槽时稍慢，在 64 期、每期 26 槽时，含反向的耗时和新增显存都更低。只测了单人合成输入的六层骨干。两种图能看到的历史不同，仍须比较真实任务上的配对成绩。</p>'+
+   '<p>两组昇腾测量都使用合成输入。先测单人六层骨干，再测数值编码到双任务输出。64 期、700 列、每批 4 人时，分解图把单批前反向从约 1.1 秒降至约 0.155 秒。12 期、72 列、每批 32 人时反而稍慢。两种图能看到的历史不同，仍须比较真实任务上的配对成绩。</p>'+
    '<div class="links">'+ext(path+'next_full.md','机制、反例与实测')+ext(path+'next_full.json','基线配置')+
    ext(repo+'/blob/main/doc/pwm/next-ascend.md','昇腾耗时、显存与数值核对')+
    a('pwm/agenda','查看同路线假设')+a('routes','研究路线')+'</div></section>'
@@ -3491,7 +3526,7 @@ function selectSeries(tab,current='explore',batchId=null){
  options.push(...followups.map(r=>[tab+'/'+r.key,'用户状态演化 · '+roundName(r)]))
  for(const [i] of (monitorData?.batches??[]).entries()){
    const spec=systemCatalog.studies[i]
-   options.push([tab+'/window-study/'+spec.key,'窗口复验 · '+sysPrep(spec.prep)])
+   options.push([tab+'/window-study/'+spec.key,'窗口复验 · '+windowTitle(spec)])
  }
  const suffix=current==='explore'?(batchId?'/'+batchId:''):'/'+current
  const modes=[['timeline','实验时间线'],['decisions','决策回放']].map(([name,label])=>
@@ -4105,7 +4140,7 @@ function render(initial=false){
  else if((route==='timeline'||route==='decisions')&&k==='window-study'&&sysItem(p)){
    nav=route
    const spec=sysItem(p).spec
-   title=pages[route]+' · '+sysPrep(spec.prep)
+   title=pages[route]+' · '+windowTitle(spec)
    content=selectSeries(route,'window-study/'+spec.key)+(route==='timeline'?windowPage(spec.key):windowDecision(spec.key))
  }
  else if(route==='timeline'){
