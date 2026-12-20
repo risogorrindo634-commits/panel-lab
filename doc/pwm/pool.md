@@ -49,7 +49,7 @@ WD 必须同时通过第 1 项且稳定超过 N，才保留该结构。对 J 一
 问题摘要为 `d822266a53c34aa5ec961376a3b8919ecc1779f2ff55f1da0451e7a8c602d936`，类别与配方摘要为 `b49988d7c45ec8ee8ddada7f0a5d86bd162384f0871bfdf077c33f6872d7e844`。本地入口仅复算提案、人工反例和经执行端验签的回传。
 
 ```bash
-python3 -B -m doc.pwm.pilot --recipes "$PWD/recipes"
+python3 -B -m doc.pwm.pilot --pool --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_pool.py tests/test_m9_device_pool.py tests/test_m9_intake.py
 python3 -B -m doc.pwm.bridge_review --pool --code "$PWD" --feedback "$INBOX/round-1.json"
 ```
