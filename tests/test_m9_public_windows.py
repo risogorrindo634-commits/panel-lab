@@ -2,21 +2,26 @@
 
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import train
 
-from launcher import campaign, core, device_pool, freeze, pwm_training, service, training_scope
+from launcher import campaign, core, device_pool, dispatch, freeze, pwm_training, service, training_scope
 from panel_io.meta import PanelMeta
 from panel_io.synth import SynthConfig, make_panel
 from panel_io.views import manifest, view_digest
-from rsi import schema, window_search
+from rsi import pwm_pilot, schema, window_search
 from model.errors import TrainError
 from rsi.first_round import _grid
 from tools.mandate import apply
 from train import _check_anchors
-from test_m9_device_pool import _prior, _record
+from test_m9_device_pool import _bind_devices, _prior, _record
+from test_independent_service import case
+from test_m9_campaign import worker
+from test_m9_pool_scheduler import pool
+from test_m9_pwm_training import _wave, nodes
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,9 +240,10 @@ def _catalog(evidence):
              view_sha256=schema.digest([evidence["dataset"], e])) for e in evidence["train_ends"]])
 
 
-def _new_batch(previous, event, evidence, *, package=9):
+def _new_batch(previous, event, evidence, *, package=9, catalog=None):
     closing = _prior(previous, event)
-    catalog = _catalog(evidence)
+    if catalog is None:
+        catalog = _catalog(evidence)
     scope = training_scope.for_catalog(evidence, catalog)
     plan = pwm_training.proposal(ROOT, scope=scope)
     record = _record(closing)
@@ -324,3 +330,74 @@ def test_public_input_bound_at_delivery(monkeypatch):
     catalog["views"][-1]["view_sha256"] = "1"*64
     with pytest.raises(core.LaunchError, match="视图"):
         device_pool.release_pin("b"*40, release, catalog, plan, 120)
+
+
+@pytest.fixture
+def export(tmp_path, monkeypatch):
+    # 04§4：固定本例的配对家族，避免后续研究换主提案时无意改变历史检验。
+    monkeypatch.setattr(pwm_pilot, "proposal", lambda code: pwm_pilot.refine_proposal(code/"recipes"))
+    source, names, settings = training_export(tmp_path, candidate())
+    return SimpleNamespace(source=source, names=names, options=settings)
+
+
+def test_public_batch_reaches_paired_feedback(nodes, tmp_path, capsys):
+    """03§4.2、04§4：合成双机走登记、领取、挂载请求、核账、已签反馈和下一次选窗。"""
+    cpu = nodes[0]
+    directory = tmp_path.resolve()/"device"/"joint"
+    directory.mkdir(parents=True)
+    old = _record()
+    record, closing = _new_batch(old, apply(directory, old), candidate(), catalog=cpu.settings["catalog"])
+    apply(directory, record, closing=closing)
+    _bind_devices(nodes, record, directory)
+    for node in nodes:
+        node.training_scope = record["template"]["training_only"]
+    total = len(cpu.tune["jobs"])
+    with campaign.ledger(cpu, single=True) as (book, commit):
+        commit()
+        assert len(_wave(nodes, book, commit)) == 16
+        assert len(_wave(nodes, book, commit)) == total-16
+        dispatch._tick(cpu, book, commit)
+        assert book["stop"] == "space_exhausted" and not book["pending"]
+        assert len(book["done"]) == total and book["trials"] == 1600 + total and not book["queries"]
+    closed = dispatch._close(cpu)
+    assert closed["state"] == "closed" and not closed["training_authorized"]
+    delivery = dispatch._message(cpu, "round-1")
+    assert delivery == schema.read(cpu.paths["inbox"]/"round-1.json")
+    from doc.pwm.bridge_review import review
+    outcome = review(ROOT, [delivery], training_scope=cpu.training_scope, refine=True)
+    assert outcome["trials"] == total and not outcome["registrable"] and not outcome["promoted"]
+    with pytest.raises(schema.Blocked):
+        review(ROOT, [delivery], refine=True)
+    with pytest.raises(schema.Blocked):
+        review(ROOT, [delivery], training_scope=dict(cpu.training_scope, inputs_sha256="f"*64), refine=True)
+    report = window_search.paired_report(delivery["packet"], delivery["summary"])
+    assert len(report["arms"]) == total
+    assert window_search.select(coverage(), {"dense": report})["next_trial"] == "disjoint_targets"
+    source, feedback = tmp_path/"source.json", tmp_path/"feedback.json"
+    schema.save(source, coverage())
+    schema.save(feedback, {"dense": delivery})
+    capsys.readouterr()
+    window_search.main(["--source", str(source), "--feedback", str(feedback), "--next"])
+    assert schema.decode(capsys.readouterr().out.encode()) == window_search.schedules(coverage())["choices"]["disjoint_targets"]
+    with pytest.raises(schema.Blocked):
+        window_search.deliveries(coverage(), {"dense": report})
+    for issue in ("错图", "缺种子", "换留出", "换窗口", "查询", "晋级", "重放"):
+        bad = deepcopy(delivery)
+        packet, summary = bad["packet"], bad["summary"]
+        if issue == "错图":
+            summary["graph"] = "f"*64
+        elif issue == "缺种子":
+            packet["rows"].pop()
+        elif issue == "换留出":
+            packet["rows"][0]["holdout_sha256"] = "f"*64
+        elif issue == "换窗口":
+            summary["proposal"]["goal"]["train_ends"].pop()
+        elif issue == "查询":
+            packet["queries"] = 1
+        elif issue == "晋级":
+            bad["promoted"] = True
+        else:
+            packet["rows"][0]["fingerprint"] = packet["rows"][1]["fingerprint"]
+        summary["feedback"] = schema.digest(packet)
+        with pytest.raises(schema.Blocked):
+            window_search.deliveries(coverage(), {"dense": bad})

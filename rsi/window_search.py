@@ -71,7 +71,7 @@ def paired_report(packet, summary):
     goal, pair = proposal["goal"], proposal["pair"]
     require(summary["feedback"] == digest(packet) and packet["schema_version"] == "m9-pwm-pilot-feedback-v1"
             and goal["route"] == "pwm-public-v1" and goal["labels"] == "train"
-            and goal["metric_source"] == "last_epoch_train_holdout" and goal["test_queries"] == 0
+            and goal["metric_source"] == "last_epoch_train_holdout" and number(goal["test_queries"], integer=True) == 0
             and goal["evidence_sha256"] == packet["evidence_sha256"] and packet["queries"] == 0
             and packet["split"] == "train_holdout" and packet["predictions"] == 0
             and packet["promoted"] is False and packet["registrable"] is False,
@@ -80,7 +80,8 @@ def paired_report(packet, summary):
     expected = {(name, seed) for name in pair for seed in goal["seeds"]}
     require(len(rows) == len(expected) == packet["trials"] == summary["own_trials"]
             and {(r["arm"], r["seed"]) for r in rows} == expected
-            and len({r["population"] for r in rows}) == 1, "04§4：训练批次或人群不完整")
+            and len({valid_hash(r["population"]) for r in rows}) == 1
+            and len({valid_hash(r["fingerprint"]) for r in rows}) == len(rows), "04§4：训练批次或人群不完整")
     arms = []
     for row in rows:
         cfg = pair[row["arm"]]
@@ -94,6 +95,41 @@ def paired_report(packet, summary):
                          **{k: row[k] for k in ("arm", "seed", "receipt", "val_auc", "val_ap")}))
     return dict(arms=arms, **{k: packet[k] for k in ("split", "predictions", "queries", "promoted",
                                                      "registrable", "evidence_sha256", "holdout_sha256")})
+
+
+def deliveries(source, verified):
+    """04§4：调用方先验签，按排布传入完整回传。不能用手填的指标投影替代整批回执。"""
+    choices = schedules(source)["choices"]
+    require(type(verified) is dict and set(verified) <= set(choices), "04§4：训练反馈排布未登记")
+    outputs, same = {}, None
+    for name, delivery in verified.items():
+        fields(delivery, "packet summary budget_id promoted")
+        packet, item = delivery["packet"], delivery["summary"]
+        fields(packet, "schema_version split rows graph_sha256 study_sha256 registration_sha256 env_id "
+                       "protected_sha256 trials card_hours predictions queries registrable promoted "
+                       "evidence_sha256 holdout_sha256")
+        fields(item, "arms graph proposal feedback own_trials own_hours trials hours queries")
+        require(delivery["promoted"] is False and packet["graph_sha256"] == item["graph"]
+                and number(packet["card_hours"]) == number(item["own_hours"]) > 0
+                and number(item["trials"], integer=True) >= number(item["own_trials"], integer=True)
+                and number(item["hours"]) >= item["own_hours"], "03§4.2：任务图或批次账目不符")
+        for k in ("study_sha256", "graph_sha256", "registration_sha256", "protected_sha256"):
+            valid_hash(packet[k])
+        plan = item["proposal"]
+        fields(plan, "pair goal classes")
+        goal, expected = plan["goal"], choices[name]
+        require(all(goal[k] == expected[k] for k in ("dataset", "task", "train_ends"))
+                and goal["promoted"] is False and packet["evidence_sha256"] == digest(expected)
+                and set(plan["pair"]) == set(item["arms"]) == set(plan["classes"]["recipes"]),
+                "04§4：回传范围、训练窗口或候选与计划不符")
+        valid_hash(goal["inputs_sha256"])
+        identity = (identifier(delivery["budget_id"]), packet["env_id"], packet["protected_sha256"],
+                    goal["reference"], goal["primary"], goal["seeds"], plan["classes"]["contrasts"])
+        if same is None:
+            same = identity
+        require(same == identity, "04§4：跨排布的研究、运行环境或配对关系变化")
+        outputs[name] = paired_report(packet, item)
+    return outputs
 
 
 def select(source, feedback):
@@ -155,7 +191,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     source = read(args.source)
     plan = schedules(source)
-    feedback = {} if args.feedback is None else read(args.feedback)
+    feedback = {} if args.feedback is None else deliveries(source, read(args.feedback))
     if args.next:
         choice = select(source, feedback)["next_trial"]
         require(choice is not None, "04§4：已完成此轮全部排布，不重复派发")

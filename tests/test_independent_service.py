@@ -39,7 +39,9 @@ def case(tmp_path, monkeypatch):
     def execute(ctx, job, seconds):
         req = round_jobs.request(ctx, job)
         assert req.formal and req.question_id not in ctx.logs and 0 < seconds <= 120
-        assert len(req.panels) == (5 if job["role"] == "train" else 1)
+        scope = getattr(ctx, "training_scope", None)
+        expected = len(scope["train_ends"]) if isinstance(scope, dict) else 5
+        assert len(req.panels) == (expected if job["role"] == "train" else 1)
         parents = [dict(record_sha256=core.record_digest(ctx.logs[job["model"]]))] if job["model"] else []
         log = dict(run_id="r"+req.question_id, exit_code=0, parents=parents,
                    card_hours=0 if job["backend"] == "cpu" else 0.01)
