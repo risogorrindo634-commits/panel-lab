@@ -17,6 +17,7 @@ WINDOW_DESIGNS = {
     "cadence": "a14d9a6062b5e5fb77a8ce49a0206b602c36c9fb47a4ecd378087343239e525c",
     "projection": "f0d8ccad301aacf5c101445e62683a59d0d8f9f70be52aca3d17f9b5e481de65",
     "weekalign": "a49a82f2950f103795c410eb8cbde12af4d030e52e51c69f328ebfdb84cb4e4c",
+    "boundary": "5e9760b3f02cf26fa871baee3e1cea79fed7686e67cb0df97aa25960901cacbf",
 }
 
 
@@ -34,6 +35,27 @@ def _sha(value):
 
 def _array(item, length):
     _check(type(item) is list and len(item) == length)
+
+
+def _capacity(data, index):
+    """04 §4。一次准备只计一次成本。末窗复用视图时，另核对主候选、前序批次和整套新回执。"""
+    prior = data["studies"][:index]
+    spec = data["studies"][index]
+    same = [p for p in prior if p["prep"] == spec["prep"]]
+    if data["preparations"][spec["prep"]][1] != "capacity":
+        _check("same_window_as" not in spec)
+        return False
+    if "same_window_as" not in spec:
+        _check(not same and spec["memory"] is None and spec["design"] == "weekpair")
+        return True
+    _check(len(same) == 1 and same[0]["key"] == spec["same_window_as"]
+           and same[0]["design"] == "weekpair" and same[0]["memory"] is None
+           and same[0]["audit"] is not None and same[0]["audit"] != spec["audit"]
+           and all(spec[k] == same[0][k] for k in ("version", "task"))
+           and all(spec[k] != same[0][k] for k in ("key", "study", "proposal"))
+           and spec["design"] == "boundary" and spec["primary"] == "pwm_boundary_half_step"
+           and spec["memory"] is not None and spec["memory"]["use"] == [])
+    return False
 
 
 def catalog(source):
@@ -65,8 +87,9 @@ def catalog(source):
             dense = [w for k, w in same if k == "dense"]
             _check(len(dense) == 1 and weeks == dense[0][-1:] and
                    sum(w == weeks for _, w in same) == 1)
-    for spec in specs:
-        pages.exact(spec, "key prep version release study proposal pools interval task design primary audit diagnostic_until memory")
+    for index, spec in enumerate(specs):
+        pages.exact(spec, "key prep version release study proposal pools interval task design primary audit diagnostic_until memory"
+                    + (" same_window_as" if "same_window_as" in spec else ""))
         note = spec["memory"]
         if note is not None:
             pages.exact(note, "visible retrieval use")
@@ -78,8 +101,7 @@ def catalog(source):
                     _array(pair, 3)
                     _check(all(type(k) is str and re.fullmatch("[a-zA-Z0-9_]+", k) for k in pair))
         _integer(spec["prep"], len(data["preparations"]) - 1)
-        if data["preparations"][spec["prep"]][1] == "capacity":
-            _check(note is None and spec["design"] == "weekpair")
+        _capacity(data, index)
         _check(re.fullmatch("[a-z0-9-]+", spec["key"]) and re.fullmatch("[0-9a-f]{40}", spec["release"]))
         for k in ("study", "proposal"):
             _sha(spec[k])
@@ -281,7 +303,7 @@ def validate(data, definitions, plans, history, *, incoming=False):
     _check(not batches or (len(history) == len(plans) + 3 and
                             all(type(h) is dict and h.get("verified") is True for h in history)))
     previous = list(history)
-    for batch, spec in zip(batches, definitions["studies"]):
+    for index, (batch, spec) in enumerate(zip(batches, definitions["studies"])):
         pages.exact(batch, "progress pools phases")
         candidates = [p for p in (*plans, *definitions.get("designs", [])) if p["key"] == spec["design"]]
         _check(len(candidates) == 1)
@@ -289,7 +311,7 @@ def validate(data, definitions, plans, history, *, incoming=False):
         run = batch["progress"]
         # 配方顺序可复用，参数量、步数和回执不能跨窗口借用。整批成绩另绑定已核验的摘录摘要。
         _check(previous[-1]["verified"])
-        capacity = definitions["preparations"][spec["prep"]][1] == "capacity"
+        capacity = _capacity(definitions, index)
         pages._validate_training(run, spec["study"], tuple(item[0] for item in base["design"]), capacity=capacity)
         _check(run["date"] >= previous[-1]["date"])
         end = _seconds(run)

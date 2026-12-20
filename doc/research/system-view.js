@@ -36,9 +36,9 @@ function sysDuration(n){
  const t=Math.round(n)
  return [t>=3600?Math.floor(t/3600)+' 小时':'',Math.floor(t/60)%60+' 分',t%60+' 秒'].filter(Boolean).join(' ')
 }
-function sysPrep(i){
- const [dataset,mode,weeks]=systemCatalog.preparations[i]
- return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对'})[mode]
+function sysPrep(i,spec){
+ const [dataset,mode,weeks]=spec?systemMonitor.studyWindow(systemCatalog,spec):systemCatalog.preparations[i]
+ return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对',single:'独立末窗'})[mode]
 }
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
 // 04 §4。只对已登记的配对给出开发建议。旁支和交互项用于解释，不能倒选主候选。
@@ -62,11 +62,16 @@ const windowMechanisms={
    question:'比较不同周的同一天，能否比查看全部历史日更好地识别变化？',
    intro:'用最近四周每天的行为，查询此前八周同一相对日的位置。',
    method:'只关注同一周内位置，保留有效零值。另查对齐是否依赖行为次数。',
-   controls:'总量 AV、逐周错位 PX、不限位置 PA 和只看活跃与周龄 BS'}
+   controls:'总量 AV、逐周错位 PX、不限位置 PA 和只看活跃与周龄 BS'},
+ boundary:{label:'减半界线',candidate:'TH',checks:['AV','TW','TC','LH'],
+   question:'最近四周总量相同的用户，过去跌破这次减半界线的经历能帮助预判未来的下降吗？',
+   intro:'区分历史四周总量、到界线的距离和是否严格越过界线。',
+   method:'把此前八周的五段四周总量分别与最近四周总量的一半比较。',
+   controls:'总量 AV、滑动总量 TW、去掉严格指示 TC 和改用原水平 LH'}
 }
 const windowMechanism=spec=>windowMechanisms[spec.design]
-const windowTitle=spec=>sysPrep(spec.prep)+(windowMechanism(spec)?' · '+windowMechanism(spec).label:'')
-const windowCapacity=spec=>systemCatalog.preparations[spec.prep][1]==='capacity'
+const windowTitle=spec=>sysPrep(spec.prep,spec)+(windowMechanism(spec)?' · '+windowMechanism(spec).label:'')
+const windowCapacity=spec=>systemMonitor.studyWindow(systemCatalog,spec)[1]==='capacity'
 const windowOrigin=spec=>windowCapacity(spec)?
  ext(repo+'/blob/43ba2f0d3b5d3877b77273251eb6d7e53102ab6c/rsi/window_capacity.py','容量核对口径 →'):windowMechanism(spec)?
  ext(repo+'/blob/'+spec.release+'/doc/pwm/'+spec.design+'.md',windowMechanism(spec).label+'假设与反例 →'):a('pwm/weekpair','原五窗证据')
@@ -171,6 +176,7 @@ function windowPage(k){
      rows.some(r=>r.card_hours!=null)?num(rows.reduce((s,r)=>s+(r.card_hours??0),0),3):'—']
  })
  const base=item.capacity?'本批只核对单窗训练的时限与成本，保留全人群、完整观测期和预登记步数。不发布模型分数。':
+   spec.same_window_as?'只复用全人群末窗的训练视图。另行登记并完整训练全部对照，容量核对成绩不参与比较。仅比较本批留出结果，不替代多窗选优或跨期强树判定。':
    '窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。当前快照缺少该范围的配对强树，暂不报告对树收益。'
  const contrasts=scored?windowPairs(run,design,spec):run.verified?'':tip('只显示执行进度',
    '完整回传核验前不展示任何单次指标。失败尝试的结算卡时计入成本。')
