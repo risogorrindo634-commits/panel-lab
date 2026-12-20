@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id)
 const localCopy = !!$('embedded')
 const pinnedStudy = document.currentScript.dataset.study
 const shellId = document.currentScript.dataset.release
-const pages = {home:'研究总览',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
+const pages = {home:'研究总览','research-health':'RSI 研究评测',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
 const seeds = [17,29,43]
 const repo = 'https://github.com/risogorrindo634-commits/panel-lab'
 const safe = v => String(v).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
@@ -733,8 +733,11 @@ function researchHome(){
    '<div><h3>已核验 <span>'+g.reviewed.length+'</span></h3>'+chips(g.reviewed)+'<p>仅含训练内结果，保留负结果。</p></div></div>'+note+trainingTreeEvidence()+'</section>'
 }
 
+/*__RESEARCH_HEALTH__*/
+
 function directionsHome(){
  return `<section class="route-summary" aria-label="并行研究路线">
+ ${healthSummary()}
  ${researchMap()}
  ${researchHome()}
  <div class="linehead"><h2>两条建模路线与一项诊断</h2>${a('routes','查看全部分支 →')}</div>
@@ -2181,7 +2184,8 @@ function render(initial=false){
  const q=Object.hasOwn(Q,k), b=Object.hasOwn(B,k)
  const extra=lookupRound(k)
  const scoped=!!extra||k==='round'||k==='pwm'||k==='pilot'||(k==='bridge'&&!!bridgeInfo)||(k==='grouping'&&!!groupingInfo)
- if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
+ if(route==='research-health'){nav=route;content=healthPage(k,p)}
+ else if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
  else if(route==='routes'&&k==='map'){nav='routes';title='研究路径图';content=researchMap(false,p)}
  else if(route==='routes'&&k==='branches'&&groupingInfo){nav='routes';title='按方向回看实验';content=branchesPage(p)}
  else if(route==='routes'){nav='routes';content=routesPage()}
@@ -2241,6 +2245,7 @@ function render(initial=false){
 }
 function interactions(){
  const main=$('paper')
+ healthEvents(main)
  main.addEventListener('change',event=>{
    const menu=event.target
    if(menu.id!=='fork-compare')return
@@ -2363,6 +2368,11 @@ function dataStamp(){
    return
  }
  // 首页与路线页同时展示两份回传，不能共用一条路线的时间。
+ if(currentPath.startsWith('research-health')){
+   const last=currentRound()?.info??groupingInfo??bridgeInfo??pilotInfo
+   footer.textContent=tag+(last?'训练内记录核对于 '+stamp(last.date)+' 北京时间':'只有历史研究摘录')
+   return
+ }
  if(currentPath==='routes/predictability'){
    footer.textContent=tag+'可预测性诊断 · 训练内推算与旧记录分开展示'
    return
@@ -2421,11 +2431,18 @@ async function refresh(manual=false){
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
-   else if(changed&&(['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
+   else if(changed&&(currentPath.startsWith('research-health')||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      const active=document.activeElement?.id
+     // 进度轮询不应覆盖负责人正在整理的本地笔记。切换页面后不持久化。
+     const draft=$('rh-brief')
      render(true)
+     if(draft&&draft.value!==draft.defaultValue&&$('rh-brief')){
+       const next=$('rh-brief')
+       next.value=draft.value
+       next.setSelectionRange(draft.selectionStart,draft.selectionEnd)
+     }
      $('paper').querySelectorAll('details').forEach((d,i)=>{d.open=!!opened[i]})
      if(active)$(active)?.focus({preventScroll:true})
      window.scrollTo(0,scroll)

@@ -279,7 +279,7 @@ def test_navigation_is_by_activity_and_retains_the_original_evidence_links():
     nav = Navigation()
     nav.feed(pages.read(root / "index.html").decode())
     nav.close()
-    assert nav.links == [(key, "#" + key) for key in ("home", "routes", "timeline", "decisions")]
+    assert nav.links == [(key, "#" + key) for key in ("home", "research-health", "routes", "timeline", "decisions")]
     js = pages.read(root / "viewer.js").decode()
     assert "正式首轮" not in js
     assert "用户状态演化模型" in js and "面板世界模型" not in js
@@ -419,6 +419,14 @@ def _grouping(monkeypatch, verified=True):
     """只用测试对象自身的摘要，不能让生产入口接受测试任务图。"""
     study = pages.digest(pages.encode(["分组反例", list(pages.GROUPING_ARMS)]))
     monkeypatch.setattr(pages, "GROUPING_STUDY", study)
+    # 同步替换隔离样例所引用的计划，不沿用正式的评测目录或放宽构建验证。
+    source = Path(__file__).resolve().parents[1] / "doc" / "research" / "health-records.json"
+    records = json.loads(source.read_bytes())
+    next(r for r in records["records"] if r["key"] == "grouping")["study"] = study
+    body = pages.encode(records)
+    read = pages.read
+    monkeypatch.setattr(pages, "read", lambda path: body if path == source else read(path))
+    monkeypatch.setattr(pages.research_records, "DIGEST", pages.digest(body))
     rows = []
     for arm in pages.GROUPING_ARMS:
         for seed in pages.SEEDS:
