@@ -151,9 +151,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--source", required=True, type=Path, help="已核对的训练覆盖摘要")
     parser.add_argument("--feedback", type=Path, help="可选的已核验训练内反馈")
+    parser.add_argument("--next", action="store_true", help="只输出下一批的训练清单供准备端独立复核")
     args = parser.parse_args(argv)
     source = read(args.source)
-    result = schedules(source) if args.feedback is None else select(source, read(args.feedback))
+    plan = schedules(source)
+    feedback = {} if args.feedback is None else read(args.feedback)
+    if args.next:
+        choice = select(source, feedback)["next_trial"]
+        require(choice is not None, "04§4：已完成此轮全部排布，不重复派发")
+        result = plan["choices"][choice]
+    else:
+        result = plan if args.feedback is None else select(source, feedback)
     print(canonical(result).decode())
 
 

@@ -13,6 +13,7 @@ from panel_io.synth import SynthConfig, make_panel
 from panel_io.views import manifest, view_digest
 from rsi import schema, window_search
 from model.errors import TrainError
+from rsi.first_round import _grid
 from tools.mandate import apply
 from train import _check_anchors
 from test_m9_device_pool import _prior, _record
@@ -47,7 +48,7 @@ def training_export(base, evidence):
         data.eval_users.clear()
         for col in ["c_000", "c_001", "c_002"]:
             data.features[col] = data.features[col].abs()
-        meta = dict(contract_version="1.1", schema_version="panel-2", dataset=dataset, anchor=name,
+        meta = dict(contract_version="1.6", schema_version="panel-2", dataset=dataset, anchor=name,
                     period_unit="week", n_periods=12, feature_start=end-11, feature_end=end,
                     static=[], columns=[dict(name=f"c_{i:03}", kind="numeric", group="有效次数" if i == 2 else "反馈",
                                              transform="log1p" if i < 3 else "none") for i in range(8)],
@@ -169,6 +170,19 @@ def test_nine_anchors_reach_real_training_entry(tmp_path):
         assert all(row.get("split") != "test" for row in report["data_usage"])
         assert report["training_population"]["rows"] == sum(a["n_train"] for a in report["anchors"])
         held.add(report["val_split"]["sha256"])
+    # 04§3：四类树读完全相同的视图。这里用小树检查接口，不做算法选优。
+    for row in _grid(ROOT/"recipes"):
+        if row["recipe"]["leaves"] != 31:
+            continue
+        cfg = dict(row["recipe"], rounds=2, threads=1, min_data_in_leaf=2)
+        path, out = tmp_path/(row["arm"]+".json"), tmp_path/row["arm"]
+        schema.save(path, cfg)
+        train.main([*args, "--recipe", str(path), "--seed", "17", "--out", str(out),
+                    "--task", "drop_50", "--quiet"])
+        tree = schema.read(out/"train_report.json")
+        assert tree["training_population"] == report["training_population"]
+        assert [r["view_sha256"] for r in tree["anchors"]] == [r["view_sha256"] for r in report["anchors"]]
+        held.add(tree["val_split"]["sha256"])
     assert len(held) == 1
 
 

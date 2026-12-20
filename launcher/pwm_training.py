@@ -5,6 +5,7 @@ import math
 
 from launcher import core, device_pool, round_jobs, service, training_scope
 from panel_io import integrity
+from panel_io import taste
 from rsi import first_round, guard, pwm_pilot, study, windows
 from rsi.recorded import valid_hash
 from rsi.schema import canonical, digest, identifier, number, plain, read, recipe, require
@@ -76,10 +77,13 @@ def _public_views(views, catalog, evidence, scope):
         info = guard.panel_spec(views, scope["dataset"] + "/" + name, "train", scope["task"])
         meta = first_round._document(views / name / "meta.json")
         task = meta["tasks"][0]
-        require(info["contract_version"] == "1.1" and info["view_sha256"] == row["view_sha256"]
+        require(info["contract_version"] == "1.6" and info["view_sha256"] == row["view_sha256"]
                 and meta["feature_end"] == end and meta["feature_start"] == end - 11
                 and meta["period_unit"] == "week" and not meta["static"]
-                and len(meta["columns"]) >= 3 and meta["columns"][2].get("group") == "有效次数"
+                and len(meta["columns"]) >= 3
+                and (meta["columns"][2].get("group") == "有效次数"
+                     or (meta["dataset"] == "yambda_5b" and meta["columns"][2].get("group") == "活跃"
+                         and len(meta["columns"]) == taste.WIDTH))
                 and task["label_start"] == end + 1 and task["label_end"] == end + 4
                 and info["available_at"] == evidence["available_at"][str(end)]
                 and [(c["name"], c["kind"], c.get("transform")) for c in meta["columns"][:3]]

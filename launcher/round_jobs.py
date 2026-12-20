@@ -39,7 +39,7 @@ def _check_inputs(paths, rows, truth, *, scope=training_scope.LEGACY):
             meta = PanelMeta.load(view, allow_view=True)
             if public:
                 require(meta.dataset == scope["dataset"] and role == "train"
-                        and meta.contract_version == "1.1" and meta.schema_version == "panel-2"
+                        and meta.contract_version == "1.6" and meta.schema_version == "panel-2"
                         and set(meta.tasks) == {scope["task"]} and meta.period_unit == "week"
                         and not meta.static, "01§5、§8：非已登记的主任务训练投影")
                 if taste.is_development_layout(meta):

@@ -265,14 +265,16 @@ def panel_spec(root: Path, name: str, role: str, task: str, *, roster_sha256=Non
             and not {"n_population", "positive_rate", "test_labels"} & meta["tasks"][0].keys(),
             "01§5：任务或元数据投影越界", "PREMISE_FAILED")
     t = meta["tasks"][0]
-    if meta["contract_version"] == "1.1":
+    if meta["contract_version"] in ("1.1", "1.6"):
+        require(meta["contract_version"] != "1.6" or role == "train",
+                "01§8：新训练清单不能用于推理", "PREMISE_FAILED")
         # 01§5：模型连名单的登记统计都不应看到。名单 ID 摘要由准备端单独交给宿主，
         # 不能以 parquet 文件字节代替它，不能从完整面板或标签目录补齐。
         required = {"contract_version", "schema_version", "dataset", "anchor", "period_unit", "n_periods",
                     "feature_start", "feature_end", "columns", "static", "tasks"}
         require(required <= set(meta) <= required | {"fitted"} and meta["schema_version"] == "panel-2"
                 and all(set(spec) == {"name", "label_start", "label_end", "available_at"} for spec in meta["tasks"]),
-                "01§5：1.1 视图仅可见白名单元数据与任务时间边界", "PREMISE_FAILED")
+                "01§5：受限视图仅可见白名单元数据与任务时间边界", "PREMISE_FAILED")
         require(isinstance(meta["columns"], list) and meta["columns"]
                 and all(isinstance(col, dict) and set(col) <= {"name", "kind", "transform", "n_values", "group",
                                                                "window", "reveal_lag", "negatives"}

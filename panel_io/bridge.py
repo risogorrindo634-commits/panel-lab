@@ -20,7 +20,7 @@ def requires_vk_canary(meta: PanelMeta) -> bool:
 
 def is_training_view(meta: PanelMeta) -> bool:
     """00§5.3：识别经准备端声明第三列为有效次数的整人训练视图。"""
-    return (meta.contract_version == "1.1" and meta.schema_version == "panel-2"
+    return (meta.contract_version == "1.6" and meta.schema_version == "panel-2"
             and meta.anchor == f"W{meta.feature_end}" and set(meta.tasks) == {"drop_50"}
             and meta.tasks["drop_50"].eval_users is None and len(meta.columns) >= 3
             and meta.columns[2].group == "有效次数")
