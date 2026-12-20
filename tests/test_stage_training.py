@@ -685,3 +685,64 @@ def test_stage_probe_replays_order_and_removes_files(tmp_path):
         run(10)
     with pytest.raises(ValueError, match="03 §4.1"):
         run(5, width=0)
+
+
+@pytest.mark.parametrize("rows,width", [(1, 16), (65, 45), (137, 1024), (4096, 16)])
+def test_synthetic_block_writes_match_original_bytes(tmp_path, rows, width):
+    """03 §3。部分尾块、单行、最大行数均需复原乱序参考，且并发不改读序。"""
+    from doc.pwm.stage_probe import measure
+
+    def run(n, workers=2):
+        return measure(tmp_path, windows=3, rows=rows, width=width, workers=workers, block_rows=n)
+
+    base = run(1, 1)
+    assert base["writes"] == rows*3
+    for n in (2, 3, 17, 64):
+        result = run(n)
+        assert result["writes"] == 3*((rows+n-1)//n)
+        assert result["block_rows"] == n and result["digest"] == base["digest"]
+    for n in (0, -1, True, 2.5, 65):
+        with pytest.raises(ValueError, match="03 §4.1"):
+            run(n)
+    assert not list(tmp_path.iterdir())
+
+
+def test_synthetic_block_cli_rejects_unpaired_or_mixed_workers(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+    from doc.pwm import stage_probe
+
+    base = ["stage_probe", "--out", str(tmp_path), "--windows", "2", "--rows", "17", "--width", "16"]
+    for workers, blocks in [(["1"], ["2"]), (["1", "2"], ["1", "2"]), (["1"], ["1"] * 13),
+                            (["1"], ["1", "65"]), (["1"], ["1", "0"])]:
+        monkeypatch.setattr(sys, "argv", base + ["--workers", *workers, "--block-rows", *blocks])
+        with pytest.raises(SystemExit):
+            stage_probe.main()
+    monkeypatch.setattr(sys, "argv", base + ["--workers", "2", "--block-rows", "1", "8", "8", "1"])
+    stage_probe.main()
+    rows = json.loads(capsys.readouterr().out)["results"]
+    assert [r["writes"] for r in rows] == [34, 6, 6, 34]
+    assert len({r["digest"] for r in rows}) == 1
+    assert not list(tmp_path.iterdir())
+
+
+def test_synthetic_probe_keeps_original_format_and_rejects_mismatch(tmp_path, monkeypatch):
+    import sys
+    from doc.pwm import stage_probe
+
+    actual = stage_probe.measure
+    result = actual(tmp_path, windows=1, rows=1, width=16, workers=1)
+    assert set(result) == {"workers", "wall", "cpu", "digest"}
+
+    def damaged(*args, **kwargs):
+        data = actual(*args, **kwargs)
+        if kwargs["block_rows"] > 1:
+            data["digest"] = "0"*64
+        return data
+
+    monkeypatch.setattr(stage_probe, "measure", damaged)
+    monkeypatch.setattr(sys, "argv", ["stage_probe", "--out", str(tmp_path), "--windows", "1",
+                                     "--rows", "2", "--width", "24", "--workers", "1", "--block-rows", "1", "2"])
+    with pytest.raises(ValueError, match="03 §3"):
+        stage_probe.main()
+    assert not list(tmp_path.iterdir())
