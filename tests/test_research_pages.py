@@ -203,6 +203,18 @@ def test_digest_and_staging(tmp_path, monkeypatch):
     html = (a / "index.html").read_text(encoding="utf-8")
     assert "__REV__" not in html and manifest["shell"] in html
     assert "__PWM__" not in html and "pwm-synthetic-v1" in html
+    js = (a / "viewer.js").read_text(encoding="utf-8")
+    assert "/*__BENCHMARK__*/" not in js and js.count("const benchmarkCatalog=") == 1
+    assert "function benchmarkPage(" in js and ".bm-panel" in (a / "study.css").read_text()
+    original = pages.read
+    for count in (0, 2):
+        marker = b"/*__BENCHMARK__*/"
+        with monkeypatch.context() as patch:
+            patch.setattr(pages, "read", lambda p: original(p).replace(marker, marker*count)
+                          if p.name == "viewer.js" else original(p))
+            with pytest.raises(ValueError, match="基准评测入口"):
+                pages.build(source, study, state, tmp_path / "malformed")
+            assert not (tmp_path / "malformed").exists()
     bad = tmp_path / "unexpected"
     bad.mkdir()
     for key in pages.ASSETS:
@@ -279,7 +291,7 @@ def test_navigation_is_by_activity_and_retains_the_original_evidence_links():
     nav = Navigation()
     nav.feed(pages.read(root / "index.html").decode())
     nav.close()
-    assert nav.links == [(key, "#" + key) for key in ("home", "routes", "process", "research-health", "system-monitor")]
+    assert nav.links == [(key, "#" + key) for key in ("home", "routes", "process", "research-health", "benchmark", "system-monitor")]
     js = pages.read(root / "viewer.js").decode()
     assert "正式首轮" not in js
     assert "用户状态演化模型" in js and "面板世界模型" not in js

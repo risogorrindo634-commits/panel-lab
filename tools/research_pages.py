@@ -387,6 +387,15 @@ def build(source: Path, study: Path, progress: Path, out: Path, check: bool = Fa
                  b"const windowMemory=" + links + b";", read(source / "system.js"), read(source / "system-view.js"))
     files["viewer.js"] = files["viewer.js"].replace(token, b"\n".join(resources))
     files["study.css"] += b"\n" + read(source / "system.css")
+    # 07 §5.4。只展示已有公开证据，不引入另一条获取数据的通道。
+    marker = b"/*__BENCHMARK__*/"
+    require(files["viewer.js"].count(marker) == 1, "07 §5.4 基准评测入口必须唯一")
+    from tools import research_benchmark
+    catalog = research_benchmark.catalog(source)
+    benchmark = (b"const benchmarkCatalog=" + encode(catalog).rstrip() + b";",
+                 read(source / "benchmark.js"), read(source / "benchmark-view.js"))
+    files["viewer.js"] = files["viewer.js"].replace(marker, b"\n".join(benchmark))
+    files["study.css"] += b"\n" + read(source / "benchmark.css")
     # 代码与记录各自版本化。页面更新时若脚本版本不再兼容，提示完整刷新。
     build_id = digest(encode({k: digest(v) for k, v in files.items()}))[:16]
     require(files["index.html"].count(b"__REV__") == 3, "资源版本占位符无效")
