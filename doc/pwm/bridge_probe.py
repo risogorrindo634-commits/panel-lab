@@ -124,11 +124,13 @@ def _check(net, other, batch):
                 future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0)
 
 
-def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False):
+def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False):
     """两条路径同一初始化、同一输入。计时不含初始化和向主机复制。"""
     # 04 §4：只接受所选计划内的状态模型。历史配方名称不能替代本轮实物。
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair)) <= 1, "04 §4：一次只能检查一份计划")
-    if weekpair:
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm)) <= 1, "04 §4：一次只能检查一份计划")
+    if rhythm:
+        pair = pwm_pilot.rhythm_proposal(directory)["pair"]
+    elif weekpair:
         pair = pwm_pilot.weekpair_proposal(directory)["pair"]
     elif refine:
         pair = pwm_pilot.refine_proposal(directory)["pair"]
@@ -231,6 +233,7 @@ if __name__ == "__main__":
     parser.add_argument("--recipes", type=Path, required=True)
     parser.add_argument("--arm", required=True, help="所选计划内的状态模型名称")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--rhythm", action="store_true", help="个人历史水平与波动尺度对照")
     version.add_argument("--weekpair", action="store_true", help="单周分窗与总量读出配对")
     version.add_argument("--refine", action="store_true", help="复用因果层的二次字段交互")
     version.add_argument("--contrast", action="store_true", help="长期水平与短期突变注意力对照")
@@ -246,4 +249,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="核对分组对照，默认核对第二轮")
     args = parser.parse_args()
     print(canonical(probe(args.recipes, args.arm, grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm)).decode())

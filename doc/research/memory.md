@@ -37,6 +37,8 @@ python3 -m tools.research_records --code . --next
 1. 五窗分支新增预登记后，`--next` 在标准错误提供短交接，标准输出保留原有草稿。没有新计划时正常返回空值。研究 Agent 在既有档案中登记真正使用的历史引用、实验目的、可否证条件及处置，不将推荐列表自动认领为已采纳的证据。
 2. 新窗口的提案使用现场的训练范围和已冻结的提案摘要核对。省略 `--text` 输出结构化记录。当前工具支持 `pwm-public-v1` 及其已实现的 `drop_50` 配方。范围不完整、存在多余键、训练端代码变化导致提案摘要不匹配时拒绝生成已绑定的简报。
 
+   [个人水平与波动](../pwm/rhythm.md)首次提案仅参照已结算的历史，不能把新方案计入检索库。默认复算当前模型的冻结提案。回看总量与周变化的旧多窗登记时，才在 `--window-note` 上加 `--historical-weekpair`。仍须对上原范围和摘要。此选项不影响执行服务或历史决定。
+
 ```bash
 python3 -m tools.research_memory --code . --scope "$SCOPE" \
   --proposal-sha256 "$PROPOSAL_SHA256" > "$WORK/recall.json"

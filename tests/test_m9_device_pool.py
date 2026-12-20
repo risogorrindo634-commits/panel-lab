@@ -14,7 +14,7 @@ from test_m9_pwm_training import bridge_round, export, nodes, _wave
 from tools.mandate import apply
 
 
-def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False):
+def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False):
     raw = [dict(host="a", slot="cpu")]
     raw.extend(dict(host=h, slot=i) for h in ("a", "b") for i in range(8))
     root = Path(__file__).resolve().parents[1]
@@ -23,6 +23,8 @@ def _record(closing=None, *, tag="v1", initial=False, bridge=False, grouping=Fal
         plan = dict(pwm_pilot.outline(pair, initial=True), pair=pair)
     elif bridge:
         plan = pwm_pilot.bridge_proposal(root)
+    elif weekpair:
+        plan = pwm_pilot.weekpair_proposal(root/"recipes")
     elif refine:
         plan = pwm_pilot.refine_proposal(root/"recipes")
     elif contrast:
@@ -403,6 +405,7 @@ def test_prior_workload_cannot_be_relabelled_or_revived(tmp_path):
 
 # 03 §4.2：每次增加计划，都从紧邻的上一批承接余额，并保留历次回传的反例。
 _FOLLOWUP = {
+    "rhythm": (pwm_pilot.rhythm_proposal, "weekpair", 24, "pwm_context", {"rhythm_interaction"}),
     "windows": (pwm_pilot.window_proposal, "grouping", 24, "pwm_level1", {"span_interaction"}),
     "grid": (pwm_pilot.grid_proposal, "windows", 18, pwm_pilot.GRID_FIXED, set()),
     "weekpair": (pwm_pilot.weekpair_proposal, "refine", 24, "pwm_volume_level1",
@@ -435,7 +438,7 @@ def followup_round(request, monkeypatch):
                 raw["model"]["n_params"] += 20
             return raw
         monkeypatch.setattr(test_m9_pwm_training, "_report", report)
-    else:
+    if request.param != "rhythm":
         factory = _FOLLOWUP[request.param][0]
         monkeypatch.setattr(pwm_pilot, "proposal", lambda code: factory(code/"recipes"))
     return request.param

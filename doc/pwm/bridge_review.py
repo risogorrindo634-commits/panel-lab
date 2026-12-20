@@ -44,6 +44,11 @@ def _paired(rows, contrasts, seeds):
         pairs["axis_interaction"] = {
             k: [a - b for a, b in zip(pairs["own_keys"][k], pairs["mean_keys"][k], strict=True)]
             for k in ("val_auc", "val_ap")}
+    if "adaptive_lag" in contrasts:
+        # 04 §4。先在同一个种子内算两组缩放收益之差，避免把参照水平变化算作波动收益。
+        pairs["rhythm_interaction"] = {
+            k: [a - b for a, b in zip(pairs["adaptive"][k], pairs["adaptive_lag"][k], strict=True)]
+            for k in ("val_auc", "val_ap")}
     if "delta_with" in contrasts:
         # 04 §4：两组原方案的额外参数量不同。区分新投影和改变其输入，两者各自按种子配对。
         for term in ("delta", "level", "change"):
@@ -70,10 +75,35 @@ def _paired(rows, contrasts, seeds):
             for name, measures in pairs.items()}
 
 
-def review(code, deliveries, *, training_scope=None, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False):
+def _rhythm_decision(paired):
+    """04 §4。按预先登记的主对照给开发建议。负结果只关闭对应机制，不影响其他研究。"""
+    def check(name):
+        rows = [paired[name][k]["per_seed"] for k in ("val_auc", "val_ap")]
+        require(all(len(r) >= 3 and len(r) == len(rows[0]) for r in rows), "04 §4：活动波动缺少配对种子")
+        values = [bounded(v, signed=True) for row in rows for v in row]
+        if all(v > 0 for v in values):
+            return "positive"
+        return "negative" if all(v < 0 for v in values) else "mixed"
+
+    tests = ("original", "innovation", "adaptive", "center")
+    signs = {k: check(k) for k in (*tests, "incumbent", "capacity")}
+    missing = [k for k in tests if signs[k] != "positive"]
+    if missing:
+        action = "stop_variant"
+    elif signs["incumbent"] == signs["capacity"] == "positive":
+        action = "replicate"
+    else:
+        action = "keep_control"
+    return dict(signs=signs, unmet=missing, action=action, training_authorized=False,
+                test_queries=0, promoted=False, registrable=False)
+
+
+def review(code, deliveries, *, training_scope=None, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False):
     """接收同一计划的一轮或多轮已核验回传。只输出汇总、来源摘要和费用，不回显原始记录。"""
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair)) <= 1, "04 §4：一次只能回看一份计划")
-    if weekpair:
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm)) <= 1, "04 §4：一次只能回看一份计划")
+    if rhythm:
+        plan = pwm_pilot.rhythm_proposal(code / "recipes")
+    elif weekpair:
         plan = pwm_pilot.weekpair_proposal(code / "recipes")
     elif refine:
         plan = pwm_pilot.refine_proposal(code / "recipes")
@@ -202,13 +232,16 @@ def review(code, deliveries, *, training_scope=None, grouping=False, windows=Fal
         excluded.add(pwm_pilot.GRID_LINEAR)
     elif windows:
         excluded.add(pwm_pilot.WINDOW_PARENT)
-    elif not (grouping or axis or paths or contrast or refine):
+    elif not (grouping or axis or paths or contrast or refine or rhythm):
         excluded.add("pwm_mean")
     require(len({sizes[arm] for arm in classes["order"] if arm not in excluded}) == 1,
             "04 §4：匹配组的参数量不同，停止单因素归因")
-    return dict(scope="train_holdout", signature_verified_here=False, registrable=False, promoted=False,
-                seeds=seeds, feedback=feedback, trials=len(rows), card_hours=math.fsum(costs),
-                contrasts=classes["contrasts"], paired=_paired(rows, classes["contrasts"], seeds))
+    report = dict(scope="train_holdout", signature_verified_here=False, registrable=False, promoted=False,
+                  seeds=seeds, feedback=feedback, trials=len(rows), card_hours=math.fsum(costs),
+                  contrasts=classes["contrasts"], paired=_paired(rows, classes["contrasts"], seeds))
+    if rhythm:
+        report["rhythm_decision"] = _rhythm_decision(report["paired"])
+    return report
 
 
 if __name__ == "__main__":
@@ -217,6 +250,7 @@ if __name__ == "__main__":
     parser.add_argument("--feedback", type=Path, nargs="+", required=True, help="按轮次排序的服务回传")
     parser.add_argument("--training-scope", type=Path, help="1.6 执行端冻结的本批 training_only 对象")
     version = parser.add_mutually_exclusive_group()
+    version.add_argument("--rhythm", action="store_true", help="个人历史水平与波动尺度对照")
     version.add_argument("--weekpair", action="store_true", help="单周分窗与总量读出配对")
     version.add_argument("--refine", action="store_true", help="复用因果层的二次字段交互")
     version.add_argument("--contrast", action="store_true", help="长期水平与短期突变注意力对照")
@@ -233,4 +267,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     print(canonical(review(args.code, [read(p) for p in args.feedback], grouping=args.grouping,
                     training_scope=read(args.training_scope) if args.training_scope else None,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm)).decode())

@@ -514,6 +514,31 @@ def weekpair_proposal(directory):
     return dict(pair=pair, goal=dict(v["goal"], primary=WEEKPAIR_MAIN), classes=classes)
 
 
+# 同一历史和同一分解注意力，观察本周相对个人基准的偏离量。旧方案仍可按原提交复算。
+RHYTHM_PARENT = WEEKPAIR_PARENT
+RHYTHM_MAIN = "pwm_local_scaled"
+RHYTHM_CONTROLS = {"pwm_" + key: dict(pwm_volume=key)
+                   for key in ("local_plain", "lag_scaled", "lag_plain", "context")}
+
+
+def rhythm_proposal(directory):
+    """04 §4。用二乘二对照区分参考水平和历史波动尺度，在原总量读出上复验。"""
+    old = weekpair_proposal(directory)
+    base = old["pair"][RHYTHM_PARENT]
+    require(RHYTHM_PARENT == "pwm_volume_total" and base["model"] == dict(
+        old["pair"]["pwm_mean"]["model"], activity="qualified", pwm_volume="total")
+        and base["train"] == old["pair"]["joint_E"]["train"] == old["pair"]["joint_J"]["train"],
+        "04 §4：历史波动对照必须从已登记的有效总量分支出发")
+    raw, lag, plain, context = RHYTHM_CONTROLS
+    contrasts = dict(adaptive=[RHYTHM_MAIN, raw], adaptive_lag=[lag, plain],
+                     center=[RHYTHM_MAIN, lag], center_plain=[raw, plain],
+                     innovation=[RHYTHM_MAIN, context], context_only=[context, RHYTHM_PARENT],
+                     original=[RHYTHM_MAIN, RHYTHM_PARENT], capacity=[RHYTHM_MAIN, "joint_J"],
+                     incumbent=[RHYTHM_MAIN, "joint_E"])
+    main = dict(base["model"], pwm_volume="local_scaled")
+    return _matched(old, RHYTHM_MAIN, RHYTHM_PARENT, main, RHYTHM_CONTROLS, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return weekpair_proposal(code / "recipes")
+    return rhythm_proposal(code / "recipes")

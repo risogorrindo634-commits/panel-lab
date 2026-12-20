@@ -48,7 +48,7 @@
 
 [第 13 轮回顾](yambda-13.md) · [第 14 轮二次交互对照](refine.md)
 
-[第 14 轮回顾](yambda-14.md) · [第 15 轮总量与周变化对照](weekpair.md)
+[第 14 轮回顾](yambda-14.md) · [第 15 轮总量与周变化对照](weekpair.md) · [连续九窗](yambda-16.md) · [错开三窗](yambda-17.md) · [个人历史波动提案](rhythm.md)
 
 [第 15 轮回顾](yambda-15.md) · [训练密度与跨数据复验](../operations/M9-WINDOWS.md)
 

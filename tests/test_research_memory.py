@@ -264,7 +264,7 @@ def test_scope_preview_can_be_bound_to_the_actual_proposal(tmp_path, capsys):
 def _new_window():
     scope = dict(route="pwm-public-v1", dataset="vk_lsvd", task="drop_50", train_ends=[12, 16, 20],
                  evidence_sha256="2"*64, inputs_sha256="3"*64)
-    proposal = pwm_pilot.for_training_windows(pwm_pilot.proposal(CODE), scope)
+    proposal = pwm_pilot.for_training_windows(pwm_pilot.weekpair_proposal(CODE / "recipes"), scope)
     return scope, dict(design="weekpair", primary=proposal["goal"]["primary"], proposal=schema.digest(proposal))
 
 
@@ -272,7 +272,7 @@ def test_window_recalls_are_distinct_from_use_and_exclude_private_context(tmp_pa
     scope, spec = _new_window()
     file = tmp_path.resolve() / "scope.json"
     schema.save(file, scope)
-    args = ["--code", str(CODE), "--scope", str(file), "--proposal-sha256", spec["proposal"], "--window-note"]
+    args = ["--code", str(CODE), "--scope", str(file), "--proposal-sha256", spec["proposal"], "--window-note", "--historical-weekpair"]
     research.main(args)
     missing = json.loads(capsys.readouterr().out)
     assert set(missing) == {"visible", "retrieval", "use"} and missing["use"] is None
@@ -295,7 +295,7 @@ def test_window_recalls_are_distinct_from_use_and_exclude_private_context(tmp_pa
 @pytest.mark.parametrize("bad", ["scope", "future", "different", "other", "unseen", "backwards", "private"])
 def test_usage_must_bind_an_actual_recalled_and_retested_pair(bad):
     scope, spec = _new_window()
-    spec["memory"] = research.window_note(CODE, scope, spec["proposal"])
+    spec["memory"] = research.window_note(CODE, scope, spec["proposal"], historical_weekpair=True)
     note = spec["memory"]
     if bad == "scope":
         spec["proposal"] = "0" * 64

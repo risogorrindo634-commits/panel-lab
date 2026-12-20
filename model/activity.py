@@ -4,6 +4,7 @@ import torch
 from torch import nn
 
 from model.columns import check_activity
+from model.config import RHYTHM_VIEWS
 from model.errors import ModelError
 
 
@@ -16,6 +17,29 @@ def _within_window(x):
     return torch.stack((a, lo(b, c), hi(b, c), d), dim=2)
 
 
+def _rhythm(logs, seen, mode):
+    """04 §4。每次仅用前四个物理周估计个人水平和波动，缺席不压缩时间轴。"""
+    # 传入单列，前四周只作历史，后八周分别得到一个偏差、一个尺度、一个比较资格。
+    x, visible = logs.squeeze(-1), seen.squeeze(-1)
+    history = torch.stack([x[:, i:i+8] for i in range(4)], dim=-1)
+    mask = torch.stack([visible[:, i:i+8] for i in range(4)], dim=-1)
+    count = mask.sum(-1)
+    mean = (history * mask).sum(-1) / count.clamp_min(1)
+    variance = ((history - mean.unsqueeze(-1)).square() * mask).sum(-1) / count.clamp_min(1)
+    # 相同的可比集合。当前周或前一周缺席，不把错位相减当作突然下降。
+    keep = visible[:, 4:] * visible[:, 3:11] * (count >= 2).to(x.dtype)
+    deviation = x[:, 4:] - (x[:, 3:11] if mode.startswith("lag_") else mean)
+    if mode.endswith("_scaled"):
+        deviation = deviation * torch.rsqrt(1 + variance)
+    elif mode == "context":
+        deviation = torch.zeros_like(deviation)
+    # 四个主对照都保留同一尺度和资格。只让变化量的参照点和尺度处理不同。
+    present = visible.reshape(-1, 3, 4)
+    zero = (x.reshape_as(present) == 0).to(x.dtype) * present
+    return (deviation * keep, torch.log1p(variance) * keep, keep,
+            present.mean(-1), zero.sum(-1) / present.sum(-1).clamp_min(1))
+
+
 class Activity(nn.Module):
     """同一损失学习历史规模、相对变化和周内分布的联合表示，送入原任务头。"""
 
@@ -23,7 +47,7 @@ class Activity(nn.Module):
         super().__init__()
         if mode not in ("qualified", "multi"):
             raise ModelError("03 §1：未知的活动分支")
-        if (view not in ("off", "full", "total", "profile", "zero", "sorted")
+        if (view not in ("off", "full", "total", "profile", "zero", "sorted", *RHYTHM_VIEWS)
                 or (view != "off" and mode != "qualified")):
             raise ModelError("04 §4：锚点计数消融要求已核验的有效次数支路")
         self.view = view
@@ -37,13 +61,21 @@ class Activity(nn.Module):
 
     def features(self, numeric, present):
         # 先屏蔽缺席期再还原计数。四周总量必须先求和再取对数。
-        logs = numeric[:, :, self.start : 3] * present
+        if self.view in RHYTHM_VIEWS:
+            source = numeric[:, :, self.start : 3]
+            logs = torch.where(present > 0, source, torch.zeros_like(source))
+        else:
+            logs = numeric[:, :, self.start : 3] * present
         counts = torch.expm1(logs).reshape(logs.size(0), 3, 4, 3 - self.start)
         total = counts.sum(2)
         scale = torch.log1p(total)
         change = torch.cat(
             (scale[:, 1:] - scale[:, :-1], scale[:, 2:] - scale[:, :1]), 1
         )
+        if self.view in RHYTHM_VIEWS:
+            # 原总量读出已经有 36 个坐标。保留前六个量，用其余 30 个比较有条件的历史偏差。
+            extra = _rhythm(logs, (present > 0).to(logs.dtype), self.view)
+            return torch.cat((scale.flatten(1), change.flatten(1), *extra), dim=1)
         # 加一平滑让整窗无事件时仍有定义。保留周序，使末周突降与首周突降可区分。
         share = counts / (1 + total.unsqueeze(2))
         relative = logs - torch.log1p(total[:, -1:] / 4)
