@@ -610,6 +610,7 @@ footer a:hover{color:var(--rust)}
 
 /* 04 §4。把已核验的一轮和当前待验的进度分开显示。 */
 .last-result {margin:0 0 20px;padding:20px 24px;border:1px solid var(--fine);border-left:3px solid var(--fern);border-radius:12px;background:var(--paper);display:grid;grid-template-columns:minmax(186px,1.4fr) 4fr;gap:12px 24px;align-items:center}
+.series-result {margin-top:22px}
 .last-result>div {display:flex;flex-direction:column;gap:3px}
 .last-result span {font-size:12px;color:var(--fern)}
 .last-result a {width:fit-content;font-size:15px}
