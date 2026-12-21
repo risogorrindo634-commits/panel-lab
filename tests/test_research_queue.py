@@ -1,0 +1,105 @@
+"""07 §5.4。计划、已登记的实验与现场执行分别核验。"""
+import copy
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+import pytest
+
+from tools import research_pages as pages
+from tools import research_queue as queue
+from tools import system_monitor as monitor
+
+SOURCE = Path(__file__).resolve().parents[1] / "doc" / "research"
+
+
+def _index():
+    return monitor.catalog(SOURCE)
+
+
+def _plan(source=SOURCE):
+    return json.loads((source / "work-plan.json").read_bytes())
+
+
+def test_pending_has_no_execution_evidence():
+    latest = dict(study=pages.REVIEWED, schema=1)
+    result = queue.checklist(SOURCE, latest, 4102444000)
+    assert result["action"] == "refresh" and result["snapshot"] is None
+    assert len(result["pending"]) == len(_plan()["experiments"])
+    assert set(result["review_due"]) == {r["work"] for r in result["engineering"]}
+    assert all("started" not in row and "queued" not in row for row in result["pending"])
+    with pytest.raises(ValueError, match="历史"):
+        queue.checklist(SOURCE, dict(latest, study="unknown"), 0)
+    with pytest.raises(ValueError):
+        queue.checklist(SOURCE, dict(latest, system={"batches": []}), 0)
+
+
+@pytest.mark.parametrize("case", ["extra", "key", "repeated", "wrong", "link", "timestamp", "stage", "order"])
+def test_deny_unknown_fields_even_with_new_digest(tmp_path, case, monkeypatch):
+    data = _plan()
+    row = data["experiments"][0]
+    if case == "extra":
+        row["started"] = 8
+    elif case == "key":
+        data["identity"] = "非公开"
+    elif case == "repeated":
+        data["experiments"].append(row)
+    elif case == "wrong":
+        row["scope"] = "unknown"
+    elif case == "link":
+        data["engineering"][0]["needs"] = "<script>"
+    elif case == "timestamp":
+        data["engineering"][0]["since"] = "2099-01-01T00:00:00Z"
+    elif case == "order":
+        data["engineering"].append(data["engineering"][0])
+    else:
+        data["engineering"][0]["state"] = "verified"
+    raw = pages.encode(data)
+    (tmp_path / "work-plan.json").write_bytes(raw)
+    with pytest.raises(ValueError, match="摘要"):
+        queue.catalog(tmp_path, _index())
+    monkeypatch.setattr(queue, "PLAN", pages.digest(raw))
+    with pytest.raises(ValueError):
+        queue.catalog(tmp_path, _index())
+
+
+def test_compaction_does_not_remove_unconfirmed_or_cross_scope(tmp_path, monkeypatch):
+    data = _plan()
+    data["experiments"] = [dict(scope=scope, design="weekalign", condition="paired") for scope in ("y9", "v1")]
+    raw = pages.encode(data)
+    (tmp_path / "work-plan.json").write_bytes(raw)
+    monkeypatch.setattr(queue, "PLAN", pages.digest(raw))
+    catalog = copy.deepcopy(_index())
+    row = next(s for s in catalog["studies"] if s["key"] == "y9p")
+    row["audit"] = None
+    monkeypatch.setattr(monitor, "catalog", lambda _: catalog)
+    assert queue.compact(tmp_path) == data
+    row["audit"] = "1" * 64
+    shorter = queue.compact(tmp_path)
+    assert shorter["experiments"] == data["experiments"][1:]
+    assert shorter["engineering"] == data["engineering"]
+    assert _plan(tmp_path) == data
+    row["version"] = "1.5"
+    assert queue.compact(tmp_path) == data
+    row["version"] = data["version"]
+    catalog["studies"].append(row)
+    with pytest.raises(ValueError, match="多批"):
+        queue.compact(tmp_path)
+
+
+def test_read_latest_checks_real_structure_and_refresh(monkeypatch):
+    from test_system_monitor import _case
+    payload, _, _, runs = _case()
+    latest = dict(schema=1, study=pages.REVIEWED, system=payload, pilot=runs[0], bridge=runs[1],
+                  grouping=runs[2], followups=runs[3:])
+    date = payload["batches"][0]["progress"]["date"]
+    clock = datetime.strptime(date, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    original = copy.deepcopy(latest)
+    result = queue.checklist(SOURCE, latest, clock)
+    assert result["action"] == "watch_and_prepare" and result["snapshot"]["counts"]["started"] == 16
+    assert result["snapshot"]["counts"]["queued"] == 8
+    assert queue.checklist(SOURCE, latest, clock+601)["action"] == "refresh"
+    assert latest == original
+    payload["digest"] = "0" * 64
+    with pytest.raises(ValueError):
+        queue.checklist(SOURCE, latest, clock)

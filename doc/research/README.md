@@ -8,7 +8,7 @@
 
 ## 入口与监控
 
-主导航按研究总览、研究路线、[研究过程](https://risogorrindo634-commits.github.io/panel-lab/#process)、RSI 研究评测、[基准评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。基准评测单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究过程默认打开最新可用批次。时间线和决策回放共用研究记录选择器，切换视图保留批次。
+主导航按研究总览、研究路线、[研究过程](https://risogorrindo634-commits.github.io/panel-lab/#process)、RSI 研究评测、[基准评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。基准评测单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究过程默认展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。
 
 [监控口径与低频采样](system.md)说明如何区分数据准备、训练进程、设备使用和结算成本。资源采样和耗时明细在 `public-pages/latest.json` 内滚动保留 7 天，主干不写采样，发布时重新核对摘要。没有新观测的维护发布也可用 [清理命令](system.md#公开摘要与更新) 更新。新窗口复验在 [窗口研究](https://risogorrindo634-commits.github.io/panel-lab/#pwm/window-study) 内查看，同一份进度也出现在研究过程。新窗口不加入原五窗曲线。
 
@@ -157,3 +157,20 @@ Yambda 跨期进度在独立的核对端从已知研究计划提取，不把别�
 用途由已冻结的 `preparations[prep]` 确定。只有 `capacity` 使用精简字段，研究批仍必须提供全套核验指标。容量批不登记记忆采纳或选窗决定。批次进行中只显示进度、结算和有采样的资源区间，读数同样按七天老化。
 
 完整签回并通过 `rsi.window_capacity.review` 后，发布端只向 `tools.system_monitor.capacity_projection` 传入已经过白名单摘录的训练矩阵、任务图摘要与有序配置标识。它先核对原矩阵，再只保留配置、种子、执行状态、退出码、结算卡时、步数和回执摘要。用 `audit(rows, capacity=True)` 单独绑定容量摘要。静态构建和浏览器任一侧收到分数、多余字段、伪造步数或研究批摘要都拒绝更新。原始回执、测量文件和逐用户数据留在执行侧。
+
+## 任务计划与交接
+
+[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)由[工作清单](work-plan.json)和已核验的公开执行快照生成。清单只登记未完成的研究问题、优先顺序、启动条件和工程依赖。监督对照和完整预训练分别登记。网页内的“排队、预留、已启动、已结算”只来自当批进度。采到计算的设备数单列，计时覆盖只统计已结算且五段齐全的成功项。实际执行仍以独立服务、凭据、占用和账本为准。
+
+接手、断线恢复、按既有节奏看进度和批次交接时，先在当前主干核对清单。命令只读公开快照，不连接设备。
+
+```bash
+python3 -m tools.research_queue --source doc/research --latest "$PAGES/latest.json"
+python3 -m tools.research_queue --source doc/research --compact
+```
+
+- 先看 `snapshot` 和 `action`。超过两个采样周期未更新就复查现场，不能把缺测解释为空闲。已启动的原任务先核实状态，失败对账，禁止凭此清单补发、重试或取消任务。
+- `pending` 按优先级排列，不是设备队列。上一批核验前准备下一批允许独立开展的工作。区分单独立项的跨数据集问题和同范围复验。监督接入优先于新增消融，依赖不齐时使用已核实的备选。预训练只在入口支持且范围匹配后单列执行。
+- `engineering` 由研究 Agent 随工程进展更新，首次登记时间 `since` 不随刷新重置。仍未完成且登记满一天的项进入 `review_due` 提醒复盘。一天是管理提醒，不能据此关停、放行、删除任务。
+- 每批整理公开回传时，`--compact` 输出下一版清单。按契约版本、任务、机制、数据集和窗口精确匹配，仅移除已有核验摘要的批次。用输出同步工作清单和 `tools/research_queue.py` 的摘要，保持同一批提交。未核验、仅登记、失败待核账和受阻项保留。已核验的训练回看时间线和决策回放，已关闭的工程回看 Git，勿向清单追加历史日志或采样。七日滚动仅用于资源明细。
+- 网页沿用已有的快照刷新，不另设轮询、定时服务、训练或人工审批。更新计划经静态构建和校验后随原七文件发布。

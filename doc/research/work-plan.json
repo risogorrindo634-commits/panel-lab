@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "version": "1.6",
+  "task": "drop_50",
+  "reviewed": "2026-12-21T01:57:22Z",
+  "experiments": [
+    {
+      "design": "weekalign",
+      "scope": "y9",
+      "condition": "paired"
+    },
+    {
+      "design": "boundary",
+      "scope": "y9",
+      "condition": "paired"
+    },
+    {
+      "design": "boundary",
+      "scope": "v1",
+      "condition": "parallel_question"
+    },
+    {
+      "design": "next_supervised",
+      "scope": "y1",
+      "condition": "adapter"
+    },
+    {
+      "design": "analog",
+      "scope": "y9",
+      "condition": "backup"
+    },
+    {
+      "design": "query",
+      "scope": "y9",
+      "condition": "backup"
+    },
+    {
+      "design": "survival",
+      "scope": "y9",
+      "condition": "backup"
+    }
+  ],
+  "engineering": [
+    {
+      "work": "next_supervised",
+      "state": "implementing",
+      "needs": "panel_mapping",
+      "since": "2026-12-21T01:57:22Z"
+    },
+    {
+      "work": "next_pretrain",
+      "state": "blocked",
+      "needs": "two_stage_usage",
+      "since": "2026-12-21T01:57:22Z"
+    },
+    {
+      "work": "input_preparation",
+      "state": "investigating",
+      "needs": "equivalence",
+      "since": "2026-12-21T01:57:22Z"
+    },
+    {
+      "work": "tree_reference",
+      "state": "blocked",
+      "needs": "matched_evaluation",
+      "since": "2026-12-21T01:57:22Z"
+    }
+  ]
+}
