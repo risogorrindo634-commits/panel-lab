@@ -56,6 +56,12 @@ def test_matched_stages():
     assert control == base and candidate["pretrain"] == {"enabled": False}
     assert candidate["finetune"] == dict(base["finetune"], initialization="random")
     assert set(info["changes"]) == set(space["matched_factors"])
+    from rsi.views import note
+    receipt = dict(card_id=card["card_id"], lineage_id=card["lineage_id"], question_id="q",
+                   sha256="0" * 64, written_at="2026-12-21", factor=card["factor"], code="TIMEOUT")
+    rows = [dict(event="plan", card_id=card["card_id"], manifest=dict(native=info))]
+    draft = note(guard.SOURCE, rows, receipt).decode()
+    assert "匹配的随机初始化" in draft and "只改变" not in draft
     for bad in (dict(space, matched_factors=[]), dict(space, matched_factors=["pretrain.enabled"]),
                 dict(space, axes=space["axes"] + [["finetune.epochs", [2, 5]]])):
         with pytest.raises(schema.Blocked):

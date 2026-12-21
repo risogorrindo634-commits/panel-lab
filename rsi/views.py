@@ -63,6 +63,9 @@ def note(root: Path, rows, receipt: dict) -> bytes:
         algorithm = change["algorithm"]
         hypothesis = f"在 {algorithm['name']} 第 {algorithm['version']} 版中只改变 {change['factor']}，两期是否均支持？"
         next_step = "两期均支持时优先从候选继续，否则先检查对照的其他单因素变化。缺少签名反馈时停止。"
+        if native.LINEAGES[line] == "native-matched":
+            hypothesis = "关闭同窗预训练并改用匹配的随机初始化，其他微调设置固定，两期是否均支持？"
+            next_step = "本卡覆盖两种已登记的初始化路径。保留两期反馈，不在此空间重复试验。"
     elif line == pwm.LINEAGE:
         # 整体替换不能归因于一个字段。仅使用本条谱系预登记的固定问题，避免泄露外部输入。
         factor = receipt["factor"]

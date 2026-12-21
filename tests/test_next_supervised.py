@@ -134,6 +134,13 @@ def test_canonical_layout_reload_and_bad_stats(tmp_path):
     other = PanelNet(cfg, "example", plan=LAYOUT).eval()
     load_weights(other, tmp_path)
     assert torch.equal(model(batch), other(batch))
+    for name in ("calibrated", "edges", "bin_count"):
+        state = dict(model.state_dict())
+        del state["mix." + name]
+        with pytest.raises(ModelError):
+            other.load_state_dict(state, strict=False)
+        with pytest.raises(ModelError, match="校准"):
+            other(batch)
     for name in ("calibrated", "edges", "bin_count", "signature", "inverse", "perm"):
         state = dict(model.state_dict())
         state["mix."+name] = torch.zeros_like(state["mix."+name])
