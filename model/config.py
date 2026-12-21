@@ -478,6 +478,7 @@ class Recipe:
     sha256: str
     #: 原始 JSON，原样进报告，省得日后对不上。
     raw: Mapping[str, Any] = field(default_factory=dict)
+    settings: Any = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -518,6 +519,15 @@ def load_recipe(path: Path | None, *, tasks: Sequence[str] = ()) -> Recipe:
     return parse_recipe(recipe_payload(path), path=path, tasks=tasks)
 
 
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ConfigError(f"03 §5：配方含重复字段 {key}")
+        result[key] = value
+    return result
+
+
 def recipe_payload(path: Path | None) -> dict[str, Any]:
     """03 §1：先固定同一次读取的配方，单网和独立树对照分别校验自己的字段。"""
     if path is None:
@@ -533,8 +543,11 @@ def recipe_payload(path: Path | None) -> dict[str, Any]:
             )
         text = path.read_text(encoding="utf-8")
         try:
-            payload = json.loads(text)
-        except json.JSONDecodeError as exc:
+            payload = json.loads(text, object_pairs_hook=_unique_fields)
+            json.dumps(payload, allow_nan=False)
+        except ConfigError:
+            raise
+        except ValueError as exc:
             raise ConfigError(f"recipe {path.name} 不是合法 JSON：{exc}") from exc
         if not isinstance(payload, dict):
             raise ConfigError(f"recipe {path.name} 的顶层必须是对象")
@@ -544,6 +557,9 @@ def recipe_payload(path: Path | None) -> dict[str, Any]:
 
 def parse_recipe(payload: dict[str, Any], *, path: Path | None, tasks: Sequence[str] = ()) -> Recipe:
     """单网不接受树对照字段，禁止把对照当作初始化或训练信号（04 §2）。"""
+    if "algorithm" in payload:
+        from model.algorithm_config import native
+        return native(payload, path, tasks)
     known_top = {"name", "model", "train", "note"}
     unknown = sorted(set(payload) - known_top)
     if unknown:

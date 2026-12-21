@@ -69,8 +69,14 @@ def cell_loss(logits, u, count):
     return -(hl_gauss(u, count) * log_prob.masked_fill(~live, 0.0)).sum(-1)
 
 
-def _term(logits, coord, eligible, bins):
-    values = cell_loss(logits, coord, bins)
+def _term(logits, coord, eligible, bins, objective):
+    if objective == "huber":
+        # 05 §2。对齐每列真实箱数，在相同观察位置回归归一化秩。
+        values = F.smooth_l1_loss(expected_rank(logits, bins), coord / bins, reduction="none")
+    elif objective == "distribution":
+        values = cell_loss(logits, coord, bins)
+    else:
+        raise ValueError("03 §5：未登记的历史目标")
     n = eligible.expand_as(values).sum()
     return values.masked_fill(~eligible, 0.0).sum() / n.clamp_min(1), n
 
@@ -90,7 +96,7 @@ class HistoryHeads(nn.Module):
             raise ValueError("03 §1：NEXT 遮蔽重建头的列逆置换错误")
         super()._load_from_state_dict(state, prefix, *args)
 
-    def forward(self, hidden, valid, u, masked, bins):
+    def forward(self, hidden, valid, u, masked, bins, objective="distribution"):
         """只要求两端有效。间隔两期不压缩中间缺期；训练外不能从未来补目标。"""
         states = hidden[:, :, -1, :]
         zero = states.float().sum() * 0
@@ -99,8 +105,8 @@ class HistoryHeads(nn.Module):
         for h in (1, 2):
             if states.shape[1] > h:
                 allowed = (valid[:, :-h] & valid[:, h:])[..., None]
-                terms[f"V{h}"] = _term(self.value(states, h), u[:, h:], allowed, bins)
+                terms[f"V{h}"] = _term(self.value(states, h), u[:, h:], allowed, bins, objective)
         if masked is not None:
-            terms["C"] = _term(self.cell(hidden), u, masked, bins)
+            terms["C"] = _term(self.cell(hidden), u, masked, bins, objective)
         total = terms["V1"][0] + 0.5*terms["V2"][0] + 0.5*terms["C"][0]
         return total, terms

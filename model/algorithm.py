@@ -76,6 +76,12 @@ class AlgorithmSpec:
     finetune_step: TrainingStep | None = None
     prediction_step: PredictionStep | None = None
     optimizer: Callable | None = None
+    scheduler: Callable | None = None
+    update: Callable | None = None
+    loss: Callable | None = None
+    pretrain_schema: type | None = None
+    finetune_schema: type | None = None
+    totals: Callable | None = None
     transfer: Callable | None = None
     freeze: Callable | None = None
     objective: str = "bce"
@@ -87,9 +93,12 @@ class AlgorithmRegistry:
     def __init__(self, specs):
         self._specs = {}
         for spec in specs:
-            if (not spec.name or type(spec.version) is not int or spec.version < 1
+            if (not isinstance(spec.name, str) or not spec.name or type(spec.version) is not int or spec.version < 1
                     or spec.name in self._specs):
                 raise ConfigError(f"03 §5：算法重名或版本无效 {spec.name}")
+            if (not spec.stages or any(not isinstance(stage, Stage) for stage in spec.stages)
+                    or len(set(spec.stages)) != len(spec.stages)):
+                raise ConfigError("03 §5：算法阶段为空、重复或未登记")
             required = spec.required + (("pretrain_step",) if Stage.PRETRAIN in spec.stages else ())
             if any(not callable(getattr(spec, key, None)) for key in required):
                 raise ConfigError(f"03 §5：{spec.name} 缺少必需组件 {required}")

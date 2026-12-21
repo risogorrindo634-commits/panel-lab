@@ -1,0 +1,43 @@
+"""05 §2。二分类主任务的张量损失。补位与未知标签不计入分母。"""
+from __future__ import annotations
+
+import torch
+from torch import nn
+
+def usable_mask(batch) -> torch.Tensor:
+    """(B,) 0/1：这条样本该不该贡献梯度。
+
+    两件事一起掩：补位行（`pad_mask = 0`）和标签未知（01 §8 规则 3，不在该任务人群内）。
+    这里只检查主任务。辅助任务是否已经发布由各锚点的读取器逐一决定。
+    """
+    if batch.label is None:
+        return torch.zeros_like(batch.pad_mask)
+    label = batch.label[:, 0] if batch.label.ndim == 2 else batch.label
+    known = torch.isfinite(label).float()
+    return batch.pad_mask * known
+
+
+def masked_bce(logit: torch.Tensor, batch) -> tuple[torch.Tensor, float]:
+    """按 `usable` 掩码的 BCE。返回 (loss, 参与的样本数)。
+
+    一批里一个样本都用不上时返回 0 和 0：这一批不贡献梯度，但也不该让 loss 变成 nan。
+    """
+    mask = usable_mask(batch)
+    n = float(mask.sum().item())
+    if n <= 0:
+        return logit.sum() * 0.0, 0.0
+    target = batch.label[:, 0] if batch.label.ndim == 2 else batch.label
+    label = torch.nan_to_num(target, nan=0.0)
+    per_sample = nn.functional.binary_cross_entropy_with_logits(logit, label, reduction="none")
+    return (per_sample * mask).sum() / n, n
+
+
+def focal(logit, batch):
+    """仅调整难例权重，沿用 BCE 的分母。"""
+    mask = usable_mask(batch)
+    n = float(mask.sum().item())
+    if not n:
+        return logit.sum() * 0., 0.
+    target = batch.label[:, 0] if batch.label.ndim == 2 else batch.label
+    bce = nn.functional.binary_cross_entropy_with_logits(logit, torch.nan_to_num(target), reduction="none")
+    return ((1 - torch.exp(-bce)).square() * bce * mask).sum() / n, n

@@ -358,6 +358,7 @@ class PanelNet(ModelReport, nn.Module):
             n_heads=cfg.n_heads,
             dropout=cfg.dropout,
         )
+        self.pool = masked_mean
         self.readout = nn.Linear(2 * cfg.d_model, cfg.d_model)
         self.act = nn.GELU()
 
@@ -522,7 +523,7 @@ class PanelNet(ModelReport, nn.Module):
         else:
             h, tokens = self.body(inputs, with_tokens=True)
         anchor = h[:, -1, :]  # 锚点期：窗口内最后一个位置
-        pooled = masked_mean(h, batch.present, dim=1)
+        pooled = self.pool(h, batch.present, dim=1)
         r = self.readout(torch.cat([anchor, pooled], dim=-1))
         static = self.mix.static(self.norm.static(batch.static_num), batch.static_enum)
         if self.activity is not None:
@@ -646,7 +647,7 @@ def load_init(
         raise ModelError(f"{never} 永远重拟合，不继承（见 model/config.py 的 NEVER_INHERITED）")
 
     incoming: Mapping[str, torch.Tensor] = load_file(str(path))
-    if isinstance(model.mix, (PwmMixer, NextMixer)) or "mix.signature" in incoming:
+    if isinstance(getattr(model, "mix", None), (PwmMixer, NextMixer)) or "mix.signature" in incoming:
         raise ModelError("04 §2：PWM 只允许同次运行内的权重衔接，禁止跨模型继承")
     own = model.state_dict()
     loaded: list[str] = []

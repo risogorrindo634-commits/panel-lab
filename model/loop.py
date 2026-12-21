@@ -30,12 +30,14 @@ from torch import nn
 
 from evaluator.metrics import weighted_ap, weighted_auc
 from model.errors import TrainError
+from model.algorithm import Batch, Stage
+from model.pipeline import Pipeline
 from model.batch import TensorBatch, to_tensors
 from model.config import TrainConfig
-from model.joint import AnchorBatches, joint_loss
-from model.first_week import objective as first_week_loss
-from model.ordinal import objective as ordinal_loss
-from model.net import PanelNet, NextNetwork
+from model.joint import AnchorBatches
+from model.objectives import masked_bce, usable_mask
+from model.supervised import historical_loss, eligible_history_loss
+from model.net import PanelNet
 from model.next_supervised import NextMixer
 from model.norm import QuantileBins
 from panel_io.meta import meta_fingerprint
@@ -276,64 +278,6 @@ def _epoch_stream(reader, device):
     return nullcontext(iter_tensor_batches(reader, device))
 
 
-def usable_mask(batch: TensorBatch) -> torch.Tensor:
-    """(B,) 0/1：这条样本该不该贡献梯度。
-
-    两件事一起掩：补位行（`pad_mask = 0`）和标签未知（01 §8 规则 3，不在该任务人群内）。
-    这里只检查主任务。辅助任务是否已经发布由各锚点的读取器逐一决定。
-    """
-    if batch.label is None:
-        return torch.zeros_like(batch.pad_mask)
-    label = batch.label[:, 0] if batch.label.ndim == 2 else batch.label
-    known = torch.isfinite(label).float()
-    return batch.pad_mask * known
-
-
-def masked_bce(logit: torch.Tensor, batch: TensorBatch) -> tuple[torch.Tensor, float]:
-    """按 `usable` 掩码的 BCE。返回 (loss, 参与的样本数)。
-
-    一批里一个样本都用不上时返回 0 和 0：这一批不贡献梯度，但也不该让 loss 变成 nan。
-    """
-    mask = usable_mask(batch)
-    n = float(mask.sum().item())
-    if n <= 0:
-        return logit.sum() * 0.0, 0.0
-    target = batch.label[:, 0] if batch.label.ndim == 2 else batch.label
-    label = torch.nan_to_num(target, nan=0.0)
-    per_sample = nn.functional.binary_cross_entropy_with_logits(logit, label, reduction="none")
-    return (per_sample * mask).sum() / n, n
-
-
-def historical_loss(model: PanelNet, batch: TensorBatch) -> torch.Tensor:
-    """每个用户的五个窗口等权。补位和主任务标签未知者均不提供监督。"""
-    if model.window is None:
-        raise TrainError("03 §1：历史预测缺少四周编码器")
-    pred, target = model.window.historical(batch.numeric, batch.present)
-    per_user = nn.functional.smooth_l1_loss(pred, target, reduction="none").mean(dim=1)
-    mask = usable_mask(batch)
-    return (per_user * mask).sum() / mask.sum().clamp_min(1)
-
-
-def eligible_history_loss(model: PanelNet, batch: TensorBatch, target: str) -> tuple[torch.Tensor, torch.Tensor]:
-    """04 §2、§3：两种辅助目标使用相同的历史片段、主任务训练行和权重。"""
-    if model.window is None:
-        raise TrainError("03 §1：历史预测缺少四周编码器")
-    pred, h, f, valid = model.window.eligible_history(batch.numeric, batch.present)
-    if target == "eligible_change":
-        change = torch.log1p(f) - torch.log1p(h)
-        loss = nn.functional.smooth_l1_loss(pred, change, reduction="none")
-    elif target == "eligible_drop_50":
-        loss = nn.functional.binary_cross_entropy_with_logits(pred, (2 * f < h).float(), reduction="none")
-    else:
-        raise TrainError("04 §2：未登记的历史衰减对照")
-    # 同一行有多对相邻窗口时先在行内平均，避免对活跃期更长的人重复加权。
-    # 没有有效历史对的行只参与原主损失，全空批保留可微的零辅助损失。
-    mask = valid.float() * usable_mask(batch)[:, None]
-    count = mask.sum(dim=1)
-    per_row = (loss * mask).sum(dim=1) / count.clamp_min(1)
-    return per_row.sum() / (count > 0).float().sum().clamp_min(1), count.sum()
-
-
 # 03 §4.1。超过原五窗范围时，窄批的线程调度比计算还贵。合成复核见 doc/operations/window-fit.md。
 _DENSE_MIN_CELLS = 1 << 20
 
@@ -464,26 +408,26 @@ def fit_normalizer(
 
 
 @torch.no_grad()
-def score_reader(model: PanelNet, reader: PanelReader, device: torch.device) -> Scores:
+def score_reader(model: PanelNet, reader: PanelReader, device: torch.device, *, pipeline=None) -> Scores:
     """在一个读取器上打分。补位行剔掉，分数是 sigmoid 后的 [0, 1]（02 §1）。"""
     model.eval()
     out = Scores()
     for batch in iter_tensor_batches(reader, device):
-        logit = model(batch._replace(label=None))
+        logit = pipeline.predict(model, batch) if pipeline else model(Batch.features(batch))
         out.append_batch(batch, logit)
     return out
 
 
 @torch.no_grad()
 def evaluate(
-    model: PanelNet, reader: PanelReader | CachedBatches, device: torch.device
+    model: PanelNet, reader: PanelReader | CachedBatches, device: torch.device, *, pipeline=None
 ) -> tuple[float | None, float | None, float | None, int]:
     """验证集上的 (loss, auc, ap, 样本数)。只有一类标签时 auc / ap 给 None。"""
     model.eval()
     total, n_total = 0.0, 0.0
     scores = Scores()
     for batch in iter_tensor_batches(reader, device):
-        logit = model(batch._replace(label=None))
+        logit = pipeline.predict(model, batch) if pipeline else model(Batch.features(batch))
         scores.append_batch(batch, logit)
         loss, n = masked_bce(logit, batch)
         total += float(loss.item()) * n
@@ -502,10 +446,9 @@ def evaluate(
 
 def epoch_lr(cfg: TrainConfig, epoch: int) -> float:
     """固定轮次退火。首轮取原学习率，末轮取十分之一，不依赖验证表现。"""
-    if not cfg.cosine_decay or cfg.epochs == 1:
-        return cfg.lr
-    phase = math.pi * (epoch - 1) / (cfg.epochs - 1)
-    return cfg.lr * (0.55 + 0.45 * math.cos(phase))
+    from model.algorithm_config import Schedule
+    from model.pipeline import rate
+    return rate(Schedule(lr=cfg.lr, epochs=cfg.epochs, scheduler="cosine" if cfg.cosine_decay else "constant"), epoch)
 
 
 class _ParameterEMA:
@@ -543,76 +486,40 @@ def train_epochs(
     val_reader: PanelReader | CachedBatches | None,
     cfg: TrainConfig,
     device: torch.device,
+    pipeline=None,
 ) -> list[EpochMetrics]:
     """训满 `cfg.epochs` 个 epoch，取最后的权重。
 
     没有「挑最好的 epoch」这一步：验证集来自同一个锚点的 train 用户，按它挑 epoch 就是
     内部口径的选模（审视（二）、06§3#2）。
     """
-    staged = isinstance(model, NextNetwork) and model.cfg.pwm_backbone in ("next_full", "next_sft_random")
-    if staged:
-        from model import next_steps
-        optimizer = next_steps.optimizer(model, cfg.lr, cfg.weight_decay)
-    else:
-        optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+    from model.config import ModelConfig
+    flow = pipeline or Pipeline(getattr(model, "cfg", ModelConfig()), cfg)
+    optimizer = flow.start(model, Stage.FINETUNE)
+    ft = flow.settings.finetune
     ema = _ParameterEMA(model, cfg.ema_samples) if cfg.ema_samples else None
     history: list[EpochMetrics] = []
     for epoch in range(1, cfg.epochs + 1):
-        for group in optimizer.param_groups:
-            group["lr"] = epoch_lr(cfg, epoch)
         started = time.perf_counter()
-        model.train()
+        ctx = flow.epoch(model, optimizer, Stage.FINETUNE, epoch)
         extra_history = None
-        if staged:
-            frozen = epoch <= cfg.freeze_epochs
-            next_steps.freeze(model, frozen)
-            if not frozen and cfg.history_aux:
-                extra_history = next_steps.HistoryTotals()
         prior_updates = ema.updates if ema is not None else 0
         total, main_total, n_total = 0.0, 0.0, 0.0
         history_pairs = None
         with _epoch_stream(train_reader, device) as batches:
             for batch in batches:
                 optimizer.zero_grad(set_to_none=True)
-                if extra_history is not None:
-                    extra, terms, logits = next_steps.historical_forward(model, batch._replace(label=None),
-                                                                          pretrain=False)
-                    main, n = masked_bce(logits, batch)
-                    loss = main + cfg.history_aux * extra
-                    extra_history.add(terms)
-                elif cfg.aux_weight:
-                    history_only = batch._replace(label=None)
-                    if model.cfg.first_week != "off":
-                        logits, terms = model(history_only, all_tasks=True, week_terms=True)
-                        loss, n = first_week_loss(logits, terms, batch.label, batch.pad_mask,
-                                                  model.cfg.first_week, cfg.aux_weight)
-                    else:
-                        logits = model(history_only, all_tasks=True)
-                        if model.cfg.ordinal != "off":
-                            loss, n = ordinal_loss(logits, batch.label, batch.pad_mask,
-                                                   model.cfg.ordinal, cfg.aux_weight)
-                        else:
-                            loss, n = joint_loss(logits, batch.label, batch.pad_mask, cfg.aux_weight)
-                    # 沿用同一次前向的主头，不改变梯度和随机数序列。总目标还可能包含区间监督。
-                    main, n_main = masked_bce(logits[:, 0].detach(), batch)
-                    if n_main != n:
-                        raise TrainError("01 §8：联合监督与主任务损失的有效人数不同")
-                else:
-                    # 与联合训练保持一致，当前标签只交给损失函数（01 §8）。
-                    loss, n = masked_bce(model(batch._replace(label=None)), batch)
-                    main = loss.detach()
+                step = flow.step(model, batch, epoch)
+                loss, main, n = step.loss, step.main, step.count
+                if step.terms is not None:
+                    if extra_history is None:
+                        extra_history = flow.spec.totals()
+                    extra_history.add(step.terms)
+                if step.pairs is not None:
+                    pairs = step.pairs.long()
+                    history_pairs = pairs if history_pairs is None else history_pairs + pairs
                 if n > 0:
-                    if cfg.forecast_weight:
-                        if cfg.forecast_target == "log_change":
-                            extra = historical_loss(model, batch)
-                        else:
-                            extra, pairs = eligible_history_loss(model, batch, cfg.forecast_target)
-                            # 只在轮末同步，避免为统计有效对数而在每个批次阻塞设备。
-                            pairs = pairs.long()
-                            history_pairs = pairs if history_pairs is None else history_pairs + pairs
-                        loss = loss + cfg.forecast_weight * extra
-                    loss.backward()
-                    optimizer.step()
+                    flow.update(optimizer, step, ctx)
                     if ema is not None:
                         ema.record(n)
                 total += float(loss.item()) * n
@@ -632,12 +539,13 @@ def train_epochs(
             history_pairs=int(history_pairs.item()) if history_pairs is not None else None,
             train_main_bce=main_total / n_total, n_train=int(n_total),
         )
-        if staged:
-            if not math.isfinite(row.train_loss):
-                raise TrainError("03 §3：NEXT 主任务损失非有限")
-            row.next_stage = dict(frozen=frozen, auxiliary=extra_history.summary() if extra_history else None)
+        if not math.isfinite(row.train_loss):
+            raise TrainError("03 §3：主任务损失非有限")
+        if flow.settings.staged:
+            row.next_stage = dict(frozen=epoch <= ft.freeze_epochs, auxiliary=extra_history.summary() if extra_history else None)
         if val_reader is not None:
-            row.val_loss, row.val_auc, row.val_ap, row.n_val = evaluate(model, val_reader, device)
+            row.val_loss, row.val_auc, row.val_ap, row.n_val = evaluate(
+                model, val_reader, device, **({"pipeline": pipeline} if pipeline else {}))
         row.seconds = time.perf_counter() - started
         history.append(row)
     return history

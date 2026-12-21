@@ -89,6 +89,7 @@ class FieldProjection(nn.Module):
         super().__init__()
         F, L = fields, events
         self.groups = groups
+        self.tokenizer = "piecewise"
         check(fields > 0 and all(groups) and sorted(i for g in groups for i in g) == list(range(fields)),
               "字段分组须恰好覆盖每一列")
         order = torch.tensor([j for g in self.groups for j in g], dtype=torch.long)
@@ -128,6 +129,11 @@ class FieldProjection(nn.Module):
             ratio = ramps(x[..., sl], self.edges[sl], self.bin_count[sl])
             if supervise:
                 coordinates.append(ratio.sum(-1).detach())
+            # 只替换输入表示。历史目标始终在原始分位坐标上构造。
+            if self.tokenizer == "threshold":
+                ratio = (ratio >= .5).to(ratio.dtype)
+            elif self.tokenizer == "sqrt":
+                ratio = ratio.sqrt()
             numeric = torch.einsum("btfk,fkd->btfd", ratio, self.weight[sl]) + self.bias[sl]
             field = torch.where(missing[..., sl, None], self.missing_embed[sl], numeric)
             if masked is not None:
