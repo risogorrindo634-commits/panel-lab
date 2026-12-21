@@ -23,7 +23,8 @@ def _plan(source=SOURCE):
 
 @pytest.mark.parametrize("scope, design, condition", [
     ("y3", "survival", "paired"), ("y4", "query", "after_query"),
-    ("y4", "survival", "paired"), ("y9", "survival", "after_query")])
+    ("y4", "survival", "paired"), ("y9", "survival", "after_query"),
+    ("yfirst", "next_supervised", "adapter"), ("yfirst", "query", "paired")])
 def test_reject_crossed_followup_questions(tmp_path, monkeypatch, scope, design, condition):
     doc = _plan()
     doc["experiments"] = [dict(scope=scope, design=design, condition=condition)]
@@ -211,3 +212,21 @@ def test_prior_plan_needs_a_separate_verified_batch(tmp_path, monkeypatch):
     doc["experiments"][0]["condition"] = "paired"
     with pytest.raises(ValueError, match="实验项"):
         pending()
+
+
+def test_first_cannot_be_checked_off_by_earlier_studies(tmp_path, monkeypatch):
+    doc = _plan()
+    item = dict(design="next_full", scope="yfirst", condition="transfer", version="1.9")
+    doc["experiments"] = [item]
+    raw = pages.encode(doc)
+    (tmp_path / "work-plan.json").write_bytes(raw)
+    monkeypatch.setattr(queue, "PLAN", pages.digest(raw))
+    base = dict(version="1.9", task=doc["task"], design="next_full", prep=0, audit="e"*64)
+    definitions = dict(preparations=[["yambda_5b", "prior", [15]], ["yambda_5b", "first", [11]]],
+                       studies=[base, dict(base, prep=1, audit=None)])
+    monkeypatch.setattr(monitor, "catalog", lambda _: definitions)
+    assert queue.compact(tmp_path)["experiments"] == [item]
+    definitions["studies"][1]["audit"] = "f"*64
+    assert queue.compact(tmp_path)["experiments"] == []
+    definitions["preparations"][1][1] = "prior"
+    assert queue.compact(tmp_path)["experiments"] == [item]

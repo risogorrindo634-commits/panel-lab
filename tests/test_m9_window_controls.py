@@ -21,7 +21,8 @@ def _source(last=23):
 
 
 def _batch(source, name="dense", *, factory=pwm_pilot.weekpair_proposal):
-    manifest = (controls.prior_manifest(source) if name == "prior" else
+    manifest = (controls.first_manifest(source) if name == "first" else
+                controls.prior_manifest(source) if name == "prior" else
                 window_capacity.manifest(source) if name == "capacity"
                 else window_search.schedules(source)["choices"][name])
     scope = {k: manifest[k] for k in ("dataset", "task", "train_ends")}
@@ -452,3 +453,57 @@ def test_previous_window_uses_only_disjoint_already_observable_supervision():
             controls.single(CODE, source, scope, **options)
     with pytest.raises(ValueError):
         controls.single(CODE, source, dict(scope, train_ends=[18]), design="next_full", prior=True)
+
+
+def test_first_is_not_moved_when_missing_late_or_overlapping():
+    source = _source()
+    manifest = controls.first_manifest(source)
+    assert manifest["train_ends"] == [11] and manifest["available_at"] == {"11": 15}
+    assert controls.first_manifest(_source(24))["train_ends"] == [11]
+    for broken in (
+        _source(22), dict(source, available_at={**source["available_at"], "11": 16}),
+        dict(source, negatives_observable={**source["negatives_observable"], "11": False}),
+        dict(source, complete_weeks=[w for w in range(24) if w != 1]),
+    ):
+        with pytest.raises(ValueError, match="01"):
+            controls.first_manifest(broken)
+
+
+def test_first_next_has_own_control_draft_and_disallows_a_different_batch():
+    source = dict(_source(), dataset="yambda_5b")
+    delivery = _batch(source, "first", factory=pwm_pilot.next_full_proposal)
+    goal = delivery["summary"]["proposal"]["goal"]
+    scope = {k: goal[k] for k in ("route", "dataset", "task", "train_ends", "inputs_sha256", "evidence_sha256")}
+    frozen = controls.single(CODE, source, scope, design="next_full", first=True)
+    assert frozen["purpose"] == "first_next_full" and frozen["train_ends"] == [11]
+    assert not frozen["selection_eligible"] and not frozen["training_authorized"]
+    result = controls.single(CODE, source, scope, {"first_next_full": delivery}, design="next_full", first=True)
+    assert result["feedback_sha256"] == digest(delivery["packet"])
+    for fields in [dict(prior=True), dict(prior=True, first=True), dict(first=1), {}]:
+        with pytest.raises(ValueError):
+            controls.single(CODE, source, scope, design="next_full", **fields)
+    with pytest.raises(ValueError):
+        controls.single(CODE, source, scope, design="next_supervised", first=True)
+    for name in ("prior", "capacity"):
+        wrong = _batch(source, name, factory=pwm_pilot.next_full_proposal)
+        with pytest.raises(ValueError):
+            controls.single(CODE, source, scope, {"first_next_full": wrong}, design="next_full", first=True)
+
+
+def test_first_command_is_explicit_and_never_authorizes(tmp_path, capsys):
+    source = dict(_source(), dataset="yambda_5b")
+    goal = _batch(source, "first", factory=pwm_pilot.next_full_proposal)["summary"]["proposal"]["goal"]
+    scope = {k: goal[k] for k in ("route", "dataset", "task", "train_ends", "inputs_sha256", "evidence_sha256")}
+    for filename, data in (("coverage.json", source), ("scope.json", scope)):
+        (tmp_path / filename).write_text(json.dumps(data))
+    args = ["--first", "--source", str(tmp_path / "coverage.json"), "--code", str(CODE)]
+    assert controls.main(args) == 2
+    args.extend(["--single-scope", str(tmp_path / "scope.json")])
+    assert controls.main(args) == 2
+    args.extend(["--single-design", "next_full"])
+    assert controls.main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["purpose"] == "first_next_full" and result["test_queries"] == 0
+    assert not result["training_authorized"] and not result["registrable"] and not result["promoted"]
+    with pytest.raises(SystemExit):
+        controls.main(args + ["--prior"])

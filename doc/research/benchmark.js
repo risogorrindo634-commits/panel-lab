@@ -64,7 +64,7 @@ const researchBenchmark=(()=>{
    const main=means?.find(x=>x.arm===spec.primary),e=means?.find(x=>x.arm==='joint_E')
    const ok=!spec.exclusion&&training(run)&&!!spec.audit&&scores(main)&&scores(e)&&means.every(scores)&&
      new Set(means.map(x=>x.arm)).size===means.length
-   const label=({dense:'连续',disjoint_targets:'错开目标周',recent:'最近',single:'独立末窗',prior:'独立前窗'})[layout]||'单独登记'
+   const label=({dense:'连续',disjoint_targets:'错开目标周',recent:'最近',single:'独立末窗',prior:'独立前窗',first:'记录起点'})[layout]||'单独登记'
    const name=label+' · '+weeks.length+' 窗'+(mechanism?' · '+mechanism:'')
    const point={id:spec.key,study:spec.study,name,candidate:spec.primary,tag:main?.tag||spec.primary,
      date:run.date,route:'timeline/window-study/'+spec.key,decision:'decisions/window-study/'+spec.key,

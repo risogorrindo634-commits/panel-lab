@@ -17,7 +17,7 @@ WINDOW_CONTRACTS = ("1.6", "1.7", "1.8", "1.9")
 WEEK = 7 * 24 * 3600
 # 04 §4。分别冻结每个新问题的主候选、臂序和比较。允许先有方法，窗口登记只收实际执行的设计。
 # 04 §4。前窗、末窗和容量检查均不参加选窗。前窗只验证时间稳定性。
-INDEPENDENT = ("capacity", "single", "prior")
+INDEPENDENT = ("capacity", "single", "prior", "first")
 # 04 §4。两项 NEXT 研究可以共享末窗的准备成本，不能共享任务和效果记录。
 SINGLE_CANDIDATES = {"next_supervised": "pwm_next_joint", "next_full": "pwm_next_full"}
 WINDOW_DESIGNS = {
@@ -75,21 +75,26 @@ def _single(data, index):
     """仅复用独立末窗的只读训练视图。新的研究问题须有自己的登记，前批已完成核验。"""
     spec = data["studies"][index]
     dataset, mode, _ = data["preparations"][spec["prep"]]
-    single = mode in ("single", "prior")
-    _check(("time_check_of" in spec) == (mode == "prior"))
+    single = mode in ("single", "prior", "first")
+    _check(("time_check_of" in spec) == (mode in ("prior", "first")))
     _check(type(spec["design"]) is str and single == (spec["design"] in SINGLE_CANDIDATES))
     if not single:
         return
     _check(spec["primary"] == SINGLE_CANDIDATES[spec["design"]] and "same_window_as" not in spec
            and spec["memory"] is not None and spec["memory"]["use"] == [])
     prior = [p for p in data["studies"][:index] if p["prep"] == spec["prep"]]
-    if mode == "prior":
+    if mode in ("prior", "first"):
         # 04 §4。前窗来自同一数据集已核验的 NEXT 末窗问题。只链接历史，不借用成绩或训练回执。
         old = [p for p in data["studies"][:index] if p["key"] == spec["time_check_of"]]
         _check(not prior and len(old) == 1 and spec["version"] in ("1.8", "1.9") and spec["design"] == "next_full"
                and all(old[0][k] == spec[k] for k in ("task", "design", "primary"))
                and old[0]["audit"] is not None and old[0]["audit"] != spec["audit"] and not old[0].get("exclusion")
                and data["preparations"][old[0]["prep"]][:2] == [dataset, "single"])
+        if mode == "first":
+            # 04 §4。只核对前窗已经独立登记，不用前窗成败或分数来选择首窗。
+            earlier = [p for p in data["studies"][:index] if p.get("time_check_of") == spec["time_check_of"]
+                       and data["preparations"][p["prep"]][:2] == [dataset, "prior"]]
+            _check(spec["version"] == "1.9" and len(earlier) == 1)
     _check(all(p["design"] in SINGLE_CANDIDATES and p["design"] != spec["design"]
                and p["audit"] is not None and p["audit"] != spec["audit"]
                and all(p[k] == spec[k] for k in ("version", "task"))
@@ -125,7 +130,10 @@ def catalog(source):
             dense = [w for k, w in same if k == "dense"]
             _check(len(dense) == 1 and sum(w == weeks for _, w in same) == 1)
             # 01 §8。当前公开来源的 drop_50 在四周后可见。实际可用时间由准备端另核对。
-            if strategy == "prior":
+            if strategy == "first":
+                earlier = [w for k, w in same if k == "prior"]
+                _check(len(earlier) == 1 and weeks == dense[0][:1] and weeks[0] + 4 <= earlier[0][0])
+            elif strategy == "prior":
                 candidates = [w for w in dense[0] if w + 4 <= dense[0][-1]]
                 _check(candidates and weeks == candidates[-1:])
             else:
