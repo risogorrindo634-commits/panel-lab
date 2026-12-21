@@ -1424,6 +1424,55 @@ p.tree-line span,.tree-wait{font:14px/1.65 var(--sans);color:var(--soft)}
  .wt-ideas span{width:100%}
 }
 
+.area-switch .process-tabs{flex-wrap:wrap}
+.work{padding-bottom:28px}
+.work .top{margin:28px 0 22px}
+.work h2,.work h3{margin:0;text-wrap:balance}
+.work h3{font:600 18px/1.4 var(--serif)}
+.work p{font-size:15px;line-height:1.7;margin:7px 0;color:var(--ink)}
+.work small,.work .linehead>span,.work-note>span:not(.badge),.work-key{font-size:13px;color:var(--soft);line-height:1.65}
+.work .linehead{margin:32px 0 12px;gap:6px 16px;flex-wrap:wrap}
+.work-current,.work-list,.work-grid article{background:var(--paper);border:1px solid var(--fine);border-radius:16px}
+.work-current{padding:clamp(16px,3vw,32px)}
+.work-current h2{font:600 clamp(21px,2.25vw,30px)/1.36 var(--serif);margin-top:15px}
+.work-current>.work-note{justify-content:space-between}
+.work-note{display:flex;align-items:center;gap:7px 13px;flex-wrap:wrap}
+.work-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:22px 0}
+.work-stats>div{padding-left:16px;border-left:1px solid var(--fine)}
+.work-stats span{font-size:14px;color:var(--soft)}
+.work-stats strong{font:500 clamp(24px,2.4vw,33px)/1.35 var(--serif);font-variant-numeric:tabular-nums;display:block;margin:3px 0}
+.work-meter{display:flex;gap:4px;margin:14px 0 7px}
+.work-meter i{flex:1;height:10px;border-radius:3px;background:var(--shade)}
+.work-meter .on{background:var(--fern)}
+.work-meter .held{background:var(--copper)}
+.work-meter .missing{background:repeating-linear-gradient(120deg,var(--fine) 0 2px,transparent 2px 4px)}
+.work-key{font-variant-numeric:tabular-nums}
+.work-action{padding:12px 15px;margin-top:18px;border-radius:9px;background:var(--shade);font-size:14px;line-height:1.65}
+.work-list{list-style:none;padding:0 24px;margin:0}
+.work-list li{display:grid;grid-template-columns:auto 1fr auto;gap:10px 22px;align-items:baseline;padding:20px 0}
+.work-list li+li{border-top:1px solid var(--fine)}
+.work-no{font:italic 23px/1.2 var(--serif);color:var(--rust)}
+.work-list li>a{font-size:13px;color:var(--rust)}
+.work-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.work-grid article{padding:19px 22px}
+.work-current .links,.work>.links{margin:18px 0 0}
+@media(max-width:840px){
+ .work-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .work-list li{grid-template-columns:auto 1fr;gap:8px 14px}
+ .work-list li>a{grid-column:2}
+}
+@media(max-width:620px){
+ .work-grid{grid-template-columns:minmax(0,1fr)}
+ .work-grid article,.work-list{padding-inline:15px}
+ .work-stats>div{padding-left:9px}
+ .work-stats{gap:14px 8px}
+ .work-stats strong{font-size:22px}
+ .work-meter{gap:2px}
+ .area-switch .process-tabs a{padding-inline:5px;font-size:13px}
+ .work small{display:block}
+}
+.work-grid .work-age{display:block;margin-top:8px;color:var(--rust)}
+
 /* 07 §5.4。沿用研究手记的纸色、字体和间距。数字与证据链接始终成对显示。 */
 .bm{font-variant-numeric:tabular-nums;min-width:0}
 .bm .top{gap:18px;margin-bottom:28px}
