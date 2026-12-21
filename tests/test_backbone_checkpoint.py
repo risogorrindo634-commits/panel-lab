@@ -1,4 +1,4 @@
-"""00 §5.3、01 §8–9。真实启动器封存一次预训练，再由两个接收方单独核验和微调。"""
+"""00 §5.3、01 §8–9。真实启动器封存一次预训练，再由同任务对照和跨任务接收方独立核验和微调。"""
 import hashlib
 import json
 import os
@@ -46,19 +46,31 @@ def test_signed_fanout(tmp_path):
     key.chmod(0o600)
     for task in ("primary", "other"):
         root = tmp_path / task
-        make_panel(SynthConfig(n_users=107, n_numeric=7, n_enum=0, n_hist=0, n_static_numeric=0,
-                               n_static_enum=0, tasks=(task,), seed=13, test_share=.25)).write(root / "source")
+        panel = make_panel(SynthConfig(n_users=107, n_numeric=7, n_enum=0, n_hist=0, n_static_numeric=0,
+                                       n_static_enum=0, tasks=(task,), seed=13, test_share=.25))
+        panel.write(root / "source")
         for role in ("train", "predict"):
             export_view(root / "source", root / role, training=role == "train")
 
-    def launch(name, task, recipe=None, parent=None):
+    # 保留相同用户和列名，另由准备端生成合法回执，核验内容及截止期不能只看形状。
+    for variant in ("feature", "earlier"):
+        changed = panel.copy()
+        if variant == "feature":
+            changed.features.loc[changed.features["c_000"].first_valid_index(), "c_000"] += 1
+        else:
+            changed.meta_json["tasks"][0].update(label_end=14, available_at=14)
+        root = tmp_path / variant
+        changed.write(root / "source")
+        export_view(root / "source", root / "train", training=True)
+
+    def launch(name, task, recipe=None, parent=None, view=None):
         role = "predict" if recipe is None else "train"
         opts = dict(model=parent)
         if recipe is not None:
             path = tmp_path / (name + ".json")
             path.write_text(json.dumps(recipe))
             opts = dict(seed=17, init=parent, recipe=path)
-        return core.launch(core.LaunchRequest(role=role, panels=[tmp_path / task / role],
+        return core.launch(core.LaunchRequest(role=role, panels=[tmp_path / (view or task) / role],
                                                task=task, key=key, registry=tmp_path / "registry",
                                                out=tmp_path / name, extra_args=["--quiet"], **opts))
 
@@ -72,9 +84,13 @@ def test_signed_fanout(tmp_path):
     assert {k.split(".")[0] for k in shared} == {"mix", "body"}
     plans = downstream(parent, json.loads((examples / "recipients.json").read_text()))
     assert not plans["execution_authorized"] and plans["parent"] == log["run_id"]
-    for target in plans["recipients"].values():
+    targets = plans["recipients"]
+    assert set(targets) == {"same", "another", "frozen"}
+    assert targets["frozen"]["recipe"] == dict(targets["same"]["recipe"],
+        finetune=dict(targets["same"]["recipe"]["finetune"], freeze_epochs=2))
+    for name, target in targets.items():
         task, recipe = target["task"], target["recipe"]
-        dest = tmp_path / ("ft-" + task)
+        dest = tmp_path / ("ft-" + name)
         trial = launch(dest.name, task, recipe, parent)
         assert trial["exit_code"] == 0 and trial["parents"][0]["run_id"] == log["run_id"]
         report = json.loads((dest / "train_report.json").read_text())
@@ -83,16 +99,19 @@ def test_signed_fanout(tmp_path):
         assert report["pipeline"]["transfer"]["upstream"]["source_sha256"] == head
         assert report["pipeline"]["transfer"]["initialized"] == ["readout", "head"]
         weights = load_file(dest / "model.safetensors")
-        if task == "other":
+        if name in ("another", "frozen"):
             assert all(torch.equal(weights[k], v) for k, v in shared.items())
         else:
             # 同任务同设置的后半段，逐参数复现原先一体式训练。
             full = load_file(parent / "model.safetensors")
             assert all(torch.equal(weights[k], full[k]) for k in weights if k != "mix.signature")
-        prediction = launch("pred-" + task, task, parent=dest)
+        prediction = launch("pred-" + name, task, parent=dest)
         assert prediction["exit_code"] == 0 and len(prediction["inherited"]) == 2
-        assert core.verify_access_log(tmp_path / ("pred-" + task), key.read_bytes(),
+        assert core.verify_access_log(tmp_path / ("pred-" + name), key.read_bytes(),
                                       tmp_path / "registry") == prediction
+
+    for view in ("feature", "earlier"):
+        assert launch("changed_" + view, "other", child(head, "other"), parent, view)["exit_code"] != 0
 
     for bad in ("changed_split", "changed_source", "changed_layout"):
         data = child(head, "other")

@@ -54,7 +54,13 @@ def test_registry():
         cfg = parse_recipe(dict(algorithm=dict(name=name, version=1)), path=None)
         with pytest.raises(TrainError, match=message):
             Pipeline.resolve(cfg).context(Stage.PRETRAIN)
-    assert all(not capabilities(s)["service"]["native"] for s in registry())
+    from rsi.native import ROUTES
+    entries = {s.name: capabilities(s) for s in registry()}
+    assert all(not e["service"]["native"] for e in entries.values())
+    assert {k: v for e in entries.values() for k, v in e["service"]["spaces"].items()} == ROUTES
+    assert entries["next"]["constraints"]["checkpoint"]["cross_task"] == "verified_checkpoint_only"
+    assert entries["next_huber"]["parameters"]["finetune"]["initialization"]["choices"] == ["pretrained"]
+    assert "cross_task_init" in entries["baseline"]["constraints"]["forbidden"]
 
 
 @pytest.mark.parametrize("patch", [

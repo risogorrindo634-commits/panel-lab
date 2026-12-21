@@ -21,8 +21,10 @@ def capabilities(spec):
         stages["finetune"]["history_aux"]["max"] = 0
     if spec.objective != "bce":
         stages["finetune"]["objective"].update(default=spec.objective, choices=[spec.objective])
+    mandatory = spec.history != "distribution"
     if nxt:
-        stages["finetune"]["initialization"]["choices"] = ["random", "pretrained", "checkpoint"]
+        stages["finetune"]["initialization"]["choices"] = (
+            ["pretrained"] if mandatory else ["random", "pretrained", "checkpoint"])
         stages["checkpoint"] = schema(Checkpoint)
     else:
         stages["finetune"]["initialization"]["choices"] = ["random", "upstream"]
@@ -32,15 +34,32 @@ def capabilities(spec):
     routes = {"baseline": "native-baseline", "next": "native", "focal_loss": "native-focal",
               "next_huber": "native-huber", "last_pool": "native-last"}
     route = routes.get(spec.name)
+    # 一个算法可对应多份起始配方。声明只供发现，实际派发从受检版本重新建卡。
+    spaces = {route: spec.name} if route else {}
+    if spec.name == "next":
+        spaces["native-matched"] = "matched"
+    if spec.name == "baseline":
+        spaces["native-combined"] = "combined"
+    constraints = dict(pretrained_requires_enabled=True, freeze_lte_epochs=True,
+                       pretrain_mode="matched" if nxt else None, pretrain_required=mandatory,
+                       single_window=True, forbidden=["external_pretrain", "test_labels"])
+    if nxt:
+        constraints["checkpoint"] = dict(
+            export="matched_pretrained", recipient_algorithm="next", depth=1,
+            groups=["mix", "body"], same=["model", "seed", "anchor", "features", "train_users",
+                                         "validation_users", "fitted"],
+            source_cutoff_lte_recipient=True, signed_parent_required=True,
+            cross_task="verified_checkpoint_only", cross_window=False, cross_domain=False)
+        constraints["forbidden"].append("unverified_init")
+    else:
+        constraints["forbidden"].append("cross_task_init")
     return dict(name=spec.name, version=spec.version, stages=spec.stages,
                 inputs="numeric" if nxt else "periodic", required=["present", "pad_mask", "columns"],
                 periods=[1, 64] if nxt else [1, None], fitted=["edges", "bin_count"] if nxt else ["norm"],
                 external_states=[], independent_inference=Stage.INFERENCE in spec.stages,
                 parameters=dict(model=model, **stages),
-                constraints=dict(pretrained_requires_enabled=True, freeze_lte_epochs=True,
-                                 pretrain_mode="matched" if nxt else None, single_window=True,
-                                 forbidden=["external_pretrain", "cross_task_init", "test_labels"]),
-                service=dict(native=False, synthetic=f"rsi.cli drill --route {route}" if route else None,
+                constraints=constraints,
+                service=dict(native=False, spaces=spaces, synthetic=f"rsi.cli drill --route {route}" if route else None,
                              legacy="launcher.history_training.profiles" if nxt else "rsi.plan.validate"))
 
 

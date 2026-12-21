@@ -43,6 +43,25 @@ def test_matrix(name, count):
             native.grid(guard.SOURCE, "churn", recipe, bad)
 
 
+def test_matched_stages():
+    base = schema.read(ROOT / "next.json")
+    space = schema.read(ROOT / "search/matched.json")
+    doc = native.grid(guard.SOURCE, "churn", base, space)
+    assert len(doc["arms"]) == 2
+    runtime = guard.Runtime(guard.SOURCE, None, None, {"status": "development"}, doc["source"], "test", None)
+    policy = schema.read(POLICY)
+    data = native.propose(runtime, policy, [], "native-matched")
+    card, candidate, control, info = data
+    plan.validate(card, candidate, control, policy, native_inputs=data)
+    assert control == base and candidate["pretrain"] == {"enabled": False}
+    assert candidate["finetune"] == dict(base["finetune"], initialization="random")
+    assert set(info["changes"]) == set(space["matched_factors"])
+    for bad in (dict(space, matched_factors=[]), dict(space, matched_factors=["pretrain.enabled"]),
+                dict(space, axes=space["axes"] + [["finetune.epochs", [2, 5]]])):
+        with pytest.raises(schema.Blocked):
+            native.grid(guard.SOURCE, "churn", base, bad)
+
+
 def test_feedback_and_scope(tmp_path):
     system = guard.Runtime(guard.SOURCE, tmp_path, tmp_path, {"status": "development"},
                            guard.code_digest(guard.SOURCE), "test", None)
