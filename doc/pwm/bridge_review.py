@@ -153,11 +153,15 @@ def _paired_decision(paired, tests):
                 test_queries=0, promoted=False, registrable=False)
 
 
-def review(code, deliveries, *, training_scope=None, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False, analog=False, query=False, survival=False, next_supervised=False):
+def review(code, deliveries, *, training_scope=None, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False, analog=False, query=False, survival=False, next_supervised=False, next_full=False):
     """接收同一计划的一轮或多轮已核验回传。只输出汇总、来源摘要和费用，不回显原始记录。"""
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign, boundary, analog, query, survival, next_supervised)) <= 1, "04 §4：一次只能回看一份计划")
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign, boundary, analog, query, survival, next_supervised, next_full)) <= 1, "04 §4：一次只能回看一份计划")
     if projection:
         plan = pwm_pilot.projection_proposal(code / "recipes")
+    elif next_full:
+        require(training_scope is not None and len(training_scope["train_ends"]) == 1,
+                "04 §4：NEXT 两阶段复核必须指定独立单窗")
+        plan = pwm_pilot.next_full_proposal(code / "recipes")
     elif next_supervised:
         plan = pwm_pilot.next_supervised_proposal(code / "recipes")
     elif survival:
@@ -282,7 +286,12 @@ def review(code, deliveries, *, training_scope=None, grouping=False, windows=Fal
             "03 §4.2、04 §4：未完成、重复结算或跨计划、人群、步数发生变化")
     # 第二轮 N 减少了 64 个参数。分组对照全部沿用 N，单组也须匹配。
     excluded = set(pwm_pilot.BASELINES)
-    if next_supervised:
+    if next_full:
+        # 04 §4。NX、NI 各自含历史头，NR 与 NJ 不携带历史头，推理侧四者同构。
+        excluded.update((pwm_pilot.NEXT_MAIN, pwm_pilot.RANDOM))
+        require(sizes[pwm_pilot.FULL] > sizes[pwm_pilot.RANDOM] == sizes[pwm_pilot.NEXT_MAIN],
+                "04 §4：NEXT 两阶段历史头或随机对照参数量不符")
+    elif next_supervised:
         excluded.add(pwm_pilot.NEXT_PARENT)
         require(sizes[pwm_pilot.NEXT_MAIN] > sizes[pwm_pilot.NEXT_PARENT],
                 "04 §4：NEXT 大骨干参数量与参照关系不符")
@@ -335,6 +344,9 @@ def review(code, deliveries, *, training_scope=None, grouping=False, windows=Fal
     report = dict(scope="train_holdout", signature_verified_here=False, registrable=False, promoted=False,
                   seeds=seeds, feedback=feedback, trials=len(rows), card_hours=math.fsum(costs),
                   contrasts=classes["contrasts"], paired=_paired(rows, classes["contrasts"], seeds))
+    if next_full:
+        report["next_full_decision"] = _paired_decision(
+            report["paired"], ("original", "initialization", "auxiliary", "transfer"))
     if next_supervised:
         report["next_supervised_decision"] = _paired_decision(report["paired"], ("original", "graph"))
     if survival:
@@ -363,6 +375,7 @@ if __name__ == "__main__":
     parser.add_argument("--training-scope", type=Path, help="1.6 执行端冻结的本批 training_only 对象")
     version = parser.add_mutually_exclusive_group()
     version.add_argument("--survival", action="store_true", help="比较个人回访间隔与固定日回访率")
+    version.add_argument("--next-full", action="store_true", help="复核 NEXT 初始化和解冻辅助对照")
     version.add_argument("--next-supervised", action="store_true", help="比较 NEXT 随机初始化的联合与分解图")
     version.add_argument("--query", action="store_true", help="比较末窗查询的独立组键与组均值键")
     version.add_argument("--analog", action="store_true", help="比较相似两周和它之后已见的四周")
@@ -387,4 +400,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
     print(canonical(review(args.code, [read(p) for p in args.feedback], grouping=args.grouping,
                     training_scope=read(args.training_scope) if args.training_scope else None,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign, boundary=args.boundary, analog=args.analog, query=args.query, survival=args.survival, next_supervised=args.next_supervised)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign, boundary=args.boundary, analog=args.analog, query=args.query, survival=args.survival, next_supervised=args.next_supervised, next_full=args.next_full)).decode())

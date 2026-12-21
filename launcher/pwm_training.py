@@ -3,7 +3,7 @@
 from copy import deepcopy
 import math
 
-from launcher import core, device_pool, round_jobs, service, training_scope
+from launcher import core, device_pool, history_training, round_jobs, service, training_scope
 from panel_io import integrity
 from panel_io import taste
 from rsi import first_round, guard, pwm_pilot, study, windows
@@ -13,10 +13,9 @@ from rsi.schema import canonical, digest, identifier, number, plain, read, recip
 
 def proposal(code, budget=None, *, scope=training_scope.LEGACY):
     """00§4：启动器从实际配方复算两个摘要，须与独立服务绑定的本批内容一致。"""
-    plan = pwm_pilot.proposal(code)
     public = training_scope.public(scope)
+    plan = pwm_pilot.public_plan(code, scope) if public else pwm_pilot.proposal(code)
     if public:
-        plan = pwm_pilot.for_training_windows(plan, scope)
         require(all(canonical(plan["goal"][k]) == canonical(v) for k, v in scope.items()),
                 "01§8：计划与冻结的训练范围不符")
     goal, classes, pair = plan["goal"], plan["classes"], plan["pair"]
@@ -30,6 +29,9 @@ def proposal(code, budget=None, *, scope=training_scope.LEGACY):
             and goal["metric_source"] == "last_epoch_train_holdout" and not goal["test_queries"]
             and not goal["promoted"] and len(seeds) == len(set(seeds)) >= 3
             and all(type(s) is int for s in seeds), "01§8、02§6：仅允许训练窗配对监督")
+    staged = history_training.profiles(plan)
+    if staged and budget is not None:
+        require(device_pool.active(budget), "00§4：旧限额凭据不包含同窗历史学习")
     names = classes["main"] + list(classes["controls"])
     require(len(names) == len(set(names)) and set(names) == set(pair)
             and {goal["reference"], goal["primary"], classes["parent"]} <= set(classes["main"])
@@ -38,8 +40,9 @@ def proposal(code, budget=None, *, scope=training_scope.LEGACY):
     for name, config in pair.items():
         recipe(config)
         train = config["train"]
-        require(identifier(name) == config["name"] and train == pair[goal["reference"]]["train"]
-                and train["joint"] is (len(goal["train_ends"]) > 1) and not train.get("pretrain_epochs")
+        require(identifier(name) == config["name"]
+                and (name in staged or train == pair[goal["reference"]]["train"])
+                and train["joint"] is (len(goal["train_ends"]) > 1)
                 and train["stream_order"] == "shard" and train["val_fraction"] == 0.25
                 and not config["model"].get("tasks") and not config["model"].get("use_shortcut"),
                 "04§2：仅允许配对的主任务纯单网训练")
@@ -193,8 +196,9 @@ def check_trial(registry, log):
             "03§1.1、§4.2：登记行或权重来源不符")
 
 
-def diagnostic(report, job, train, *, window_count=len(training_scope.LEGACY_ENDS)):
+def diagnostic(report, job, train, *, window_count=len(training_scope.LEGACY_ENDS), goal=None):
     """03§3：只摘取末轮训练内诊断。保持原精度，不在启动器计算评测指标或选择轮次。"""
+    history_training.verify(report, job, train, goal)
     epochs, metrics = report["epochs"], report["metrics"]
     counts = [number(a["n_train"], integer=True, minimum=1) for a in report["anchors"]]
     n_val = number(metrics["n_val"], integer=True, minimum=1)
@@ -204,7 +208,7 @@ def diagnostic(report, job, train, *, window_count=len(training_scope.LEGACY_END
             and all(e["n_train"] == sum(counts) and e["n_val"] == n_val for e in epochs)
             and metrics["n_train"] == report["val_split"]["n_train"] == sum(counts)
             and report["val_split"]["n_val"] == n_val and report["val_split"]["fraction"] == 0.25
-            and report["training_order"] == ["shard"] * window_count and not report["pretrain_panels"]
+            and report["training_order"] == ["shard"] * window_count
             and all(not a["auxiliary"] for a in report["anchors"]),
             "03§3、04§2：窗口、配对步数、留出或目标不符")
     values = {}
@@ -260,7 +264,14 @@ def publish(ctx, book):
                 and canonical(dispatch._message(ctx, "settled-" + key)) == canonical(log)
                 and done[key] == dict(receipt=receipt, cost=charge, exit_code=0),
                 "03§4.2：封存训练、签名结算和账本不一致")
-        row = diagnostic(report, job, ctx.pair[job["arm"]]["train"], window_count=len(job["view_sha256"]))
+        row = diagnostic(report, job, ctx.pair[job["arm"]]["train"], window_count=len(job["view_sha256"]),
+                         goal=book["proposal"]["goal"])
+        if "pretraining" in report:
+            key_order = ("pretrain", job["seed"])
+            pre = report["pretraining"]
+            identity = (pre["order"], [(e["counts"]["V1"], e["counts"]["V2"], e["counts"]["C"],
+                                        e["updates"]) for e in pre["epochs"]])
+            require(orders.setdefault(key_order, identity) == identity, "03§3：同种子历史读序或目标数不符")
         if book["proposal"]["goal"]["route"] == training_scope.PUBLIC:
             row["holdout_sha256"] = valid_hash(report["val_split"]["sha256"])
         require(orders.setdefault(job["seed"], row["order"]) == row["order"]

@@ -56,12 +56,15 @@ def _bind(protocol, delivery):
     require(number(packet["predictions"], integer=True) == 0 and number(packet["queries"], integer=True) == 0
             and number(packet["trials"], integer=True) == len(packet["rows"]),
             "01§8、04§3：只接收无推理、无查询的完整训练摘要")
+    # 04 §3。仅命名的单窗两阶段设计允许历史目标。完整提案已与事前摘要逐项核过。
+    history = protocol.get("purpose") == "single_next_full"
     train = pair[goal["primary"]]["train"]
     for name, config in pair.items():
         recipe(config)
-        require(config["name"] == name and config["train"] == train
-                and train["val_fraction"] == protocol["tree_search"]["fraction"]
-                and not config["model"].get("tasks") and not train.get("pretrain_epochs"),
+        require(config["name"] == name
+                and (history or (config["train"] == train and not train.get("pretrain_epochs")))
+                and config["train"]["val_fraction"] == protocol["tree_search"]["fraction"]
+                and not config["model"].get("tasks"),
                 "04§3：树对照只匹配相同留出比例的主任务单网监督")
     rows = packet["rows"]
     sizes = {(number(row["n_train"], integer=True, minimum=1),
@@ -93,7 +96,8 @@ def single(code, source, scope, verified=None, *, design="boundary"):
             "01 §8、04 §4：独立末窗必须与本来源的最晚完整训练窗一致")
     valid_hash(scope["inputs_sha256"])
     # 绑定命名提案。单窗只关闭联合开关，不复用容量批次的差分设计，不随默认入口切换。
-    factories = {"boundary": pwm_pilot.boundary_proposal, "next_supervised": pwm_pilot.next_supervised_proposal}
+    factories = {"boundary": pwm_pilot.boundary_proposal, "next_supervised": pwm_pilot.next_supervised_proposal,
+                 "next_full": pwm_pilot.next_full_proposal}
     require(type(design) is str and design in factories, "04 §4：独立末窗提案未登记")
     frozen = pwm_pilot.for_training_windows(factories[design](plain(code)/"recipes"), scope)
     purpose = "single_" + design
@@ -152,7 +156,7 @@ def main(argv=None):
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--feedback", type=Path)
     parser.add_argument("--single-scope", type=Path, help="独立末窗研究的已冻结训练范围，不参与排布选择")
-    parser.add_argument("--single-design", choices=("boundary", "next_supervised"), help="指定末窗设计，缺省保持已登记的减半对照")
+    parser.add_argument("--single-design", choices=("boundary", "next_supervised", "next_full"), help="指定末窗设计，缺省保持已登记的减半对照")
     parser.add_argument("--layout")
     parser.add_argument("--reports", type=Path)
     args = parser.parse_args(argv)
