@@ -35,7 +35,7 @@ from model.config import TrainConfig
 from model.joint import AnchorBatches, joint_loss
 from model.first_week import objective as first_week_loss
 from model.ordinal import objective as ordinal_loss
-from model.net import PanelNet
+from model.net import PanelNet, NextNetwork
 from model.next_supervised import NextMixer
 from model.norm import QuantileBins
 from panel_io.meta import meta_fingerprint
@@ -549,7 +549,7 @@ def train_epochs(
     没有「挑最好的 epoch」这一步：验证集来自同一个锚点的 train 用户，按它挑 epoch 就是
     内部口径的选模（审视（二）、06§3#2）。
     """
-    staged = isinstance(model, PanelNet) and model.cfg.pwm_backbone in ("next_full", "next_sft_random")
+    staged = isinstance(model, NextNetwork) and model.cfg.pwm_backbone in ("next_full", "next_sft_random")
     if staged:
         from model import next_steps
         optimizer = next_steps.optimizer(model, cfg.lr, cfg.weight_decay)

@@ -1,9 +1,9 @@
 """03 §5.1。原生配方使用分阶段参数。旧配方仅在边界处解码，沿用原摘要和校验。"""
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import asdict, dataclass, fields
 import math
 
 from model.algorithm import Stage
-from model.config import ConfigError, ModelConfig, TrainConfig, recipe_sha256
+from model.config import ConfigError
 
 
 def rule(default, low=None, high=None, choices=()):
@@ -75,7 +75,7 @@ class Schedule:
 
 @dataclass(frozen=True)
 class Pretrain(Schedule):
-    enabled: bool = True
+    enabled: bool = rule(True)
     objective: str = rule("distribution", choices=("distribution", "huber"))
     mask_ratio: float = rule(.15, 1e-9, 1)
 
@@ -103,69 +103,3 @@ class Settings:
         return dict(algorithm=dict(name=self.spec.name, version=self.spec.version),
                     model=asdict(self.model), pretrain=asdict(self.pretrain) if self.pretrain else {"enabled": False},
                     finetune=asdict(self.finetune), inference={"predictor": "default"})
-
-
-def native(payload, path, tasks):
-    from model.catalog import registry
-    from model.config import parse_recipe
-
-    if set(payload) - {"algorithm", "name", "model", "pretrain", "finetune", "inference", "note"}:
-        raise ConfigError("03 §5：原生配方含未知字段或混入旧训练参数")
-    spec = registry().get(payload["algorithm"])
-    p = payload.get("pretrain", {"enabled": False})
-    if not isinstance(p, dict) or type(p.get("enabled")) is not bool:
-        raise ConfigError("03 §5：预训练须明确启用或关闭")
-    enabled = p["enabled"]
-    required = {Stage.INFERENCE, Stage.FINETUNE} | ({Stage.PRETRAIN} if enabled else set())
-    if not required.issubset(spec.stages):
-        raise ConfigError("03 §5：算法不支持请求的阶段")
-    if not enabled and (len(p) != 1 or spec.history != "distribution"):
-        raise ConfigError("03 §5：关闭预训练时不得遗留目标或参数")
-    if payload.get("inference", {"predictor": "default"}) != {"predictor": "default"}:
-        raise ConfigError("03 §5：推理组件未登记")
-    model = strict(spec.config_schema, payload.get("model", {}))
-    if isinstance(model, Baseline) and spec.pooling != "default":
-        if "pooling" in payload.get("model", {}) and model.pooling != spec.pooling:
-            raise ConfigError("03 §5：算法池化与配方冲突")
-        model = replace(model, pooling=spec.pooling)
-    pre = strict(Pretrain, {"objective": spec.history, **p}) if enabled else None
-    f = payload.get("finetune", {})
-    if not isinstance(f, dict):
-        raise ConfigError("03 §5：微调参数须为对象")
-    ft = strict(Finetune, {"objective": spec.objective, **f})
-    if ((spec.objective != "bce" and ft.objective != spec.objective)
-            or (pre and spec.history != "distribution" and pre.objective != spec.history)):
-        raise ConfigError("03 §5：算法目标与配方冲突")
-    if (enabled != (ft.initialization == "pretrained") or ft.freeze_epochs > ft.epochs
-            or (ft.history_aux and (not enabled or ft.freeze_epochs == ft.epochs))):
-        raise ConfigError("03 §5：初始化来源、冻结期或历史辅助不兼容")
-    layout = model.layout(enabled)
-    staged = layout.get("pwm_backbone") in ("next_full", "next_sft_random")
-    if isinstance(model, Next) and ft.initialization == "upstream":
-        raise ConfigError("01 §9：NEXT 禁止外部继承")
-    if isinstance(model, Baseline):
-        layout["dropout"] = ft.dropout
-    train = dict(epochs=ft.epochs, batch_size=ft.batch_size, lr=ft.lr, weight_decay=ft.weight_decay,
-                 cosine_decay=ft.scheduler == "cosine", val_fraction=ft.val_fraction)
-    # 旧协议禁止全程冻结。原生冻结策略由阶段独立管理，不改变旧配方的通过范围。
-    if staged:
-        train.update(pretrain_epochs=pre.epochs if pre else 0, pretrain_lr=pre.lr if pre else 3e-4,
-                     history_aux=ft.history_aux)
-    base = parse_recipe(dict(name=payload.get("name", spec.name), model=layout, train=train), path=path, tasks=tasks)
-    return replace(base, raw=payload, sha256=recipe_sha256(payload),
-                   settings=Settings(spec, model, pre, ft, staged))
-
-
-def legacy(model: ModelConfig, cfg: TrainConfig):
-    from model.catalog import registry
-
-    nxt = model.pwm_backbone != "standard"
-    spec = registry().get(dict(name="next" if nxt else "baseline", version=1))
-    staged = model.pwm_backbone in ("next_full", "next_sft_random")
-    pre = Pretrain(epochs=cfg.pretrain_epochs, batch_size=cfg.batch_size, lr=cfg.pretrain_lr,
-                   weight_decay=cfg.weight_decay) if cfg.pretrain_epochs else None
-    ft = Finetune(epochs=cfg.epochs, batch_size=cfg.batch_size, lr=cfg.lr, weight_decay=cfg.weight_decay,
-                  dropout=model.dropout, scheduler="cosine" if cfg.cosine_decay else "constant",
-                  initialization="pretrained" if pre else "random", freeze_epochs=cfg.freeze_epochs,
-                  history_aux=cfg.history_aux, val_fraction=cfg.val_fraction)
-    return Settings(spec, model, pre, ft, staged, True)
