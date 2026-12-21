@@ -80,3 +80,22 @@ test('不连续的监督周逐一展示，条件分支不能标成已排队',()=
  assert.match(body,/条件分支/)
  assert.match(body,/技术中止不触发/)
 })
+
+test('研究过程只在整批成功时复用决策回放，拒绝在途、缺项、停发和排除项',()=>{
+ let calls=0
+ const show=Function('windowMain',read('process.js')+'\nreturn workResult')(item=>{
+  calls++
+  return '回放 · '+item.spec.key
+ })
+ const item={spec:{key:'mock'},run:{verified:true,rows:[{},{}]},q:{settled:2}}
+ for(const k of ['started','reserved','queued','failed']){
+  assert.equal(show({...item,q:{settled:2,[k]:1}}),'')
+ }
+ assert.equal(show({...item,q:{settled:1}}),'')
+ assert.equal(show({...item,run:{...item.run,verified:false}}),'')
+ assert.equal(show({...item,run:{...item.run,stop:true}}),'')
+ assert.equal(show({...item,spec:{exclusion:true}}),'')
+ assert.equal(calls,0)
+ assert.equal(show(item),'回放 · mock')
+ assert.equal(calls,1)
+})

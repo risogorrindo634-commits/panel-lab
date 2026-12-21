@@ -2,15 +2,8 @@
   "schema": 1,
   "version": "1.9",
   "task": "drop_50",
-  "reviewed": "2026-12-21T17:27:58Z",
-  "experiments": [
-    {
-      "design": "next_full",
-      "scope": "yfirst",
-      "condition": "transfer",
-      "version": "1.9"
-    }
-  ],
+  "reviewed": "2026-12-21T20:11:07Z",
+  "experiments": [],
   "engineering": [
     {
       "work": "native_rounds",
@@ -19,14 +12,8 @@
       "since": "2026-12-21T12:39:34Z"
     },
     {
-      "work": "next_pretrain",
-      "state": "checking",
-      "needs": "prior_transfer",
-      "since": "2026-12-21T12:39:34Z"
-    },
-    {
       "work": "next_schedule",
-      "state": "investigating",
+      "state": "blocked",
       "needs": "paired_rate",
       "since": "2026-12-21T17:27:58Z"
     },
