@@ -1,0 +1,15 @@
+{
+  "algorithm": "next",
+  "version": 1,
+  "portable_modules": ["errors", "next_fields", "next_attention", "next_history", "next_core", "next_steps", "objectives"],
+  "required_dependencies": ["python>=3.11", "torch", "numpy"],
+  "input_schema": {"numeric": "float32[B,T,F]", "present": "float32[B,T,1]", "pad_mask": "float32[B]", "label": "finetune only, float32[B], NaN unknown", "time": "oldest_first", "periods": [1,64]},
+  "output_schema": {"forward": "logits[B]", "prediction": "sigmoid(logits)[pad_mask>0]"},
+  "parameter_groups": {"shared": ["mix","body"], "pretrain": ["pretext.value","pretext.cell"], "downstream": ["readout","head"]},
+  "pretrain_config": {"objective":"distribution","lr":0.0003,"weight_decay":0.0001,"mask_ratio":0.15,"epochs":1},
+  "finetune_config": {"objective":"bce","lr":0.0001,"weight_decay":0.0001,"freeze_epochs":1,"epochs":2},
+  "fitted_states": ["mix.edges","mix.bin_count","mix.calibrated"],
+  "platform_adapters": ["column_order","field_groups","chunk_slices","feature_visibility","training_population","checkpoint","trainer","prediction_roster"],
+  "domain_specific_features": [],
+  "fixture": {"script":"portable.py","expected":"golden.json","device":"cpu","atol":0.00001,"rtol":0.00001}
+}
