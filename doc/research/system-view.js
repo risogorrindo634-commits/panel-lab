@@ -45,7 +45,7 @@ function sysPrep(i,spec){
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
 // 04 §4。只对已登记的配对给出开发建议。旁支和交互项用于解释，不能倒选主候选。
 const windowMechanisms={
- next_full:{label:'next_full',candidate:'NX',checks:['NJ','NI','NR'],
+ next_full:{label:'next_full',candidate:'NX',checks:['NJ','NI','NR'],otherPair:['NI','NR'],
    question:'先学习历史字段分布，能否让用户状态比从零学习更有用？',
    intro:'在同一训练人群上分开验证权重迁移与微调辅助目标。',
    method:'用前一至两期的状态预测已知历史，恢复遮蔽字段。任务查询读取全部有效历史。',
@@ -162,11 +162,13 @@ function windowAdvice(item){
  const rows=pairedRows({info:run,design,contrasts:checks.map(k=>[candidate,k])})
  const missed=checks.filter((_,i)=>rows[i*2][6]!=='全部提高')
  const unmet=missed.filter(k=>mechanism.checks.includes(k))
- // 04 §4。NI 对 NR 比较不能用 NX 对 NR 代替。与 bridge_review 的主对照逐一对应。
- if(spec.design==='next_full'){
-   if(!plan.contrasts.some(p=>p.length===2&&p[0]==='NI'&&p[1]==='NR'))return null
-   const transfer=pairedRows({info:run,design,contrasts:[['NI','NR']]})
-   if(transfer[0][6]!=='全部提高')unmet.push('NI − NR')
+ // 04 §4。原生研究中的第二组处理与对照可能都不是主候选。不能拿主候选代替其中一方。
+ if(mechanism.otherPair){
+   const [left,right]=mechanism.otherPair
+   if(![left,right].every(k=>design.some(([,label])=>label===k))||
+      !plan.contrasts.some(p=>p.length===2&&p[0]===left&&p[1]===right))return null
+   const transfer=pairedRows({info:run,design,contrasts:[mechanism.otherPair]})
+   if(transfer[0][6]!=='全部提高')unmet.push(left+' − '+right)
    return {candidate,checks,rows,missed,unmet,transfer}
  }
  return {candidate,checks,rows,missed,unmet}

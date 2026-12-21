@@ -214,6 +214,10 @@ const researchHealth = (() => {
  function stopRule(r){
    const stop=r.note?.stop
    if(!stop||!r.ready||!r.audited)return null
+   if(stop.rule==='not_all_above'&&r.window&&Array.isArray(stop.pairs)){
+     const tests=stop.pairs.map(([a,b])=>differences(r,a,b))
+     return tests.length&&tests.every(Boolean)?tests.some(pair=>!pair.positive):null
+   }
    if(stop.rule==='not_all_above'&&Array.isArray(stop.references)){
      const tests=stop.references.map(ref=>differences(r,r.primary,ref))
      return tests.length&&tests.every(Boolean)?tests.some(pair=>!pair.positive):null

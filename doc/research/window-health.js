@@ -19,9 +19,12 @@ function healthWindowRound(item,number,identity){
  const mechanism=windowMechanism(spec),initial=spec.design==='weekpair'
  // VD 的排布选择和结构取舍是两个不同的问题。仅核对原方案中三项必要的单网比较。
  const checks=initial?['AV','D1','VA']:mechanism?.checks
+ // 04 §4。复用原问题登记的独立比较。NI 与 NR 都不是主候选，二者缺一不可。
+ const required=(checks??[]).map(k=>[tags[2],k])
+ if(mechanism?.otherPair)required.push(mechanism.otherPair)
  const valid=checks?.length&&tags[2]===(initial?'VD':mechanism.candidate)&&
-   checks.every(k=>tags.includes(k)&&contrasts.some(p=>p.length===2&&p[0]===tags[2]&&p[1]===k))
- const test=valid?checks.map(k=>[primary,arms[tags.indexOf(k)]]):[]
+   required.every(([a,b])=>tags.includes(a)&&tags.includes(b)&&contrasts.some(p=>p.length===2&&p[0]===a&&p[1]===b))
+ const test=valid?required.map(pair=>pair.map(k=>arms[tags.indexOf(k)])):[]
  const verified=!!(valid&&!spec.exclusion&&steps&&run.verified&&!run.stop&&spec.audit&&run.queries===0&&run.predictions===0)
  const outcome=verified?windowOutcome(item):null
  const reviewed=!!outcome&&['keep','end','check'].includes(outcome[0])&&
@@ -29,7 +32,8 @@ function healthWindowRound(item,number,identity){
  const decision=reviewed?outcome[1]+'。'+outcome[2]+'。':null
  const action=reviewed?(initial?'layout':({keep:'repeat',end:'pause',check:'retain'})[outcome[0]]):null
  const topic='window-'+spec.design
- const stop=initial||!test.length?null:{rule:'not_all_above',references:test.map(x=>x[1]),within:null}
+ const stop=initial||!test.length?null:mechanism?.otherPair?{rule:'not_all_above',pairs:test,within:null}:
+   {rule:'not_all_above',references:test.map(x=>x[1]),within:null}
  const note={hypothesis:topic,method,test,stop,previous:[],action,reviewed}
  return {...run,window:spec,key:spec.key,scope,number,arms,tags,primary,tag:tags[2],configs,topic,registeredTopic:topic,
    family:direction,title:mechanism?.label??(initial?'总量与单周变化':'待核对方案'),question:windowQuestion(spec),

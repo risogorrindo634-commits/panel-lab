@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm')
 const source=name=>fs.readFileSync(path.resolve(__dirname,'../doc/research/'+name+'.js'),'utf8')
 const seeds=[17,29,43],policy={window:5,share:.8,wins:0,findings:0}
 
-function fixture(change=()=>{}){
+function fixture(change=()=>{},mechanism={checks:['A','B'],candidate:'M',label:'例'}){
  const catalog={studies:[]},store={},index={}
  for(let i=0;i<7;i++){
    const key='r'+i,primary='m'+i
@@ -28,7 +28,7 @@ function fixture(change=()=>{}){
    index[key]=identity
  }
  const args={monitorData:{batches:catalog.studies},windowHealth:index,systemCatalog:catalog,sysItem:k=>store[k],
-   sysDataset:k=>k,windowMechanism:()=>({checks:['A','B'],candidate:'M',label:'例'}),
+   sysDataset:k=>k,windowMechanism:()=>mechanism,
    seeds,plans:[],windowOutcome:()=>['end','停止','对照未过'],windowAdvice:()=>({}),
    systemMonitor:{studyWindow:(_,spec)=>store[spec.key].scope},windowPlan:s=>store[s.key].plan,
    windowQuestion:()=>'',branchFamilies:[['one','方向一','',[]],['two','方向二','',[]]]}
@@ -78,6 +78,18 @@ test('缺对比或未知归属不能当作正常，首结算前不猜训练步�
  assert.equal(s.decisions.yieldRate,null)
  assert.equal(s.risk.level,null)
  assert.ok(s.directions.some(g=>g.key==='unclassified'&&g.cardHours===15))
+})
+
+test('非主候选的必要比较计入结论和停止条件，缺配对就不判断',()=>{
+ const {analysis:[s]}=fixture((i,item)=>{
+   if(i!==1)item.plan.contrasts.push(['B','A'])
+   // 主候选胜过 A，但真正要验证的第二组 B 低于 A。
+   item.run.rows.filter(r=>r.arm==='b').forEach(r=>{r.val_auc=.55;r.val_ap=.2})
+ },{checks:['A'],otherPair:['B','A'],candidate:'M',label:'例'})
+ assert.equal(s.decisions.triggers.length,4)
+ assert.equal(s.decisions.findings.length,1)
+ assert.deepEqual(Array.from(s.history[0].note.test[1]),['b','a'])
+ assert.equal(s.history[1].note.test.length,0)
 })
 
 test('没有对应核验摘要的批次不能补零或计入模型胜负',()=>{
