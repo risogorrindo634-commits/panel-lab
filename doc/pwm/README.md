@@ -2,7 +2,13 @@
 
 **先回答一个可以否定的问题。** 同样的可见历史和主标签下，保留多个字段组并让每期通过一个状态与过去交互，能否在不同预测时点胜过先压成一个向量的单网？
 
-本路线独立实现。现有登记队列只做监督学习。[NEXT 监督对照](next_supervised.md) 先独立验证随机初始化下的六层结构。[NEXT-01 历史分布预训练](next_full.md) 是本路线的独立合成研究分支，保留自己的配方、成本、对照和证据。最小演练走合成面板、CPU、固定训练轮数和仓库评测器。真实开发、真实判定、锁定确认分别需要对应资格。下表的设计说明不构成资源授权。当前契约为 00–05@1.6，06、07 的版本均为 1.0。
+本路线独立实现。早期批次只做监督学习。[NEXT 监督对照](next_supervised.md) 先独立验证随机初始化下的六层结构。[NEXT-01](next_full.md) 保留独立合成验收。真实 Yambda 的 [NEXT 预训练与微调](https://risogorrindo634-commits.github.io/panel-lab/#timeline/window-study/yf) 使用独立登记的契约 1.7 训练视图。当前研究契约为 1.8，旧批次沿用原始版本。开发、跨期判定和锁定确认分别登记。
+
+**两组新证据的范围**
+
+- [VK 末窗](vk-01.md)完成 24 次，时点和独占证据不完整。只保留成本、步骤与原登记，排除效果比较。
+- Yambda W19 按六种单网、每种三个种子登记。NX 与 NI 比解冻后的辅助损失，NI 与 NR 比预训练初始化，NX 与 NR 比整体历史学习。NJ 保留原监督配方。逐种子对照 E、J，不把单窗留出结果并入原九窗或强树判定。
+- 固定批量 512。NX、NI 先用训练用户的历史做两轮预训练，学习率 0.0003。NX、NI、NR 以 0.0001 微调十轮，首轮冻结核心。NX 解冻后辅助权重 0.1，NI 关闭辅助，NR 使用随机初始化。若 NI 三个种子均未胜 NR 暂不扩容。若初始化有益且 NX 均落后 NI，停止这项解冻辅助。混合结果保留不确定。此次不查询测试集。
 
 [等待与个人回访分布](survival.md) · [主任务查询各周字段组](query.md) · [相似片段的后续](analog.md) · [VK-LSVD 单窗容量](vk-capacity.md) · [两份数据分别检验减半经历](terminal-window.md) · [历史四周与减半界线](boundary.md) · [跨周同一日位](weekalign.md) · [逐列投影与组内压缩](projection.md) · [日级回访间隔](cadence.md) · [个人波动](rhythm.md) · [研究路径与停止原因](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/weekpair) · [首轮完整记录与反例](round-01.md) · [Yambda 五窗训练](pilot.md) · [新数据与自动选窗](../operations/M9-WINDOWS.md)
 

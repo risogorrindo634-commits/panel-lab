@@ -467,6 +467,19 @@ def _window_choice():
     return dict(batches=batches), definitions
 
 
+def test_single_study_does_not_reopen_prior_window_selection():
+    data, definitions = _window_choice()
+    definitions["preparations"].append(["yambda_5b", "single", [5]])
+    definitions["studies"].append(dict(definitions["studies"][0], key="new", prep=3, audit=None))
+    monitor._approved_sets(definitions)
+    monitor._verify_decisions(data, definitions)
+    # 04 §4。独立末窗既不能补旧选择的缺项，也不能被算成第四种选窗。
+    definitions["studies"][-1]["audit"] = "a" * 64
+    definitions["selections"][0]["members"].append("new")
+    with pytest.raises(ValueError):
+        monitor._approved_sets(definitions)
+
+
 def test_choice_requires_verified_rows_and_uses_frozen_rule():
     data, definitions = _window_choice()
     monitor._approved_sets(definitions)
