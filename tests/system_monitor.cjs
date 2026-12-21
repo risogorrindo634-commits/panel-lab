@@ -569,6 +569,45 @@ test('完整 NEXT 的决策单独检查初始化差值，缺少 NI 对 NR 不倒
  assert.equal(windowMain({run,spec}),'')
 })
 
+test('核账过的技术中止只允许衔接已绑定的新图，旧批次不获得结果',async()=>{
+ const vm=require('node:vm')
+ const view=fs.readFileSync(path.join(__dirname,'../doc/research/viewer.js'),'utf8')
+ const code=view.slice(view.indexOf('function checkTraining('),view.indexOf('function checkBridge('))
+ const seeds=[17,29,43],pilotState={settled:1,failed:1,queued:1,started:1}
+ const checkTraining=vm.runInNewContext(code+';checkTraining',{seeds,pilotState})
+ const plans=[{key:'weekpair',design:[['arm','A','主候选']]}]
+ const prior=Array.from({length:4},()=>({date:'2026-01-01T00:00:00Z',verified:true,rows:[]}))
+ const make=(key,prep)=>({key,prep,study:hash(key),design:'weekpair',interval:300,
+   version:'1.9',pools:[8],diagnostic_until:0,audit:null})
+ const one=make('first',0),two=make('second',1)
+ const defs={preparations:[['yambda_5b','dense',[12,13]],['yambda_5b','recent',[13]]],studies:[one,two]}
+ const batch=(study,sec)=>({progress:{study,date:new Date((t+sec)*1000).toISOString().replace('.000',''),
+   verified:false,stop:false,queries:0,predictions:0,rows:seeds.map(seed=>({arm:'arm',seed,state:'queued'}))},
+   pools:[[]],phases:[null,null,null]})
+ const a=batch(one.study,20),b=batch(two.study,30),rows=a.progress.rows
+ a.progress.stop=true
+ Object.assign(rows[0],{state:'settled',exit_code:0,card_hours:0.5})
+ Object.assign(rows[1],{state:'failed',exit_code:137,card_hours:0.25})
+ const raw={schema:1,at:t+80,preparations:defs.studies.map(()=>[t-10,t,'done',null]),batches:[a,b]}
+ raw.digest=hash(JSON.stringify(monitor.payload(raw)))
+ const check=()=>monitor.validate(raw,null,defs,plans,prior,checkTraining,hash)
+ await assert.rejects(check)
+ const pin=hash(JSON.stringify(['closed-failure-v1',one.study,two.study,a.progress.date,[
+   ['arm',17,'settled',0,'3fe0000000000000'],['arm',29,'failed',137,'3fd0000000000000'],['arm',43,'queued',null,null]]]))
+ two.after_failure=pin
+ assert.ok(await check())
+ assert.equal(a.progress.verified,false)
+ rows[0].card_hours-=0.01
+ await assert.rejects(check)
+ rows[0].card_hours=0.5
+ rows[2].state='started'
+ await assert.rejects(check)
+ rows[2].state='queued'
+ two.after_failure=hash('其他任务')
+ await assert.rejects(check)
+ assert.throws(()=>checkTraining(b.progress,a.progress,null,two.study,plans[0].design,'五窗',[],false,true))
+})
+
 test('NEXT 入口只接受真实同窗主候选，不能把同名监督臂、待办或其他批次变成执行快照',()=>{
  const vm=require('node:vm')
  const view=fs.readFileSync(path.join(__dirname,'../doc/research/viewer.js'),'utf8')

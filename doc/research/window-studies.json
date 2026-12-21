@@ -82,6 +82,13 @@
       [
         19
       ]
+    ],
+    [
+      "yambda_5b",
+      "prior",
+      [
+        15
+      ]
     ]
   ],
   "studies": [
@@ -378,6 +385,31 @@
         "retrieval": "5bc5d77f8118542d90189ec9ccf44983cb8466c1011e95d2c80cdef543eae236",
         "use": []
       }
+    },
+    {
+      "key": "y15",
+      "prep": 8,
+      "time_check_of": "yf",
+      "version": "1.9",
+      "release": "4cc3c0352c5cae10a5986b3405179e1847ce9dae",
+      "study": "782ac565c89b7c468a9b48c7193fa58fb1fe4ad0f7d062000c941bbf6216bd9f",
+      "proposal": "de51d5434040c24103e0322ca4342545221bc55f98b2a8aee0551f0485aa2948",
+      "pools": [
+        8,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "next_full",
+      "primary": "pwm_next_full",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "visible": 15,
+        "retrieval": "d064dce81204867c81b80902514b66c8cb098f837198e957eba3a37472cfb0d7",
+        "use": []
+      },
+      "after_failure": "28691d7e2b059671c36eca97d37f38a926b30b26b2495aaec1c1a237014e530b"
     }
   ],
   "selections": [

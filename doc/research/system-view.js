@@ -38,7 +38,8 @@ function sysDuration(n){
 }
 function sysPrep(i,spec){
  const [dataset,mode,weeks]=spec?systemMonitor.studyWindow(systemCatalog,spec):systemCatalog.preparations[i]
- return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对',single:'独立末窗',prior:'独立前窗'})[mode]
+ if(mode==='prior')return sysDataset(dataset)+' · 第 '+weeks[0]+' 周'
+ return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对',single:'独立末窗'})[mode]
 }
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
 // 04 §4。只对已登记的配对给出开发建议。旁支和交互项用于解释，不能倒选主候选。

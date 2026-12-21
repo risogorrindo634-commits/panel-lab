@@ -1555,7 +1555,8 @@ function transformerPage(){
 }
 // 04 §4。方法页与路线卡只认本设计对应的执行批，不能借用同窗其他单网的进度。
 function nextAttempt(){
- const spec=systemCatalog?.studies?.findLast(s=>s.design==='next_full'&&s.primary==='pwm_next_full'&&sysItem(s.key))
+ // 新批已登记、执行快照尚未到达时，不能由上一批的成绩填补空档。
+ const spec=systemCatalog?.studies?.findLast(s=>s.design==='next_full'&&s.primary==='pwm_next_full')
  return spec?sysItem(spec.key):null
 }
 function nextMethods(){
@@ -1912,12 +1913,14 @@ const bridgeDesign=[
  ['pwm_local_state','Ls · 当周状态','时间注意力只访问本周 STATE。'],
  ['pwm_mean','N · 移除 STATE','跨周传递和读出都用组均值，少 64 个参数。']
 ]
-function checkTraining(info,parent,previous,expected,design,stage,earlier=[],capacity=false){
+function checkTraining(info,parent,previous,expected,design,stage,earlier=[],capacity=false,closed=false){
  if(!info){
    if(previous)throw Error('缺少'+stage+'快照')
    return
  }
- if(!parent?.verified||parent.stop||info.study!==expected||!Number.isFinite(Date.parse(info.date))||
+ // 仅新窗口调用方可在逐项核对前批故障摘要之后接续，原五窗仍要求完整回传。
+ const ready=closed?stage==='新窗口'&&parent?.stop&&!parent.verified:parent?.verified&&!parent.stop
+ if(!ready||info.study!==expected||!Number.isFinite(Date.parse(info.date))||
     Object.keys(info).sort().join(',')!=='date,predictions,queries,rows,stop,study,verified'||
     Date.parse(info.date)<Date.parse(parent.date)||info.predictions!==0||info.queries!==0||
     !Array.isArray(info.rows)||info.rows.length!==design.length*seeds.length||

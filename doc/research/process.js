@@ -46,6 +46,25 @@ function workView(plan,data,studies,now){
   q.started?'active':q.queued+q.reserved?'waiting':'feedback'
  return {pending,completed,stage,stale,q}
 }
+function primaryProgress(spec,run){
+ const rows=run.rows.filter(r=>r.arm===spec.primary)
+ if(!rows.length)return ''
+ const arm=windowPlan(spec).design.find(([name])=>name===spec.primary)
+ if(!arm)return ''
+ const counts=systemMonitor.queue({rows})
+ const labels={settled:'完成',started:'已启动',reserved:'已预留',queued:run.stop?'未派发':'排队',failed:'失败'}
+ const status=Object.keys(labels).filter(k=>counts[k]).map(k=>labels[k]+' '+counts[k]+' 项')
+ return '<p class="work-key">'+a('pwm/window-study/'+spec.key,'主候选 '+arm[1]+' · 逐种子记录')+'　'+status.join(' · ')+'</p>'
+}
+function priorSettlement(spec){
+ if(!spec.after_failure)return ''
+ const index=systemCatalog.studies.indexOf(spec)-1,prior=systemCatalog.studies[index]
+ const batch=monitorData?.batches[index]
+ if(!batch||!batch.progress.stop)return ''
+ const q=systemMonitor.queue(batch.progress)
+ return '<p>'+a('timeline/window-study/'+prior.key,'上批技术中止已核账')+' · 完成 '+q.settled+
+  ' 项，失败 '+q.failed+' 项，未派发 '+q.queued+' 项。保留 '+num(q.cost,2)+' 卡时开销，不计入模型结论。</p>'
+}
 function processNow(state){
  const item=sysItem()
  if(!item)return '<article class="work-current"><h2>尚无窗口执行快照</h2><p>下方只列工作计划。无法确认实际派发、设备占用或完成情况。</p></article>'
@@ -70,6 +89,7 @@ function processNow(state){
   <div class="work-note">${badge(status[stage],stage==='failed'?'bad':stage==='verified'?'good':'warn')}
   <span>执行快照 · 北京时间 ${stamp0}</span></div>
   <h2>${safe(windowTitle(spec))}</h2><p>${safe(windowQuestion(spec))}</p>
+  ${item.capacity?'':primaryProgress(spec,run)}
   ${spec.exclusion?windowMain(item):''}
   <div class="work-stats">
    ${box('已启动',q.started,`预留 ${q.reserved} · 排队 ${q.queued}`)}
@@ -80,6 +100,7 @@ function processNow(state){
   ${cells?`<div class="work-meter" aria-hidden="true">${cells}</div>
   <div class="work-key">有计算 ${recent.active} · 占用未采到计算 ${recent.own-recent.active} · 未被本批占用 ${recent.seen-recent.own} · 缺测 ${recent.unseen}</div>`:''}
   <div class="work-action">${note[stage]}</div>
+  ${priorSettlement(spec)}
   <div class="links">${a('timeline/window-study/'+key,'本批实验')}${a('system-monitor/'+key,'设备与分段耗时')}${a('decisions/window-study/'+key,'回传与取舍')}</div>
  </article>`
 }

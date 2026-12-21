@@ -39,13 +39,26 @@ const systemMonitor=(()=>{
      last=row
    }
  }
+ function floats(values){
+   const bytes=new Uint8Array(values.length*8),view=new DataView(bytes.buffer)
+   values.forEach((x,i)=>view.setFloat64(8*i,x))
+   return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+ }
+ // 03 §4.2。只承接已结清的费用记录，失败批次始终不产生模型成绩。
+ function failedTransition(previous,successor){
+   assert(previous.stop&&!previous.verified&&previous.study!==successor&&
+     previous.predictions===0&&previous.queries===0&&previous.rows.some(r=>r.state==='failed'))
+   const rows=previous.rows.map(r=>{
+     assert(['queued','failed','settled'].includes(r.state))
+     return [r.arm,r.seed,r.state,r.exit_code??null,r.state==='queued'?null:floats([r.card_hours])]
+   })
+   return ['closed-failure-v1',previous.study,successor,previous.date,rows]
+ }
  function audit(rows,capacity=false,excluded=false){
    assert(!(capacity&&excluded))
    return rows.map(r=>{
      const values=capacity||excluded?[r.card_hours]:[r.card_hours,r.val_auc,r.val_ap]
-     const bytes=new Uint8Array(values.length*8),view=new DataView(bytes.buffer)
-     values.forEach((x,i)=>view.setFloat64(8*i,x))
-     const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+     const hex=floats(values)
      return capacity||excluded?[excluded?'excluded':'capacity',r.arm,r.seed,r.receipt,r.expected_steps,hex]:
        [r.arm,r.seed,r.receipt,r.expected_steps,r.parameters,r.peak_bytes,hex]
    })
@@ -127,11 +140,16 @@ const systemMonitor=(()=>{
      exact(b,'progress pools phases')
      const spec=definitions.studies[i], run=b.progress, was=retained?.batches[i]
      const design=plan(definitions,plans,spec).design
-     assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
+     const parent=prior.at(-1),closed=Object.hasOwn(spec,'after_failure')
+     if(closed){
+       assert(i>0&&spec.version==='1.9'&&definitions.studies[i-1].audit===null&&
+         await sha(JSON.stringify(failedTransition(parent,spec.study)))===spec.after_failure)
+     }else assert(parent?.verified)
+     assert(run&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
      const capacity=studyWindow(definitions,spec)[1]==='capacity'
      const excluded=Object.hasOwn(spec,'exclusion')
      assert(!excluded||(!capacity&&spec.exclusion==='cutoff_and_device'))
-     checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity||excluded)
+     checkTraining(run,parent,was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity||excluded,closed)
      if(was){
        const order={queued:0,reserved:1,started:2,settled:3,failed:3}
        assert(!was.progress.stop||run.stop)
