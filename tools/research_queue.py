@@ -7,11 +7,11 @@ from pathlib import Path
 from tools import research_pages as pages
 from tools import system_monitor as monitor
 
-PLAN = "0d13d81a7db1698da0d9bea67ff5dcec63aece8c7ef9616fe40f865ed26e6e73"
+PLAN = "33e5d3a7d10e021d94e8ae370f5718a6f5b6f7a64dac0d48987bfeb60237747d"
 # 同一机制在两种人群、时间范围上的进度不能相互核销。末窗按实际周号核对。
 SCOPES = {"y9": ("yambda_5b", list(range(11, 20))), "v1": ("vk_lsvd", [20]),
           "y3": ("yambda_5b", [11, 15, 19]), "y4": ("yambda_5b", [16, 17, 18, 19]),
-          "y1": ("yambda_5b", [19]), "yprior": ("yambda_5b", [15])}
+          "y1": ("yambda_5b", [19]), "yprior": ("yambda_5b", [15]), "yfirst": ("yambda_5b", [11])}
 WORK = {
     "next_supervised": {"panel_mapping", "device_probe", "release"},
     "next_pretrain": {"two_stage_usage", "service_verification", "stage_feedback", "release", "prior_transfer"},
@@ -54,7 +54,8 @@ def catalog(source, definitions):
                       and (row["condition"] == "adapter") == (design == "next_supervised")
                       and (row["condition"] == "transfer") == (design == "next_full")
                       and (scope != "yprior" or (design == "next_full" and version in ("1.8", "1.9")))
-                      and (design not in monitor.SINGLE_CANDIDATES or scope in ("y1", "yprior")),
+                      and (scope != "yfirst" or (design == "next_full" and version == "1.9"))
+                      and (design not in monitor.SINGLE_CANDIDATES or scope in ("y1", "yprior", "yfirst")),
                       "实验项重复或不合法")
         seen.add((design, scope))
         dataset, ends = SCOPES[scope]
@@ -65,7 +66,8 @@ def catalog(source, definitions):
                 continue
             ds, mode, weeks = definitions["preparations"][spec["prep"]]
             # 04 §4。不能用相同周号的容量或其他单窗试验核销预训练前窗。
-            if design in monitor.SINGLE_CANDIDATES and mode != ("prior" if scope == "yprior" else "single"):
+            expected = {"yprior": "prior", "yfirst": "first"}.get(scope, "single")
+            if design in monitor.SINGLE_CANDIDATES and mode != expected:
                 continue
             if (ds, weeks) == (dataset, ends):
                 matches.append(i)
@@ -86,7 +88,7 @@ def catalog(source, definitions):
                   "监督接入必须登记工程依赖")
     pages.require(not any(d == "next_full" for d, _ in seen) or "next_pretrain" in works,
                   "同窗历史学习缺少工程依赖")
-    if ("next_full", "yprior") in seen:
+    if {("next_full", "yprior"), ("next_full", "yfirst")} & seen:
         pages.require(any(e["work"] == "next_pretrain" and e["needs"] == "prior_transfer"
                           for e in doc["engineering"]), "前窗稳定性研究缺少独立交接")
     return doc

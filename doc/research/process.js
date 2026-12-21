@@ -110,14 +110,17 @@ function workRows(state){
   const {weeks,design}=row
   const next=design==='next_supervised'
   const info=windowMechanisms[design]
-  const prior=row.scope==='yprior'
-  const name=prior?'next_full · 较早窗口复验':next?workLabels.next_supervised[0]:info.label
-  const question=prior?'换到更早的训练窗口，预训练初始化和微调辅助损失的影响方向是否仍然相反？':next?workLabels.next_supervised[1]:info.question
-  const condition=prior?'仅当上一批停止扩展或只保留为对照时接续。6 套配方、3 个配对种子。两窗的标签期不重叠，历史可能重叠。':workTrigger[row.condition]
+  const prior=row.scope==='yprior',first=row.scope==='yfirst'
+  const name=first?'next_full · 记录起点':prior?'next_full · 较早窗口复验':next?workLabels.next_supervised[0]:info.label
+  const question=first?'从数据记录的第一周开始学习，预训练初始化是否仍不及随机初始化？':
+    prior?'换到更早的训练窗口，预训练初始化和微调辅助损失的影响方向是否仍然相反？':next?workLabels.next_supervised[1]:info.question
+  const condition=first?'独立比较初始化和辅助目标。只看本窗 6 组、3 个种子的完整配对，不能补算中断的前窗。':
+    prior?'先核对前批结算。6 套配方、3 个配对种子。两窗的标签期不重叠，历史可能重叠。':workTrigger[row.condition]
   const consecutive=weeks.at(-1)-weeks[0]+1===weeks.length
   const scope=sysDataset(row.dataset)+' · W'+(consecutive&&weeks.length>1?weeks[0]+'–'+weeks.at(-1):weeks.join('、'))
   const doc=design==='next_full'?'next_transfer':design
-  const link=next?a('pwm/next-full','方法与合成验证'):ext(repo+'/blob/main/doc/pwm/'+doc+'.md','方法与反例')
+  const link=first?ext(repo+'/blob/main/doc/algorithms/windows.md#记录起点的独立检查','范围与反例'):
+    next?a('pwm/next-full','方法与合成验证'):ext(repo+'/blob/main/doc/pwm/'+doc+'.md','方法与反例')
   return `<li><span class="work-no">${String(i+1).padStart(2,'0')}</span>
    <div><div class="work-note"><h3>${safe(name)}</h3><span>${safe(scope)}</span>
     ${badge(row.index!==null?'已登记 · 待快照':({adapter:'依赖接入',transfer:'拟执行',backup:'备选',after_query:'条件分支'})[row.condition]||'拟执行')}</div>

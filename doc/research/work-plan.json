@@ -2,7 +2,7 @@
   "schema": 1,
   "version": "1.9",
   "task": "drop_50",
-  "reviewed": "2026-12-21T15:40:39Z",
+  "reviewed": "2026-12-21T16:12:38Z",
   "experiments": [
     {
       "design": "next_full",
@@ -20,6 +20,12 @@
       "design": "survival",
       "scope": "y4",
       "condition": "after_query",
+      "version": "1.9"
+    },
+    {
+      "design": "next_full",
+      "scope": "yfirst",
+      "condition": "transfer",
       "version": "1.9"
     }
   ],

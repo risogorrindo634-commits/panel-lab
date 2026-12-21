@@ -963,7 +963,7 @@ def test_only_a_separate_earlier_next_run_can_check_stability(tmp_path, monkeypa
     doc = monitor.catalog(SOURCE)
     # 独立构造追加前窗之前的登记，保留原选择、历史和只读摘录。
     doc["studies"] = [s for s in doc["studies"] if "time_check_of" not in s]
-    doc["preparations"] = [p for p in doc["preparations"] if p[1] != "prior"]
+    doc["preparations"] = [p for p in doc["preparations"] if p[1] not in ("prior", "first")]
     last = next(s for s in doc["studies"] if s["key"] == "yf")
     target = dict(copy.deepcopy(last), key="test-earlier", version="1.8", audit=None,
                   prep=len(doc["preparations"]), study="b"*64, proposal="c"*64, time_check_of=last["key"])
@@ -1002,5 +1002,35 @@ def test_only_a_separate_earlier_next_run_can_check_stability(tmp_path, monkeypa
         del target["time_check_of"]
     else:
         sample[0], sample[2] = "vk_lsvd", [16]
+    with pytest.raises(ValueError):
+        validate()
+
+
+def test_first_is_a_distinct_registered_origin_not_any_available_window(tmp_path, monkeypatch):
+    doc = monitor.catalog(SOURCE)
+    earlier = next(s for s in doc["studies"] if s["key"] == "y15")
+    item = dict(earlier, key="test-first", prep=len(doc["preparations"]), study="6"*64, proposal="a"*64)
+    item.pop("after_failure", None)
+    doc["preparations"].append(["yambda_5b", "first", [11]])
+    doc["studies"].append(item)
+
+    def validate():
+        raw = json.dumps(doc).encode()
+        (tmp_path / "window-studies.json").write_bytes(raw)
+        monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
+        return monitor.catalog(tmp_path)
+
+    assert validate()["studies"][-1] == item
+    for key, value in (("version", "1.8"), ("time_check_of", "y15"), ("proposal", earlier["proposal"])):
+        before, item[key] = item[key], value
+        with pytest.raises(ValueError):
+            validate()
+        item[key] = before
+    for ends in ([12], [10], [15], [11, 12]):
+        doc["preparations"][-1][2] = ends
+        with pytest.raises(ValueError):
+            validate()
+    doc["preparations"][-1][2] = [11]
+    doc["studies"].remove(earlier)
     with pytest.raises(ValueError):
         validate()

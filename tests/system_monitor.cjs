@@ -525,6 +525,20 @@ test('NEXT 监督仅登记独立末窗，不复用九窗或已回传的执行身
  assert.throws(check)
 })
 
+test('起点检查只能用首窗，不得把前窗技术中止当成支持或否定',()=>{
+ const ref={key:'terminal',design:'next_full',primary:'pwm_next_full',task:'drop_50',version:'1.7',prep:1,
+   memory:{use:[]},audit:'complete'}
+ const prior={...ref,prep:2,key:'prev',version:'1.9',time_check_of:'terminal',audit:null}
+ const first={...prior,prep:3,key:'start'}
+ const check=(w,opts={})=>monitor.studyWindow({preparations:[
+   ['yambda_5b','dense',[11,12,13,14,15,16,17,18,19]],['yambda_5b','single',[19]],
+   ['yambda_5b','prior',[15]],['yambda_5b','first',[w]]],studies:[ref,prior,Object.assign(first,opts)]},first)
+ assert.deepEqual(check(11),['yambda_5b','first',[11]])
+ for(const w of [10,12,15])assert.throws(()=>check(w))
+ assert.throws(()=>check(11,{version:'1.8'}))
+ assert.throws(()=>check(11,{version:'1.9',time_check_of:'prev'}))
+})
+
 test('复用末窗只共享特征准备，禁止跨 NEXT 方案复用执行或结论',()=>{
  const a={key:'a',prep:1,design:'next_supervised',primary:'pwm_next_joint',version:'1.6',task:'drop_50',
    proposal:'p',study:'s',memory:{use:[]},audit:'a0'}

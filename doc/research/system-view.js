@@ -39,6 +39,7 @@ function sysDuration(n){
 function sysPrep(i,spec){
  const [dataset,mode,weeks]=spec?systemMonitor.studyWindow(systemCatalog,spec):systemCatalog.preparations[i]
  if(mode==='prior')return sysDataset(dataset)+' · 第 '+weeks[0]+' 周'
+ if(mode==='first')return sysDataset(dataset)+' · 第 '+weeks[0]+' 周 · 记录起点'
  return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对',single:'独立末窗'})[mode]
 }
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
