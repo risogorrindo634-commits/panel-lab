@@ -89,6 +89,15 @@ PWM_FOCUS = {
 }
 FOCUS = {
     **PWM_FOCUS,
+    "native_history": Focus(("internal", "shift", "next_value"), False,
+                            "同一主干、训练人群和可见期，只改变历史目标。",
+                            "既有单期回归失败，保留两期和遮蔽监督并单独检验目标差异。"),
+    "native_model": Focus(("internal", "position", "transform"), False,
+                          "固定训练预算和主标签，单独替换表示或交互组件。"),
+    "native_pool": Focus(("internal", "pooling"), True, "相同输入和监督下单独检验池化。",
+                         "保留既有读出负例，单独核对最后在场期的读出，不外推真实收益。"),
+    "native_fit": Focus(("internal", "same_class", "epoch"), True,
+                        "配对比较单个微调设置，不按评测值选择轮数。"),
     "use_shortcut": Focus(("internal", "same_class"), True, "关闭捷径，保持输入和任务不变。"),
     "n_bins": Focus(("internal", "position", "transform"), False, "改变数值分段表示，核对小幅变化的分辨率。"),
     "norm_shrink": Focus(("internal", "shift", "position"), False, "改变各历史位置对微调人群统计的收缩。"),
@@ -120,7 +129,7 @@ def review(factor: str) -> dict:
     focus, entries = _sources(factor)
     refs = [f"{p.source}@{VERSION}" for p in entries]
     conflicts = [f"{p.source}@{VERSION}" for p in entries if p.discouraged]
-    if factor in HISTORY["isolate"] or factor in HISTORY["preserve"] or factor in PWM_FOCUS:
+    if factor in HISTORY["isolate"] or factor in HISTORY["preserve"] or factor in PWM_FOCUS or factor.startswith("native_"):
         refs.append(REVIEW)
     if conflicts:
         require(type(focus.justification) is str and focus.justification.strip() and REVIEW in refs,

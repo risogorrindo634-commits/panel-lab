@@ -35,7 +35,7 @@ class Runtime:
 
 
 def argv(module: str, *args, slot: int | None = None) -> list[str]:
-    require(module in {"tools.doctor", "tools.m9_fixture", "tools.selftest", "launcher",
+    require(module in {"tools.doctor", "tools.algorithms", "tools.m9_fixture", "tools.selftest", "launcher",
                        "panel_io.cli", "evaluator.cli"}, "03§1：未授权的入口", "POLICY_BLOCKED")
     cmd = ["env", "-u", "PYTHONPATH", "-u", "PYTHONHOME"]
     if slot is not None:

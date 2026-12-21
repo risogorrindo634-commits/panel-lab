@@ -3,7 +3,7 @@
 from copy import deepcopy
 
 from rsi import first_round, study
-from rsi.schema import digest, recipe, require
+from rsi.schema import digest, legacy_recipe as recipe, require
 
 
 # 顺序也属于审批范围。每次只改一项，两臂同步改动，保留组内 MoE 消融。

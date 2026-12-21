@@ -39,16 +39,18 @@ def check_usage(report: dict) -> None:
     walk(report.get("data_usage"))
 
 
-def check_schedule(report, train, task, seed, *, normalization=True):
+def check_schedule(report, train, task, seed, *, normalization=True, pretrain=False):
     """01§8、§9：按冻结的逐窗计划核对直接训练，不能只看最大的标签截止期。"""
     panels = [v["panel"] for v in train]
     premise(panels and len(set(panels)) == len(panels) and report.get("panels") == panels
-            and report.get("pretrain_panels", []) == [] and not report.get("init")
+            and report.get("pretrain_panels", []) == (panels if pretrain else []) and not report.get("init")
             and not report.get("unsafe_read") and not report.get("ledger", {}).get("unsafe_read")
             and report.get("task") == task and type(report.get("seed")) is int and report["seed"] == seed,
             "01 §9：种子、任务或登记面板不符")
     expected = []
     for view in train:
+        if pretrain:
+            expected.append((view["panel"], "features", "pretrain", view["feature_end"], None))
         if normalization:
             expected.append((view["panel"], "features", "norm_stats", view["feature_end"], None))
         for name, end in [(task, view["available_at"]), *view.get("auxiliary", {}).items()]:
@@ -171,7 +173,32 @@ def training(folder: Path, policy: dict, plan: dict, recipe: dict, seed: int) ->
     report = read(folder / "train_report.json")
     config = read(folder / "config.json")
     check_usage(report)
-    check_schedule(report, plan["train"], task, seed)
+    native = "algorithm" in recipe
+    staged = native and recipe.get("pretrain", {}).get("enabled") is True
+    if native:
+        search = plan["manifest"].get("native")
+        premise(search and policy["scope"] == "synthetic" and policy["backend"] == "cpu"
+                and policy["mode"] == "supervised" and len(plan["train"]) == 1,
+                "原生搜索只能核对已冻结的合成单窗")
+        entry = report["pipeline"]
+        role = "candidate" if digest(recipe) == plan["recipe_sha256"] else "reference"
+        premise(digest(recipe) == digest(plan["manifest"][role]) == entry["recipe_sha256"]
+                and digest(entry) == digest(config["pipeline"]) and digest(entry["recipe"]) == digest(recipe)
+                and entry["model_sha256"] == record["artifacts"]["model.safetensors"]
+                and digest(entry["effective"]) == entry["effective_sha256"] == search[role]
+                and entry["effective"]["algorithm"] == search["algorithm"]
+                and staged == entry["effective"]["pretrain"]["enabled"],
+                "实际版本、组件、消融变化或权重与冻结计划不同")
+        if staged:
+            pre = report["pretraining"]
+            anchor = report["anchors"][0]
+            premise(pre["panel"] == anchor["panel"] and pre["cutoff"] == plan["train"][0]["feature_end"]
+                    and pre["sha256"] == anchor["sha256"] and pre["n_train"] == anchor["n_train"]
+                    and pre["order"] and len(pre["epochs"]) == entry["effective"]["pretrain"]["epochs"]
+                    and all(r["updates"] > 0 for r in pre["epochs"]), "同窗预训练人群、时点或更新不符")
+        else:
+            premise("pretraining" not in report, "未登记的预训练阶段")
+    check_schedule(report, plan["train"], task, seed, pretrain=staged)
     _projected_heads(plan["train"], report, recipe)
     panels = {v["panel"]: v["contract_version"] for v in plan["train"]}
     premise(config["contract_target"] == report["contract_target"] == TARGET_CONTRACT_SET
@@ -183,14 +210,15 @@ def training(folder: Path, policy: dict, plan: dict, recipe: dict, seed: int) ->
     premise(record["self_report"] == {"checked": True, "undeclared": [], "not_mounted": []},
             "训练挂载与自报不同")
     premise(record["seed"] == report["seed"] == seed and report["task"] == config["task"] == task
-            and report["panels"] == policy["train_panels"] and report["pretrain_panels"] == [],
+            and report["panels"] == policy["train_panels"] and report["pretrain_panels"] == (policy["train_panels"] if staged else []),
             "训练报告与计划不符")
     premise(record["devices"] == report["devices"] == 1 and report["device"].split(":")[0] == policy["backend"],
             "实际训练设备与计划不同")
+    schedule = entry["effective"]["finetune"] if native else recipe["train"]
     premise(report["recipe_sha256"] == report["recipe"]["sha256"] == digest(recipe)
             and report["early_stopping"]["enabled"] is False
-            and len(report["epochs"]) == recipe["train"]["epochs"], "配方摘要或训练轮数不符")
-    for group in ("model", "train"):
+            and len(report["epochs"]) == schedule["epochs"], "配方摘要或训练轮数不符")
+    for group in (() if native else ("model", "train")):
         for name, value in recipe[group].items():
             premise(report["recipe"][group].get(name) == value, f"实际配置不符 {group}.{name}")
     premise(config["model"] == report["recipe"]["model"] and config["meta_fingerprint"]

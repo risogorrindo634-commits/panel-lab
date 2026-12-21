@@ -12,7 +12,7 @@ from rsi import first_round, window_search
 from rsi.policy import SEEDS
 from rsi.recorded import training_choice, valid_hash
 from rsi.schema import (Blocked, TARGET_CONTRACT_SET, canonical, digest, fields, identifier,
-                        number, plain, read, recipe, require)
+                        number, plain, read, legacy_recipe as recipe, require)
 
 
 def _search(code, ends):

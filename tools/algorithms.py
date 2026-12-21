@@ -7,8 +7,7 @@ from model.algorithm import Stage
 from model.algorithm_config import Finetune, Next, Pretrain, legacy, schema
 from model.catalog import registry
 from model.config import ConfigError, parse_recipe, recipe_payload, recipe_sha256
-from rsi.overlay import freeze, merge
-from rsi.schema import read, require, save
+
 
 
 def capabilities(spec):
@@ -35,7 +34,8 @@ def capabilities(spec):
                 constraints=dict(pretrained_requires_enabled=True, freeze_lte_epochs=True,
                                  pretrain_mode="matched" if nxt else None, single_window=True,
                                  forbidden=["external_pretrain", "cross_task_init", "test_labels"]),
-                service=dict(native=False, legacy="launcher.history_training.profiles" if nxt else "rsi.plan.validate"))
+                service=dict(native=False, synthetic="rsi.cli drill --route native" if nxt else "rsi.cli drill --route native-baseline",
+                             legacy="launcher.history_training.profiles" if nxt else "rsi.plan.validate"))
 
 
 def inspect(payload, task):
@@ -48,6 +48,8 @@ def inspect(payload, task):
 
 
 def preview(payload, task, overlay=None):
+    from rsi.overlay import freeze, merge
+    from rsi.schema import require
     before = inspect(payload, task)
     if overlay is None:
         result = dict(effective=before, effective_sha256=recipe_sha256(before), changes={})
@@ -68,13 +70,24 @@ def preview(payload, task, overlay=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--resolve-json", help="03 §5.1：独立编排器传入的原生候选数组，仅展开配置")
     parser.add_argument("--recipe", type=Path)
     parser.add_argument("--task")
     parser.add_argument("--overlay", type=Path)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     try:
-        if args.recipe:
+        if args.resolve_json is not None:
+            # 交付端仅展开参数，不导入宿主 RSI，不接收面板路径或训练指令。
+            if not args.task or args.recipe or args.overlay or args.out:
+                raise ConfigError("03 §5.1：批量预检只接受任务与原生配方")
+            from model.config import _unique_fields
+            arms = json.loads(args.resolve_json, object_pairs_hook=_unique_fields)
+            if not isinstance(arms, list) or not arms or not all(isinstance(a, dict) and "algorithm" in a for a in arms):
+                raise ConfigError("03 §5.1：缺少原生算法声明")
+            result = dict(effective=[inspect(a, args.task) for a in arms], execution_authorized=False)
+        elif args.recipe:
+            from rsi.schema import read, save
             if not args.task:
                 raise ConfigError("01 §8：预检需指定主任务")
             result = preview(recipe_payload(args.recipe), args.task, read(args.overlay) if args.overlay else None)

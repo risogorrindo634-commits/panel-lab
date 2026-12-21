@@ -70,4 +70,4 @@ ALGORITHM = AlgorithmSpec("example_focal", 1, Baseline, loss=focal, objective="f
 | 一个主干分配给不同下游 | 可在计划中引用同一父产物。缺少逐接收方来源、时点、隔离和签名核验时禁止执行。当前不导出可跨任务继承的 NEXT 预训练检查点。 |
 | 比较历史目标、冻结或组件 | 通过矩阵或单因素覆盖各自重训，保留相同初值和顺序，禁止用外部主干冒充同窗预训练。 |
 
-[rsi.propose](../../rsi/propose.py) 的既有候选共用覆盖与单因素检查。多种子、窗口、配对、依赖、失败与重试继续走 rsi.plan、dag_ledger 与 launcher 原路径。开发预检不改变正式计划白名单。受保护的 NEXT 同窗训练仍只接受 [history_training.profiles](../../launcher/history_training.py) 核对的旧登记配方。新 JSON 可走开发启动器，不能直接送入正式服务。资源峰值、签名、金丝雀和独立评测须另行验收。
+[rsi.propose](../../rsi/propose.py) 的既有候选共用覆盖与单因素检查。多种子、窗口、配对、依赖、失败与重试继续走 rsi.plan、dag_ledger 与 launcher 原路径。开发预检不改变正式计划白名单。受保护的 NEXT 同窗训练仍只接受 [history_training.profiles](../../launcher/history_training.py) 核对的旧登记配方。新 JSON 可走开发启动器与[原生 RSI 演练](search.md)，不能直接送入正式服务。资源峰值、签名、金丝雀和独立评测须另行验收。

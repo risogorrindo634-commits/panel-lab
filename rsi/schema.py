@@ -122,6 +122,18 @@ def words(value) -> list[str]:
 
 
 def recipe(obj: dict) -> None:
+    """03 §5.1。格式核验不授权执行。原生版本、默认值和组件约束由独立解析进程核对。"""
+    if isinstance(obj, dict) and "algorithm" in obj:
+        from rsi.native import resolve
+        from rsi.guard import SOURCE
+        record = obj.get("ablation", {})
+        require(isinstance(record, dict), "03 §5.1：消融声明格式错误")
+        resolve(SOURCE, identifier(record.get("task", "primary")), [obj])
+        return
+    legacy_recipe(obj)
+
+
+def legacy_recipe(obj: dict) -> None:
     require(isinstance(obj, dict) and set(obj) <= {"name", "note", "model", "train"} and all(isinstance(obj.get(k), dict)
             for k in ("train", "model")), "03§5：配方只接受模型与训练配置")
     number(obj["train"].get("epochs"), integer=True, minimum=1)

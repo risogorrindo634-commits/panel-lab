@@ -2,7 +2,7 @@
 
 from rsi import first_round
 from rsi.policy import SEEDS
-from rsi.schema import digest, recipe, require
+from rsi.schema import digest, legacy_recipe as recipe, require
 
 
 # 对照同时改变时不能继续声称参数匹配。按已有配方的规范 JSON 复核，版本变化另立提案。

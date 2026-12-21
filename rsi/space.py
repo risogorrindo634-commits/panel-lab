@@ -9,7 +9,7 @@ import sys
 
 from rsi import guard, priors, windows
 from rsi.policy import SEEDS
-from rsi.schema import Blocked, canonical, digest, plain, read, recipe, require, save
+from rsi.schema import Blocked, canonical, digest, plain, read, legacy_recipe as recipe, require, save
 
 
 # 不能在同一个问题里同时换路由、换标签和换输入。每条边仅改变其中一个因素。

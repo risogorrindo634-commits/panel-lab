@@ -3,7 +3,7 @@
 from collections import Counter
 from pathlib import Path
 
-from rsi import progress, pwm
+from rsi import native, progress, pwm
 from rsi.dag_ledger import halt_reason, outstanding, remaining, spent, totals
 from rsi.schema import canonical, digest, file_hash, plain, read, require, save
 
@@ -57,7 +57,13 @@ def note(root: Path, rows, receipt: dict) -> bytes:
               "checked": digest([receipt["sha256"], [e["sha256"] for e in evidence]])}
     hypothesis = f"只改变 `model.{receipt['factor']}` 时，两期的配对比较是否支持开发假设？"
     next_step = "保留本次反馈，后续方案需独立冻结。技术失败先由宿主对账。"
-    if line == pwm.LINEAGE:
+    if line in native.LINEAGES:
+        plan = next(r for r in rows if r["event"] == "plan" and r["card_id"] == card)
+        change = plan["manifest"]["native"]
+        algorithm = change["algorithm"]
+        hypothesis = f"在 {algorithm['name']} 第 {algorithm['version']} 版中只改变 {change['factor']}，两期是否均支持？"
+        next_step = "两期均支持时优先从候选继续，否则先检查对照的其他单因素变化。缺少签名反馈时停止。"
+    elif line == pwm.LINEAGE:
         # 整体替换不能归因于一个字段。仅使用本条谱系预登记的固定问题，避免泄露外部输入。
         factor = receipt["factor"]
         hypothesis = pwm.QUESTIONS[factor][1]

@@ -158,7 +158,7 @@ def _trial(runtime, journal, plan, job, slot):
         record, report = audit.training(folder, policy, plan, recipe, seed)
         audit.premise(record["recipe_sha256"] == file_hash(path)
                       and record["integrity"] == runtime.integrity["status"], "配方原字节或环境核对状态不同")
-        if arm == "reference" or recipe["model"].get("pwm", "off") != "off":
+        if arm == "reference" or ("algorithm" not in recipe and recipe["model"].get("pwm", "off") != "off"):
             _check_repeat(runtime, policy, plan, seed, report, journal.snapshot(), arm=arm)
         predictions = {}
         for view in plan["evaluation"]:
