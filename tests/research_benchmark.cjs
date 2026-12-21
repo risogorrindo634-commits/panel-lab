@@ -173,7 +173,8 @@ test('原论文信号与拟议的用户级标签分开显示，未来任务没�
    assert.match(html,/项目拟新增的任务 · 尚无成绩/)
    assert.match(html,/未来 4 周是否完全没有/)
    assert.match(html,/过去 12 周未/)
-   assert.match(html,/contracts\/04_research_contract\.md/)
+   assert.match(html,/benchmark\.md#预测什么/)
+   assert.match(html,/contracts\/04_research_contract\.md#2-纯单网与任务/)
    assert.match(html,/benchmark\.md#预训练复用方案/)
  }
  assert.match(y,/huggingface\.co\/datasets\/yandex\/yambda/)

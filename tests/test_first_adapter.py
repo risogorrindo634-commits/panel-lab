@@ -410,16 +410,16 @@ def test_readonly_input_changed_before_use(tmp_path, monkeypatch, key):
     assert not (base / "work").exists()
 
 
-@pytest.mark.parametrize("version", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", ""])
+@pytest.mark.parametrize("version", ["1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", ""])
 def test_preparation_and_execution_target_same_release(tmp_path, version):
-    """00§5：外网包只接收 1.5，保留数据构建依据。"""
+    """00§5：外网包只接收当前契约集，保留数据构建依据。"""
     from types import SimpleNamespace as NS
     lock = tmp_path / "lock"
     lock.write_text("")
     report = NS(status="verified", env=NS(profile="external"), contract=NS(version=version),
                 protected=NS(version="3"))
-    if version != "1.7":
-        with pytest.raises(MetaError, match=r"1\.7"):
+    if version != "1.8":
+        with pytest.raises(MetaError, match=r"1\.8"):
             source._check_release(report, lock)
     else:
         source._check_release(report, lock)

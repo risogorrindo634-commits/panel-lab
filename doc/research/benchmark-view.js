@@ -66,7 +66,8 @@ function bmDefinition(d,g){
    <p>${safe(event.features)}${music?'':'当前 VK-LSVD 面板只生成主任务标签。'}</p>
    ${bmOrigin(music)}
    ${music?bmAuxiliary():''}
-   <div class="bm-sources">${ext(source+'contracts/04_research_contract.md#L21-L27','项目任务定义')}
+   <div class="bm-sources">${ext(source+'doc/research/benchmark.md#预测什么','项目任务定义')}
+    ${ext(source+'contracts/04_research_contract.md#2-纯单网与任务','研究原则')}
     ${ext(source+'adapters/'+event.source,'有效'+event.action)}
     ${ext(source+'adapters/panels.py#L40-L61','标签生成')}
     ${music?ext(source+'adapters/ordinal.py','四周阈值')+ext(source+'recipes/README.md#L31-L43','首周扩展'):''}
