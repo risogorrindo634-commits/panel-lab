@@ -16,6 +16,8 @@ WINDOW_CONTRACTS = ("1.6", "1.7", "1.8")
 # 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
 WEEK = 7 * 24 * 3600
 # 04 §4。分别冻结每个新问题的主候选、臂序和比较。允许先有方法，窗口登记只收实际执行的设计。
+# 04 §4。前窗、末窗和容量检查均不参加选窗。前窗只验证时间稳定性。
+INDEPENDENT = ("capacity", "single", "prior")
 # 04 §4。两项 NEXT 研究可以共享末窗的准备成本，不能共享任务和效果记录。
 SINGLE_CANDIDATES = {"next_supervised": "pwm_next_joint", "next_full": "pwm_next_full"}
 WINDOW_DESIGNS = {
@@ -72,13 +74,22 @@ def _capacity(data, index):
 def _single(data, index):
     """仅复用独立末窗的只读训练视图。新的研究问题须有自己的登记，前批已完成核验。"""
     spec = data["studies"][index]
-    single = data["preparations"][spec["prep"]][1] == "single"
+    dataset, mode, _ = data["preparations"][spec["prep"]]
+    single = mode in ("single", "prior")
+    _check(("time_check_of" in spec) == (mode == "prior"))
     _check(type(spec["design"]) is str and single == (spec["design"] in SINGLE_CANDIDATES))
     if not single:
         return
     _check(spec["primary"] == SINGLE_CANDIDATES[spec["design"]] and "same_window_as" not in spec
            and spec["memory"] is not None and spec["memory"]["use"] == [])
     prior = [p for p in data["studies"][:index] if p["prep"] == spec["prep"]]
+    if mode == "prior":
+        # 04 §4。前窗来自同一数据集已核验的 NEXT 末窗问题。只链接历史，不借用成绩或训练回执。
+        old = [p for p in data["studies"][:index] if p["key"] == spec["time_check_of"]]
+        _check(not prior and len(old) == 1 and spec["version"] == "1.8" and spec["design"] == "next_full"
+               and all(old[0][k] == spec[k] for k in ("task", "design", "primary"))
+               and old[0]["audit"] is not None and old[0]["audit"] != spec["audit"] and not old[0].get("exclusion")
+               and data["preparations"][old[0]["prep"]][:2] == [dataset, "single"])
     _check(all(p["design"] in SINGLE_CANDIDATES and p["design"] != spec["design"]
                and p["audit"] is not None and p["audit"] != spec["audit"]
                and all(p[k] == spec[k] for k in ("version", "task"))
@@ -104,19 +115,25 @@ def catalog(source):
     for item in data["preparations"]:
         _array(item, 3)
         dataset, strategy, weeks = item
-        _check(dataset in ("yambda_5b", "vk_lsvd") and strategy in ("dense", "disjoint_targets", "recent", "capacity", "single"))
+        _check(dataset in ("yambda_5b", "vk_lsvd") and strategy in ("dense", "disjoint_targets", "recent", *INDEPENDENT))
         _check(type(weeks) is list and weeks and all(type(w) is int and w > 0 for w in weeks))
         _check(sorted(set(weeks)) == weeks)
     for dataset, strategy, weeks in data["preparations"]:
-        if strategy in ("capacity", "single"):
+        if strategy in INDEPENDENT:
             # 03§4.1：单窗只核对全人群的执行规模，不得冒充任意短窗或重复登记普通排布。
             same = [(k, w) for ds, k, w in data["preparations"] if ds == dataset]
             dense = [w for k, w in same if k == "dense"]
-            _check(len(dense) == 1 and weeks == dense[0][-1:] and
-                   sum(w == weeks for _, w in same) == 1)
+            _check(len(dense) == 1 and sum(w == weeks for _, w in same) == 1)
+            # 01 §8。当前公开来源的 drop_50 在四周后可见。实际可用时间由准备端另核对。
+            if strategy == "prior":
+                candidates = [w for w in dense[0] if w + 4 <= dense[0][-1]]
+                _check(candidates and weeks == candidates[-1:])
+            else:
+                _check(weeks == dense[0][-1:])
     for index, spec in enumerate(specs):
         pages.exact(spec, "key prep version release study proposal pools interval task design primary audit diagnostic_until memory"
                     + (" same_window_as" if "same_window_as" in spec else "")
+                    + (" time_check_of" if "time_check_of" in spec else "")
                     + (" exclusion" if "exclusion" in spec else ""))
         note = spec["memory"]
         if note is not None:
@@ -172,14 +189,14 @@ def _approved_sets(data):
             used.add(key)
             s = studies[key]
             dataset, mode, weeks = data["preparations"][s["prep"]]
-            _check(s["audit"] is not None and mode not in ("capacity", "single") and mode not in layouts)
+            _check(s["audit"] is not None and mode not in INDEPENDENT and mode not in layouts)
             contexts.add((dataset, weeks[-1], s["task"], s["version"], s["design"], s["primary"], s["release"]))
             layouts[mode] = weeks
         _check(len(contexts) == 1 and next(iter(layouts)) == "dense")
         _check(all(set(w) <= set(layouts["dense"]) for w in layouts.values()))
-        # 04 §4。独立末窗与容量核对都不参加选窗，追加这两类记录不应改变原判定的分母。
+        # 04 §4。独立单窗和容量核对不参加选窗。追加此类记录不改变原判定的分母。
         expected = {m for ds, m, _ in data["preparations"]
-                    if ds == dataset and m not in ("capacity", "single")}
+                    if ds == dataset and m not in INDEPENDENT}
         _check(set(layouts) == expected)
         pages.exact(result, "selected next_trial missing better_than_dense feedback_sha256 "
                             "training_authorized registrable")

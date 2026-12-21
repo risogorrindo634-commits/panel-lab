@@ -876,3 +876,50 @@ def test_public_exclusion_cannot_be_reassigned_to_other_trials(tmp_path, monkeyp
         monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
         with pytest.raises(ValueError):
             monitor.catalog(tmp_path)
+
+
+@pytest.mark.parametrize("invalid", ["overlap", "older", "wrong_task", "unverified", "reused",
+                                      "target", "missing", "contract", "alias", "no_link", "different_data"])
+def test_only_a_separate_earlier_next_run_can_check_stability(tmp_path, monkeypatch, invalid):
+    doc = monitor.catalog(SOURCE)
+    # 独立构造追加前窗之前的登记，保留原选择、历史和只读摘录。
+    doc["studies"] = [s for s in doc["studies"] if "time_check_of" not in s]
+    doc["preparations"] = [p for p in doc["preparations"] if p[1] != "prior"]
+    last = next(s for s in doc["studies"] if s["key"] == "yf")
+    target = dict(copy.deepcopy(last), key="test-earlier", version="1.8", audit=None,
+                  prep=len(doc["preparations"]), study="b"*64, proposal="c"*64, time_check_of=last["key"])
+    doc["studies"].append(target)
+    sample = ["yambda_5b", "prior", [15]]
+    doc["preparations"].append(sample)
+
+    def validate():
+        raw = json.dumps(doc).encode()
+        (tmp_path/"window-studies.json").write_bytes(raw)
+        monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
+        return monitor.catalog(tmp_path)
+
+    assert validate()["selections"] == doc["selections"]
+    if invalid == "overlap":
+        sample[2] = [16]
+    elif invalid == "older":
+        sample[2] = [14]
+    elif invalid == "wrong_task":
+        target["task"] = "other"
+    elif invalid == "unverified":
+        last["audit"] = None
+    elif invalid == "reused":
+        target["audit"] = last["audit"]
+    elif invalid == "target":
+        target.update(primary="pwm_next_joint", design="next_supervised")
+    elif invalid == "missing":
+        target["time_check_of"] = "missing"
+    elif invalid == "contract":
+        target["version"] = "1.7"
+    elif invalid == "alias":
+        target["proposal"] = last["proposal"]
+    elif invalid == "no_link":
+        del target["time_check_of"]
+    else:
+        sample[0], sample[2] = "vk_lsvd", [16]
+    with pytest.raises(ValueError):
+        validate()
