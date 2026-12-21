@@ -2,7 +2,7 @@
 
 NEXT 是仓库已有的[用户状态演化模型（PWM）的一条研究路线](../pwm/next_transfer.md)。例如，给模型看 12 周历史，让它用前几周猜历史里随后一两周的特征，再用训练标签学习判断接下来四周活动量会不会减半。预训练只用观察窗内已可见的数据。也可以跳过预训练，直接做监督对照。这里用它检验两阶段训练能否拆开复用，其他算法不需要依赖它。
 
-先看[改造前的调用链](design.md)、[NEXT 移植规范](transfer.md)和[验收记录](verification.md)。仓库根目录执行以下命令，输入为合成开发配置。预检不打开面板、不授权训练，也不发起评测。
+先看[改造前的调用链](design.md)、[NEXT 移植规范](transfer.md)、[原生搜索](search.md)和[逐项验收](acceptance.md)。仓库根目录执行以下命令，输入为合成开发配置。预检不打开面板、不授权训练，也不发起评测。
 
 ```bash
 python3 -m tools.algorithms
@@ -49,6 +49,7 @@ ALGORITHM = AlgorithmSpec("example_focal", 1, Baseline, loss=focal, objective="f
 | --- | --- |
 | config_schema | 冻结数据类。使用 rule 说明类型与范围。layout(enabled) 返回平台兼容的输入布局配置，专有参数留在 settings.model。 |
 | factory / inference_factory | 接收 RuntimeContext、Layout 和布局配置。训练时根据 stage 创建共享或预训练模型。推理未另设工厂时调用同一工厂。必须完整恢复已登记的权重键和拟合状态。 |
+| panel_parts | 在默认网络上只替换部分构造器，不能与独立整网工厂同时指定。训练与重载均按当前实例创建部件。 |
 | fit / transform | fit 只收训练特征张量迭代器，返回 norm_stats、bins 两种扫描批数。transform 在每阶段收无标签 Batch 和上下文。改变拟合坐标时同时提供 fit，避免训练统计与推理变换错位。 |
 | pretrain_step / finetune_step | 参数为模型、匿名批次、上下文，返回 Step(loss, count, main, pairs, terms)。主任务只在损失中接收标签。主损失诊断仍报 BCE。平台负责跳过零有效批、反向和更新。 |
 | optimizer / scheduler / update | 构造器收模型和上下文。调度器收阶段配置与从 1 开始的轮次，返回基础学习率，参数组可带 lr_scale。特殊 update 收优化器、Step 与上下文，承担本批反向与更新。 |
@@ -56,6 +57,27 @@ ALGORITHM = AlgorithmSpec("example_focal", 1, Baseline, loss=focal, objective="f
 | prediction_step | 只接收模型、无标签批次和上下文，返回每用户一个 logit。平台统一执行 sigmoid、去补位、覆盖核对、概率检查和六位小数导出。 |
 
 批次保留原来的数值、枚举、历史值及其已知位、在场标志、静态数值和枚举、补位位。预训练和推理 label 均为空。历史已知值属于获准特征，不能拿当前标签补全。模型只看到张量，用户 ID 由平台保留。原始事件、稀疏字段等扩展需在适配层声明相应布局与可见性，现有事件路径使用已有投影。通用协议未引入任意事件源。
+
+### 只换基线的任务头
+
+[PanelParts](../../model/panel_parts.py) 将列选择、编码、混合、投影、主干、池化、读出、任务头和事件分支分别交给构造器。以下例子给任务头增加非线性，保留默认主干和当前配置选用的池化。
+
+```python
+from dataclasses import replace
+from model.algorithm import AlgorithmSpec
+from model.algorithm_config import Baseline
+from model.catalog import panel_parts
+
+def parts(ctx):
+    from torch import nn
+    def head(width, outputs):
+        return nn.Sequential(nn.Tanh(), nn.Linear(width, outputs))
+    return replace(panel_parts(ctx), head=head)
+
+ALGORITHM = AlgorithmSpec("nonlinear_head", 1, Baseline, panel_parts=parts)
+```
+
+将声明加入 catalog.registry 的静态清单。模型构建时才导入张量依赖，预检阶段可解析配置。改变参数名或形状后不能沿用旧权重。历史事件、首周、会话、曲库、序数与辅助监督仍走原有域规则。布局核验、参数创建顺序和执行顺序分别保留，防止改变随机初始化和归约次序。
 
 ## 配方和实验
 
@@ -66,8 +88,8 @@ ALGORITHM = AlgorithmSpec("example_focal", 1, Baseline, loss=focal, objective="f
 | 流程 | 支持范围 |
 | --- | --- |
 | 随机监督、同窗预训练和随机匹配对照 | baseline、next 的 supervised 与 matched。matched 开启预训练要求 pretrained，关闭时用 random。 |
-| 上游初始化 | 启动器核对成功产物签名与父链。当前接收同任务、同训练窗、同切分和兼容结构的一级来源。通过 --init 显式传入。拒绝未核验来源和 NEXT 外部权重。 |
-| 一个主干分配给不同下游 | 可在计划中引用同一父产物。缺少逐接收方来源、时点、隔离和签名核验时禁止执行。当前不导出可跨任务继承的 NEXT 预训练检查点。 |
-| 比较历史目标、冻结或组件 | 通过矩阵或单因素覆盖各自重训，保留相同初值和顺序，禁止用外部主干冒充同窗预训练。 |
+| 上游初始化 | 启动器核对成功产物签名与父链。当前接收同任务、同训练窗、同切分和兼容结构的一级来源。通过 --init 显式传入。此处为基线 upstream 路径，NEXT 使用下行的快照协议。 |
+| 一个主干分配给不同下游 | NEXT 可在第一次监督更新前保存主干。每个接收任务独立核验签名链、来源、截止期、特征、训练与留出用户、拟合坐标。[复现一个上游与三个下游](checkpoints.md)。 |
+| 比较历史目标、冻结或组件 | 可从同一快照只改微调方式。比较不同预训练目标时两臂分别完整重训。 |
 
 [rsi.propose](../../rsi/propose.py) 的既有候选共用覆盖与单因素检查。多种子、窗口、配对、依赖、失败与重试继续走 rsi.plan、dag_ledger 与 launcher 原路径。开发预检不改变正式计划白名单。受保护的 NEXT 同窗训练仍只接受 [history_training.profiles](../../launcher/history_training.py) 核对的旧登记配方。新 JSON 可走开发启动器与[原生 RSI 演练](search.md)，不能直接送入正式服务。资源峰值、签名、金丝雀和独立评测须另行验收。

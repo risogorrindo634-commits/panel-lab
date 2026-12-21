@@ -24,6 +24,8 @@ python3 -m rsi.cli drill --base "$(cd "$base" && pwd -P)"
 
 默认跑两步，共 12 次试验训练、24 次无标签推理、4 次逐期比较和 2 份草稿。自检单独记录。完成后查看输出中的看板路径，待结算应为零。
 
+[原生算法搜索](doc/algorithms/search.md)用 `drill --route native --steps 2` 检查 NEXT 两轮反馈，用 `drill --route native-matched --steps 1` 检查预训练与随机初始化配对。两次传入不同的全新 `--base`。新配方不自动获得下节的正式执行权限。
+
 另有独立的 [用户状态演化模型（PWM）监督路线](doc/pwm/README.md)，用 `drill --route pwm` 明确指定。提议先比较整体方案，再依据两期反馈选择一种匹配消融。执行范围、预算和可登记性与普通合成演练相同。[Yambda 训练内对照](doc/pwm/pilot.md)单独描述真实数据候选，合成演练无法启动这些任务。
 
 ## 自动使用空闲设备
