@@ -48,7 +48,7 @@ def catalog(source, definitions):
                       and row["condition"] in ("paired", "parallel_question", "adapter", "backup", "transfer")
                       and (row["condition"] == "adapter") == (design == "next_supervised")
                       and (row["condition"] == "transfer") == (design == "next_full")
-                      and (scope != "yprior" or (design == "next_full" and version == "1.8"))
+                      and (scope != "yprior" or (design == "next_full" and version in ("1.8", "1.9")))
                       and (design not in monitor.SINGLE_CANDIDATES or scope in ("y1", "yprior")),
                       "实验项重复或不合法")
         seen.add((design, scope))

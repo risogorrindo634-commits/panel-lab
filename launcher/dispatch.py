@@ -101,6 +101,20 @@ def _closing(ctx, book, control):
                 snapshot=digest(book), pending=0, closed=True, totals=totals)
 
 
+def _needs_reconciliation(public_training, failed, pending, evaluating):
+    """00§5.2#11。只决定是否请求复核，不能据此确认成本或签发清账件。"""
+    return public_training and failed and not pending and not evaluating
+
+
+def _incident(ctx, book):
+    from launcher import reconcile, training_scope
+    public = bool(getattr(ctx, "training_only", False) and device_pool.active(book["budget"])
+                  and training_scope.public(getattr(ctx, "training_scope", training_scope.LEGACY)))
+    if _needs_reconciliation(public, book["stop"] == "failed", bool(book["pending"]), "evaluating" in book):
+        return reconcile.close_locked(ctx, book, publish=True)
+    return None
+
+
 def _close(ctx):
     """03§4.2：复用唯一写锁，不允许新建空账或在活动调度器旁核销。"""
     require((ctx.paths["state"]/"campaign.json").is_file(), "03§4.2：缺少待结转账本")
@@ -108,6 +122,9 @@ def _close(ctx):
         control = read_state(ctx.pin, ctx.permit["authorization_sha256"])
         _collect(ctx, book)
         commit()
+        incident = _incident(ctx, book)
+        if incident is not None:
+            return incident
         closing = _closing(ctx, book, control)
         name = "closing-"+digest(closing)
         service._publish(ctx, name, closing)
@@ -172,7 +189,12 @@ def _schedule(ctx):
                 raise
             # 已启动的其他任务仍须收齐结算。未知状态不得自动恢复额度。
             if book["stop"] and (not book["pending"] or book["stop"] == "unsettled"):
-                return campaign._status(book)
+                # 失败保留原状态。已完成的核账只给部署端结转，不触发模型分支。
+                status = campaign._status(book)
+                incident = _incident(ctx, book)
+                if incident is not None:
+                    status["closing"] = incident
+                return status
             time.sleep(1)
 
 

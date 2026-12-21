@@ -85,6 +85,8 @@ esac
 
 
 @pytest.mark.parametrize("level,case,expected", [
+    ("recovery", "ok", "success"), ("recovery", "failure", "failure"), ("recovery", "cancelled", "failure"),
+    ("recovery", "none", "failure"), ("recovery", "moved", None), ("recovery", "old", None),
     ("ordinary", "none", "success"), ("equivalent", "ok", "success"),
     ("equivalent", "none", "failure"), ("equivalent", "cancelled", "failure"),
     ("equivalent", "failure", "failure"), ("version", "ok", "failure"), ("other", "ok", "failure"),
@@ -143,7 +145,8 @@ def test_daily_pr_does_not_require_full_checks():
     assert flow.count("ref: ${{ github.sha }}") == flow.count("actions/checkout@") == 2
     assert "github.event.pull_request.head.sha" in flow and "github.event.pull_request.number" in flow
     assert "workflows: [protected-examples]" in flow
-    assert "(needs.scope.outputs.level == 'equivalent') == (github.event_name == 'workflow_run')" in flow
+    assert ("(needs.scope.outputs.level == 'equivalent' || needs.scope.outputs.level == 'recovery') "
+            "== (github.event_name == 'workflow_run')") in flow
     assert "github.event.workflow_run.path == '.github/workflows/protected-examples.yml'" in flow
     script = (GITHUB/"setup-governance.sh").read_text()
     assert 'context:"checks"' not in script and 'context:"audit-v2"' in script
@@ -160,3 +163,12 @@ def test_equivalence_keeps_its_own_read_only_acceptance():
     assert 'cd "$RUNNER_TEMP/base"' in samples and samples.count("evaluator.cli samples") == 2
     assert 'diff -u "$RUNNER_TEMP/before" "$RUNNER_TEMP/after"' in samples
     assert "python3 -m tools.check --full" in samples
+
+
+def test_recovery_always_uses_read_only_comparison():
+    audit = (GITHUB / "workflows/audit.yml").read_text()
+    checks = (GITHUB / "workflows/protected-examples.yml").read_text()
+    assert 'elif .recovery then "recovery"' in audit and "needs.scope.outputs.level == 'recovery'" in audit
+    assert "equivalent|recovery)" in audit and "github.event_name == 'workflow_run'" in audit
+    assert '.equivalent == true or .recovery == true' in checks and 'cd "$RUNNER_TEMP/base"' in checks
+    assert 'python3 -m tools.check --full' in checks and 'statuses: write' not in checks
