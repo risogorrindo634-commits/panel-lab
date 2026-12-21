@@ -282,3 +282,49 @@ def test_discovery_makes_conditional_graph_and_skips_disproved_repeats(tmp_path,
         assert len(list(work.glob("*/request.json"))) == 2
     with pytest.raises(Blocked):
         rounds.campaign(offers + [offers[0]], automatic=True)
+
+
+def test_pipelines_survive_sorted_json(tmp_path, monkeypatch, program):
+    path = tmp_path / "plan.json"
+    save(path, program)
+    reopened = read(path)
+    for row in reopened["rounds"]:
+        card = row["card"]
+        assert list(card["arms"]) != list(dict.fromkeys(t["arm"] for t in card["tasks"]))
+        assert windows.dependencies(card, row["discovery"]) == row["dependencies"]
+    inbox, work = tmp_path / "accepted", tmp_path / "host"
+    inbox.mkdir()
+    monkeypatch.setattr(handoff, "_immutable", lambda _: None)
+    assert rounds.advance(program, inbox, work) == rounds.advance(reopened, inbox, work)
+    assert len(list(work.glob("*/request.json"))) == 1
+
+
+@pytest.mark.parametrize("change", ["漏种子", "重复", "换种子", "错配方", "退回主机", "漏候选", "多候选", "顺序", "换依赖"])
+def test_unmatched_resume_emits_nothing(tmp_path, monkeypatch, program, change):
+    bad = deepcopy(program)
+    row = bad["rounds"][1]
+    tasks = row["card"]["tasks"]
+    if change == "漏种子":
+        tasks.pop()
+    elif change == "重复":
+        tasks.append(tasks[-1])
+    elif change == "换种子":
+        tasks[1]["seed"] = 29.0
+    elif change == "错配方":
+        tasks[0]["recipe_sha256"] = tasks[3]["recipe_sha256"]
+    elif change == "退回主机":
+        tasks[0]["backend"] = "cpu"
+    elif change == "漏候选":
+        del tasks[:3]
+    elif change == "多候选":
+        tasks[0]["arm"] = "unknown"
+    elif change == "顺序":
+        tasks[1], tasks[4] = tasks[4], tasks[1]
+    else:
+        row["dependencies"]["pipelines"].reverse()
+    inbox, work = tmp_path / "accepted", tmp_path / "host"
+    inbox.mkdir()
+    monkeypatch.setattr(handoff, "_immutable", lambda _: None)
+    with pytest.raises(Blocked):
+        rounds.advance(bad, inbox, work)
+    assert not work.exists()
