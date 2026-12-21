@@ -695,6 +695,25 @@ def survival_proposal(directory):
     return _matched(old, SURVIVAL_MAIN, SURVIVAL_PARENT, main, SURVIVAL_CONTROLS, contrasts)
 
 
+NEXT_PARENT = WEEKPAIR_PARENT
+NEXT_MAIN = "pwm_next_joint"
+NEXT_FACTORED = "pwm_next_factored"
+
+
+def next_supervised_proposal(directory):
+    """04 §2、§4。只比较随机初始化监督。联合与分解等参数，原来三项只作整网参照。"""
+    old = weekpair_proposal(directory)
+    require(old["pair"][NEXT_PARENT]["train"] == old["pair"]["joint_E"]["train"]
+            == old["pair"]["joint_J"]["train"], "04 §4：NEXT 与对照的训练方法须相同")
+    main = dict(d_model=256, d_col=16, n_heads=8, n_layers=6, enc_layers=0, dropout=0.1, n_bins=32,
+                column_chunks=22, use_shortcut=False, input_layer="columns", pwm_backbone="next_supervised",
+                pwm="block", pwm_state=True, pwm_causal=True, pwm_grouping="semantic")
+    controls = {NEXT_FACTORED: dict(pwm="factored")}
+    contrasts = dict(original=[NEXT_MAIN, NEXT_PARENT], graph=[NEXT_MAIN, NEXT_FACTORED],
+                     capacity=[NEXT_MAIN, "joint_J"], incumbent=[NEXT_MAIN, "joint_E"])
+    return _matched(old, NEXT_MAIN, NEXT_PARENT, main, controls, contrasts)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
-    return survival_proposal(code / "recipes")
+    return next_supervised_proposal(code / "recipes")

@@ -1563,7 +1563,10 @@ function nextMethods(){
    '<h2>02　跨期只传状态能否减少计算？</h2>'+
    '<p>同期各槽相互可见。只保留以往有效状态作为跨期信息通道，用受限联合图检查输出与梯度。合成探针发现长窗的注意力分数明显减少，短窗并未同步提速。</p>'+
    '<p>两组昇腾测量都使用合成输入。先测单人六层骨干，再测数值编码到双任务输出。64 期、700 列、每批 4 人时，分解图把单批前反向从约 1.1 秒降至约 0.155 秒。12 期、72 列、每批 32 人时反而稍慢。两种图能看到的历史不同，仍须比较真实任务上的配对成绩。</p>'+
-   '<div class="links">'+ext(path+'next_full.md','机制、反例与实测')+ext(path+'next_full.json','基线配置')+
+   '<h2>03　先把六层结构与预训练分开验证</h2>'+
+   '<p>监督对照从零训练。先在同一训练末窗比较联合注意力、分解注意力和三组原单网。完整预训练仍限合成验证。</p>'+
+   '<div class="links">'+a('process','查看任务计划与实际进度')+ext(repo+'/blob/main/doc/pwm/next_supervised.md','监督对照与反例')+
+   ext(path+'next_full.md','机制、反例与实测')+ext(path+'next_full.json','基线配置')+
    ext(repo+'/blob/main/doc/pwm/next-ascend.md','昇腾耗时、显存与数值核对')+
    a('pwm/agenda','查看同路线假设')+a('routes','研究路线')+'</div></section>'
 }
@@ -1663,7 +1666,7 @@ function routesPage(){
     ${groupingInfo?way('pwm/grouping','第三轮 · 字段分组','把 346 列按语义、均衡或单组聚合，用三个配对种子比较。',groupingBadge()):''}
     ${pilotInfo?.verified?way('pwm/bridge','第二轮 · 组均值与跨周传递','拆开同期令牌、消息来源和每周读出，查看五个问题的配对设计。',bridgeBadge()):''}
     ${pilotInfo?way('pwm/yambda','第一轮 · Yambda 五窗训练','三组主比较，四组结构消融。固定 3 个种子，只比较训练内留出。',badge(pilotStatus(),pilotInfo.stop?'bad':pilotInfo.verified?'good':'warn')):''}
-    ${way('pwm/next-full','NEXT · 历史分布预训练','检验多步预测、任务查询和跨期状态传递。真实数据验证待接入。',badge('仅合成验证'))}
+    ${way('pwm/next-full','NEXT · 历史分布预训练','六层结构先做监督对照。多步预测与遮蔽重建仍在合成阶段。',badge('仅合成验证'))}
     ${way('pwm/bundle','合成对照 · 整体替换','保持训练方法一致，把原有逐列网络换成多组状态模型。在两个合成时期都落后。',badge(pwmDirection(0),'bad'))}
     ${way('pwm/groups','合成对照 · 分组消融','保持参数量一致，比较单组与多组。两期都没有足够证据支持多组更好。',badge(pwmDirection(1)))}
     ${pilotInfo?'':way('decisions/pwm','下一步怎样选','为什么先查末期捷径，再查状态写入？哪项观察能否定这些解释？',badge('待检验'))}

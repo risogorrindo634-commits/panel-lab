@@ -2,7 +2,7 @@
   "schema": 1,
   "version": "1.6",
   "task": "drop_50",
-  "reviewed": "2026-12-21T01:57:22Z",
+  "reviewed": "2026-12-21T02:35:31Z",
   "experiments": [
     {
       "design": "weekalign",
@@ -43,8 +43,8 @@
   "engineering": [
     {
       "work": "next_supervised",
-      "state": "implementing",
-      "needs": "panel_mapping",
+      "state": "checking",
+      "needs": "device_probe",
       "since": "2026-12-21T01:57:22Z"
     },
     {

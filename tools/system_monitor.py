@@ -13,6 +13,7 @@ BAD = "系统观测缺少证据或超出登记范围"
 WEEK = 7 * 24 * 3600
 # 04 §4。分别冻结每个新问题的主候选、臂序和比较。允许先有方法，窗口登记只收实际执行的设计。
 WINDOW_DESIGNS = {
+    "next_supervised": "d337dc2663a4244ec83b37b883717dd8e1bdf4ff8d1690c64421d80e42667c17",
     "survival": "07d790d974f18e4bfa8eb8b774f35f2d890eafdc8934b6b1d01517ef417411c9",
     "rhythm": "c5c57a4686ee67043f908341cf2d1ea06a73a077a08a8d48bf91e9f2881b96a8",
     "cadence": "a14d9a6062b5e5fb77a8ce49a0206b602c36c9fb47a4ecd378087343239e525c",
@@ -80,11 +81,11 @@ def catalog(source):
     for item in data["preparations"]:
         _array(item, 3)
         dataset, strategy, weeks = item
-        _check(dataset in ("yambda_5b", "vk_lsvd") and strategy in ("dense", "disjoint_targets", "recent", "capacity"))
+        _check(dataset in ("yambda_5b", "vk_lsvd") and strategy in ("dense", "disjoint_targets", "recent", "capacity", "single"))
         _check(type(weeks) is list and weeks and all(type(w) is int and w > 0 for w in weeks))
         _check(sorted(set(weeks)) == weeks)
     for dataset, strategy, weeks in data["preparations"]:
-        if strategy == "capacity":
+        if strategy in ("capacity", "single"):
             # 03§4.1：单窗只核对全人群的执行规模，不得冒充任意短窗或重复登记普通排布。
             same = [(k, w) for ds, k, w in data["preparations"] if ds == dataset]
             dense = [w for k, w in same if k == "dense"]
@@ -105,6 +106,12 @@ def catalog(source):
                     _check(all(type(k) is str and re.fullmatch("[a-zA-Z0-9_]+", k) for k in pair))
         _integer(spec["prep"], len(data["preparations"]) - 1)
         _capacity(data, index)
+        # 04 §4。独立末窗不借用容量试验或九窗的摘要。首次执行 NEXT 单列登记。
+        single = data["preparations"][spec["prep"]][1] == "single"
+        _check(single == (spec["design"] == "next_supervised"))
+        if single:
+            _check(note is not None and note["use"] == [] and "same_window_as" not in spec
+                   and not any(prior["prep"] == spec["prep"] for prior in specs[:index]))
         _check(re.fullmatch("[a-z0-9-]+", spec["key"]) and re.fullmatch("[0-9a-f]{40}", spec["release"]))
         for k in ("study", "proposal"):
             _sha(spec[k])
@@ -143,7 +150,7 @@ def _approved_sets(data):
             used.add(key)
             s = studies[key]
             dataset, mode, weeks = data["preparations"][s["prep"]]
-            _check(s["audit"] is not None and mode != "capacity" and mode not in layouts)
+            _check(s["audit"] is not None and mode not in ("capacity", "single") and mode not in layouts)
             contexts.add((dataset, weeks[-1], s["task"], s["version"], s["design"], s["primary"], s["release"]))
             layouts[mode] = weeks
         _check(len(contexts) == 1 and next(iter(layouts)) == "dense")

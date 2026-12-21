@@ -129,6 +129,8 @@ class ModelConfig:
     first_week: str = "off"
     #: PWM 首阶段只研究主标签监督。显式开启，旧配方和权重保持原样。
     pwm: str = "off"
+    # 04 §2。状态骨干显式登记。NEXT 监督对照不用预训练头或辅助损失。
+    pwm_backbone: str = "standard"
     pwm_grouping: str = "semantic"
     pwm_state: bool = True
     pwm_causal: bool = True
@@ -171,6 +173,18 @@ class ModelConfig:
     pwm_refine: str = "off"
 
     def __post_init__(self) -> None:
+        if self.pwm_backbone not in ("standard", "next_supervised"):
+            raise ConfigError("03 §1：未知的用户状态骨干")
+        if self.pwm_backbone == "next_supervised":
+            # 不使用的开关也要拒绝非默认值，防止配方看似改变了未接入的机制。
+            allowed = dict(asdict(ModelConfig()), d_model=256, d_col=16, n_layers=6, n_heads=8,
+                           dropout=0.1, n_bins=32, use_shortcut=False, enc_layers=0,
+                           pwm_backbone=self.pwm_backbone, pwm=self.pwm, column_chunks=self.column_chunks,
+                           tasks=self.tasks)
+            different = [k for k, v in asdict(self).items() if type(v) is not type(allowed[k]) or v != allowed[k]]
+            if (different or self.pwm not in ("block", "factored") or type(self.column_chunks) is not int
+                    or self.column_chunks < 1 or len(self.tasks) > 1):
+                raise ConfigError(f"04 §2：NEXT 仅接受预登记的六层单任务因果监督对照，差异 {different}")
         if (self.pwm not in ("off", "block", "factored", "local")
                 or self.pwm_grouping not in ("single", "semantic", "balanced")
                 or type(self.pwm_state) is not bool or type(self.pwm_causal) is not bool
@@ -315,6 +329,8 @@ class ModelConfig:
         if self.first_week == "off":
             # 旧配方、省略此字段的权重继续沿用原先摘要。
             out.pop("first_week")
+        if self.pwm_backbone == "standard":
+            out.pop("pwm_backbone")
         if self.pwm_refine == "off":
             out.pop("pwm_refine")
         if self.pwm_contrast == "off":

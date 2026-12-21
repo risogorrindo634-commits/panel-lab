@@ -489,3 +489,20 @@ test('只接受系统监控复核过的选窗决定，已结算不等于被选�
  result.rows[0].chosen=true
  assert.equal(state(item)[1],'保留排布')
 })
+
+test('NEXT 监督仅登记独立末窗，不复用九窗或已回传的执行身份',()=>{
+ const ref={key:'a',prep:1,design:'next_supervised',primary:'pwm_next_joint',memory:{use:[]}}
+ const defs={preparations:[['yambda_5b','dense',[17,18,19]],['yambda_5b','single',[19]]],studies:[ref]}
+ const check=()=>monitor.studyWindow(defs,defs.studies.at(-1))
+ assert.deepEqual(check(),['yambda_5b','single',[19]])
+ for(const patch of [{prep:0},{design:'boundary'},{primary:'joint_E'},{memory:null},{same_window_as:'a'}]){
+   defs.studies[0]={...ref,...patch}
+   assert.throws(check)
+ }
+ defs.studies[0]=ref
+ defs.preparations[1][2]=[18]
+ assert.throws(check)
+ defs.preparations[1][2]=[19]
+ defs.studies.push({...ref,key:'b'})
+ assert.throws(check)
+})

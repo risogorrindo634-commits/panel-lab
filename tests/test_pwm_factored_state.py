@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 import torch
 
-from doc.pwm import next_attention as attn
+from model import next_attention as attn
 from doc.pwm.next_config import Options
 from doc.pwm.next_full import Core, NextFull
 from doc.pwm.next_io import load, save

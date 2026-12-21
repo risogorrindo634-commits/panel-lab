@@ -201,14 +201,18 @@ def _window_basis(source, spec, visible):
     _check([r["number"] for r in history] == list(range(1, visible+1)), "历史证据不连续")
     origin = next((r for r in history if r["key"] == spec["design"]), None)
     single = "same_window_as" in spec
+    next_single = spec["design"] == "next_supervised"
+    if next_single:
+        _check(not single and spec["primary"] == "pwm_next_joint" and spec.get("memory", {"use": []})["use"] == [],
+               "NEXT 独立末窗拒绝容量批次或跨范围复用")
     if single:
         _check(spec["design"] == "boundary" and spec["primary"] == "pwm_boundary_half_step"
                and spec.get("memory", {"use": []})["use"] == [], "末窗不能继承容量核对或多窗配对")
-    if single or (origin is None and spec["design"] in ("rhythm", "cadence", "projection", "weekalign", "boundary", "analog", "query", "survival")):
+    if single or (origin is None and spec["design"] in ("rhythm", "cadence", "projection", "weekalign", "boundary", "analog", "query", "survival", "next_supervised")):
         # 第一次换机制时只复算冻结的提案，不能把它放进既有研究历史或捏造结果。
         code = source.resolve().parents[1]
         draft = records._proposal(code, spec["design"])
-        if single:
+        if single or next_single:
             from rsi import pwm_pilot
             # 这里仅计算配方指纹。实际截止周由登记表和提案摘要共同绑定。
             draft = pwm_pilot.for_training_windows(draft, {"train_ends": draft["goal"]["train_ends"][-1:]})
@@ -255,17 +259,21 @@ def window_note(code, scope, proposal, use=None, *, historical_weekpair=False, s
 
     source = code / "doc" / "research"
     result = proposed(code, scope, historical_weekpair=historical_weekpair)
-    _check(result["proposal"] == proposal and (len(scope["train_ends"]) == 1) == (same_window_as is not None),
-           "提案或联合训练范围不符")
+    _check(result["proposal"] == proposal, "提案或联合训练范围不符")
     # 04 §4。实际执行入口只选一份提案。旧版回放必须显式指明，不能按摘要试遍所有版本。
     main = pwm_pilot.WEEKPAIR_MAIN if historical_weekpair else pwm_pilot.proposal(code)["goal"]["primary"]
     names = {pwm_pilot.WEEKPAIR_MAIN: "weekpair", pwm_pilot.RHYTHM_MAIN: "rhythm",
              pwm_pilot.CADENCE_MAIN: "cadence", pwm_pilot.PROJECTION_MAIN: "projection",
              pwm_pilot.ALIGN_MAIN: "weekalign", pwm_pilot.BOUNDARY_MAIN: "boundary",
              pwm_pilot.ANALOG_MAIN: "analog", pwm_pilot.QUERY_MAIN: "query",
-             pwm_pilot.SURVIVAL_MAIN: "survival"}
+             pwm_pilot.SURVIVAL_MAIN: "survival", pwm_pilot.NEXT_MAIN: "next_supervised"}
     _check(main in names, "尚未登记该主候选的结构")
     name = names[main]
+    if name == "next_supervised":
+        _check(len(scope["train_ends"]) == 1 and use == [] and same_window_as is None,
+               "NEXT 只接受单窗自有视图，不复用跨范围结论")
+    else:
+        _check((len(scope["train_ends"]) == 1) == (same_window_as is not None), "提案或联合训练范围不符")
     plan = pwm_pilot.for_training_windows(records._proposal(code, name), scope)
     _check(digest(plan) == proposal, "提案摘要与登记设计不一致")
     spec = dict(design=name, primary=plan["goal"]["primary"], proposal=proposal)

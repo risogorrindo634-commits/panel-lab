@@ -64,6 +64,12 @@ const systemMonitor=(()=>{
    const i=definitions.studies.indexOf(spec)
    assert(i>=0)
    const prior=definitions.studies.slice(0,i).filter(s=>s.prep===spec.prep)
+   assert((fields[1]==='single')===(spec.design==='next_supervised'))
+   if(fields[1]==='single'){
+     const dense=definitions.preparations.filter(([d,k])=>d===fields[0]&&k==='dense')
+     assert(!prior.length&&dense.length===1&&same(dense[0][2].slice(-1),fields[2])&&
+       spec.primary==='pwm_next_joint'&&same(spec.memory?.use,[])&&!Object.hasOwn(spec,'same_window_as'))
+   }
    if(!Object.hasOwn(spec,'same_window_as')){
      if(fields[1]==='capacity')assert(!prior.length&&spec.design==='weekpair'&&spec.memory===null)
      return fields
