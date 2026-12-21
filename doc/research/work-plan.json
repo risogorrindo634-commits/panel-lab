@@ -2,13 +2,8 @@
   "schema": 1,
   "version": "1.6",
   "task": "drop_50",
-  "reviewed": "2026-12-21T03:58:33Z",
+  "reviewed": "2026-12-21T05:39:41Z",
   "experiments": [
-    {
-      "design": "boundary",
-      "scope": "y9",
-      "condition": "paired"
-    },
     {
       "design": "boundary",
       "scope": "v1",

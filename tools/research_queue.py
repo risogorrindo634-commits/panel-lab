@@ -7,7 +7,7 @@ from pathlib import Path
 from tools import research_pages as pages
 from tools import system_monitor as monitor
 
-PLAN = "5a21ac9eda90125791c7cd7c6d8424e45ad4aacae81a087d9f71c7aba761844a"
+PLAN = "f39c0240887bf46137fad5eb910eac4a032e0fbe42c8e546be3bc29019845e66"
 # 同一机制在两种人群、时间范围上的进度不能相互核销。末窗按实际周号核对。
 SCOPES = {"y9": ("yambda_5b", list(range(11, 20))), "v1": ("vk_lsvd", [20]),
           "y1": ("yambda_5b", [19])}

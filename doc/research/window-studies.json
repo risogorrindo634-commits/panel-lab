@@ -295,13 +295,37 @@
       "task": "drop_50",
       "design": "boundary",
       "primary": "pwm_boundary_half_step",
-      "audit": null,
+      "audit": "6869a7cfee688f963c8a433171c4a6af9ff0b8969b3b256023fb2269cb0d8f8e",
       "diagnostic_until": 0,
       "memory": {
         "visible": 15,
         "retrieval": "56f90ce3d12f4b40ac2d39ed28587f5c6ecb4f4ac7fa088e6eab81fb1baaf03a",
         "use": []
       }
+    },
+    {
+      "key": "vt",
+      "prep": 6,
+      "version": "1.6",
+      "release": "0d5d4be2d1692085d4025a133345e8fbb8112c5e",
+      "study": "36673b38b8234dabac6c4954f80bf7d7f584ad9ae8873be545b007de5766ccec",
+      "proposal": "b07f0e17100df2a61649c1b5b5519f49461413c8f948d02b84ea329b71d819cf",
+      "pools": [
+        6,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "boundary",
+      "primary": "pwm_boundary_half_step",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "visible": 15,
+        "retrieval": "81848254d7c1da6130c69cc9eca42a41a823bcf23e41111bcf4fa81806444b8e",
+        "use": []
+      },
+      "same_window_as": "vc"
     }
   ],
   "selections": [
