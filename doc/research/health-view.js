@@ -333,6 +333,10 @@ function healthStop(r){
  const cond=r.note?.stop
  if(!cond)return r.window?.design==='weekpair'?'结构取舍还需同范围强树，单独核对选窗决定':'待核实，缺少可执行条件'
  const deadline=cond.within?' · '+cond.within+' 轮内响应':' · 无可核对的时限'
+ if(r.window&&Array.isArray(cond.pairs)){
+   const labels=healthLabels(r)
+   return cond.pairs.map(([a,b])=>labels[a]+' 对 '+labels[b]).join('、')+' 任一组未达六项全正'+deadline
+ }
  if(Array.isArray(cond.references))return r.tag+' 对 '+cond.references.map(k=>healthLabels(r)[k]).join('、')+' 任一组未达六项全正'+deadline
  return r.tag+' 对 '+healthLabels(r)[cond.reference]+(cond.rule==='all_below'?' 六项全负':' 未达六项全正')+deadline
 }
