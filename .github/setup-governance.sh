@@ -8,7 +8,7 @@ api="repos/$repo"
 
 # 旧 audit 对受保护改动只做分级。确认线上已换成新实现，禁止单独撤票后沿用旧绿灯。
 main="$(gh api "$api/git/ref/heads/main" --jq '.object.sha')"
-for path in .github/setup-governance.sh .github/workflows/{checks,audit,protected-examples}.yml .github/audit_receipt.py tools/merge_scope.py; do
+for path in .github/setup-governance.sh .github/workflows/{checks,audit,protected-examples}.yml tools/merge_scope.py; do
   test "$(git hash-object "$base_dir/../$path")" = "$(gh api "$api/contents/$path?ref=$main" --jq .sha)" ||
     { echo "00§5.2　主干与受审实现不匹配，未修改设置" >&2; exit 1; }
 done

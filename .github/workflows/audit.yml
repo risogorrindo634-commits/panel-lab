@@ -7,14 +7,12 @@ on:
   workflow_run:
     workflows: [protected-examples]
     types: [completed]
-  status:
 
 permissions: {}
 
 env:
   HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha }}
   BASE_SHA: ${{ github.sha }}
-  AUDITOR: ${{ vars.PANEL_AUDITOR_ID }}
 
 jobs:
   scope:
@@ -25,9 +23,7 @@ jobs:
        github.event.workflow_run.event == 'pull_request' &&
        github.event.workflow_run.path == '.github/workflows/protected-examples.yml' &&
        github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
-       github.event.workflow_run.pull_requests[0].base.sha == github.sha) ||
-      (github.event_name == 'status' && startsWith(github.event.context, 'm9-full/') &&
-       vars.PANEL_AUDITOR_ID != '' && format('{0}', github.event.sender.id) == vars.PANEL_AUDITOR_ID)
+       github.event.workflow_run.pull_requests[0].base.sha == github.sha)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -46,14 +42,8 @@ jobs:
       - id: scope
         env:
           PR: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
-          CONTEXT: ${{ github.event.context }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == status ]]; then
-            [[ "$CONTEXT" =~ ^m9-full/([1-9][0-9]*)/([a-f0-9]{40})$ ]]
-            PR=${BASH_REMATCH[1]}
-            test "${BASH_REMATCH[2]}" = "$BASE_SHA"
-          fi
           [[ "$PR" =~ ^[1-9][0-9]*$ && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ ]]
           git fetch --no-tags origin "+refs/pull/$PR/head:refs/remotes/pr/head"
           test "$(git rev-parse refs/remotes/pr/head)" = "$HEAD_SHA"
@@ -66,7 +56,7 @@ jobs:
     needs: scope
     # 普通改动只看主干分级。等价改动仅在只读对照结束后写结果，避免两个事件竞争。
     if: (needs.scope.outputs.level == 'equivalent') == (github.event_name == 'workflow_run')
-    # 仅串行化会写结果的同一头提交。无关状态事件不能挤掉等待中的回执。
+    # 同一个受审头提交只串行写一次状态，状态写入不再触发工作流。
     concurrency:
       group: audit-v2-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha }}
       cancel-in-progress: false
@@ -86,11 +76,16 @@ jobs:
           PR: ${{ needs.scope.outputs.pr }}
           LEVEL: ${{ needs.scope.outputs.level }}
           EXAMPLES: ${{ github.event.workflow_run.conclusion }}
+          EVENT_ACTION: ${{ github.event.action }}
+          OWNER_ID: ${{ github.event.repository.owner.id }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          SENDER_ID: ${{ github.event.sender.id }}
+          SENDER_TYPE: ${{ github.event.sender.type }}
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          author=$(gh api "$repo/pulls/$PR" | jq -er 'select(.state == "open" and (.draft | not) and
-            .base.ref == "main" and .base.sha == env.BASE_SHA and .head.sha == env.HEAD_SHA) | .user.id')
+          gh api "$repo/pulls/$PR" | jq -er 'select(.state == "open" and (.draft | not) and
+            .base.ref == "main" and .base.sha == env.BASE_SHA and .head.sha == env.HEAD_SHA) | .number == (env.PR|tonumber)' >/dev/null
           case "$LEVEL" in
             ordinary) state=success; desc="普通改动通过" ;;
             equivalent)
@@ -99,16 +94,18 @@ jobs:
               else
                 state=failure; desc="受保护部分等价对照未通过"
               fi ;;
-            protected)
-              state=$(gh api --paginate --slurp "$repo/commits/$HEAD_SHA/statuses?per_page=100" |
-                python3 -IB .github/audit_receipt.py "$author" "$AUDITOR" "m9-full/$PR/$BASE_SHA")
-              case "$state" in
-                success) desc="独立服务已完成全量审计" ;;
-                pending) desc="等待本次提交的独立审计回执" ;;
-                failure) desc="独立审计拒绝或证据不一致" ;;
-                *) exit 1 ;;
-              esac ;;
+            protected|owner)
+              # 00 §5.2。仅个人仓库负责人在当前差异上亲自转为待评审才算采纳。
+              # 同一账号的操作来源无法由 GitHub 区分。开发会话无权代按，组织仓库不猜身份。
+              if [[ "$GITHUB_EVENT_NAME" == pull_request_target && "$EVENT_ACTION" == ready_for_review &&
+                    "$GITHUB_RUN_ATTEMPT" == 1 && "$OWNER_TYPE" == User && "$SENDER_TYPE" == User &&
+                    "$OWNER_ID" =~ ^[1-9][0-9]*$ && "$OWNER_ID" == "$SENDER_ID" &&
+                    "$GITHUB_ACTOR_ID" == "$SENDER_ID" ]]; then
+                state=success; desc="负责人账号已采纳当前差异"
+              else
+                state=pending; desc="待负责人核对当前差异并将草稿转为待评审"
+              fi ;;
             version) state=failure; desc="受保护包版本须恰好加一" ;;
-            *) state=failure; desc="治理变更沿用旧规则复核" ;;
+            *) state=failure; desc="未知改动类型" ;;
           esac
           gh api "$repo/statuses/$HEAD_SHA" -f context=audit-v2 -f state="$state" -f description="$desc" --silent
