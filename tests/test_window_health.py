@@ -104,3 +104,44 @@ def test_original_version_is_bound_and_never_retrofitted(monkeypatch):
     catalog["studies"][0]["version"] = "1.8"
     with pytest.raises(ValueError, match="版本"):
         health.bind(ROOT, catalog, "one", scope)
+
+def test_staged_protocol_is_not_the_same_as_supervised_even_with_matched_references(monkeypatch):
+    scope, catalog = _example((19,))
+    catalog["preparations"][0][1] = "single"
+    for spec, name in zip(catalog["studies"], ("next_supervised", "next_full")):
+        plan = window_recall._proposal(ROOT, scope, name)
+        spec.update(design=name, primary=plan["goal"]["primary"], proposal=digest(plan), version="1.7")
+    records = {k: health.bind(ROOT, catalog, k, scope) for k in ("one", "two")}
+    assert records["one"][0] != records["two"][0]
+    raw = json.dumps(records).encode()
+    read = pages.read
+    monkeypatch.setattr(pages, "read", lambda p: raw if p.name == "window-health.json" else read(p))
+    monkeypatch.setattr(health, "INDEX", pages.digest(raw))
+    mapped = health.checked(SOURCE, catalog)
+    assert mapped["one"]["configs"]["joint_E"] == mapped["two"]["configs"]["joint_E"]
+    assert mapped["two"]["direction"] == "target"
+    assert len(set(mapped["two"]["configs"].values())) == 6
+    assert scope["inputs_sha256"] not in json.dumps(mapped)
+
+
+@pytest.mark.parametrize("bad", ["scope", "version", "epochs", "same_lr", "aux", "no_control", "contrast"])
+def test_staged_protocol_must_be_a_complete_registered_design(bad):
+    scope, catalog = _example((19,))
+    version = "1.7"
+    plan = window_recall._proposal(ROOT, scope, "next_full")
+    if bad == "scope":
+        plan["goal"]["train_ends"] = [18, 19]
+    elif bad == "version":
+        version = "1.6"
+    elif bad == "epochs":
+        plan["pair"]["pwm_next_full"]["train"]["pretrain_epochs"] = 0
+    elif bad == "same_lr":
+        plan["pair"]["pwm_next_random"]["train"]["lr"] = .002
+    elif bad == "aux":
+        plan["pair"]["pwm_next_initialized"]["train"]["history_aux"] = .1
+    elif bad == "no_control":
+        del plan["pair"]["pwm_next_random"]
+    else:
+        plan["classes"]["contrasts"]["initialization"].reverse()
+    with pytest.raises(ValueError, match="历史学习"):
+        window_recall.training_protocol(ROOT, plan, version)

@@ -14,7 +14,10 @@ WINDOW_CONTRACTS = ("1.6", "1.7")
 # 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
 WEEK = 7 * 24 * 3600
 # 04 §4。分别冻结每个新问题的主候选、臂序和比较。允许先有方法，窗口登记只收实际执行的设计。
+# 04 §4。两项 NEXT 研究可以共享末窗的准备成本，不能共享任务和效果记录。
+SINGLE_CANDIDATES = {"next_supervised": "pwm_next_joint", "next_full": "pwm_next_full"}
 WINDOW_DESIGNS = {
+    "next_full": "09b5c68235d9a8241476d5c6339217db800b510fcffb032a2eeefae7630ef258",
     "next_supervised": "d337dc2663a4244ec83b37b883717dd8e1bdf4ff8d1690c64421d80e42667c17",
     "survival": "07d790d974f18e4bfa8eb8b774f35f2d890eafdc8934b6b1d01517ef417411c9",
     "rhythm": "c5c57a4686ee67043f908341cf2d1ea06a73a077a08a8d48bf91e9f2881b96a8",
@@ -64,6 +67,22 @@ def _capacity(data, index):
     return False
 
 
+def _single(data, index):
+    """仅复用独立末窗的只读训练视图。新的研究问题须有自己的登记，前批已完成核验。"""
+    spec = data["studies"][index]
+    single = data["preparations"][spec["prep"]][1] == "single"
+    _check(type(spec["design"]) is str and single == (spec["design"] in SINGLE_CANDIDATES))
+    if not single:
+        return
+    _check(spec["primary"] == SINGLE_CANDIDATES[spec["design"]] and "same_window_as" not in spec
+           and spec["memory"] is not None and spec["memory"]["use"] == [])
+    prior = [p for p in data["studies"][:index] if p["prep"] == spec["prep"]]
+    _check(all(p["design"] in SINGLE_CANDIDATES and p["design"] != spec["design"]
+               and p["audit"] is not None and p["audit"] != spec["audit"]
+               and all(p[k] == spec[k] for k in ("version", "task"))
+               and all(p[k] != spec[k] for k in ("key", "study", "proposal")) for p in prior))
+
+
 def catalog(source):
     raw = pages.read(source / "window-studies.json")
     pages.require(pages.digest(raw) == CATALOG, "窗口登记摘要不匹配")
@@ -108,12 +127,7 @@ def catalog(source):
                     _check(all(type(k) is str and re.fullmatch("[a-zA-Z0-9_]+", k) for k in pair))
         _integer(spec["prep"], len(data["preparations"]) - 1)
         _capacity(data, index)
-        # 04 §4。独立末窗不借用容量试验或九窗的摘要。首次执行 NEXT 单列登记。
-        single = data["preparations"][spec["prep"]][1] == "single"
-        _check(single == (spec["design"] == "next_supervised"))
-        if single:
-            _check(note is not None and note["use"] == [] and "same_window_as" not in spec
-                   and not any(prior["prep"] == spec["prep"] for prior in specs[:index]))
+        _single(data, index)
         _check(re.fullmatch("[a-z0-9-]+", spec["key"]) and re.fullmatch("[0-9a-f]{40}", spec["release"]))
         for k in ("study", "proposal"):
             _sha(spec[k])

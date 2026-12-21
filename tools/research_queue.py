@@ -7,13 +7,13 @@ from pathlib import Path
 from tools import research_pages as pages
 from tools import system_monitor as monitor
 
-PLAN = "f39c0240887bf46137fad5eb910eac4a032e0fbe42c8e546be3bc29019845e66"
+PLAN = "6f5eac15281e4aed3c66643f50fb346fc8fe86353a0c49732a5527b2a9d9d300"
 # 同一机制在两种人群、时间范围上的进度不能相互核销。末窗按实际周号核对。
 SCOPES = {"y9": ("yambda_5b", list(range(11, 20))), "v1": ("vk_lsvd", [20]),
           "y1": ("yambda_5b", [19])}
 WORK = {
     "next_supervised": {"panel_mapping", "device_probe", "release"},
-    "next_pretrain": {"two_stage_usage"},
+    "next_pretrain": {"two_stage_usage", "service_verification", "stage_feedback", "release"},
     "input_preparation": {"equivalence"},
     "tree_reference": {"matched_evaluation"},
 }
@@ -26,7 +26,7 @@ def catalog(source, definitions):
     doc = json.loads(raw, object_pairs_hook=pages._unique)
     pages.exact(doc, "schema version task reviewed experiments engineering")
     pages.require(type(doc["schema"]) is int and doc["schema"] == 1
-                  and doc["version"] == "1.6" and doc["task"] == "drop_50", "计划任务不符")
+                  and doc["version"] in monitor.WINDOW_CONTRACTS and doc["task"] == "drop_50", "计划任务不符")
     date = doc["reviewed"]
     pages.require(type(date) is str and datetime.strptime(date, "%Y-%m-%dT%H:%M:%SZ").strftime(
         "%Y-%m-%dT%H:%M:%SZ") == date, "计划时间须为 UTC 秒")
@@ -34,19 +34,24 @@ def catalog(source, definitions):
         pages.require(type(doc[key]) is list and len(doc[key]) <= 64, "研究计划范围无效")
     seen = set()
     for row in doc["experiments"]:
-        pages.exact(row, "scope design condition")
+        # 保留旧计划的缺省版本。新计划可与仍在执行的上一版并存，各自用同版回传核销。
+        pages.exact(row, "scope design condition" + (" version" if "version" in row else ""))
+        version = row.get("version", doc["version"])
+        pages.require(version in monitor.WINDOW_CONTRACTS, "计划契约版本不可识别")
         pages.require(all(type(v) is str for v in row.values()), "实验计划字段应为登记标识")
         design, scope = row["design"], row["scope"]
         pages.require(scope in SCOPES and (design, scope) not in seen and
-                      (design in monitor.WINDOW_DESIGNS or design == "next_supervised")
-                      and row["condition"] in ("paired", "parallel_question", "adapter", "backup")
-                      and (row["condition"] == "adapter") == (design == "next_supervised"), "实验项重复或不合法")
+                      design in monitor.WINDOW_DESIGNS
+                      and row["condition"] in ("paired", "parallel_question", "adapter", "backup", "transfer")
+                      and (row["condition"] == "adapter") == (design == "next_supervised")
+                      and (row["condition"] == "transfer") == (design == "next_full")
+                      and (design not in monitor.SINGLE_CANDIDATES or scope == "y1"), "实验项重复或不合法")
         seen.add((design, scope))
         dataset, ends = SCOPES[scope]
         matches = []
         for i, spec in enumerate(definitions["studies"]):
             # 只给相同机制和范围建立链接。是否启动、排队、结算取决于现场摘录。
-            if (spec["version"], spec["task"], spec["design"]) != (doc["version"], doc["task"], design):
+            if (spec["version"], spec["task"], spec["design"]) != (version, doc["task"], design):
                 continue
             ds, _, weeks = definitions["preparations"][spec["prep"]]
             if (ds, weeks) == (dataset, ends):
@@ -66,13 +71,15 @@ def catalog(source, definitions):
         works.add(row["work"])
     pages.require(not any(d == "next_supervised" for d, _ in seen) or "next_supervised" in works,
                   "监督接入必须登记工程依赖")
+    pages.require(not any(d == "next_full" for d, _ in seen) or "next_pretrain" in works,
+                  "同窗历史学习缺少工程依赖")
     return doc
 
 
 def remaining(plan, closed):
     """只移出已核验的相同任务，保留原登记时间和未结依赖。不修改历史、原件或执行端。"""
     return {**plan, "experiments": [
-        {k: row[k] for k in ("design", "scope", "condition")}
+        {k: row[k] for k in ("design", "scope", "condition", "version") if k in row}
         for row in plan["experiments"] if row["index"] is None or row["index"] not in closed
     ]}
 

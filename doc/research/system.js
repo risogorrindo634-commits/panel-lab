@@ -64,11 +64,14 @@ const systemMonitor=(()=>{
    const i=definitions.studies.indexOf(spec)
    assert(i>=0)
    const prior=definitions.studies.slice(0,i).filter(s=>s.prep===spec.prep)
-   assert((fields[1]==='single')===(spec.design==='next_supervised'))
+   const single={next_supervised:'pwm_next_joint',next_full:'pwm_next_full'}
+   assert((fields[1]==='single')===Object.hasOwn(single,spec.design))
    if(fields[1]==='single'){
      const dense=definitions.preparations.filter(([d,k])=>d===fields[0]&&k==='dense')
-     assert(!prior.length&&dense.length===1&&same(dense[0][2].slice(-1),fields[2])&&
-       spec.primary==='pwm_next_joint'&&same(spec.memory?.use,[])&&!Object.hasOwn(spec,'same_window_as'))
+     assert(dense.length===1&&same(dense[0][2].slice(-1),fields[2])&&
+       spec.primary===single[spec.design]&&same(spec.memory?.use,[])&&!Object.hasOwn(spec,'same_window_as'))
+     assert(prior.every(p=>Object.hasOwn(single,p.design)&&p.design!==spec.design&&p.audit&&p.audit!==spec.audit&&
+       p.version===spec.version&&p.task===spec.task&&['key','study','proposal'].every(k=>p[k]!==spec[k])))
    }
    if(!Object.hasOwn(spec,'same_window_as')){
      if(fields[1]==='capacity')assert(!prior.length&&spec.design==='weekpair'&&spec.memory===null)

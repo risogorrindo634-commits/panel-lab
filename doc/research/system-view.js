@@ -43,6 +43,11 @@ function sysPrep(i,spec){
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
 // 04 §4。只对已登记的配对给出开发建议。旁支和交互项用于解释，不能倒选主候选。
 const windowMechanisms={
+ next_full:{label:'next_full',candidate:'NX',checks:['NJ','NI','NR'],
+   question:'先学习历史字段分布，能否让用户状态比从零学习更有用？',
+   intro:'在同一训练人群上分开验证权重迁移与微调辅助目标。',
+   method:'用前一至两期的状态预测已知历史，恢复遮蔽字段。任务查询读取全部有效历史。',
+   controls:'NI 对 NR 验证迁移，NX 对 NI 验证辅助项。NX 与 NJ 的差异只能归因于整套方案。'},
  next_supervised:{label:'NEXT 监督对照',candidate:'NJ',checks:['AV','NF'],
    question:'随机初始化的六层联合注意力能否胜过同参数分解图和现有单网？',
    intro:'只用观测窗与主任务监督，比较联合图和仅跨期传递状态的分解图。',
@@ -135,7 +140,9 @@ function windowPairs(run,design,spec){
  const means=roundMeans(trial).map(({k,desc,auc,ap,cost,peak},i)=>[
    safe(k),safe(desc),num(auc),num(ap),run.rows.find(r=>r.arm===design[i][0]).parameters,
    num(peak,2),num(cost,3)])
- return `<h2>同批单网对照</h2>${sub('固定末轮，三次独立训练取指标均值。每次训练 '+run.rows[0].expected_steps+' 步。显存取三个种子中框架分配量的最大峰值。设备整体 HBM 占用见系统监控。')}
+ const steps=spec.design==='next_full'?'每次监督更新 '+run.rows[0].expected_steps+' 步。NX、NI 另有两轮历史学习，卡时包含全部阶段。':
+   '每次训练 '+run.rows[0].expected_steps+' 步。'
+ return `<h2>同批单网对照</h2>${sub('固定末轮，三次独立训练取指标均值。'+steps+'显存取三个种子中框架分配量的最大峰值。设备整体 HBM 占用见系统监控。')}
  ${table(['配置','机制','AUC','AP','参数量','峰值 GiB','总卡时'],means)}
  <h2>预登记的比较与交互</h2>${sub('每个种子单独比较，变化方向同时检查三个种子的 AUC 和 AP。所有差值都来自这个窗口组合。')}
  ${table(['对照','指标',...seeds.map(s=>'种子 '+s),'平均差','六项方向'],pairs)}`
@@ -153,6 +160,13 @@ function windowAdvice(item){
  const rows=pairedRows({info:run,design,contrasts:checks.map(k=>[candidate,k])})
  const missed=checks.filter((_,i)=>rows[i*2][6]!=='全部提高')
  const unmet=missed.filter(k=>mechanism.checks.includes(k))
+ // 04 §4。NI 对 NR 比较不能用 NX 对 NR 代替。与 bridge_review 的主对照逐一对应。
+ if(spec.design==='next_full'){
+   if(!plan.contrasts.some(p=>p.length===2&&p[0]==='NI'&&p[1]==='NR'))return null
+   const transfer=pairedRows({info:run,design,contrasts:[['NI','NR']]})
+   if(transfer[0][6]!=='全部提高')unmet.push('NI − NR')
+   return {candidate,checks,rows,missed,unmet,transfer}
+ }
  return {candidate,checks,rows,missed,unmet}
 }
 function windowMain(item){
@@ -174,6 +188,13 @@ function windowMain(item){
    const delta=k=>{
      const i=2*checks.indexOf(k)
      return '平均 ΔAUC '+rows[i][5]+'、ΔAP '+rows[i+1][5]
+   }
+   if(advice.transfer){
+     const [auc,ap]=advice.transfer
+     const summary=unmet.length?'停止加深这个组合。未稳定提高的比较为 '+unmet.map(k=>k==='NI − NR'?k:'NX − '+k).join('、')+'。':action
+     return `<p><strong>${summary}</strong> 初始权重 NI − NR 的平均 ΔAUC ${auc[5]}、ΔAP ${ap[5]}。解冻辅助 NX − NI 的${delta('NI')}。</p>
+       <p>完整方案 NX 对随机初始化 NR 的${delta('NR')}，对旧版 NJ 的${delta('NJ')}，对主力 E 的${delta('E')}，对工作对照 J 的${delta('J')}。</p>
+       <p>只按三个种子的 AUC 和 AP 均提高判定稳定收益。方向混合时保留不确定性。当前仅有训练内留出，未判定跨期或强树差距。</p>`
    }
    return `<p><strong>${action}</strong> 主候选 ${candidate} 对总量 AV 的${delta('AV')}，对主力 E 的${delta('E')}，对工作对照 J 的${delta('J')}。</p>
    <p>每组均要求三个种子的 AUC 和 AP 全部严格提高。结论只覆盖本次训练内留出，未判定跨期和强树差距。${spec.design==='projection'?'缺少同范围强树证据，不能采纳该模型。':''}</p>`
@@ -202,6 +223,7 @@ function windowOutcome(item){
  const advice=windowAdvice(item)
  if(!advice)return ['check','已核验','缺少主对照，暂不判断']
  const {candidate,unmet,missed}=advice
+ if(unmet.length&&advice.transfer)return ['end','停止加深','未稳定提高的比较有 '+unmet.map(k=>k==='NI − NR'?k:'NX − '+k).join('、')]
  if(unmet.length)return ['end','停止加深',candidate+' 未稳定胜过 '+unmet.join('、')]
  if(missed.length)return ['check','保留对照',candidate+' 未稳定胜过 '+missed.join('、')]
  return ['keep','建议复验',candidate+' 的配对均提高']
@@ -226,7 +248,7 @@ function windowTrail(){
  const efforts=new Set(items.map(x=>x.spec.design))
  const ideas=Object.entries(windowMechanisms).filter(([name])=>!efforts.has(name))
  const methods=ideas.length?`<div class="wt-ideas"><span>方法已实现 · 暂无公开执行记录</span>${
-   ideas.map(([name,m])=>ext(repo+'/blob/main/doc/pwm/'+name+'.md',m.label)).join('')}</div>`:''
+   ideas.map(([name,m])=>ext(repo+'/blob/main/doc/pwm/'+(name==='next_full'?'next_transfer':name)+'.md',m.label)).join('')}</div>`:''
  const old=cards.slice(6)
  return `<section class="window-trail" aria-label="用户状态演化的窗口实验">
    <div class="linehead"><h2>用户状态演化 · 窗口实验</h2><span>${completed} / ${items.length} 批已核验</span></div>
