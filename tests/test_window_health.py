@@ -102,15 +102,20 @@ def test_original_version_is_bound_and_never_retrofitted(monkeypatch):
     with pytest.raises(ValueError, match="绑定"):
         health.checked(SOURCE, catalog)
     catalog["studies"][0]["version"] = "1.8"
+    current = health.bind(ROOT, catalog, "one", scope)
+    assert len({old["one"][0], new[0], current[0]}) == 3
+    assert len({old["one"][1], new[1], current[1]}) == 3
+    catalog["studies"][0]["version"] = "1.9"
     with pytest.raises(ValueError, match="版本"):
         health.bind(ROOT, catalog, "one", scope)
 
-def test_staged_protocol_is_not_the_same_as_supervised_even_with_matched_references(monkeypatch):
+@pytest.mark.parametrize("version", ["1.7", "1.8"])
+def test_staged_protocol_is_not_the_same_as_supervised_even_with_matched_references(monkeypatch, version):
     scope, catalog = _example((19,))
     catalog["preparations"][0][1] = "single"
     for spec, name in zip(catalog["studies"], ("next_supervised", "next_full")):
         plan = window_recall._proposal(ROOT, scope, name)
-        spec.update(design=name, primary=plan["goal"]["primary"], proposal=digest(plan), version="1.7")
+        spec.update(design=name, primary=plan["goal"]["primary"], proposal=digest(plan), version=version)
     records = {k: health.bind(ROOT, catalog, k, scope) for k in ("one", "two")}
     assert records["one"][0] != records["two"][0]
     raw = json.dumps(records).encode()

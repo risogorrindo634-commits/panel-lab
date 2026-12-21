@@ -152,5 +152,9 @@ def test_plan_uses_the_version_of_each_open_experiment(tmp_path, monkeypatch):
     batch["version"] = "1.7"
     assert remaining() == []
     row["version"] = "1.8"
+    assert remaining() == [row]
+    batch["version"] = "1.8"
+    assert remaining() == []
+    row["version"] = "1.9"
     with pytest.raises(ValueError, match="版本"):
         remaining()

@@ -178,5 +178,7 @@ def test_recall_versions_are_separate_even_with_identical_windows():
     assert [r["key"] for r in now["history"]] == ["case1"]
     assert [r["key"] for r in old["history"]] == ["case0"]
     assert not now["unavailable"] and not old["unavailable"]
+    prior = lookup._history(CODE, SCOPE, target, catalog, batches, version="1.7")
+    assert not prior["history"] and not prior["unavailable"]
     with pytest.raises(ValueError, match="版本"):
-        lookup._history(CODE, SCOPE, target, catalog, batches, version="1.8")
+        lookup._history(CODE, SCOPE, target, catalog, batches, version="1.9")
