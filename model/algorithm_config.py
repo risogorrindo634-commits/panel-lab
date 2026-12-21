@@ -52,6 +52,23 @@ class Baseline:
 
 
 @dataclass(frozen=True)
+class Window:
+    """04 §4。登记窗口共用的组均值骨干。每次只改变一个时序信号。"""
+    pwm_query: str = rule("off", choices=("off", "groups", "mean"))
+    pwm_analog: str = rule("off", choices=("off", "follow", "rotated", "binary", "binary_rotated", "uniform"))
+    pwm_volume: str = rule("total", choices=("total", "wait_empirical", "wait_geometric"))
+
+    def layout(self, enabled):
+        if enabled or sum((self.pwm_query != "off", self.pwm_analog != "off", self.pwm_volume != "total")) > 1:
+            raise ConfigError("04 §4：窗口组均值只接受一个登记信号和监督训练")
+        return dict(d_model=64, n_heads=4, d_col=8, n_layers=1, enc_layers=1, n_bins=8,
+                    column_chunks=1, recompute_chunks=False, use_shortcut=False, input_layer="columns",
+                    pwm="factored", pwm_state=False, pwm_causal=True, pwm_grouping="semantic",
+                    activity="qualified", pwm_query=self.pwm_query, pwm_analog=self.pwm_analog,
+                    pwm_volume=self.pwm_volume)
+
+
+@dataclass(frozen=True)
 class Next:
     tokenizer: str = rule("piecewise", choices=("piecewise", "threshold", "sqrt"))
     backbone: str = rule("block", choices=("block", "factored"))
@@ -187,10 +204,15 @@ def native(payload, path, tasks):
         raise ConfigError("01 §9：NEXT 禁止外部继承")
     if ft.body_lr_scale != 1 and ft.freeze_epochs == ft.epochs:
         raise ConfigError("03 §5：全程冻结的主干不能设置差异学习率")
-    if isinstance(model, Baseline):
+    if isinstance(model, (Baseline, Window)):
         layout["dropout"] = ft.dropout
     train = dict(epochs=ft.epochs, batch_size=ft.batch_size, lr=ft.lr, weight_decay=ft.weight_decay,
                  cosine_decay=ft.scheduler == "cosine", val_fraction=ft.val_fraction)
+    if isinstance(model, Window):
+        if (ft.initialization != "random" or ft.freeze_epochs or ft.history_aux or ft.body_lr_scale != 1
+                or ft.optimizer != "adamw" or ft.objective != "bce"):
+            raise ConfigError("04 §4：窗口组均值只接受配对监督配方，禁止未登记的阶段或训练因素")
+        train.update(joint=True, stream_order="shard")
     # 旧协议禁止全程冻结。原生冻结策略由阶段独立管理，不改变旧配方的通过范围。
     if staged:
         train.update(pretrain_epochs=pre.epochs if pre else 0, pretrain_lr=pre.lr if pre else 3e-4,

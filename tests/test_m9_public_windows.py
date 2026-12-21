@@ -195,10 +195,10 @@ def test_nine_anchors_reach_real_training_entry(tmp_path):
                                                training_scope.from_evidence(evidence))
     previous = pwm_pilot.for_training_windows(pwm_pilot.next_supervised_proposal(ROOT/"recipes"),
                                                training_scope.from_evidence(evidence))
-    assert plan == analog and plan["goal"]["primary"] == pwm_pilot.ANALOG_MAIN
+    assert plan == query and plan["goal"]["primary"] == pwm_pilot.QUERY_MAIN
     for source_plan, arm in [(old, pwm_pilot.ALIGN_MAIN), (prior, pwm_pilot.BOUNDARY_MAIN),
                              (previous, pwm_pilot.NEXT_MAIN), (query, "pwm_query_mean"),
-                             (query, pwm_pilot.QUERY_MAIN), (survival, "pwm_wait_geometric"),
+                             (analog, pwm_pilot.ANALOG_MAIN), (survival, "pwm_wait_geometric"),
                              (survival, pwm_pilot.SURVIVAL_MAIN), (previous, pwm_pilot.NEXT_FACTORED),
                              (plan, "joint_E"), (plan, "joint_J"),
                              (plan, plan["goal"]["primary"])]:
@@ -215,6 +215,24 @@ def test_nine_anchors_reach_real_training_entry(tmp_path):
         assert all(row.get("split") != "test" for row in report["data_usage"])
         assert report["training_population"]["rows"] == sum(a["n_train"] for a in report["anchors"])
         held.add(report["val_split"]["sha256"])
+        if arm in (pwm_pilot.QUERY_MAIN, "pwm_query_mean"):
+            # 03 §3、§5.1。对同一冻结配方比较两个入口的真实训练结果，防止默认值或运行路径漂移。
+            from tools.algorithms import inspect
+            from safetensors.torch import load_file
+            wire = inspect(cfg, "drop_50")
+            raw = dict(algorithm=dict(name="pwm_window", version=1),
+                       model=dict(pwm_query=cfg["model"]["pwm_query"]), finetune=wire["finetune"])
+            native = tmp_path / (arm + "-native")
+            schema.save(tmp_path / (arm + "-native.json"), raw)
+            train.main([*args, "--recipe", str(tmp_path / (arm + "-native.json")), "--seed", "17",
+                        "--out", str(native), "--task", "drop_50", "--quiet"])
+            second = schema.read(native / "train_report.json")
+            for field in ("training_population", "training_order", "anchors", "val_split", "data_usage"):
+                assert report[field] == second[field]
+            left, right = (load_file(root / "model.safetensors") for root in (out, native))
+            assert left.keys() == right.keys()
+            for name in left:
+                assert left[name].equal(right[name]), name
     # 04§3：四类树读完全相同的视图。这里用小树检查接口，不做算法选优。
     for row in _grid(ROOT/"recipes"):
         if row["recipe"]["leaves"] != 31:
@@ -552,7 +570,7 @@ def test_public_plans_bind_single_transfer_and_multi_window_memory_independently
                   train_ends=[19], evidence_sha256="1"*64, inputs_sha256="2"*64)
     multi = dict(single, train_ends=list(range(11, 20)), evidence_sha256="3"*64, inputs_sha256="4"*64)
     for scope, factory, trials in ((single, pwm_pilot.next_full_proposal, 18),
-                                   (multi, pwm_pilot.analog_proposal, 24)):
+                                   (multi, pwm_pilot.query_proposal, 15)):
         plan = pwm_training.proposal(ROOT, scope=scope)
         assert plan == pwm_pilot.for_training_windows(factory(ROOT/"recipes"), scope)
         assert len(plan["pair"]) * len(plan["goal"]["seeds"]) == trials

@@ -15,6 +15,7 @@ from launcher import core
 from model.config import ConfigError, parse_recipe
 from panel_io.synth import SynthConfig, make_panel
 from panel_io.views import export_view
+from rsi import transfer_flow
 from rsi.transfer import downstream
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,7 +77,27 @@ def test_signed_fanout(tmp_path):
 
     parent = tmp_path / "parent"
     examples = ROOT / "doc/algorithms/recipes/search"
-    log = launch("parent", "primary", json.loads((examples / "export.json").read_text()))
+    spec = dict(task="primary", seed=17, export=json.loads((examples / "export.json").read_text()),
+                targets=json.loads((examples / "recipients.json").read_text()))
+    launched = []
+
+    def exchange(request, config, fresh, upstream):
+        name, role, task = (request[k] for k in ("name", "role", "task"))
+        folder = tmp_path / ("parent" if name == "export" else
+                             name.replace("sft-", "ft-").replace("predict-", "pred-"))
+        if fresh:
+            opts = dict(seed=request["seed"], init=upstream, recipe=config) if config else dict(model=upstream)
+            core.launch(core.LaunchRequest(role=role, panels=[tmp_path / task / role],
+                                           task=task, key=key, registry=tmp_path / "registry",
+                                           out=folder, extra_args=["--quiet"], **opts))
+            launched.append(name)
+        return folder, core.verify_access_log(folder, key.read_bytes(), tmp_path / "registry")
+
+    result = transfer_flow.advance(ROOT, spec, tmp_path / "flow", exchange)
+    assert result["state"] == "complete" and len(result["completed"]) == 7 and not result["registrable"]
+    assert transfer_flow.advance(ROOT, spec, tmp_path / "flow", exchange) == result
+    assert launched[0] == "export" and len(launched) == 7
+    log = core.verify_access_log(parent, key.read_bytes(), tmp_path / "registry")
     assert log["exit_code"] == 0
     assert "backbone.safetensors" in log["artifacts"]
     head = hashlib.sha256((parent / "access_log.json").read_bytes()).hexdigest()
@@ -91,7 +112,8 @@ def test_signed_fanout(tmp_path):
     for name, target in targets.items():
         task, recipe = target["task"], target["recipe"]
         dest = tmp_path / ("ft-" + name)
-        trial = launch(dest.name, task, recipe, parent)
+        trial = core.verify_access_log(dest, key.read_bytes(), tmp_path / "registry")
+        assert json.loads((tmp_path / "flow" / ("sft-" + name) / "recipe.json").read_text()) == recipe
         assert trial["exit_code"] == 0 and trial["parents"][0]["run_id"] == log["run_id"]
         report = json.loads((dest / "train_report.json").read_text())
         assert "pretraining" not in report and report["pretrain_panels"] == []
@@ -105,7 +127,7 @@ def test_signed_fanout(tmp_path):
             # 同任务同设置的后半段，逐参数复现原先一体式训练。
             full = load_file(parent / "model.safetensors")
             assert all(torch.equal(weights[k], full[k]) for k in weights if k != "mix.signature")
-        prediction = launch("pred-" + name, task, parent=dest)
+        prediction = json.loads((tmp_path / ("pred-" + name) / "access_log.json").read_text())
         assert prediction["exit_code"] == 0 and len(prediction["inherited"]) == 2
         assert core.verify_access_log(tmp_path / ("pred-" + name), key.read_bytes(),
                                       tmp_path / "registry") == prediction
@@ -126,4 +148,57 @@ def test_signed_fanout(tmp_path):
     snapshot.chmod(0o600)
     snapshot.write_bytes(b"")
     with pytest.raises(core.LaunchError):
+        transfer_flow.advance(ROOT, spec, tmp_path / "flow", exchange)
+    assert len(launched) == 7
+    with pytest.raises(core.LaunchError):
         launch("changed_weights", "other", child(head, "other"), parent)
+
+
+def test_flow_defers_recipients_and_refuses_duplicate_or_changed_plans(tmp_path):
+    from rsi.schema import Blocked, digest, read
+
+    examples = ROOT / "doc/algorithms/recipes/search"
+    spec = dict(task="primary", seed=17, export=read(examples / "export.json"),
+                targets=read(examples / "recipients.json"))
+    events = []
+
+    def waiting(request, config, fresh, upstream):
+        assert request["name"] == "export" and not request["execution_authorized"] and upstream is None
+        assert digest(read(config)) == request["recipe_sha256"]
+        events.append(fresh)
+
+    work = tmp_path / "flow"
+    result = transfer_flow.advance(ROOT, spec, work, waiting)
+    assert result["waiting"] == ["export"] and not result["completed"]
+    assert transfer_flow.advance(ROOT, spec, work, waiting) == result
+    assert events == [True, False]
+    assert len(list(work.glob("*/request.json"))) == 1
+    with pytest.raises(Blocked):
+        transfer_flow.advance(ROOT, dict(spec, seed=18), work, waiting)
+    duplicate = dict(spec, targets=dict(spec["targets"], copy=spec["targets"]["same"]))
+    with pytest.raises(Blocked, match="重训"):
+        transfer_flow.advance(ROOT, duplicate, tmp_path / "same", waiting)
+    assert events == [True, False]
+
+
+def test_no_concurrent_transfer_claim_or_retry_after_lost_exchange(tmp_path):
+    from rsi.schema import read
+
+    examples = ROOT / "doc/algorithms/recipes/search"
+    spec = dict(task="primary", seed=17, export=read(examples / "export.json"),
+                targets=read(examples / "recipients.json"))
+    folder = tmp_path / "flow"
+
+    def lost(request, config, fresh, upstream):
+        assert fresh
+        with pytest.raises(BlockingIOError):
+            transfer_flow.advance(ROOT, spec, folder, lost)
+        raise TimeoutError("测试接收服务无响应")
+
+    with pytest.raises(TimeoutError):
+        transfer_flow.advance(ROOT, spec, folder, lost)
+
+    def query(request, config, fresh, upstream):
+        assert not fresh and request["name"] == "export"
+
+    assert transfer_flow.advance(ROOT, spec, folder, query)["waiting"] == ["export"]
