@@ -2913,7 +2913,59 @@ const bmRef={frozen:'冻结强树',same_input:'同输入强树'}
 const bmGoal='+'+num(researchBenchmark.target,3)
 const bmPct=x=>Number.isFinite(x)?num(100*x,2)+'%':'未公开'
 const bmArm=x=>x?.startsWith('joint_')?x.slice(6):x
-const bmTask=x=>x==='drop_50'?'未来四周活跃下降':x
+// 01 §8、07 §5.4。任务定义来自面板适配器，不从分数、字段名或页面上的选项猜测。
+// 只解释已核对过的数据集与任务组合。定义本身不能产生一条评测记录。
+const bmEvents=new Map([
+ ['yambda_5b',{action:'收听',rule:'一首歌播放到 50% 或以上，计 1 次有效收听。',
+   features:'喜欢、不喜欢及撤销操作只作历史特征。',source:'yambda.py#L105-L106'}],
+ ['vk_lsvd',{action:'观看',rule:'观看时长达到视频时长的一半，计 1 次有效观看。',
+   features:'观看超过 10 秒、点赞、点踩、分享、收藏、点击作者和打开评论只作历史特征。',source:'vk_complete.py#L80-L88'}]
+])
+const bmTask=(d,task)=>task==='drop_50'&&bmEvents.has(d.key)?
+ '未来 4 周有效'+bmEvents.get(d.key).action+'次数比最近 4 周下降超过 50%':task
+function bmDefaultTask(d){
+ const tasks=new Set(d.groups.map(g=>g.task))
+ if(!tasks.size&&bmEvents.has(d.key))return 'drop_50'
+ if(tasks.size===1)return [...tasks][0]
+}
+function bmAuxiliary(){
+ return `<div class="bm-aux"><b>Yambda 的历史辅助监督</b>
+   <p>这些标签供多任务训练使用，基准成绩只对应上方主任务。</p>
+   <dl>
+    <dt>短期沉默 · silent_1w</dt><dd>下一周有效收听为 0 次。</dd>
+    <dt>活跃天数 · drop_days_50</dt><dd>未来 4 周的有效收听天数比最近 4 周下降超过 50%。</dd>
+    <dt>深度下降 · drop_75</dt><dd>未来 4 周有效收听次数比最近 4 周下降超过 75%。</dd>
+    <dt>四周比例 · ratio_02 等</dt><dd>未来 4 周次数低于最近 4 周次数的 k/16。k 取 2、6、7、9、10、12、14，编号后两位对应 k。</dd>
+    <dt>首周比例 · partial_07_01 至 08</dt><dd>下一周次数低于最近 4 周次数的 k/16。k 取 1 至 8，需单独登记训练视图。</dd>
+   </dl></div>`
+}
+function bmDefinition(d,g){
+ const task=g?g.task:bmDefaultTask(d),event=bmEvents.get(d.key)
+ if(!task)return ''
+ if(!event||task!=='drop_50')return `<p class="bm-unmapped">任务 ${code(task)} · 暂无标签定义</p>`
+ const source=repo+'/blob/main/',music=d.key==='yambda_5b'
+ return `<details class="bm-definition">
+  <summary><span class="bm-question"><span><b>${g?'评测任务':'数据集主任务'}</b> ${code(task)}</span>
+    <strong>${safe(bmTask(d,task))}？</strong>
+    <span>${safe(event.rule)}最近 4 周至少 20 次才参与评测。</span>
+  </span><span class="bm-more">标签说明</span></summary>
+  <div class="bm-explain">
+   <div class="bm-time" aria-label="按时间顺序，模型只看过去 12 周">
+    <span>前 8 周<small>历史输入</small></span>
+    <span>最近 4 周<small>计数 H</small></span>
+    <span>未来 4 周<small>计数 F</small></span>
+   </div>
+   <p>模型只看过去 12 周。最近 4 周含观测截止周，未来 4 周只用于生成标签。仅当 <b>2F &lt; H</b> 时为正例，恰好减半为负例。</p>
+   <p>例如，最近 4 周有 20 次，未来 4 周有 <b>9 次为正例，10 次为负例</b>。历史不足 20 次或未来 4 周未观察完整，不计入正负例。</p>
+   <p>${safe(event.features)}${music?'':'当前 VK-LSVD 面板只生成主任务标签。'}</p>
+   ${music?bmAuxiliary():''}
+   <div class="bm-sources">${ext(source+'adapters/'+event.source,'有效'+event.action)}
+    ${ext(source+'adapters/panels.py#L40-L61','标签生成')}
+    ${music?ext(source+'adapters/ordinal.py','四周阈值')+ext(source+'recipes/README.md#L31-L43','首周扩展'):''}
+   </div>
+  </div>
+ </details>`
+}
 const bmLink=(key,title,active)=>`<a href="#${safe(key)}"${active?' aria-current="page"':''}>${safe(title)}</a>`
 const bmPath=(d,phase)=>'benchmark/'+d.key+'/'+phase
 const bmCite=report=>report.route?a(report.route,'查看原始比较 →'):
@@ -2963,7 +3015,7 @@ function bmPinned(d,phase,group,period){
    <div class="bm-tabs" role="group" aria-label="评测锚点">${group.periods.map(p=>
      bmLink(base+p.anchor,'第 '+p.anchor+' 期',period===p)).join('')}</div>
   </div>
-  <p class="bm-note">${safe(bmTask(group.task))}　·　契约 ${safe(group.contract)}　·　${group.seed_count} 对种子　·　${safe(stamp)}</p>
+  <p class="bm-note">契约 ${safe(group.contract)}　·　${group.seed_count} 对种子　·　${safe(stamp)}</p>
   ${bmSummary(period.metrics,r.frozen)}
   ${bmTarget(group,period,base)}
  </div>
@@ -3015,7 +3067,7 @@ function bmSpark(points,key,label){
 }
 function bmTraining(g){
  const pts=g.points,latest=pts.at(-1),p=pts.filter(t=>t.metrics).at(-1)
- const meta=`${safe(bmTask(g.task))}　·　契约 ${safe(g.contract)}　·　${g.seed_count} 个种子　·　第 ${g.holdout} 周留出`
+ const meta=`契约 ${safe(g.contract)}　·　${g.seed_count} 个种子　·　第 ${g.holdout} 周留出`
  const scope=sub('训练锚点为第 '+g.weeks.join('、')+' 周。每轮只取预登记主候选和固定末轮，平均种子指标。'+
    '换窗会改变监督人群与步数，训练内留出不用于判定挑战。')
  const name=t=>[t.number?'第 '+t.number+' 轮':null,t.tag,t.name].filter(Boolean).join(' · ')
@@ -3083,6 +3135,7 @@ function benchmarkPage(parts){
  return `<section class="bm">${intro('Benchmark · '+all.length+' 个公开数据集','基准评测',
    '按数据集追踪纯单网的排序表现、头部覆盖与强树差距。',dataset)}
    <div class="bm-bar"><div class="bm-tabs" role="group" aria-label="评测阶段">${nav}</div>${groups}</div>
+   ${bmDefinition(d,g)}
    ${!g?bmNone(d,phase):period?bmPinned(d,phase,g,period):bmTraining(g)}
    ${bmCoverage(all,phase)}${details('如何阅读 AUC、AP 和 Lift@5%',guide)}
  </section>`
@@ -3092,14 +3145,16 @@ function benchmarkPage(parts){
 function bmCoverage(all,phase){
  const list=all.flatMap(d=>{
    const tasks=new Set(d.groups.filter(g=>g.phase===phase).map(g=>g.task))
-   if(!tasks.size)return [[a(bmPath(d,phase),d.name),'暂无报告','—','—','—','—','—']]
+   const name=(task,group)=>a(bmPath(d,phase)+(group?'/'+group.id:''),d.name)+
+     (task?'<small>'+safe(bmTask(d,task))+'</small>':'')
+   if(!tasks.size)return [[name(bmDefaultTask(d)),'暂无报告','—','—','—','—','—']]
    return [...tasks].map(task=>{
      const group=d.groups.find(g=>g.task===task&&g.phase===phase&&(!g.points||g.points.some(p=>p.metrics)))
-     if(!group)return [a(bmPath(d,phase),d.name),'待整批核验','—','—','—','—','—']
+     if(!group)return [name(task,d.groups.find(g=>g.task===task&&g.phase===phase)),'待整批核验','—','—','—','—','—']
      const period=group.periods?.at(-1),point=group.points?.filter(p=>p.metrics).at(-1)
      const metric=period?.metrics??point?.metrics,delta=period?.contrasts.frozen.mean_d_auc??point?.tree
      const code=period?'第 '+period.anchor+' 期 · '+bmArm(group.candidate):group.name+' · '+point.tag
-     return [a(bmPath(d,phase)+'/'+group.id,d.name)+'<small>'+safe(bmTask(task))+'</small>',
+     return [name(task,group),
        safe(code),safe(group.contract),num(metric?.auc),num(metric?.ap),
        metric?.top5?num(metric.top5.lift,3)+'×<small>正例率 '+bmPct(metric.positive_rate)+'</small>':'—',
        Number.isFinite(delta)?signed(delta):'—']
