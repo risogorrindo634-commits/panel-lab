@@ -7,7 +7,7 @@ import time
 
 from tools import research_pages as pages
 
-CATALOG = "127084c64af00c0ba9aad5e5ad5af2dfdde4a62903eca9eea91f8710999636c4"
+CATALOG = "50680a484b7e46fe576f4ee9986357b4a163980c730d489a98225b75a4bd4fee"
 # 01 §9、03 §4.2。只绑定发生问题的任务图，保留原试验与消耗。新图不能继承旧结论。
 EXCLUSIONS = {"36673b38b8234dabac6c4954f80bf7d7f584ad9ae8873be545b007de5766ccec": "cutoff_and_device"}
 BAD = "系统观测缺少证据或超出登记范围"

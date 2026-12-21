@@ -2,40 +2,28 @@
   "schema": 1,
   "version": "1.6",
   "task": "drop_50",
-  "reviewed": "2026-12-21T08:08:34Z",
+  "reviewed": "2026-12-21T11:22:18Z",
   "experiments": [
-    {
-      "design": "next_full",
-      "scope": "y1",
-      "condition": "transfer",
-      "version": "1.7"
-    },
     {
       "design": "analog",
       "scope": "y9",
       "condition": "backup",
-      "version": "1.7"
+      "version": "1.8"
     },
     {
       "design": "query",
       "scope": "y9",
       "condition": "backup",
-      "version": "1.7"
+      "version": "1.8"
     },
     {
       "design": "survival",
       "scope": "y9",
       "condition": "backup",
-      "version": "1.7"
+      "version": "1.8"
     }
   ],
   "engineering": [
-    {
-      "work": "next_pretrain",
-      "state": "checking",
-      "needs": "stage_feedback",
-      "since": "2026-12-21T01:57:22Z"
-    },
     {
       "work": "input_preparation",
       "state": "investigating",
