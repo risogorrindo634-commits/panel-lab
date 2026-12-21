@@ -714,6 +714,39 @@ def next_supervised_proposal(directory):
     return _matched(old, NEXT_MAIN, NEXT_PARENT, main, controls, contrasts)
 
 
+FULL = "pwm_next_full"
+INITIALIZED = "pwm_next_initialized"
+RANDOM = "pwm_next_random"
+
+
+def next_full_proposal(directory):
+    """04 §2、§4。只提交两阶段研究设计。服务须另核已冻结的单窗，旧执行器继续拒绝。"""
+    old = next_supervised_proposal(directory)
+    baseline = old["pair"][NEXT_MAIN]
+    common = dict(baseline["train"], joint=False)
+    transfer = dict(common, lr=1e-4, freeze_epochs=1)
+    pretrain = dict(transfer, pretrain_epochs=2, pretrain_lr=3e-4)
+    main = [*BASELINES, FULL, NEXT_MAIN]
+    pair = {k: dict(old["pair"][k], train=dict(common)) for k in BASELINES}
+    for name, key, train in (
+        (FULL, "next_full", dict(pretrain, history_aux=0.1)),
+        (NEXT_MAIN, "next_supervised", common),
+        (INITIALIZED, "next_full", dict(pretrain, history_aux=0.0)),
+        (RANDOM, "next_sft_random", transfer),
+    ):
+        pair[name] = dict(name=name, model=dict(baseline["model"], pwm_backbone=key), train=train)
+        recipe(pair[name])
+    controls = {INITIALIZED: dict(changes=dict(history_aux=0.0)),
+                RANDOM: dict(changes=dict(history_aux=0.0, pretrain_epochs=0, pwm_backbone="next_sft_random"))}
+    contrasts = dict(original=[FULL, NEXT_MAIN], auxiliary=[FULL, INITIALIZED],
+                     initialization=[INITIALIZED, RANDOM], transfer=[FULL, RANDOM],
+                     capacity=[FULL, "joint_J"], incumbent=[FULL, "joint_E"])
+    classes = dict(main=main, parent=FULL, controls=controls, order=list(pair), contrasts=contrasts,
+                   recipes={name: digest(cfg) for name, cfg in pair.items()})
+    goal = dict(old["goal"], primary=FULL, train_ends=[old["goal"]["train_ends"][-1]])
+    return dict(pair=pair, goal=goal, classes=classes)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
     return next_supervised_proposal(code / "recipes")

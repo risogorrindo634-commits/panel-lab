@@ -244,13 +244,16 @@ class PanelNet(nn.Module):
                 f" 得到 {cfg.input_layer!r}"
             )
 
-        if cfg.pwm_backbone == "next_supervised":
-            # 04 §2。只使用监督骨干及一个主任务查询。校准仍由训练循环拿到无标签统计批次。
+        if cfg.pwm_backbone != "standard":
+            # 04 §2。相同种子先初始化共同模块，预训练不得改变随机对照的初始读出。
             self.base_width = plan.n_numeric
             self.mix = NextMixer(plan, cfg)
             self.body = NextBody(self.mix)
             self.readout = QueryReadout(1)
             self.head = TaskHead()
+            if cfg.pwm_backbone == "next_full":
+                from model.next_history import HistoryHeads
+                self.pretext = HistoryHeads(self.mix.groups)
             self.enc = nn.Identity()
             self.moe = self.skip = self.group_query = self.aux_head = self.first_week = None
             return
@@ -639,7 +642,7 @@ def load_init(
 
     incoming: Mapping[str, torch.Tensor] = load_file(str(path))
     if isinstance(model.mix, (PwmMixer, NextMixer)) or "mix.signature" in incoming:
-        raise ModelError("04 §2：PWM 首阶段从头训练，禁止跨模型继承")
+        raise ModelError("04 §2：PWM 只允许同次运行内的权重衔接，禁止跨模型继承")
     own = model.state_dict()
     loaded: list[str] = []
     skipped: list[str] = []

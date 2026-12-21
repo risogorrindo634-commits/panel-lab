@@ -145,7 +145,7 @@ def test_canonical_layout_reload_and_bad_stats(tmp_path):
 
 @pytest.mark.parametrize("change", [dict(n_layers=5), dict(use_shortcut=True), dict(pwm="local"),
                                     dict(pwm_state=False), dict(enc_layers=1), dict(pwm_causal=False),
-                                    dict(activity="qualified"), dict(pwm_backbone="next_full"),
+                                    dict(activity="qualified"), dict(pwm_backbone="next_unknown"),
                                     dict(pwm_grouping="single"), dict(pwm_backbone=True)])
 def test_no_silent_fallback(change):
     with pytest.raises(ConfigError):

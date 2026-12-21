@@ -297,14 +297,30 @@ def main(argv: list[str] | None = None) -> int:
     primary = metas[-1]
     auxiliary = recipe.model.tasks[1:]
 
-    if pretrain or recipe.train.pretrain_epochs:
-        raise TrainError("03 §1：尚未实现自监督目标，不接受预训练面板或预训练轮数")
+    if pretrain:
+        raise TrainError("03 §1、01 §9：NEXT 仅接受同一训练窗的历史，尚未实现外部预训练面板")
+    staged = recipe.model.pwm_backbone in ("next_full", "next_sft_random")
+    if staged and set(primary.tasks) != {args.task}:
+        raise TrainError("01 §8、03 §1.1：NEXT 两阶段仅接受只挂载主任务标签的训练视图")
+    if staged and (args.init is not None or args.unsafe_read):
+        raise TrainError("01 §8–9、03 §1：NEXT 同窗微调拒绝外部权重和非常规读取")
     readers, norm_readers, summaries, val_reader, unique_users, population = _supervised(
         args, panels, ledger, validated, recipe.train, auxiliary=auxiliary,
         column_chunks=recipe.model.column_chunks, ordinal=recipe.model.ordinal != "off",
         first_week=recipe.model.first_week != "off",
     )
     train_reader = AnchorBatches(readers, args.seed) if recipe.train.joint else readers[0]
+    # 01 §8–9、03 §1。同窗同人，仅复用已登记训练窗的可见历史；从不外接预训练语料。
+    # 不把带标签的批次去掉标签后充当预训练流。预训练单独登记 features 及截止期。
+    history_reader = None
+    pretraining = None
+    if recipe.train.pretrain_epochs:
+        history_reader = ledger.open_features(
+            primary, "pretrain", user_filter=UserFilter(eligible=unique_users), seed=args.seed,
+            shuffle=True, batch_size=recipe.train.batch_size, column_chunks=recipe.model.column_chunks,
+        )
+        if history_reader.selected_users != unique_users or history_reader.selected_users & val_reader.selected_users:
+            raise TrainError("01 §8：预训练人群和监督训练不一致或包含留出用户")
 
     if recipe.model.hierarchy != "off":
         from panel_io.item_context import check_days, check_context
@@ -363,6 +379,19 @@ def main(argv: list[str] | None = None) -> int:
             }
         train_start = time.perf_counter()
         cpu_train = time.process_time()
+        if history_reader is not None:
+            from model.next_steps import pretrain_epochs
+            seed_everything(args.seed)
+            pretraining = dict(
+                panel=primary.panel_id, cutoff=primary.feature_end, n_train=history_reader.n_users,
+                sha256=canonical_user_digest(history_reader.selected_users),
+                order=history_reader.order_fingerprint(), mask_probability=0.15,
+                sigma=0.75, weights={"V1": 1., "V2": .5, "C": .5},
+                epochs=pretrain_epochs(model, history_reader, recipe.train, device),
+            )
+        if staged:
+            # 03 §3。随机对照和预训练组的微调种子一致，不因预训练批次数改变 dropout。
+            seed_everything(args.seed + 1)
         history = train_epochs(
             model, train_reader=training, val_reader=validation, cfg=recipe.train, device=device,
         )
@@ -408,7 +437,8 @@ def main(argv: list[str] | None = None) -> int:
         # 准备端拟合记录与模型经账本实际读取的面板分开报告。
         "adapter_fitted": [dict(name=a.name, max_period=a.max_period, sha256=a.sha256)
                            for a in primary.fitted],
-        "pretrain_panels": [m.panel_id for m, _ in pretrain],
+        "pretrain_panels": [primary.panel_id] if pretraining is not None else [],
+        **({"pretraining": pretraining} if pretraining is not None else {}),
         "validated": validated,
         "anchors": summaries,
         "train_users": len(unique_users),
