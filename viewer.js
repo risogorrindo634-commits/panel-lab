@@ -1168,7 +1168,7 @@ function previousLayout(spec,definitions,get){
       !['version','release','design','primary','task'].every(k=>old[k]===spec[k]))continue
    const entry=get(old.key)
    // 证据缺口不能跳过，以免展示更早且无关的方向。
-   if(!entry?.run.verified||entry.run.stop||entry.run.study!==old.study||!old.audit)return null
+   if(old.exclusion||!entry?.run.verified||entry.run.stop||entry.run.study!==old.study||!old.audit)return null
    return entry
  }
  return null
@@ -1214,14 +1214,14 @@ function windowRecall(item){
  const labels=known?healthLabels(known):Object.fromEntries(windowPlan(spec).design.map(([k,t])=>[k,t]))
  const hits=links.hits.map(h=>memoryArticle({...h,r:byKey.get(h.key)})).join('')
  const n=note.use===null?'未登记是否采用':note.use.length?'明确采用 '+note.use.length+' 组对照':'明确未采用'
- const status=run.stop?'已中止':run.verified?'整批已核验':'整批尚未核验'
+ const status=spec.exclusion?'不参与选优':run.stop?'已中止':run.verified?'整批已核验':'整批尚未核验'
  return '<div class="rh rm">'+header+trail+
    '<section class="paper rh-section rm-lead">'+healthPanelTitle('01',title,back)+
    '<p class="rm-question">检索时有 '+note.visible+' 轮五窗记录，找到 '+links.matches+' 轮相关证据，'+n+'。</p>'+
    '<p>检索按提案的配置和对照匹配，下面的结论来自各自原始轮次，不计为这个窗口的新发现。</p>'+
    '<div class="rm-sources">'+hits+'</div></section>'+
    '<section class="paper rh-section rm-lead">'+healthPanelTitle('02','这次实际采用了什么',a('pwm/window-study/'+spec.key,'查看执行矩阵 →'))+
-   memoryUse(spec,run,byKey,labels)+priorEvidence(spec,run,labels)+'<p class="rh-foot">'+status+' · '+
+   (spec.exclusion?windowMain(item):memoryUse(spec,run,byKey,labels)+priorEvidence(spec,run,labels))+'<p class="rh-foot">'+status+' · '+
    a('decisions/window-study/'+spec.key,'核对研究取舍')+'　'+a('system-monitor/'+spec.key,'系统监控')+'</p>'+
    details('核对检索和提案','<p>检索摘要 '+code(note.retrieval)+'</p><p>提案摘要 '+code(spec.proposal)+'</p>'+
    ext(repo+'/blob/main/doc/research/memory.md','登记与核对方法'))+'</section></div>'
@@ -1781,7 +1781,7 @@ function healthEvents(main){
  })
 }
 
-const systemCatalog={"designs":[{"contrasts":[["R","U"],["L","D"],["R","L"],["U","D"],["R","C"],["C","AV"],["R","AV"],["R","J"],["R","E"],["R","U","L","D"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_local_scaled","R","相对四周均值，按个人波动缩放"],["pwm_volume_total","AV","仅四周总量"],["pwm_local_plain","U","相对四周均值，不缩放"],["pwm_lag_scaled","L","相对上周，按个人波动缩放"],["pwm_lag_plain","D","相对上周，不缩放"],["pwm_context","C","总量加波动与出席信息，不含偏差"]],"key":"rhythm","primary":"pwm_local_scaled"},{"contrasts":[["RT","RG"],["RB","RD"],["RT","RB"],["RG","RD"],["RD","RW"],["RD","AV"],["RW","AV"],["RT","RD"],["RT","AV"],["RT","J"],["RT","E"],["RT","RG","RB","RD"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_return_both","RT","历史回访间隔和当前等待偏置"],["pwm_volume_total","AV","仅四周总量"],["pwm_return_duration","RG","仅历史间隔长度"],["pwm_return_risk","RB","仅当前等待偏置"],["pwm_return_days","RD","保留日序，不加间隔或等待偏置"],["pwm_return_bag","RW","周内忽略日期，仅保留每日数量集合"]],"key":"cadence","primary":"pwm_return_both"},{"contrasts":[["ZL","ZG"],["ML","MG"],["ZL","AV"],["ZL","ZR"],["ZL","ML"],["ZG","MG"],["ZG","AV"],["ZR","ZG"],["ZL","J"],["ZL","E"],["ZL","ZG","ML","MG"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_projection_local","ZL","按正负方向投影到原组"],["pwm_volume_total","AV","仅四周总量"],["pwm_projection_shared","ZG","各组投影取均值广播"],["pwm_projection_magnitude","ML","绝对偏差投影到原组"],["pwm_projection_magnitude_shared","MG","绝对偏差投影取均值广播"],["pwm_projection_rotated","ZR","保留方向，循环错置一组"]],"key":"projection","primary":"pwm_projection_local"},{"contrasts":[["PS","PX"],["BS","BX"],["PS","BS"],["PX","BX"],["PS","PA"],["PA","AV"],["PX","AV"],["PS","AV"],["PS","J"],["PS","E"],["PS","PX","BS","BX"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_align_same","PS","最近四周每天查询此前八周同一位置"],["pwm_volume_total","AV","仅四周总量"],["pwm_align_shift","PX","历史日位逐周错开"],["pwm_align_all","PA","可见此前八周全部出席日"],["pwm_align_binary_same","BS","同一日位，仅保留活跃与周龄"],["pwm_align_binary_shift","BX","逐周错位，仅保留活跃与周龄"]],"key":"weekalign","primary":"pwm_align_same"},{"contrasts":[["TH","TC"],["LH","LC"],["TH","LH"],["TC","LC"],["TH","TW"],["TW","AV"],["TC","TW"],["LC","TW"],["TH","AV"],["TH","J"],["TH","E"],["TH","TC","LH","LC"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_boundary_half_step","TH","减半边界与严格指示"],["pwm_volume_total","AV","仅四周总量"],["pwm_boundary_half_smooth","TC","减半边界，无严格指示"],["pwm_boundary_level_step","LH","当前水平与严格指示"],["pwm_boundary_level_smooth","LC","当前水平，无严格指示"],["pwm_boundary_windows","TW","只给滑动四周总量和可见性"]],"key":"boundary","primary":"pwm_boundary_half_step"}],"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]],["vk_lsvd","disjoint_targets",[12,16,20]],["vk_lsvd","recent",[17,18,19,20]],["vk_lsvd","capacity",[20]]],"selections":[{"decision":{"better_than_dense":[],"feedback_sha256":"9557c8c4ddc4f499e8a1b88d1726912ce8c2c2c4d6f305ffcfd69f2b4a9117e7","missing":[],"next_trial":null,"registrable":false,"selected":"dense","training_authorized":false},"members":["y9","y3","y4"],"sha256":"56ea93d838492e41607215694ec6fb50183a54bf146d94352b9d9fbaf6d675c8"}],"studies":[{"audit":"74d7f100ec93662556d394790dfe00d02fcb7d0db0ba0cc90443ce395b2ac65e","design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","memory":{"retrieval":"549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f","use":null,"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"},{"audit":"30a187225dab124540ed178b20499892b0b1d05d473c6ec35263df6fc861ccc2","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y3","memory":{"retrieval":"8509ff6a4bc2f9bbaf10df69df2da46ab62de28f3a0806212f62abecf26ed3fe","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":2,"primary":"pwm_volume_delta1","proposal":"2323c9f58cc87ce3aa69d74f23d70e22d696c720b1543ed3b2694b4652447aed","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"3eaa2473dae6d809f58113b650686efb070543708de3a375875556af1ebc1448","task":"drop_50","version":"1.6"},{"audit":"81bc2089b160f392a95351fe5aba5d642c3eb04ed6891dcf31feb7c8a29dc963","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y4","memory":{"retrieval":"53fdf4ff35e2f912fca402c0ab75332fb16eb5daad0c2345c3c51c4290d350a5","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":3,"primary":"pwm_volume_delta1","proposal":"7e8e2679bb10a6db1aec7cdf0c4fff23961338ee138ba65cf9d8a3c7e8aaab79","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"cca57a841a8b8df30184d4619e504a3e7898a6f3357e0023cfbf171315796393","task":"drop_50","version":"1.6"},{"audit":"26337aeccc3f5e2e85b548fcd2af535f1037af28012e802cf999e750ca05e1e3","design":"rhythm","diagnostic_until":0,"interval":300,"key":"y9r","memory":{"retrieval":"714456ea9dd277d37defc19d82ef11e072d6fa8a3b5bf734935c04247ca79c4b","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_local_scaled","proposal":"24ff8eebf343497a79b155cb0c7dc3af3f86cd84f89a9fdf2ffaabb0b98d76d7","release":"2dfb5fd8c42f49bbd208684707a54f6441f89514","study":"17c9e19fc7ac1f4fe936cf0977dd02bbc7428f3bfdd85dae24a054432d134936","task":"drop_50","version":"1.6"},{"audit":"5199dcad0372ffbe9ad742d02f23fbc61ee3919a43ecdac64ddbdcee1232d9a1","design":"weekpair","diagnostic_until":0,"interval":300,"key":"vc","memory":null,"pools":[8,8],"prep":6,"primary":"pwm_volume_delta1","proposal":"57661833d0a5e77ab6a2f5d4d28b8c4c8337e03d809c8ee14d1e527cc32951f6","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"9b2e0c291b2d94ef282c9c86d27b764fe0abe45570d13c61ccaebc39f565dc64","task":"drop_50","version":"1.6"},{"audit":"da503559698cb347e077e9ff110425534f51020552ae8e7a4b19f7b2bd59ff41","design":"cadence","diagnostic_until":0,"interval":300,"key":"y9c","memory":{"retrieval":"1dcfcc197dab34d836764da05a79858c70979a4649f431b379252e8c52315368","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_return_both","proposal":"39de2c8d55cb335362e23ecd7001e4f4611702fea5ee8e8059bfdbb10796a673","release":"773ac66d3d3725c619e1ba0d6b65d0ab68ddb346","study":"ff615e238121f1da8683b517ccfdb7b5c0faca1536042f95b0c9e06c3c683ec3","task":"drop_50","version":"1.6"},{"audit":"fb4b7f081c76651caef50df63fdf1462ea1d50a29519214d1972253af02f6fcb","design":"projection","diagnostic_until":0,"interval":300,"key":"y9z","memory":{"retrieval":"b07b0b410697b67a37db63df48f1b55181dadce8988009ca017272e4095f9f0d","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_projection_local","proposal":"a6dc7d2f563b7d07f71c887958a2629f58ab99cddc364d379788a02196d11aa8","release":"b223ff76ad0cf825d4cbf1f020c09a42930496a3","study":"f65929d1ac3a2fdab69c7ee41fb98819c35d9df822185c0c8fa86177cfe81bc1","task":"drop_50","version":"1.6"},{"audit":"c78afed1c1b0103e1202e311144b5b897776c9c76bb3eceaf0230fb607622e55","design":"weekalign","diagnostic_until":0,"interval":300,"key":"y9p","memory":{"retrieval":"4323b22b6ed46de75d3479143e73eefe8ed4889f29934b82be04283c02416f14","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_align_same","proposal":"f91e356f609b007c9bbd523674260311a35f742db469adea79f18cd0c28208d5","release":"9d1554c453227e38ea0793b83a168bc50806c21f","study":"2fe19fbdf8c8297303b63cd1b5b5b4a4ac4aa8697d8fca17388c64e15bfd8562","task":"drop_50","version":"1.6"},{"audit":"6869a7cfee688f963c8a433171c4a6af9ff0b8969b3b256023fb2269cb0d8f8e","design":"boundary","diagnostic_until":0,"interval":300,"key":"y9t","memory":{"retrieval":"56f90ce3d12f4b40ac2d39ed28587f5c6ecb4f4ac7fa088e6eab81fb1baaf03a","use":[],"visible":15},"pools":[6,8],"prep":0,"primary":"pwm_boundary_half_step","proposal":"c960f0fc77e9e0abcee30df944da5be0c81585f0c2b40ccbf7398e81572abd50","release":"0d5d4be2d1692085d4025a133345e8fbb8112c5e","study":"5705fab6daf00fb9672a96edcd2440d66e18b8873e36849729d0cb7c2bc85831","task":"drop_50","version":"1.6"},{"audit":null,"design":"boundary","diagnostic_until":0,"interval":300,"key":"vt","memory":{"retrieval":"81848254d7c1da6130c69cc9eca42a41a823bcf23e41111bcf4fa81806444b8e","use":[],"visible":15},"pools":[6,8],"prep":6,"primary":"pwm_boundary_half_step","proposal":"b07f0e17100df2a61649c1b5b5519f49461413c8f948d02b84ea329b71d819cf","release":"0d5d4be2d1692085d4025a133345e8fbb8112c5e","same_window_as":"vc","study":"36673b38b8234dabac6c4954f80bf7d7f584ad9ae8873be545b007de5766ccec","task":"drop_50","version":"1.6"}]};
+const systemCatalog={"designs":[{"contrasts":[["R","U"],["L","D"],["R","L"],["U","D"],["R","C"],["C","AV"],["R","AV"],["R","J"],["R","E"],["R","U","L","D"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_local_scaled","R","相对四周均值，按个人波动缩放"],["pwm_volume_total","AV","仅四周总量"],["pwm_local_plain","U","相对四周均值，不缩放"],["pwm_lag_scaled","L","相对上周，按个人波动缩放"],["pwm_lag_plain","D","相对上周，不缩放"],["pwm_context","C","总量加波动与出席信息，不含偏差"]],"key":"rhythm","primary":"pwm_local_scaled"},{"contrasts":[["RT","RG"],["RB","RD"],["RT","RB"],["RG","RD"],["RD","RW"],["RD","AV"],["RW","AV"],["RT","RD"],["RT","AV"],["RT","J"],["RT","E"],["RT","RG","RB","RD"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_return_both","RT","历史回访间隔和当前等待偏置"],["pwm_volume_total","AV","仅四周总量"],["pwm_return_duration","RG","仅历史间隔长度"],["pwm_return_risk","RB","仅当前等待偏置"],["pwm_return_days","RD","保留日序，不加间隔或等待偏置"],["pwm_return_bag","RW","周内忽略日期，仅保留每日数量集合"]],"key":"cadence","primary":"pwm_return_both"},{"contrasts":[["ZL","ZG"],["ML","MG"],["ZL","AV"],["ZL","ZR"],["ZL","ML"],["ZG","MG"],["ZG","AV"],["ZR","ZG"],["ZL","J"],["ZL","E"],["ZL","ZG","ML","MG"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_projection_local","ZL","按正负方向投影到原组"],["pwm_volume_total","AV","仅四周总量"],["pwm_projection_shared","ZG","各组投影取均值广播"],["pwm_projection_magnitude","ML","绝对偏差投影到原组"],["pwm_projection_magnitude_shared","MG","绝对偏差投影取均值广播"],["pwm_projection_rotated","ZR","保留方向，循环错置一组"]],"key":"projection","primary":"pwm_projection_local"},{"contrasts":[["PS","PX"],["BS","BX"],["PS","BS"],["PX","BX"],["PS","PA"],["PA","AV"],["PX","AV"],["PS","AV"],["PS","J"],["PS","E"],["PS","PX","BS","BX"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_align_same","PS","最近四周每天查询此前八周同一位置"],["pwm_volume_total","AV","仅四周总量"],["pwm_align_shift","PX","历史日位逐周错开"],["pwm_align_all","PA","可见此前八周全部出席日"],["pwm_align_binary_same","BS","同一日位，仅保留活跃与周龄"],["pwm_align_binary_shift","BX","逐周错位，仅保留活跃与周龄"]],"key":"weekalign","primary":"pwm_align_same"},{"contrasts":[["TH","TC"],["LH","LC"],["TH","LH"],["TC","LC"],["TH","TW"],["TW","AV"],["TC","TW"],["LC","TW"],["TH","AV"],["TH","J"],["TH","E"],["TH","TC","LH","LC"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_boundary_half_step","TH","减半边界与严格指示"],["pwm_volume_total","AV","仅四周总量"],["pwm_boundary_half_smooth","TC","减半边界，无严格指示"],["pwm_boundary_level_step","LH","当前水平与严格指示"],["pwm_boundary_level_smooth","LC","当前水平，无严格指示"],["pwm_boundary_windows","TW","只给滑动四周总量和可见性"]],"key":"boundary","primary":"pwm_boundary_half_step"}],"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]],["vk_lsvd","disjoint_targets",[12,16,20]],["vk_lsvd","recent",[17,18,19,20]],["vk_lsvd","capacity",[20]]],"selections":[{"decision":{"better_than_dense":[],"feedback_sha256":"9557c8c4ddc4f499e8a1b88d1726912ce8c2c2c4d6f305ffcfd69f2b4a9117e7","missing":[],"next_trial":null,"registrable":false,"selected":"dense","training_authorized":false},"members":["y9","y3","y4"],"sha256":"56ea93d838492e41607215694ec6fb50183a54bf146d94352b9d9fbaf6d675c8"}],"studies":[{"audit":"74d7f100ec93662556d394790dfe00d02fcb7d0db0ba0cc90443ce395b2ac65e","design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","memory":{"retrieval":"549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f","use":null,"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"},{"audit":"30a187225dab124540ed178b20499892b0b1d05d473c6ec35263df6fc861ccc2","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y3","memory":{"retrieval":"8509ff6a4bc2f9bbaf10df69df2da46ab62de28f3a0806212f62abecf26ed3fe","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":2,"primary":"pwm_volume_delta1","proposal":"2323c9f58cc87ce3aa69d74f23d70e22d696c720b1543ed3b2694b4652447aed","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"3eaa2473dae6d809f58113b650686efb070543708de3a375875556af1ebc1448","task":"drop_50","version":"1.6"},{"audit":"81bc2089b160f392a95351fe5aba5d642c3eb04ed6891dcf31feb7c8a29dc963","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y4","memory":{"retrieval":"53fdf4ff35e2f912fca402c0ab75332fb16eb5daad0c2345c3c51c4290d350a5","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":3,"primary":"pwm_volume_delta1","proposal":"7e8e2679bb10a6db1aec7cdf0c4fff23961338ee138ba65cf9d8a3c7e8aaab79","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"cca57a841a8b8df30184d4619e504a3e7898a6f3357e0023cfbf171315796393","task":"drop_50","version":"1.6"},{"audit":"26337aeccc3f5e2e85b548fcd2af535f1037af28012e802cf999e750ca05e1e3","design":"rhythm","diagnostic_until":0,"interval":300,"key":"y9r","memory":{"retrieval":"714456ea9dd277d37defc19d82ef11e072d6fa8a3b5bf734935c04247ca79c4b","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_local_scaled","proposal":"24ff8eebf343497a79b155cb0c7dc3af3f86cd84f89a9fdf2ffaabb0b98d76d7","release":"2dfb5fd8c42f49bbd208684707a54f6441f89514","study":"17c9e19fc7ac1f4fe936cf0977dd02bbc7428f3bfdd85dae24a054432d134936","task":"drop_50","version":"1.6"},{"audit":"5199dcad0372ffbe9ad742d02f23fbc61ee3919a43ecdac64ddbdcee1232d9a1","design":"weekpair","diagnostic_until":0,"interval":300,"key":"vc","memory":null,"pools":[8,8],"prep":6,"primary":"pwm_volume_delta1","proposal":"57661833d0a5e77ab6a2f5d4d28b8c4c8337e03d809c8ee14d1e527cc32951f6","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"9b2e0c291b2d94ef282c9c86d27b764fe0abe45570d13c61ccaebc39f565dc64","task":"drop_50","version":"1.6"},{"audit":"da503559698cb347e077e9ff110425534f51020552ae8e7a4b19f7b2bd59ff41","design":"cadence","diagnostic_until":0,"interval":300,"key":"y9c","memory":{"retrieval":"1dcfcc197dab34d836764da05a79858c70979a4649f431b379252e8c52315368","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_return_both","proposal":"39de2c8d55cb335362e23ecd7001e4f4611702fea5ee8e8059bfdbb10796a673","release":"773ac66d3d3725c619e1ba0d6b65d0ab68ddb346","study":"ff615e238121f1da8683b517ccfdb7b5c0faca1536042f95b0c9e06c3c683ec3","task":"drop_50","version":"1.6"},{"audit":"fb4b7f081c76651caef50df63fdf1462ea1d50a29519214d1972253af02f6fcb","design":"projection","diagnostic_until":0,"interval":300,"key":"y9z","memory":{"retrieval":"b07b0b410697b67a37db63df48f1b55181dadce8988009ca017272e4095f9f0d","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_projection_local","proposal":"a6dc7d2f563b7d07f71c887958a2629f58ab99cddc364d379788a02196d11aa8","release":"b223ff76ad0cf825d4cbf1f020c09a42930496a3","study":"f65929d1ac3a2fdab69c7ee41fb98819c35d9df822185c0c8fa86177cfe81bc1","task":"drop_50","version":"1.6"},{"audit":"c78afed1c1b0103e1202e311144b5b897776c9c76bb3eceaf0230fb607622e55","design":"weekalign","diagnostic_until":0,"interval":300,"key":"y9p","memory":{"retrieval":"4323b22b6ed46de75d3479143e73eefe8ed4889f29934b82be04283c02416f14","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_align_same","proposal":"f91e356f609b007c9bbd523674260311a35f742db469adea79f18cd0c28208d5","release":"9d1554c453227e38ea0793b83a168bc50806c21f","study":"2fe19fbdf8c8297303b63cd1b5b5b4a4ac4aa8697d8fca17388c64e15bfd8562","task":"drop_50","version":"1.6"},{"audit":"6869a7cfee688f963c8a433171c4a6af9ff0b8969b3b256023fb2269cb0d8f8e","design":"boundary","diagnostic_until":0,"interval":300,"key":"y9t","memory":{"retrieval":"56f90ce3d12f4b40ac2d39ed28587f5c6ecb4f4ac7fa088e6eab81fb1baaf03a","use":[],"visible":15},"pools":[6,8],"prep":0,"primary":"pwm_boundary_half_step","proposal":"c960f0fc77e9e0abcee30df944da5be0c81585f0c2b40ccbf7398e81572abd50","release":"0d5d4be2d1692085d4025a133345e8fbb8112c5e","study":"5705fab6daf00fb9672a96edcd2440d66e18b8873e36849729d0cb7c2bc85831","task":"drop_50","version":"1.6"},{"audit":null,"design":"boundary","diagnostic_until":0,"exclusion":"cutoff_and_device","interval":300,"key":"vt","memory":{"retrieval":"81848254d7c1da6130c69cc9eca42a41a823bcf23e41111bcf4fa81806444b8e","use":[],"visible":15},"pools":[6,8],"prep":6,"primary":"pwm_boundary_half_step","proposal":"b07f0e17100df2a61649c1b5b5519f49461413c8f948d02b84ea329b71d819cf","release":"0d5d4be2d1692085d4025a133345e8fbb8112c5e","same_window_as":"vc","study":"36673b38b8234dabac6c4954f80bf7d7f584ad9ae8873be545b007de5766ccec","task":"drop_50","version":"1.6"}]};
 const workPlan={"engineering":[{"needs":"stage_feedback","since":"2026-12-21T01:57:22Z","state":"checking","work":"next_pretrain"},{"needs":"equivalence","since":"2026-12-21T01:57:22Z","state":"investigating","work":"input_preparation"},{"needs":"matched_evaluation","since":"2026-12-21T01:57:22Z","state":"blocked","work":"tree_reference"}],"experiments":[{"condition":"parallel_question","dataset":"vk_lsvd","design":"boundary","index":9,"scope":"v1","weeks":[20]},{"condition":"transfer","dataset":"yambda_5b","design":"next_full","index":null,"scope":"y1","version":"1.7","weeks":[19]},{"condition":"backup","dataset":"yambda_5b","design":"analog","index":null,"scope":"y9","version":"1.7","weeks":[11,12,13,14,15,16,17,18,19]},{"condition":"backup","dataset":"yambda_5b","design":"query","index":null,"scope":"y9","version":"1.7","weeks":[11,12,13,14,15,16,17,18,19]},{"condition":"backup","dataset":"yambda_5b","design":"survival","index":null,"scope":"y9","version":"1.7","weeks":[11,12,13,14,15,16,17,18,19]}],"reviewed":"2026-12-21T05:44:23Z","schema":1,"task":"drop_50","version":"1.6"};
 // 04 §4、07 §5.4。工程状态只读工作计划，派发计数只读已核验的窗口快照。
 const workLabels={
@@ -1848,6 +1848,7 @@ function processNow(state){
   <div class="work-note">${badge(status[stage],stage==='failed'?'bad':stage==='verified'?'good':'warn')}
   <span>执行快照 · 北京时间 ${stamp0}</span></div>
   <h2>${safe(windowTitle(spec))}</h2><p>${safe(windowQuestion(spec))}</p>
+  ${spec.exclusion?windowMain(item):''}
   <div class="work-stats">
    ${box('已启动',q.started,`预留 ${q.reserved} · 排队 ${q.queued}`)}
    ${box('已结算',`${q.settled+q.failed} / ${run.rows.length}`,`含失败 ${q.failed} · ${num(q.cost,2)} 卡时`)}
@@ -1923,7 +1924,7 @@ function healthWindowRound(item,number,identity){
  const valid=checks?.length&&tags[2]===(initial?'VD':mechanism.candidate)&&
    checks.every(k=>tags.includes(k)&&contrasts.some(p=>p.length===2&&p[0]===tags[2]&&p[1]===k))
  const test=valid?checks.map(k=>[primary,arms[tags.indexOf(k)]]):[]
- const verified=!!(valid&&steps&&run.verified&&!run.stop&&spec.audit&&run.queries===0&&run.predictions===0)
+ const verified=!!(valid&&!spec.exclusion&&steps&&run.verified&&!run.stop&&spec.audit&&run.queries===0&&run.predictions===0)
  const outcome=verified?windowOutcome(item):null
  const reviewed=!!outcome&&['keep','end','check'].includes(outcome[0])&&
     (initial?outcome[0]!=='check':!!windowAdvice(item))
@@ -1934,7 +1935,7 @@ function healthWindowRound(item,number,identity){
  const note={hypothesis:topic,method,test,stop,previous:[],action,reviewed}
  return {...run,window:spec,key:spec.key,scope,number,arms,tags,primary,tag:tags[2],configs,topic,registeredTopic:topic,
    family:direction,title:mechanism?.label??(initial?'总量与单周变化':'待核对方案'),question:windowQuestion(spec),
-   steps,bound:!!(steps&&spec.audit),audited:reviewed,decision,note,hypothesis:topic,treeDelta:null,replication:null}
+   steps,bound:!!(steps&&spec.audit&&!spec.exclusion),audited:reviewed,decision,note,hypothesis:topic,treeDelta:null,replication:null}
 }
 
 // 顶层按数据集分别编号。原五窗的登记序列保持不变，容量核对不占研究轮次。
@@ -2011,13 +2012,14 @@ const systemMonitor=(()=>{
      last=row
    }
  }
- function audit(rows,capacity=false){
+ function audit(rows,capacity=false,excluded=false){
+   assert(!(capacity&&excluded))
    return rows.map(r=>{
-     const values=capacity?[r.card_hours]:[r.card_hours,r.val_auc,r.val_ap]
+     const values=capacity||excluded?[r.card_hours]:[r.card_hours,r.val_auc,r.val_ap]
      const bytes=new Uint8Array(values.length*8),view=new DataView(bytes.buffer)
      values.forEach((x,i)=>view.setFloat64(8*i,x))
      const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
-     return capacity?['capacity',r.arm,r.seed,r.receipt,r.expected_steps,hex]:
+     return capacity||excluded?[excluded?'excluded':'capacity',r.arm,r.seed,r.receipt,r.expected_steps,hex]:
        [r.arm,r.seed,r.receipt,r.expected_steps,r.parameters,r.peak_bytes,hex]
    })
  }
@@ -2087,7 +2089,9 @@ const systemMonitor=(()=>{
      const design=plan(definitions,plans,spec).design
      assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
      const capacity=studyWindow(definitions,spec)[1]==='capacity'
-     checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity)
+     const excluded=Object.hasOwn(spec,'exclusion')
+     assert(!excluded||(!capacity&&spec.exclusion==='cutoff_and_device'))
+     checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity||excluded)
      if(was){
        const order={queued:0,reserved:1,started:2,settled:3,failed:3}
        assert(!was.progress.stop||run.stop)
@@ -2095,7 +2099,7 @@ const systemMonitor=(()=>{
      }
      const end=Date.parse(run.date)/1000,prep=data.preparations[spec.prep]
      assert(prep?.[2]==='done'&&end>=prep[1]&&end<=data.at&&new Date(end*1000).toISOString().replace('.000','')===run.date)
-     if(run.verified)assert(await sha(JSON.stringify(audit(run.rows,capacity)))===spec.audit)
+     if(run.verified)assert(await sha(JSON.stringify(audit(run.rows,capacity,excluded)))===spec.audit)
      list(b.pools,spec.pools.length)
      b.pools.forEach((rows,j)=>{
        const cut=spec.diagnostic_until, oldRows=was?.pools[j]??[]
@@ -2202,7 +2206,7 @@ const systemMonitor=(()=>{
    for(const k of set.members){
      const i=definitions.studies.findIndex(s=>s.key===k), spec=definitions.studies[i]
      const run=data.batches[i]?.progress
-     if(!run?.verified||run.stop)return null
+     if(!run?.verified||run.stop||spec.exclusion)return null
      const [dataset,kind,weeks]=definitions.preparations[spec.prep]
      assert(spec.audit&&run.study===spec.study&&kind!=='capacity')
      const scope=[dataset,weeks.at(-1),spec.version,spec.release,spec.task,spec.design,spec.primary]
@@ -2377,7 +2381,7 @@ function sysQueue(item){
 }
 // 04 §4。沿用冻结的配对与交互项，不给切换后的窗口借用老样本的步数、参数量或强树。
 function windowPairs(run,design,spec){
- if(!run.verified||run.stop)return ''
+ if(!run.verified||run.stop||spec.exclusion)return ''
  const origin=windowPlan(spec)
  const trial={info:run,design,contrasts:origin.contrasts}
  const pairs=pairedRows(trial)
@@ -2394,7 +2398,7 @@ function windowPairs(run,design,spec){
 // 04 §4。总览和明细使用同一组预登记配对，不能用当前已结束的几项提前选优。
 function windowAdvice(item){
  const {spec,run}=item,mechanism=windowMechanism(spec)
- if(!run.verified||run.stop||item.capacity||!mechanism)return null
+ if(!run.verified||run.stop||item.capacity||spec.exclusion||!mechanism)return null
  const plan=windowPlan(spec),design=plan.design
  const {candidate}=mechanism
  const checks=[...mechanism.checks,'E','J']
@@ -2415,6 +2419,9 @@ function windowAdvice(item){
 }
 function windowMain(item){
  const {run,spec}=item
+ if(spec.exclusion)return tip('只保留执行与成本记录',
+   '观看时长包含重复观看，尚未核清每周截止时的可见值。本批另有设备独占异常。保留原问题与结算，不展示成绩、不选模型，不支持也不排除该假设。'+
+   a('benchmark/vk_lsvd/train_holdout','查看标签与后续核查 →'))
  if(!run.verified||run.stop)return ''
  if(item.capacity){
    const max=Math.max(...run.rows.map(r=>r.card_hours))
@@ -2457,6 +2464,7 @@ function windowOutcome(item){
    const state=overdue(run)?'进度已过期':q.started?'执行中':q.reserved?'已预留':q.queued?'等待领取':'核验中'
    return ['running',state,'已结算 '+(q.settled+q.failed)+' / '+run.rows.length+' 项']
  }
+ if(spec.exclusion)return ['check','不参与选优','时点待核，设备独占异常']
  if(item.capacity)return ['check','已核对容量','仅核对时限与成本']
  if(!windowMechanism(spec)){
    const set=systemMonitor.selection(monitorData,systemCatalog,spec.key)
@@ -2521,17 +2529,17 @@ function windowPage(k){
  const {spec,run}=item
  const weeks=systemCatalog.preparations[spec.prep][2]
  const design=windowPlan(spec).design
- const scored=run.verified&&!item.capacity
+ const scored=run.verified&&!item.capacity&&!spec.exclusion
  const matrix=design.map(([arm,label,desc])=>{
    const rows=run.rows.filter(r=>r.arm===arm)
    return [`<b>${safe(label)}</b> · ${safe(desc)}`,...rows.map(r=>scored?
-     num(r.val_auc)+' / '+num(r.val_ap):item.capacity&&run.verified?num(r.card_hours,4):pilotState[r.state]),
+     num(r.val_auc)+' / '+num(r.val_ap):(item.capacity||spec.exclusion)&&run.verified?num(r.card_hours,4):pilotState[r.state]),
      rows.some(r=>r.card_hours!=null)?num(rows.reduce((s,r)=>s+(r.card_hours??0),0),3):'—']
  })
- const base=item.capacity?'本批只核对单窗训练的时限与成本，保留全人群、完整观测期和预登记步数。不发布模型分数。':
+ const base=spec.exclusion?'本批保留登记、假设与各次训练的实际消耗，效果证据不足。':item.capacity?'本批只核对单窗训练的时限与成本，保留全人群、完整观测期和预登记步数。不发布模型分数。':
    spec.same_window_as?'只复用全人群末窗的训练视图。另行登记并完整训练全部对照，容量核对成绩不参与比较。仅比较本批留出结果，不替代多窗选优或跨期强树判定。':
    '窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。当前快照缺少该范围的配对强树，暂不报告对树收益。'
- const contrasts=scored?windowPairs(run,design,spec):run.verified?'':tip('只显示执行进度',
+ const contrasts=scored?windowPairs(run,design,spec):run.verified||spec.exclusion?'':tip('只显示执行进度',
    '完整回传核验前不展示任何单次指标。失败尝试的结算卡时计入成本。')
  return `<section class="sys">${intro('用户状态演化模型 · 训练内留出','窗口复验',base)}
  ${sysTabs('pwm/window-study',item)}
@@ -2768,7 +2776,7 @@ function windowDecision(key){
    <p>${windowOrigin(spec)}　${prior}</p>`:
    `<p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
    <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>`
- const summary=run.verified?windowPairs(run,design,spec):tip(run.stop?'执行已停止':'等待整批证据',
+ const summary=spec.exclusion?'只核对训练步骤、执行回执和结算。':run.verified?windowPairs(run,design,spec):tip(run.stop?'执行已停止':'等待整批证据',
    '已结算 '+(q.settled+q.failed)+' 项，失败 '+q.failed+' 项。完整指标核对之前不据此取舍。')
  return `<section class="sys">${intro('窗口复验 · '+windowTitle(spec),'决策回放',introText)}
  <h2>当时的问题</h2>
@@ -2776,7 +2784,7 @@ function windowDecision(key){
  <p>本批提案摘要 ${code(spec.proposal)} · 种子 ${seeds.join('、')}</p>
  ${windowMain({spec,run})}
  ${windowSelection(key)}
- ${details('展开执行证据与限制',summary+sub('只记录执行端已核验的训练内留出结果。选窗决定不改变正式判定、晋级或设备调度。'))}
+ ${details('展开执行证据与限制',summary+(spec.exclusion?'':sub('只记录执行端已核验的训练内留出结果。选窗决定不改变正式判定、晋级或设备调度。')))}
  <p>${a('timeline/window-study/'+spec.key,'查看这一批的逐项记录 →')}　${a('system-monitor/'+spec.key,'系统监控 →')}</p></section>`
 }
 
@@ -2845,7 +2853,7 @@ const researchBenchmark=(()=>{
    const [dataset,layout,weeks]=prep
    if(layout==='capacity'||!run||spec.study!==run.study)return null
    const main=means?.find(x=>x.arm===spec.primary),e=means?.find(x=>x.arm==='joint_E')
-   const ok=training(run)&&!!spec.audit&&scores(main)&&scores(e)&&means.every(scores)&&
+   const ok=!spec.exclusion&&training(run)&&!!spec.audit&&scores(main)&&scores(e)&&means.every(scores)&&
      new Set(means.map(x=>x.arm)).size===means.length
    const label=({dense:'连续',disjoint_targets:'错开目标周',recent:'最近',single:'独立末窗'})[layout]||'单独登记'
    const name=label+' · '+weeks.length+' 窗'+(mechanism?' · '+mechanism:'')
@@ -2854,7 +2862,7 @@ const researchBenchmark=(()=>{
      metrics:ok?{auc:main.auc,ap:main.ap}:null,
      fixed:ok?{auc:main.auc-e.auc,ap:main.ap-e.ap}:null,tree:null,
      steps:ok?run.rows[0].expected_steps:null,arms:ok?means:null,
-     reason:ok?'':run.stop?'已停止':'待整批核验'}
+     reason:ok?'':spec.exclusion?'证据不足，仅保留成本':run.stop?'已停止':'待整批核验'}
    return {id:spec.key,dataset,task:spec.task,contract:spec.version,phase:'train_holdout',name,weeks,
      holdout:weeks.at(-1),date:run.date,seed_count:3,points:[point]}
  }
@@ -2944,22 +2952,30 @@ function bmOrigin(music){
  const paper=music?'https://arxiv.org/html/2505.22238v1#S4':'https://arxiv.org/pdf/2602.04567#page=3'
  const data='https://huggingface.co/datasets/'+(music?'yandex/yambda':'deepvk/VK-LSVD')
  const original=music?
-  '用收听和喜欢两类信号，评估能否为用户找对歌曲、排好顺序。数据卡写的是播放超过一半，本项目包含恰好一半。':
-  '作者用观看超过 10 秒作为一种推荐模型的正信号，还介绍了为新视频寻找 100 位用户的冷启动任务。'
+  '作者用有效收听与喜欢评估歌曲排序。数据卡写的是播放超过一半，公开 SANSA 实现与本项目均包含恰好一半。':
+  '作者以观看超过 10 秒训练一种推荐基线，另用点赞或打开评论且未点踩研究相似度，并介绍了为新视频寻找 100 位用户的任务。'
  return `<div class="bm-origin">
   <div><b>数据集作者研究什么</b><p>${original}</p>
-    <div class="bm-sources">${ext(data,'Hugging Face 数据卡')}${ext(paper,'作者论文')}</div></div>
+    <div class="bm-sources">${ext(data,'Hugging Face 数据卡')}${ext(paper,'作者论文')}
+    ${music?ext(data+'/blob/main/benchmarks/yambda/constants.py','阈值')+ext(data+'/blob/d1acfaacb42fc90aca0f836be3ed7f0e2a86a12d/benchmarks/models/sansa/main.py','基线代码'):ext(paper.replace('page=3','page=4'),'反馈组合的用途')}</div></div>
   <div><b>项目拟新增的任务 · 尚无成绩</b>
-   <p>未来 4 周是否完全没有有效${music?'收听':'观看'}？过去 12 周未${music?'标记喜欢':'点赞'}的用户，未来 4 周是否会${music?'标记喜欢':'点赞'}？</p>
+   <p>${music?'未来 4 周是否完全没有有效收听？过去 12 周未标记喜欢，未来 4 周是否会标记喜欢？撤销操作不算新的喜欢。':
+   '先验证下一周是否接触新视频。只用首次交互记录，不依赖累计观看时长。过去 12 周未点赞、未来 4 周是否点赞，以及未来 4 周是否完全没有有效观看，均待核实时间边界。'}</p>
    <div class="bm-sources">${ext(repo+'/blob/main/doc/research/benchmark.md#预训练复用方案','预训练与分任务微调方案')}</div>
   </div></div>`
+}
+function bmCaveat(d,task){
+ if(d.key!=='vk_lsvd'||task!=='drop_50')return ''
+ return `<aside class="bm-caveat"><strong>时间边界待核实</strong>
+  <p>同一用户和视频只有一条记录，时长可累计多次观看。尚不能确认历史周的数值当周就已可见。原任务保留，不据此判断跨期收益。</p>
+  ${ext('https://arxiv.org/pdf/2602.04567#page=3','查看作者的数据说明 →')}</aside>`
 }
 function bmDefinition(d,g){
  const task=g?g.task:bmDefaultTask(d),event=bmEvents.get(d.key)
  if(!task)return ''
  if(!event||task!=='drop_50')return `<p class="bm-unmapped">任务 ${code(task)} · 暂无标签定义</p>`
  const source=repo+'/blob/main/',music=d.key==='yambda_5b'
- return `<details class="bm-definition">
+ return `${bmCaveat(d,task)}<details class="bm-definition">
   <summary><span class="bm-question"><span><b>${g?'评测任务':'数据集主任务'}</b> ${code(task)}</span>
     <strong>${safe(bmTask(d,task))}？</strong>
     <span>${safe(event.rule)}最近 4 周至少 20 次才参与评测。</span>
@@ -2975,7 +2991,8 @@ function bmDefinition(d,g){
    <p>${safe(event.features)}${music?'':'当前 VK-LSVD 面板只生成主任务标签。'}</p>
    ${bmOrigin(music)}
    ${music?bmAuxiliary():''}
-   <div class="bm-sources">${ext(source+'contracts/04_research_contract.md#L21-L27','项目任务定义')}
+   <div class="bm-sources">${ext(source+'doc/research/benchmark.md#预测什么','项目任务定义')}
+    ${ext(source+'contracts/04_research_contract.md#2-纯单网与任务','研究原则')}
     ${ext(source+'adapters/'+event.source,'有效'+event.action)}
     ${ext(source+'adapters/panels.py#L40-L61','标签生成')}
     ${music?ext(source+'adapters/ordinal.py','四周阈值')+ext(source+'recipes/README.md#L31-L43','首周扩展'):''}
@@ -2994,7 +3011,7 @@ function bmData(){
  const windows=systemCatalog.studies.flatMap(spec=>{
    const item=sysItem(spec.key),design=windowPlan(spec).design
    if(!item||item.capacity||!design)return []
-   const means=item.run.verified&&!item.run.stop&&spec.audit?roundMeans({info:item.run,design}).map((v,i)=>({
+   const means=!spec.exclusion&&item.run.verified&&!item.run.stop&&spec.audit?roundMeans({info:item.run,design}).map((v,i)=>({
      arm:design[i][0],tag:bmArm(design[i][0]).length===1?bmArm(design[i][0]):v.k.split(' · ')[0],
      auc:v.auc,ap:v.ap
    })):[]
@@ -3141,7 +3158,7 @@ function benchmarkPage(parts){
  const dataset=pick('bm-dataset','数据集',all.map(x=>[bmPath(x,phase),x.name]),base)
  const groups=options.length>1?pick('bm-scope',phase==='train_holdout'?'比较范围':'评测报告',
    options.map(z=>[base+'/'+z.id,[z.name||z.candidate,'契约 '+z.contract,
-     z.task!=='drop_50'?z.task:null,!z.points?z.date:null,z.points&&!z.points.some(t=>t.metrics)?'待核验':null].filter(Boolean).join(' · ')]),
+     z.task!=='drop_50'?z.task:null,!z.points?z.date:null,z.points&&!z.points.some(t=>t.metrics)?z.points.at(-1).reason:null].filter(Boolean).join(' · ')]),
    base+'/'+g.id):''
  const nav=researchBenchmark.phases.map(k=>bmLink(bmPath(d,k),bmLabel[k],phase===k)).join('')
  const guide=`<div class="bm-key">
@@ -3167,7 +3184,10 @@ function bmCoverage(all,phase){
    if(!tasks.size)return [[name(bmDefaultTask(d)),'暂无报告','—','—','—','—','—']]
    return [...tasks].map(task=>{
      const group=d.groups.find(g=>g.task===task&&g.phase===phase&&(!g.points||g.points.some(p=>p.metrics)))
-     if(!group)return [name(task,d.groups.find(g=>g.task===task&&g.phase===phase)),'待整批核验','—','—','—','—','—']
+     if(!group){
+       const pending=d.groups.find(g=>g.task===task&&g.phase===phase)
+       return [name(task,pending),safe(pending?.points?.at(-1)?.reason||'待整批核验'),'—','—','—','—','—']
+     }
      const period=group.periods?.at(-1),point=group.points?.filter(p=>p.metrics).at(-1)
      const metric=period?.metrics??point?.metrics,delta=period?.contrasts.frozen.mean_d_auc??point?.tree
      const code=period?'第 '+period.anchor+' 期 · '+bmArm(group.candidate):group.name+' · '+point.tag
