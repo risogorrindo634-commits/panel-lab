@@ -1,4 +1,4 @@
-"""00 §5.3、03 §5.1。合成服务事件只覆盖编排边界，无真实签名或模型收益。"""
+"""00 §5.3、03 §5.1。合成服务事件只覆盖编排边界，临时测试签名不表示实际执行或收益。"""
 from copy import deepcopy
 from pathlib import Path
 
@@ -438,3 +438,147 @@ def test_unmatched_resume_emits_nothing(tmp_path, monkeypatch, program, change):
     with pytest.raises(Blocked):
         rounds.advance(bad, inbox, work)
     assert not work.exists()
+
+
+@pytest.fixture(scope="module")
+def next_entry():
+    bounds = dict(scope(single=True), inputs_sha256=digest([digest(["v", 19])]))
+    plan = rounds.campaign([dict(code=str(ROOT), scope=bounds)], automatic=True)
+    return plan["rounds"][0]
+
+
+def _signed_window(tmp_path, monkeypatch, entry, *, change="", failure=False):
+    """只替换测试目录不能具备的系统授权身份。消息封装、验签和任务图核对走真实实现。"""
+    import os
+    from types import SimpleNamespace
+    from launcher import device_pool, pwm_training, round_service
+    from tools import native_settlement as delivery
+
+    plan, frozen = _frozen(entry)
+    result = _settled(entry, frozen)
+    packet, item = result["packet"], result["summary"]
+    budget = dict(policy=device_pool.POLICY, budget_id=result["budget_id"], prior_trials=19,
+                  prior_card_hours=2.75, prior_rounds=1, prior_queries=0)
+    paths = dict(state=tmp_path / "state", inbox=tmp_path / "inbox")
+    for path in paths.values():
+        path.mkdir(parents=True)
+    template = dict(training_only=entry["card"]["scope"], truth_sha256={}, study_sha256=packet["study_sha256"],
+                    protected_sha256=packet["protected_sha256"], env_id=packet["env_id"])
+    record = dict(template=template, schema_version="m9-campaign-v2", budget=budget,
+                  paths={k: str(v) for k, v in paths.items()})
+    ctx = SimpleNamespace(record=dict(template), original=record, key=tmp_path / "fixture", paths=paths, pin=tmp_path / "active",
+                          permit=dict(authorization_sha256=digest(record)))
+    ctx.key.write_bytes(os.urandom(32))
+    ctx.key.chmod(0o600)
+    generation = dict(authorization=digest(record), version=1)
+    monkeypatch.setattr(delivery, "read_state", lambda *_: generation)
+    costs, done = 0., {}
+    for i, row in enumerate(packet["rows"]):
+        key = row["fingerprint"]
+        log = dict(question_id=key, env_id=template["env_id"], integrity="verified", task="drop_50",
+                   seed=row["seed"], devices=1, exit_code=int(failure), role="train",
+                   card_hours=row["card_hours"], private="不得带出")
+        if i == 0 and change == "种子":
+            log["seed"] += 1
+        row["receipt"] = digest(log)
+        done[key] = dict(receipt=digest(log), cost=log["card_hours"], exit_code=log["exit_code"])
+        costs += log["card_hours"]
+        if i or change != "漏签":
+            round_service._signed(ctx, "settled-" + key, log)
+        if change == "签名" and not i:
+            path = paths["state"] / ("settled-" + key + ".json")
+            path.write_bytes(path.read_bytes().replace(b'"devices":1', b'"devices":2'))
+        if failure:
+            break
+    item.update(arms=pwm_training._lineage(plan, packet["rows"]), trials=budget["prior_trials"] + len(done),
+                hours=budget["prior_card_hours"] + costs, feedback=digest(packet))
+    book = dict(budget=budget, phase="pwm_train", stop="failed" if failure else "space_exhausted",
+                graph=frozen, proposal=plan, pending={}, done=done, history=[] if failure else [item],
+                queries=0, trials=item["trials"], hours=item["hours"], round_hours=costs,
+                registration=packet["registration_sha256"])
+    if change == "在途":
+        book["pending"] = {"p": {}}
+    elif change == "支出":
+        book["round_hours"] -= .1
+    elif change == "漏记":
+        done.popitem()
+    elif change == "结转":
+        item["trials"] = book["trials"] = len(done)
+    elif change == "归属":
+        next(iter(item["arms"].values()))["extra"] = "不得带出"
+    elif change == "登记":
+        book["registration"] = digest(["其他登记"])
+    elif change == "环境":
+        packet["env_id"] = digest(["其他环境"])
+        item["feedback"] = digest(packet)
+    elif change == "范围":
+        book["budget"] = dict(budget, budget_id="changed")
+    round_service._signed(ctx, "campaign", book)
+    if not failure:
+        round_service._publish(ctx, "round-1", result)
+        if change == "投递":
+            path = paths["inbox"] / "round-1.json"
+            path.unlink()
+            save(path, dict(result, promoted=True))
+    return ctx, book, generation, result
+
+
+@pytest.mark.parametrize("change", ["漏签", "签名", "种子", "支出", "漏记", "结转", "归属", "登记", "范围", "投递", "环境"])
+def test_signed_feedback_refuses_mismatch(tmp_path, monkeypatch, next_entry, change):
+    from tools import native_settlement
+
+    ctx, *_ = _signed_window(tmp_path, monkeypatch, next_entry, change=change)
+    with pytest.raises(Blocked):
+        native_settlement.feedback(ctx, next_entry, rounds._request(next_entry, None), None, approval=ctx.original)
+
+
+def test_signed_feedback_replays_and_advances(tmp_path, monkeypatch, next_entry):
+    from tools import native_settlement
+
+    entry = next_entry
+    ctx, book, _, result = _signed_window(tmp_path, monkeypatch, entry)
+    request = rounds._request(entry, None)
+    with pytest.raises(Blocked, match="范围"):
+        native_settlement.feedback(ctx, entry, request, None, approval=ctx.record)
+    event = native_settlement.feedback(ctx, entry, request, None, approval=ctx.original)
+    assert event["payload"] == result and event["status"] == "done" and "不得带出" not in str(event)
+    assert native_settlement.feedback(ctx, entry, request, None, approval=ctx.original) == event
+    inbox, work = tmp_path / "handoff", tmp_path / "work"
+    monkeypatch.setattr(handoff, "_immutable", lambda _: None)
+    root = inbox / digest(request)
+    save(root / "graph.json", rounds.service_event(entry, request, None, book["proposal"], book["graph"]))
+    save(root / "feedback.json", event)
+    program = dict(schema="native-rounds-v1", rounds=[entry], execution_authorized=False)
+    observed = rounds.advance(program, inbox, work)
+    assert observed["state"] == "complete" and observed["completed"][entry["id"]]["trials"] == 18
+
+
+def test_signed_feedback_waits_for_ledger_and_sealed_failure(tmp_path, monkeypatch, next_entry):
+    from launcher import round_service
+    from tools import native_settlement
+
+    request = rounds._request(next_entry, None)
+    ctx, *_ = _signed_window(tmp_path / "pending", monkeypatch, next_entry, change="在途")
+    assert native_settlement.feedback(ctx, next_entry, request, None, approval=ctx.original) is None
+    ctx, book, control, _ = _signed_window(tmp_path / "failed", monkeypatch, next_entry, failure=True)
+    assert native_settlement.feedback(ctx, next_entry, request, None, approval=ctx.original) is None
+    closing = dict(authorization=digest(ctx.original), generation=digest(control), snapshot=digest(book), pending=0,
+                   closed=True, totals=dict(rounds=2, trials=20, card_hours=2.875, queries=0))
+    round_service._publish(ctx, "closing-" + digest(closing), closing)
+    failed = native_settlement.feedback(ctx, next_entry, request, None, approval=ctx.original)
+    assert failed["status"] == "failed" and failed["payload"] == closing and "rows" not in str(failed)
+    with pytest.raises(Blocked):
+        native_settlement.feedback(ctx, next_entry, dict(request, execution_authorized=True), None, approval=ctx.original)
+    control["version"] += 1
+    with pytest.raises(Blocked, match="不同执行代"):
+        native_settlement.feedback(ctx, next_entry, request, None, approval=ctx.original)
+
+
+def test_signed_feedback_rechecks_generation(tmp_path, monkeypatch, next_entry):
+    from tools import native_settlement
+
+    ctx, _, control, _ = _signed_window(tmp_path, monkeypatch, next_entry)
+    generations = iter([control, dict(control, version=2)])
+    monkeypatch.setattr(native_settlement, "read_state", lambda *_: next(generations))
+    with pytest.raises(Blocked, match="执行代"):
+        native_settlement.feedback(ctx, next_entry, rounds._request(next_entry, None), None, approval=ctx.original)
