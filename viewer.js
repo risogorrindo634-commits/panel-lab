@@ -2939,6 +2939,21 @@ function bmAuxiliary(){
     <dt>首周比例 · partial_07_01 至 08</dt><dd>下一周次数低于最近 4 周次数的 k/16。k 取 1 至 8，需单独登记训练视图。</dd>
    </dl></div>`
 }
+// 04 §2、05 §3。推荐论文、已登记主任务和拟研究的标签不可互借分数。
+function bmOrigin(music){
+ const paper=music?'https://arxiv.org/html/2505.22238v1#S4':'https://arxiv.org/pdf/2602.04567#page=3'
+ const data='https://huggingface.co/datasets/'+(music?'yandex/yambda':'deepvk/VK-LSVD')
+ const original=music?
+  '用收听和喜欢两类信号，评估能否为用户找对歌曲、排好顺序。数据卡写的是播放超过一半，本项目包含恰好一半。':
+  '作者用观看超过 10 秒作为一种推荐模型的正信号，还介绍了为新视频寻找 100 位用户的冷启动任务。'
+ return `<div class="bm-origin">
+  <div><b>数据集作者研究什么</b><p>${original}</p>
+    <div class="bm-sources">${ext(data,'Hugging Face 数据卡')}${ext(paper,'作者论文')}</div></div>
+  <div><b>项目拟新增的任务 · 尚无成绩</b>
+   <p>未来 4 周是否完全没有有效${music?'收听':'观看'}？过去 12 周未${music?'标记喜欢':'点赞'}的用户，未来 4 周是否会${music?'标记喜欢':'点赞'}？</p>
+   <div class="bm-sources">${ext(repo+'/blob/main/doc/research/benchmark.md#预训练复用方案','预训练与分任务微调方案')}</div>
+  </div></div>`
+}
 function bmDefinition(d,g){
  const task=g?g.task:bmDefaultTask(d),event=bmEvents.get(d.key)
  if(!task)return ''
@@ -2958,8 +2973,10 @@ function bmDefinition(d,g){
    <p>模型只看过去 12 周。最近 4 周含观测截止周，未来 4 周只用于生成标签。仅当 <b>2F &lt; H</b> 时为正例，恰好减半为负例。</p>
    <p>例如，最近 4 周有 20 次，未来 4 周有 <b>9 次为正例，10 次为负例</b>。历史不足 20 次或未来 4 周未观察完整，不计入正负例。</p>
    <p>${safe(event.features)}${music?'':'当前 VK-LSVD 面板只生成主任务标签。'}</p>
+   ${bmOrigin(music)}
    ${music?bmAuxiliary():''}
-   <div class="bm-sources">${ext(source+'adapters/'+event.source,'有效'+event.action)}
+   <div class="bm-sources">${ext(source+'contracts/04_research_contract.md#L21-L27','项目任务定义')}
+    ${ext(source+'adapters/'+event.source,'有效'+event.action)}
     ${ext(source+'adapters/panels.py#L40-L61','标签生成')}
     ${music?ext(source+'adapters/ordinal.py','四周阈值')+ext(source+'recipes/README.md#L31-L43','首周扩展'):''}
    </div>
