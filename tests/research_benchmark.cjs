@@ -110,10 +110,10 @@ test('新增数据集单独选取独立锁定证据，不借给其他数据或�
 
 // 只执行基准视图函数。任务说明不能给空阶段补上一条成绩。
 const viewSource=fs.readFileSync(path.join(__dirname,'../doc/research/benchmark-view.js'),'utf8')
-const viewWithTable=table=>Function('researchBenchmark','num','safe','code','ext','a','table','sub','repo',
+const viewWithTable=table=>Function('researchBenchmark','num','safe','code','ext','a','table','sub','repo','signed',
  viewSource+'\nreturn {bmDefinition,bmCoverage}')(
  bm,String,x=>String(x).replaceAll('<','&lt;'),x=>String(x).replaceAll('<','&lt;'),
- url=>url,url=>url,table,String,'')
+ url=>url,url=>url,table,String,'',String)
 const view=viewWithTable((_,rows)=>JSON.stringify(rows))
 const describeTask=(key,task='drop_50')=>view.bmDefinition({key,groups:[]},{task})
 
@@ -165,4 +165,23 @@ test('新数据集、新任务和多任务空阶段不套用既有规则，任�
  assert.doesNotMatch(describeTask('yambda_5b','other'),/drop_50|20 次/)
  assert.equal(view.bmDefinition({key:'yambda_5b',groups:[{task:'other'},{task:'drop_50'}]}),'')
  assert.equal(view.bmDefinition({key:'third',groups:[]}),'')
+})
+
+test('原论文信号与拟议的用户级标签分开显示，未来任务没有分数或假报告',()=>{
+ const y=describeTask('yambda_5b'),v=describeTask('vk_lsvd')
+ for(const html of [y,v]){
+   assert.match(html,/项目拟新增的任务 · 尚无成绩/)
+   assert.match(html,/未来 4 周是否完全没有/)
+   assert.match(html,/过去 12 周未/)
+   assert.match(html,/contracts\/04_research_contract\.md/)
+   assert.match(html,/benchmark\.md#预训练复用方案/)
+ }
+ assert.match(y,/huggingface\.co\/datasets\/yandex\/yambda/)
+ assert.match(y,/播放超过一半，本项目包含恰好一半/)
+ assert.match(v,/huggingface\.co\/datasets\/deepvk\/VK-LSVD/)
+ assert.match(v,/为新视频寻找 100 位用户/)
+ assert.doesNotMatch(v,/yandex|歌曲/)
+ const rows=view.bmCoverage(bm.assemble(catalog,formal(),[],[],[]),'out_of_time')
+ assert.doesNotMatch(rows,/完全没有|标记喜欢|新视频|拟新增/)
+ assert.doesNotMatch(describeTask('yambda_5b','other'),/拟新增|huggingface/)
 })
