@@ -1,0 +1,19 @@
+{
+  "base_sha256": "e01b76a86ce7161401fb333bedc7860ee438c5a0a80a9ae7862ae387b9cb8293",
+  "axes": [
+    [
+      "finetune.objective",
+      [
+        "bce",
+        "focal"
+      ]
+    ],
+    [
+      "model.width",
+      [
+        64,
+        32
+      ]
+    ]
+  ]
+}

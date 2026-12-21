@@ -9,7 +9,9 @@ from rsi import guard, overlay
 from rsi.propose import make_card
 from rsi.schema import Blocked, canonical, decode, digest, fields, identifier, plain, read, require, save
 
-ROUTES = {"native": "next", "native-baseline": "baseline"}
+ROUTES = {"native": "next", "native-baseline": "baseline", "native-huber": "next_huber",
+          "native-focal": "focal_loss", "native-last": "last_pool", "native-combined": "combined",
+          "native-matched": "matched"}
 LINEAGES = {"synth-" + key: key for key in ROUTES}
 
 
@@ -43,8 +45,9 @@ def resolve(code, task, arms, *, source=None):
 
 def grid(code, task, base, space, *, source=None):
     """显式轴序决定探索顺序。枚举前核对默认值，合法组合还须经目标版本逐项解码。"""
-    fields(space, "base_sha256 axes")
-    require("algorithm" in base and "ablation" not in base, "03 §5.1：只从独立原生基线展开")
+    matched = "matched_factors" in space
+    fields(space, "base_sha256 axes matched_factors" if matched else "base_sha256 axes")
+    require("algorithm" in base and "ablation" not in base and "checkpoint" not in base, "03 §5.1：只从独立原生基线展开")
     source = source or guard.code_digest(code)
     initial, = resolve(code, task, [base], source=source)
     require(digest(initial) == space["base_sha256"], "03 §5.1：搜索基线摘要不符")
@@ -60,6 +63,13 @@ def grid(code, task, base, space, *, source=None):
                 and len(set(map(digest, values))) == len(values)
                 and digest(values[0]) == digest(initial[section][field]), "03 §5.1：轴重复、未知或首值偏离基线")
         axes[key] = values
+    # 同窗预训练和随机初始化必须成对切换。显式列出被撤销的全部配置，不能捎带预算或结构。
+    if matched:
+        require(digest(axes) == digest({"pretrain.enabled": [True, False]})
+                and initial["model"].get("mode") == "matched"
+                and initial["finetune"]["initialization"] == "pretrained"
+                and initial["finetune"]["history_aux"] == 0,
+                "03 §5.1：匹配对照只允许切换预训练及对应初始化")
     arms, declared = [], []
     for seq in product(*axes.values()):
         patch = {}
@@ -69,6 +79,9 @@ def grid(code, task, base, space, *, source=None):
                 section, field = key.split(".")
                 patch.setdefault(section, {})[field] = value
                 changes.append(key)
+        if matched and changes:
+            patch["finetune"] = {"initialization": "random"}
+            changes = space["matched_factors"]
         arms.append(overlay.merge(base, patch))
         declared.append(changes)
     actual = resolve(code, task, arms, source=source)
@@ -76,7 +89,7 @@ def grid(code, task, base, space, *, source=None):
     for raw, effective, changes in zip(arms, actual, declared, strict=True):
         key = digest(effective)
         require(key not in table, "03 §5.1：候选展开后重复")
-        delta = overlay.freeze(initial, effective, changes)["changes"] if changes else {}
+        delta = {} if not table else overlay.freeze(initial, effective, changes)["changes"]
         table[key] = dict(recipe=raw, effective=effective, changes=delta)
     return dict(task=task, source=source, baseline=digest(initial), arms=table,
                 space=space, execution_authorized=False, registrable=False)
@@ -115,7 +128,8 @@ def propose(runtime, policy, rows, route):
     # 07 §1。搜索轴只随开发检出，必须从受检版本读取，缺失时禁止回退到宿主。
     root = runtime.code / "doc" / "algorithms" / "recipes"
     filename = ROUTES[route] + ".json"
-    doc = grid(runtime.code, policy["task"], read(root / filename), read(root / "search" / filename),
+    recipe_name = "next.json" if route == "native-matched" else filename
+    doc = grid(runtime.code, policy["task"], read(root / recipe_name), read(root / "search" / filename),
                source=runtime.source_sha256)
     nodes = doc["arms"]
     lineage = "synth-" + route
@@ -128,18 +142,28 @@ def propose(runtime, policy, rows, route):
         for key, values in doc["space"]["axes"]:
             section, field = key.split(".")
             for value in values:
-                effective = overlay.merge(nodes[left]["effective"], {section: {field: value}})
+                if value == nodes[left]["effective"][section][field]:
+                    continue
+                patch = {section: {field: value}}
+                factors = doc["space"].get("matched_factors", [key])
+                if "matched_factors" in doc["space"]:
+                    if value:
+                        continue  # 唯一逆向边回到已查过的对照。
+                    patch["finetune"] = {"initialization": "random"}
+                effective = overlay.merge(nodes[left]["effective"], patch)
                 right = digest(effective)
                 if right in seen or right not in nodes:
                     continue
                 before = nodes[left]["effective"]
-                change = overlay.freeze(before, effective, [key])["changes"]
+                change = overlay.freeze(before, effective, factors)["changes"]
                 control = nodes[left]["recipe"]
                 chosen = dict(nodes[right]["recipe"], ablation=dict(
                     task=policy["task"], baseline=control, base_sha256=left, changes=change))
                 checked, = resolve(runtime.code, policy["task"], [chosen], source=runtime.source_sha256)
                 require(digest(checked) == right, "03 §5.1：消融复算不一致")
                 question = f"只改变 {key}，由 {before[section][field]} 改为 {value}，两期均支持吗？"
+                if "matched_factors" in doc["space"]:
+                    question = "取消同窗预训练并按匹配的随机初始化微调，其他条件固定，两期均支持吗？"
                 card = make_card(policy, chosen, factor(key), question, parent,
                                  reference="base-" + left[:16], lineage=lineage)
                 card["disclosures"].append("合成搜索空间摘要 " + grid_hash + "，对照摘要 " + left)

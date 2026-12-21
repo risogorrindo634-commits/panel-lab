@@ -87,6 +87,8 @@ class AlgorithmSpec:
     objective: str = "bce"
     history: str = "distribution"
     pooling: str = "default"
+    panel_parts: Callable | None = None
+    pretrain_report: Callable | None = None
 
 
 class AlgorithmRegistry:
@@ -99,6 +101,14 @@ class AlgorithmRegistry:
             if (not spec.stages or any(not isinstance(stage, Stage) for stage in spec.stages)
                     or len(set(spec.stages)) != len(spec.stages)):
                 raise ConfigError("03 §5：算法阶段为空、重复或未登记")
+            if spec.panel_parts is not None and (spec.factory is not None or spec.inference_factory is not None):
+                raise ConfigError("03 §5：默认模型部件不能同时指定独立整网工厂")
+            for key in ("factory", "inference_factory", "transform", "fit", "pretrain_step", "finetune_step",
+                        "prediction_step", "optimizer", "scheduler", "update", "loss", "totals", "transfer",
+                        "freeze", "panel_parts", "pretrain_report"):
+                hook = getattr(spec, key)
+                if hook is not None and not callable(hook):
+                    raise ConfigError(f"03 §5：算法组件 {key} 必须是可调用对象")
             required = spec.required + (("pretrain_step",) if Stage.PRETRAIN in spec.stages else ())
             if any(not callable(getattr(spec, key, None)) for key in required):
                 raise ConfigError(f"03 §5：{spec.name} 缺少必需组件 {required}")

@@ -54,7 +54,13 @@ def test_registry():
         cfg = parse_recipe(dict(algorithm=dict(name=name, version=1)), path=None)
         with pytest.raises(TrainError, match=message):
             Pipeline.resolve(cfg).context(Stage.PRETRAIN)
-    assert all(not capabilities(s)["service"]["native"] for s in registry())
+    from rsi.native import ROUTES
+    entries = {s.name: capabilities(s) for s in registry()}
+    assert all(not e["service"]["native"] for e in entries.values())
+    assert {k: v for e in entries.values() for k, v in e["service"]["spaces"].items()} == ROUTES
+    assert entries["next"]["constraints"]["checkpoint"]["cross_task"] == "verified_checkpoint_only"
+    assert entries["next_huber"]["parameters"]["finetune"]["initialization"]["choices"] == ["pretrained"]
+    assert "cross_task_init" in entries["baseline"]["constraints"]["forbidden"]
 
 
 @pytest.mark.parametrize("patch", [
@@ -309,3 +315,33 @@ def test_differential_rates_and_pretrain_boundary():
     assert sorted(set(g["lr"] for g in opt.param_groups)) == pytest.approx([2.5e-6, 1e-5])
     with pytest.raises(TrainError, match="无标签"):
         flow.pretrain(model, SimpleNamespace(task="primary", split="train"), torch.device("cpu"))
+
+
+def test_panel_parts_are_local_and_reconstructible():
+    """只换主干和任务头，保留默认分词、拟合、读出与推理重载。"""
+    from model.columns import ColumnPlan
+    from model.panel_parts import PanelParts
+    raw = parse_recipe(spec("baseline"), path=None)
+    base = raw.settings.spec
+    with pytest.raises(ConfigError, match="独立整网"):
+        AlgorithmRegistry([replace(base, factory=lambda: None, panel_parts=lambda: None)])
+    with pytest.raises(ConfigError, match="可调用"):
+        AlgorithmRegistry([replace(base, loss="foreign.module")])
+
+    with pytest.raises(ModelError, match="面板部件"):
+        PanelParts(backbone=None)
+
+    def parts(ctx):
+        return replace(PanelParts(), backbone=lambda cfg, plan, mixer: torch.nn.Identity(),
+                       head=lambda width, out: torch.nn.Sequential(torch.nn.Tanh(), torch.nn.Linear(width, out)))
+
+    item = replace(base, name="custom_parts", panel_parts=parts)
+    flow = Pipeline.resolve(replace(raw, settings=replace(raw.settings, spec=item)))
+    layout = ColumnPlan(numeric=("a", "b"), numeric_group_ids=(0, 0), n_periods=3)
+    model = flow.build(layout, "合成")
+    restored = flow.build(layout, "合成", inference=True)
+    restored.load_state_dict(model.state_dict(), strict=True)
+    default = Pipeline.resolve(raw).build(layout, "合成")
+    assert type(default.enc) is type(model.enc) and type(default.readout) is type(model.readout)
+    assert isinstance(model.body, torch.nn.Identity) and isinstance(restored.head, torch.nn.Sequential)
+    assert not isinstance(default.body, torch.nn.Identity) and isinstance(default.head, torch.nn.Linear)

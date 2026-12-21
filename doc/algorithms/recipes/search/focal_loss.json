@@ -1,0 +1,19 @@
+{
+  "base_sha256": "fc60e83fb8fd01d8580a9e044a16eb7eadf22978a9e25984a91a332e943cc896",
+  "axes": [
+    [
+      "model.pooling",
+      [
+        "default",
+        "last"
+      ]
+    ],
+    [
+      "finetune.lr",
+      [
+        0.0001,
+        0.0003
+      ]
+    ]
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "base_sha256": "4b69968d5aa4d9c00d21d1f0f12ba274057e5c10fe6f527552a83e78a9fb26b2",
+  "axes": [
+    [
+      "model.tokenizer",
+      [
+        "piecewise",
+        "scalar"
+      ]
+    ],
+    [
+      "finetune.lr",
+      [
+        0.0001,
+        0.0003
+      ]
+    ]
+  ]
+}

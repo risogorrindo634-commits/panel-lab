@@ -73,9 +73,33 @@ def history_totals():
     return HistoryTotals()
 
 
+def summary(cfg):
+    return dict(mask_probability=cfg.mask_ratio, weights={"V1": 1., "V2": .5, "C": .5},
+                **({"sigma": .75} if cfg.objective == "distribution" else {"objective": cfg.objective}))
+
+
+def panel_parts(ctx):
+    from model.panel_parts import PanelParts
+    defaults = PanelParts()
+    if getattr(ctx.settings.model, "pooling", None) == "last":
+        return replace(defaults, pool=last)
+    return defaults
+
+
+def next_optimizer(model, ctx):
+    from model.next_steps import optimizer as matched
+    from model.pipeline import optimizer
+    settings = ctx.settings
+    cfg = settings.pretrain if ctx.stage == Stage.PRETRAIN else settings.finetune
+    if settings.staged and cfg.optimizer == "adamw" and getattr(cfg, "body_lr_scale", 1.) == 1:
+        return matched(model, cfg.lr, cfg.weight_decay)
+    return optimizer(model, ctx)
+
+
 def registry():
     base = AlgorithmSpec("baseline", 1, Baseline)
     nxt = AlgorithmSpec("next", 1, Next, tuple(Stage), factory=build_next, fit=fit_next,
+                        optimizer=next_optimizer, pretrain_report=summary,
                         pretrain_step=history, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,

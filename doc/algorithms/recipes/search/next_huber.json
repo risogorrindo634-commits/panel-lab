@@ -1,0 +1,27 @@
+{
+  "base_sha256": "c3822995a80a6ba47c1708bafdc14b5972245db007bf1039a658d15ee4616e50",
+  "axes": [
+    [
+      "model.tokenizer",
+      [
+        "piecewise",
+        "sqrt",
+        "threshold"
+      ]
+    ],
+    [
+      "model.backbone",
+      [
+        "block",
+        "factored"
+      ]
+    ],
+    [
+      "finetune.objective",
+      [
+        "bce",
+        "focal"
+      ]
+    ]
+  ]
+}

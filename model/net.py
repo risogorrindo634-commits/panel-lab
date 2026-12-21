@@ -38,45 +38,23 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import torch
 from torch import nn
 
-from model.activity import Activity, WindowEncoder
-from model.return_days import ReturnDays
-from model.weekalign import WeekAlign
-from model.analog import AnalogReadout
-from model.group_query import GroupQuery
-from model.batch import TensorBatch, masked_mean
+from model.batch import TensorBatch
 from model.columns import ColumnPlan
 from model.config import NEVER_INHERITED, PARAM_GROUPS, WEIGHTS_FILE, ModelConfig
-from model.encoder import ColumnTokenEncoder, peak_token_bytes
+from model.encoder import peak_token_bytes
 from model.errors import ModelError
-from model.hierarchy import WeeklyHierarchy
-from model.intraweek import DailyEncoder
-from model.joint import SegmentExperts
-from model.listens import ListenEncoder
-from model.mixer import ColumnMixer, SingleProjection, mix_columns
+from model.mixer import mix_columns
 from model.norm import PerPositionNormalizer
 from model.next_core import NextCore
 from model.next_supervised import NextMixer
-from model.pwm import PwmBody, PwmMixer
-from model.ordinal import ordered
-from model.first_week import FirstWeek, threshold_logits
-from model.repertoire import Repertoire
-from model.direct import Direct
-from model.taste import Taste
-from panel_io import taste
-from panel_io.repertoire import INTERVAL_WIDTH
-from model.residual import HingeProjection, ResidualBlock
-from model.session import BehaviorEncoder
-from panel_io.item_context import BASE, WIDTH
-from panel_io.listens import CARDINALITIES, NUMERIC
-from panel_io.repertoire import EXTRA
-from panel_io.repertoire import WIDTH as REPERTOIRE_WIDTH
-from panel_io.session import WIDTH as SESSION_WIDTH
+from model.pwm import PwmMixer
+from model.panel_parts import PanelParts, shared_columns, listen_projection, add_listens
 
 __all__ = [
     "InheritedUsage",
@@ -177,51 +155,6 @@ class PanelBody(nn.Module):
         return self.final(h)
 
 
-def shared_columns(cfg: ModelConfig, plan: ColumnPlan) -> ColumnPlan:
-    """01 §3、§6：先校验完整布局，再为通用输入层摘取列，事件路径单独接入。
-
-    共享层不能给消融组开旁路。保留完整列清单供归一化、布局校验和权重重载使用。
-    """
-    if cfg.taste != "off" and (cfg.direct != "fine" or cfg.taste not in taste.MODES
-                               or cfg.input_layer != "projection"):
-        raise ModelError("01 §3：早期曲目只适用于带完整时距的投影网络")
-    if cfg.direct != "off" and cfg.repertoire != "observed":
-        raise ModelError("01 §3：时距模式必须和复听历史同时启用")
-    modes = (cfg.repertoire, cfg.behavior, cfg.hierarchy, cfg.listen_mode)
-    count = sum(mode != "off" for mode in modes)
-    if not count:
-        return plan
-    if count != 1:
-        raise ModelError("01 §3：不同事件分支的完整面板布局不能混用")
-    if cfg.listen_mode != "off":
-        if plan.n_periods != 12 or plan.n_numeric != NUMERIC or plan.enum_n_values != CARDINALITIES:
-            raise ModelError("01 §6：收听模式需要完整的十二周事件与曲目列")
-        if cfg.input_layer == "projection":
-            # 旧投影的平铺数值含事件列。保持既有输入和参数形状。
-            return replace(plan, enum=(), enum_n_values=(), enum_group_ids=())
-        if plan.enum != tuple(f"c_{i:03}" for i in range(NUMERIC, NUMERIC + len(CARDINALITIES))):
-            raise ModelError("01 §6：列轴要求曲目枚举列按槽位排列")
-        width = NUMERIC
-    else:
-        if plan.n_enum or (cfg.input_layer == "projection" and cfg.use_shortcut):
-            raise ModelError("01 §3：会话模式、曲库和分层布局不接受枚举列或投影捷径")
-        if cfg.repertoire != "off":
-            width = REPERTOIRE_WIDTH if cfg.direct == "off" else INTERVAL_WIDTH
-            if cfg.taste != "off":
-                width = taste.WIDTH
-        elif cfg.behavior != "off":
-            width = SESSION_WIDTH
-        else:
-            width = WIDTH if cfg.hierarchy == "context" else BASE
-    if (plan.n_periods != 12 or plan.n_hist
-            or plan.numeric != tuple(f"c_{i:03}" for i in range(width))):
-        raise ModelError("01 §3：会话模式、曲库或分层编码器要求对应的十二周完整事件布局")
-    return replace(
-        plan, numeric=plan.numeric[:BASE], numeric_group_ids=plan.numeric_group_ids[:BASE],
-        enum=(), enum_n_values=(), enum_group_ids=(),
-    )
-
-
 class ModelReport:
     # ------------------------------------------------------------------ 报告
 
@@ -241,11 +174,17 @@ class ModelReport:
             out[group_of(name) or "(未分组)"] += int(p.numel())
         return {k: v for k, v in out.items() if v or k in PARAM_GROUPS}
 
+    def component_cost(self, batch_size):
+        return {"pwm": self.body.cost(batch_size)} if self.cfg.pwm != "off" else {}
+
+    def layout_audit(self):
+        return {"pwm_layout": self.mix.audit()} if self.cfg.pwm != "off" else {}
+
     def memory_estimate(self, batch_size: int) -> dict[str, int | float | None]:
         """按列编码那一块中间量的估算，M4 第三条验收要的数（见 `peak_token_bytes`）。"""
         chunks = self.column_chunks
         per_chunk = max((sl.stop - sl.start for sl in chunks), default=0)
-        encoded = self.enc.plan.n_tokens if isinstance(self.enc, ColumnTokenEncoder) else self.plan.n_tokens
+        encoded = getattr(self.enc, "plan", self.plan).n_tokens
         whole = peak_token_bytes(batch_size, self.n_periods, encoded, self.cfg.d_col, 1)
         chunked = peak_token_bytes(
             batch_size, self.n_periods, encoded, self.cfg.d_col, len(chunks)
@@ -293,14 +232,15 @@ class PanelNet(ModelReport, nn.Module):
     拿到列定义不同的面板上装回去，形状对得上也不该用。
     """
 
-    def __new__(cls, cfg, meta_fingerprint, *, plan):
+    def __new__(cls, cfg, meta_fingerprint, *, plan, parts=None):
         # 保留旧探针构造方式。正式入口通过登记工厂直接构造相应网络。
         if cfg.pwm_backbone != "standard":
             return NextNetwork(cfg, meta_fingerprint, plan=plan)
         return super().__new__(cls)
 
-    def __init__(self, cfg: ModelConfig, meta_fingerprint: str, *, plan: ColumnPlan) -> None:
+    def __init__(self, cfg: ModelConfig, meta_fingerprint: str, *, plan: ColumnPlan, parts: PanelParts | None = None) -> None:
         super().__init__()
+        self.parts = parts or PanelParts()
         self.cfg = cfg
         self.meta_fingerprint = meta_fingerprint
         self.plan = plan
@@ -325,14 +265,14 @@ class PanelNet(ModelReport, nn.Module):
             n_static=plan.n_static_numeric,
         )
 
-        shared = shared_columns(cfg, plan)
+        shared = self.parts.columns(cfg, plan)
         self.base_width = shared.n_numeric
         self.listen_values = None
         if cfg.pwm != "off":
             self.mix = PwmMixer(shared, cfg)
             shared = self.mix.plan
         if cfg.input_layer == "columns":
-            self.enc: nn.Module = ColumnTokenEncoder(
+            self.enc: nn.Module = self.parts.encoder(
                 shared,
                 d_col=cfg.d_col,
                 kernel=cfg.kernel,
@@ -342,119 +282,31 @@ class PanelNet(ModelReport, nn.Module):
                 current_only=cfg.pwm_paths.endswith("_point"),
             )
             if cfg.pwm == "off":
-                self.mix = ColumnMixer(shared, d_col=cfg.d_col, d_model=cfg.d_model)
+                self.mix = self.parts.mixer(shared, d_col=cfg.d_col, d_model=cfg.d_model)
             if cfg.listen_mode != "off":
                 # 四个收听对照都保留相同的平铺数值信息。曲目只能在专门的查表分支中出现。
-                self.listen_values = nn.Linear(NUMERIC - BASE, cfg.d_model, bias=False)
+                self.listen_values = listen_projection(cfg)
         else:
             self.enc = nn.Identity()
-            self.mix = SingleProjection(shared, d_model=cfg.d_model)
+            self.mix = self.parts.projection(shared, d_model=cfg.d_model)
 
         # body.* / readout.*：共享
-        self.body = PwmBody(cfg, plan.n_periods, self.mix.groups) if cfg.pwm != "off" else PanelBody(
-            cfg.d_model,
-            plan.n_periods,
-            n_layers=cfg.n_layers,
-            n_heads=cfg.n_heads,
-            dropout=cfg.dropout,
-        )
-        self.pool = masked_mean
-        self.readout = nn.Linear(2 * cfg.d_model, cfg.d_model)
+        self.body = self.parts.backbone(cfg, plan, self.mix)
+        self.pool = self.parts.pool
+        self.readout = self.parts.readout(2 * cfg.d_model, cfg.d_model)
         self.act = nn.GELU()
-
-        # head.* / skip.*：按任务，skip 是线性捷径
-        self.head = nn.Linear(cfg.d_model, 1)
+        self.head = self.parts.head(cfg.d_model, 1)
         self.skip = nn.Linear(self.base_width + 1, 1) if cfg.use_shortcut else None
 
-        self.activity = None
-        if cfg.activity != "off":
-            if plan.n_periods != 12 or plan.numeric[:3] != ("c_000", "c_001", "c_002"):
-                raise ModelError("01 §3：活动分支要求十二周和三列计数")
-            self.activity = Activity(cfg.activity, cfg.d_model, cfg.dropout, view=cfg.pwm_volume, plan=plan)
-
-        if cfg.window_encoder and cfg.activity != "qualified":
-            raise ModelError("01 §3：四周编码器要求有效观看历史分支")
-        self.daily = None
-        if cfg.daily_encoder:
-            if (cfg.activity != "qualified" or plan.n_periods != 12
-                    or plan.numeric != tuple(f"c_{i:03}" for i in range(85))):
-                raise ModelError("01 §3：日序列编码器需要十二周完整会话面板")
-            self.daily = DailyEncoder(cfg.d_model, cfg.dropout)
-        self.window = WindowEncoder(cfg.d_model) if cfg.window_encoder else None
-
-        if cfg.residual not in ("off", "plain", "gated"):
-            raise ModelError("03 §1：残差层类型未知")
-        if cfg.hinge and cfg.input_layer != "projection":
-            raise ModelError("03 §1：折线特征只能配合投影输入层")
-        self.residual = nn.Sequential()
-        if cfg.residual != "off":
-            self.residual = nn.Sequential(*[
-                ResidualBlock(cfg.d_model, cfg.dropout, cfg.residual == "gated") for _ in range(2)
-            ])
-        self.hinge = HingeProjection(self.base_width, cfg.d_model) if cfg.hinge else None
-        self.behavior = None
-        if cfg.behavior != "off":
-            self.behavior = BehaviorEncoder(cfg.d_model, cfg.dropout, cfg.behavior)
-        self.hierarchy = None
-        if cfg.hierarchy != "off":
-            self.hierarchy = WeeklyHierarchy(cfg.d_model, cfg.dropout, cfg.hierarchy == "context")
-        self.listens = None
-        if cfg.listen_mode in ("sequence", "item", "compact"):
-            self.listens = ListenEncoder(cfg.d_model, cfg.dropout, cfg.listen_mode)
-        if cfg.moe and cfg.activity != "qualified":
-            raise ModelError("01 §3：分群专家需要十二周有效收听计数")
-        self.moe = SegmentExperts(cfg.d_model, cfg.dropout) if cfg.moe else None
-        n_aux = 3 if cfg.ordinal != "off" else len(cfg.tasks) - 1
-        self.aux_head = nn.Linear(cfg.d_model, n_aux) if n_aux > 0 else None
-        self.cuts = None
-        if cfg.ordinal != "off":
-            # 初始化新增分支不改变共享网络参数或后续随机序列。
-            with torch.random.fork_rng(devices=[]):
-                self.cuts = nn.Linear(cfg.d_model, len(EXTRA))
-        self.repertoire = None
-        if cfg.repertoire == "observed":
-            with torch.random.fork_rng(devices=[]):
-                self.repertoire = Repertoire(cfg.d_model, cfg.dropout)
-        self.direct = None
-        if cfg.direct not in ("off", "masked"):
-            with torch.random.fork_rng(devices=[]):
-                self.direct = Direct(cfg.d_model, cfg.direct)
-        self.taste = None
-        if cfg.taste not in ("off", "masked"):
-            with torch.random.fork_rng(devices=[]):
-                self.taste = Taste(cfg.d_model, cfg.taste)
-        self.first_week = None
-        if cfg.first_week != "off":
-            # 保持三组与原版相同的主干初值和后续随机序列。
-            with torch.random.fork_rng(devices=[]):
-                self.first_week = FirstWeek(cfg.d_model, cfg.first_week)
-        self.returns = None
-        if cfg.pwm_return != "off":
-            # 03 §3。先构造完整父网络，读出分支不会消耗其后的训练随机数。
-            with torch.random.fork_rng(devices=[]):
-                self.returns = ReturnDays(plan, cfg.d_model, cfg.pwm_return)
-        self.weekalign = None
-        if cfg.pwm_align != "off":
-            # 03 §3。新增通路与回访读出各自从父网络的同一初值开始。
-            with torch.random.fork_rng(devices=[]):
-                self.weekalign = WeekAlign(plan, cfg.d_model, cfg.pwm_align)
-        self.analog = None
-        if cfg.pwm_analog != "off":
-            # 03 §3。原 AV 参数、初始化及训练随机序列保持不变。
-            with torch.random.fork_rng(devices=[]):
-                self.analog = AnalogReadout(plan, cfg.d_model, cfg.pwm_analog)
-        self.group_query = None
-        if cfg.pwm_query != "off":
-            # 03 §3。查询的初始化不改变原骨干参数或训练时随机数序列。
-            with torch.random.fork_rng(devices=[]):
-                self.group_query = GroupQuery(cfg.d_model, cfg.n_heads, cfg.pwm_query)
+        # 维持原有参数前缀和创建次序。注册只作用于本次实例。
+        self.routes = self.parts.branches(self, cfg, plan)
 
     # ------------------------------------------------------------------ 前向
 
     @property
     def column_chunks(self) -> list[slice]:
         """列轴的分块。`column_chunks = 1` 就是方案 风险 2 要的不分块对照。"""
-        if isinstance(self.enc, ColumnTokenEncoder):
+        if self.cfg.input_layer == "columns":
             return self.enc.chunks(self.cfg.column_chunks)
         return [slice(0, self.plan.n_tokens)]
 
@@ -475,7 +327,7 @@ class PanelNet(ModelReport, nn.Module):
         """PWM 保留 (B, P, G, d)，其他路径输出 (B, P, d)。"""
         normalized = self.normalized(batch)
         numeric_norm = normalized[:, :, :self.base_width]
-        if isinstance(self.enc, ColumnTokenEncoder):
+        if self.cfg.input_layer == "columns":
             edges = self.norm.bins.edges[:self.base_width] if self.norm.bins.enabled else None
             if isinstance(self.mix, PwmMixer):
                 return self.mix(self.enc, batch, numeric_norm, edges, self.column_chunks)
@@ -489,18 +341,13 @@ class PanelNet(ModelReport, nn.Module):
                 recompute=self.cfg.recompute_chunks,
             )
             if self.listen_values is not None:
-                projected = projected + self.listen_values(normalized[:, :, BASE:NUMERIC])
+                projected = projected + add_listens(self.listen_values, normalized)
         else:
             projected = self.mix(batch, numeric_norm)  # type: ignore[operator]
             if self.hinge is not None:
                 projected = projected + self.hinge(numeric_norm, batch.present)
-        # 两种主干均须走完事件路径，列混合后不能提前返回。
-        if self.listens is not None:
-            projected = projected + self.listens(batch)
-        if self.hierarchy is not None:
-            projected = projected + self.hierarchy(batch)
-        if self.behavior is not None:
-            projected = projected + self.behavior(batch)
+        for name in self.routes.events:
+            projected = projected + getattr(self, name)(batch)
         return projected
 
     def shortcut(self, batch: TensorBatch) -> torch.Tensor:
@@ -518,6 +365,7 @@ class PanelNet(ModelReport, nn.Module):
     def representation(self, batch: TensorBatch) -> torch.Tensor:
         """多任务共享一个用户表示。路由和专家只见截止期内的历史。"""
         inputs = self.input_stage(batch)
+        tokens = None
         if self.group_query is None:
             h = self.body(inputs)  # (B, P, d)
         else:
@@ -526,27 +374,8 @@ class PanelNet(ModelReport, nn.Module):
         pooled = self.pool(h, batch.present, dim=1)
         r = self.readout(torch.cat([anchor, pooled], dim=-1))
         static = self.mix.static(self.norm.static(batch.static_num), batch.static_enum)
-        if self.activity is not None:
-            r = r + self.activity(batch.numeric, batch.present)
-        if self.returns is not None:
-            r = r + self.returns(batch.numeric, batch.present)
-        if self.weekalign is not None:
-            r = r + self.weekalign(batch.numeric, batch.present)
-        if self.analog is not None:
-            r = r + self.analog(batch.numeric, batch.present)
-        if self.group_query is not None:
-            r = r + self.group_query(tokens, batch.present)
-        if self.daily is not None:
-            r = r + self.daily(batch.numeric, batch.present)
-        if self.window is not None:
-            r = r + self.window(batch.numeric, batch.present)
-        if self.repertoire is not None:
-            # 复听、基础列捷径和时距依次隔离。屏蔽时距不能通过完整数值矩阵绕回主干。
-            r = r + self.repertoire(batch.numeric[:, :, :REPERTOIRE_WIDTH], batch.present)
-        if self.direct is not None:
-            r = r + self.direct(batch.numeric[:, :, :INTERVAL_WIDTH], batch.present)
-        if self.taste is not None:
-            r = r + self.taste(batch.numeric, batch.present)
+        for name, signal in self.routes.signals:
+            r = r + signal(getattr(self, name), batch, tokens)
         state = self.residual(r + static)
         if self.moe is not None:
             state = self.moe(state, batch.numeric, batch.present)
@@ -554,26 +383,8 @@ class PanelNet(ModelReport, nn.Module):
 
     def forward(self, batch: TensorBatch, *, all_tasks: bool = False, week_terms: bool = False):
         """预测只输出主头。首周训练直接取档位参数，避免先算阈值再反解概率。"""
-        if week_terms and (not all_tasks or self.first_week is None):
-            raise ModelError("03 §1：只有启用首周分支的联合训练可取档位参数")
-        state = self.representation(batch)
-        logit = self.head(state).squeeze(-1) + self.shortcut(batch)
-        if self.first_week is not None:
-            logit, terms = self.first_week(state, logit)
-        if all_tasks:
-            if self.aux_head is None:
-                raise ModelError("03 §1：未配置辅助任务头")
-            scores = torch.cat((logit[:, None], self.aux_head(state)), 1)
-            if self.cuts is not None:
-                scores = torch.cat((scores, self.cuts(state)), 1)
-                if self.cfg.ordinal == "mass":
-                    scores = ordered(scores)
-            if self.first_week is not None:
-                if week_terms:
-                    return scores, terms
-                return torch.cat((scores, threshold_logits(terms[0])), dim=1)
-            return scores
-        return logit
+        return self.parts.outputs(self, batch, all_tasks=all_tasks, week_terms=week_terms)
+
 
 def group_of(name: str) -> str | None:
     """参数名属于哪个组（`PARAM_GROUPS`）。认不出来的返回 None。"""
