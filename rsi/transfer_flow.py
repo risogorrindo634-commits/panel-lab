@@ -7,11 +7,14 @@ import fcntl
 import os
 
 from rsi import artifact_check, guard, handoff, native, transfer
+from rsi.recorded import valid_hash
 from rsi.schema import digest, fields, file_hash, identifier, number, plain, read, require
 
 
 def _plan(code, spec):
-    fields(spec, "task seed export targets")
+    fields(spec, "task seed export targets" + (" predict_primary" if "predict_primary" in spec else ""))
+    primary = spec.get("predict_primary", False)
+    require(type(primary) is bool, "03 §5：主任务推理开关只接受布尔值")
     task, seed = identifier(spec["task"]), number(spec["seed"], integer=True)
     source = guard.code_digest(code)
     recipe = spec["export"]
@@ -21,7 +24,7 @@ def _plan(code, spec):
     parent, = native.resolve(code, task, [recipe], source=source)
     require(parent["pretrain"]["enabled"] is True and parent["finetune"]["initialization"] == "pretrained",
             "03 §5：导出端必须真的预训练")
-    require(isinstance(spec["targets"], dict) and spec["targets"], "04 §4：缺少接收任务")
+    require(isinstance(spec["targets"], dict) and (spec["targets"] or primary), "04 §4：缺少接收任务或主任务推理")
     trials = set()
     for name, target in spec["targets"].items():
         identifier(name)
@@ -37,8 +40,30 @@ def _plan(code, spec):
         identity = digest([recipient, effective])
         require(identity not in trials, "03 §4.2：同任务同生效配置不能换名重训")
         trials.add(identity)
-    return dict(schema="native-checkpoint-flow-v1", source=source, task=task, seed=seed,
+    plan = dict(schema="native-checkpoint-flow-v1", source=source, task=task, seed=seed,
                 recipe_sha256=digest(recipe), targets=spec["targets"], execution_authorized=False)
+    if primary:
+        # 不改变原计划的摘要，不给旧请求追加推理。仅限执行端另行具备推理权限时使用。
+        plan.update(schema="native-checkpoint-flow-v2", predict_primary=True)
+    return plan
+
+
+def _forecast(folder, log):
+    """01 §8。仅核对无标签挂载及已验签产物的元数据，不读取预测向量。"""
+    attachments = log["artifacts"]
+    require(set(attachments) == {"predict_report.json", "result_0.csv"}
+            and valid_hash(attachments["result_0.csv"])
+            and file_hash(folder / "predict_report.json") == attachments["predict_report.json"],
+            "03 §1.1：推理报告与已核验的产物清单不符")
+    report = read(folder / "predict_report.json")
+    mounts = log["mounts"]
+    require(len(mounts) == 2, "01 §8：推理只挂特征和当前任务应评清单")
+    view = dict(panel=report["panel"], view_sha256=valid_hash(report["view_sha256"]),
+                feature_end=number(mounts[0]["cutoff"], integer=True))
+    require(mounts == artifact_check._mounts([view], log["task"], "inference")
+            and report["task"] == log["task"] and report["result_file"] == "result_0.csv"
+            and number(report["n_users"], integer=True) > 0 and number(report["users_per_second"]) > 0,
+            "01 §8、03 §1.1：推理视图、主任务或应评清单不符")
 
 
 def _verify(folder, log, request, recipe_file, parent):
@@ -57,6 +82,8 @@ def _verify(folder, log, request, recipe_file, parent):
     require(log["parents"] == expected and digest(chain) == digest(log["inherited"]),
             "03 §1.1：上游快照、微调或推理父链不符")
     require(type(log["exit_code"]) is int, "03 §4.2：执行尚未结算")
+    if log["exit_code"] == 0 and request["role"] == "predict":
+        _forecast(folder, log)
     if log["exit_code"] == 0 and request["role"] == "train":
         report = read(folder / "train_report.json")
         artifact_check.check_usage(report)
@@ -91,10 +118,12 @@ def advance(code, spec, work, exchange):
         os.close(fd)
 
 
-def _issued(work, targets):
+def _issued(work, plan):
     """先确认已发请求和父结果还在，不能把丢失请求当成一次新的训练机会。"""
     parents = {"export": None}
-    for key in targets:
+    if plan.get("predict_primary"):
+        parents["primary-predict"] = "export"
+    for key in plan["targets"]:
         parents["sft-" + key] = "export"
         parents["predict-" + key] = "sft-" + key
     issued = set()
@@ -114,7 +143,7 @@ def _advance(code, spec, work, exchange):
             "03 §4.2：恢复时缺少原始下游计划")
     plan = _plan(code, spec)
     handoff._publish(work / "plan.json", plan)
-    issued = _issued(work, plan["targets"])
+    issued = _issued(work, plan)
     completed, waiting, failed = {}, [], []
 
     def visit(name, task, recipe, prior=None):
@@ -156,12 +185,21 @@ def _advance(code, spec, work, exchange):
 
     upstream = visit("export", spec["task"], spec["export"])
     if upstream:
-        bound = transfer.downstream(upstream[0], spec["targets"], code=code)
+        if spec["targets"]:
+            bound = transfer.downstream(upstream[0], spec["targets"], code=code)
+        else:
+            record, _, source = transfer.exported(upstream[0])
+            bound = dict(parent=record["run_id"], source_sha256=source, seed=record["seed"], recipients={},
+                         execution_authorized=False)
         handoff._publish(work / "dependencies.json", bound)
         # 03 §4.2。先查完所有已发请求再下发。按名称边查边发会漏掉排在失败分支
         # 后面的在途结算，也可能在读到失败前给前面的成功分支多发一次推理。
         ready = {}
         for replay in (True, False):
+            # 导出训练本身已完成主任务微调。主任务推理读取它的最终模型，不能再跑一遍微调，
+            # 也不能拿尚未接触主任务监督的 backbone.safetensors 做预测。
+            if plan.get("predict_primary") and (replay or not failed) and ("primary-predict" in issued) == replay:
+                visit("primary-predict", plan["task"], None, upstream)
             for name, target in sorted(bound["recipients"].items()):
                 if failed and not replay:
                     break

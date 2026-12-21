@@ -8,10 +8,12 @@ from rsi.schema import Blocked
 
 
 @pytest.fixture
-def queue(tmp_path, monkeypatch):
+def queue(tmp_path, monkeypatch, request):
     # 不产生可登记的训练记录，不依赖设备或模型。模拟执行端只返回就绪与退出状态。
     spec = dict(task="main", seed=17, export={"export": True}, targets={
         key: dict(task=key, recipe={"id": key}) for key in ("a", "b", "c")})
+    if getattr(request, "param", False):
+        spec["predict_primary"] = True
     status, events = {"export": 0}, []
     work = tmp_path / "flow"
     monkeypatch.setattr(flow, "_plan", lambda *_: dict(spec, source="test"))
@@ -34,6 +36,29 @@ def queue(tmp_path, monkeypatch):
         return flow.advance(Path(__file__).resolve().parents[1], spec, work, exchange)
 
     return advance, events, status, work
+
+
+@pytest.mark.parametrize("queue", [True], indirect=True)
+def test_primary_prediction_does_not_barrier_or_retry(queue):
+    advance, events, status, _ = queue
+    assert advance()["waiting"] == ["primary-predict", "sft-a", "sft-b", "sft-c"]
+    status["sft-b"] = 0
+    assert advance()["waiting"] == ["primary-predict", "sft-a", "sft-c", "predict-b"]
+    assert ("primary-predict", False) in events and ("predict-b", True) in events
+    status.update({"primary-predict": 137, "sft-a": 0, "sft-c": 0})
+    result = advance()
+    assert result["failed"] == ["primary-predict"] and result["waiting"] == ["predict-b"]
+    assert not any(fresh for _, fresh in events)
+    status["predict-b"] = 0
+    assert advance()["state"] == "failed" and not any(fresh for _, fresh in events)
+
+
+@pytest.mark.parametrize("queue", [True], indirect=True)
+def test_primary_needs_successful_export(queue):
+    advance, events, status, _ = queue
+    status["export"] = 1
+    assert advance()["state"] == "failed" and events == [("export", True)]
+    assert advance()["state"] == "failed" and events == [("export", False)]
 
 
 def test_failure_blocks_new_predictions_but_does_not_hide_other_settlements(queue):

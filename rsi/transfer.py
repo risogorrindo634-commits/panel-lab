@@ -7,7 +7,8 @@ from rsi.native import resolve
 from rsi.schema import canonical, digest, fields, file_hash, identifier, read, require, save
 
 
-def downstream(directory, targets, *, code=guard.SOURCE):
+def exported(directory):
+    """03 §1.1。即使只推理导出任务，也要先核实预训练快照和最终模型。"""
     log = directory / "access_log.json"
     record = read(log)
     require(record.get("role") == "train" and record.get("exit_code") == 0 and record.get("signature")
@@ -19,7 +20,11 @@ def downstream(directory, targets, *, code=guard.SOURCE):
     require(parent["effective"].get("checkpoint", {}).get("export") is True
             and parent["transfer"]["checkpoint"]["sha256"] == record["artifacts"]["backbone.safetensors"],
             "03 §1.1：上游未导出预训练主干")
-    source = file_hash(log)
+    return record, parent, file_hash(log)
+
+
+def downstream(directory, targets, *, code=guard.SOURCE):
+    record, parent, source = exported(directory)
     plans = {}
     require(isinstance(targets, dict) and targets, "04 §4：接收方不能为空")
     for name, target in targets.items():

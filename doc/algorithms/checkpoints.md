@@ -1,8 +1,40 @@
-# 一次预训练，独立微调三次
+# 一次预训练，主任务推理与独立微调
 
 [上游配方](recipes/search/export.json) 在最后一个预训练更新与第一个监督更新之间，导出 `backbone.safetensors`。原训练随后照常完成微调。启动器把快照、配置、报告、最终权重一起签名封存。上游失败时整份产物无效。下游只读取快照里的 mix、body 参数，重新拟合训练统计并核对一致性，重新构造读出、任务头和优化器。上游最终监督权重不用于初始化。记账仍继承全部上游用量，包括上游可见的监督。
 
 [接收方声明](recipes/search/recipients.json) 中，same 先冻结一轮再解冻，frozen 仅把冻结轮数改成两轮。another 切换到另一个任务、全程冻结并用 Focal，演示接收能力，不作单因素对照。每个任务分别运行无标签推理。
+
+## 直接使用主任务的最终模型
+
+一次导出已经完成了主任务的监督微调。如果只想用这份模型推理，可以在交给 `rsi.transfer_flow.advance` 的计划中显式登记 `predict_primary`。以[上游配方](recipes/search/export.json)为基础的单任务示例如下。
+
+```python
+from pathlib import Path
+from rsi.schema import read
+
+recipe = read(Path("doc/algorithms/recipes/search/export.json"))
+recipe["pretrain"].update(epochs=2, weight_decay=.0001)
+recipe["finetune"].update(epochs=10, batch_size=32, scheduler="cosine",
+                          weight_decay=.0001, history_aux=.1)
+spec = dict(task="primary", seed=17, export=recipe, targets={}, predict_primary=True)
+```
+
+| 节点 | 等待什么 | 使用的产物 |
+| --- | --- | --- |
+| `export` | 主任务训练输入、配方和预训练范围核验 | 预训练结束冻结共享快照，再在同次训练中完成微调 |
+| `primary-predict` | `export` 成功并封存 | 导出任务最终模型与主任务无标签推理视图 |
+| `sft-任务` | `export` 成功并封存 | 预训练快照与该接收方的训练视图 |
+| `predict-任务` | 本路微调成功并封存 | 本路微调的最终模型与对应无标签推理视图 |
+
+接收方为空时只发前两项。保留接收方时，主任务推理与各路微调可以并行。任何已发任务失败都停止新派发，排空并核对其余已发任务。旧计划未登记该开关时，仍只为接收方推理，已有请求不能补开。
+
+执行端必须另行核验推理权限和签名。宿主只做请求编排和结果核对，不读取用户预测。真实训练内服务仍限定末轮留出验证，禁止将这里的推理请求送往该服务。独立推理的合成验收只检查执行顺序、继承、分支隔离与重放，不能产生真实算法结论。
+
+```bash
+python3 -m pytest -q tests/test_backbone_checkpoint.py tests/test_transfer_recovery.py
+```
+
+[单任务用例](../../tests/test_backbone_checkpoint.py)用 64 个合成用户，先做两轮历史学习，再做十轮主任务微调，首轮冻结。训练与推理两次模拟收件延迟，恢复时只查原请求。多路用例还核对主任务直接推理与相同配方重做后半段的合成预测文件摘要。
 
 ## 从合成数据复现
 
