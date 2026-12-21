@@ -69,6 +69,18 @@ class BlockAttention(nn.Module):
         self.dropout = nn.Dropout(DROP)
         self.output = nn.Linear(D, D, bias=False)
 
+    def period_bias(self, distance, slots=1):
+        """03 §3。在期距表上选择偏置，再按槽展开，同一物理期的槽共享期距。"""
+        # 逐槽重复索引在昇腾上会把大量梯度散加回同一项。同种子重复反向时，
+        # 即使启用确定性算法，累加次序仍会造成微小偏差。按期匹配后做规则归约。
+        levels = torch.arange(PERIODS, device=distance.device)
+        chosen = distance[..., None] == levels
+        bias = torch.where(chosen, self.relative[:, None, None, :], 0.0).sum(-1)
+        if slots == 1:
+            return bias
+        n = distance.size(0) * slots
+        return bias[:, :, None, :, None].expand(-1, -1, slots, -1, slots).reshape(HEADS, n, n)
+
     def forward(self, x, visible, distance):
         q, k, v = (heads(t) for t in self.qkv(x).chunk(3, dim=-1))
         q, k = self.q_norm(q), self.k_norm(k)
@@ -76,7 +88,8 @@ class BlockAttention(nn.Module):
             context = self.factored(q, k, v, visible, distance)
         else:
             scores = q @ k.transpose(-2, -1) / math.sqrt(WIDTH)
-            scores = scores + self.relative[:, distance].to(scores.dtype)
+            bias = self.period_bias(distance, x.size(1) // distance.size(0))
+            scores = scores + bias.to(scores.dtype)
             weights = self.dropout(masked_softmax(scores, visible))
             context = weights @ v
         return self.output(context.transpose(1, 2).flatten(2))
@@ -91,7 +104,7 @@ class BlockAttention(nn.Module):
         same = fields @ keys.transpose(-2, -1)
         past = q @ keys[:, :, :, -1].transpose(-2, -1)
         scores = torch.cat((same, past.unflatten(2, (t, s))), dim=-1) / math.sqrt(WIDTH)
-        scores = scores + self.relative[:, distance].unsqueeze(-2).to(scores.dtype)
+        scores = scores + self.period_bias(distance).unsqueeze(-2).to(scores.dtype)
         weights = self.dropout(masked_softmax(scores, visible))
         local, memory = weights.split((s, t), dim=-1)
         return (local @ values).flatten(2, 3) + memory.flatten(2, 3) @ values[:, :, :, -1]
@@ -126,6 +139,9 @@ class Backbone(nn.Module):
         slots = tokens.size(2)
         mask = factored_mask if self.attention == "factored" else block_mask
         visible, distance = mask(valid, slots)
+        if self.attention == "joint":
+            # 整个同期槽块具有相同期距。只在 T×T 上匹配，避免创建 (T·S)²×64 的表。
+            distance = distance[::slots, ::slots]
         keep = valid.repeat_interleave(slots, dim=1).unsqueeze(-1)
         x = tokens.flatten(1, 2).masked_fill(~keep, 0)
         for layer in self.layers:
