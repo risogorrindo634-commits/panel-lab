@@ -506,3 +506,64 @@ test('NEXT 监督仅登记独立末窗，不复用九窗或已回传的执行身
  defs.studies.push({...ref,key:'b'})
  assert.throws(check)
 })
+
+test('复用末窗只共享特征准备，禁止跨 NEXT 方案复用执行或结论',()=>{
+ const a={key:'a',prep:1,design:'next_supervised',primary:'pwm_next_joint',version:'1.6',task:'drop_50',
+   proposal:'p',study:'s',memory:{use:[]},audit:'a0'}
+ const b={...a,key:'b',study:'s2',proposal:'p2',design:'next_full',primary:'pwm_next_full',audit:null}
+ const read=(rows)=>monitor.studyWindow({preparations:[['yambda_5b','dense',[18,19]],
+     ['yambda_5b','single',[19]]],studies:rows},rows.at(-1))
+ for(const pair of [[a,b],[b],[{...b,audit:'a1'},a]])assert.deepEqual(read(pair),['yambda_5b','single',[19]])
+ for(const patch of [{key:a.key},{proposal:a.proposal},{study:a.study},{audit:a.audit},{version:'1.5'},
+   {task:'other'},{design:'other'},{primary:'pwm_next_joint'},{same_window_as:a.key},{memory:null}]){
+   assert.throws(()=>read([a,{...b,...patch}]))
+ }
+ assert.throws(()=>read([{...a,audit:null},b]))
+})
+
+test('完整 NEXT 的决策单独检查初始化差值，缺少 NI 对 NR 不倒推',()=>{
+ const vm=require('node:vm')
+ const read=name=>fs.readFileSync(path.join(__dirname,'../doc/research',name),'utf8')
+ const view=read('viewer.js'),system=read('system-view.js')
+ const code=view.slice(view.indexOf('function pairedRows('),view.indexOf('function previousResult('))+
+   system.slice(system.indexOf('function windowPairs('),system.indexOf('function windowProgress('))
+ const seeds=[17,29,43]
+ const spec={design:'next_full',primary:'pwm_next_full'}
+ const design=[['joint_E','E'],['joint_J','J'],['pwm_next_full','NX'],['pwm_next_joint','NJ'],
+   ['pwm_next_initialized','NI'],['pwm_next_random','NR']]
+ const plan={design,contrasts:[['NX','NJ'],['NX','NI'],['NI','NR'],['NX','NR'],['NX','J'],['NX','E']]}
+ const {windowMain,windowPairs}=vm.runInNewContext(mechanismCode(system)+code+';({windowMain,windowPairs})',{
+   safe:s=>s,signed:x=>x.toFixed(6),windowPlan:()=>plan,seeds,sub:s=>s,table:()=>'',num:x=>x
+ })
+ const score={E:.61,J:.62,NX:.72,NJ:.63,NI:.7,NR:.65}
+ const run={rows:design.flatMap(([arm,k])=>seeds.map(seed=>({arm,seed,expected_steps:16,
+   val_auc:score[k],val_ap:score[k]-.1,parameters:7,peak_bytes:20,card_hours:.5})))}
+ assert.equal(windowMain({run,spec}),'')
+ run.verified=true
+ const ready=windowMain({run,spec})
+ assert.match(ready,/建议换范围复验/)
+ assert.match(ready,/初始权重 NI − NR 的平均 ΔAUC 0.050000/)
+ assert.doesNotMatch(ready,/总量 AV/)
+ assert.match(windowPairs(run,design,spec),/监督更新 16 步。NX、NI 另有两轮/)
+ run.rows.find(x=>x.arm==='pwm_next_initialized').val_ap=.25
+ assert.match(windowMain({run,spec}),/未稳定提高的比较为 NI − NR/)
+ plan.contrasts.splice(2,1)
+ assert.equal(windowMain({run,spec}),'')
+})
+
+test('NEXT 入口只接受真实同窗主候选，不能把同名监督臂、待办或其他批次变成执行快照',()=>{
+ const vm=require('node:vm')
+ const view=fs.readFileSync(path.join(__dirname,'../doc/research/viewer.js'),'utf8')
+ const code=view.slice(view.indexOf('function nextAttempt('),view.indexOf('function nextMethods('))
+ const studies=[{key:'a',design:'next_supervised',primary:'pwm_next_joint'},
+   {key:'b',design:'next_full',primary:'pwm_next_joint'}]
+ const batches={a:{},b:{}}
+ const attempt=vm.runInNewContext(code+';nextAttempt',{systemCatalog:{studies},sysItem:key=>batches[key]??null})
+ assert.equal(attempt(),null)
+ studies.push({key:'c',design:'next_full',primary:'pwm_next_full'})
+ assert.equal(attempt(),null)
+ batches.c={run:{verified:false}}
+ assert.equal(attempt(),batches.c)
+ studies.push({key:'d',design:'next_full',primary:'pwm_next_full'})
+ assert.equal(attempt(),null)
+})

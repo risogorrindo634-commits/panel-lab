@@ -103,3 +103,54 @@ def test_read_latest_checks_real_structure_and_refresh(monkeypatch):
     payload["digest"] = "0" * 64
     with pytest.raises(ValueError):
         queue.checklist(SOURCE, latest, clock)
+
+
+@pytest.mark.parametrize("bad", ["scope", "condition", "dependency"])
+def test_next_full_plan_is_not_supervised_execution(tmp_path, monkeypatch, bad):
+    doc = _plan()
+    doc["experiments"] = [dict(scope="y1", design="next_full", condition="transfer")]
+    doc["engineering"] = [dict(since=doc["reviewed"], state="checking",
+                               needs="service_verification", work="next_pretrain")]
+    path = tmp_path / "work-plan.json"
+    old = dict(design="next_supervised", prep=0, version=doc["version"], task=doc["task"], audit="1"*64)
+    defs = dict(preparations=[["yambda_5b", "single", [19]]], studies=[old])
+
+    def accept():
+        raw = pages.encode(doc)
+        path.write_bytes(raw)
+        monkeypatch.setattr(queue, "PLAN", pages.digest(raw))
+        return queue.catalog(tmp_path, defs)
+
+    assert accept()["experiments"][0]["index"] is None
+    defs["studies"].append(dict(old, design="next_full", audit=None))
+    assert accept()["experiments"][0]["index"] == 1
+    assert queue.remaining(accept(), {0})["experiments"] == doc["experiments"]
+    if bad == "dependency":
+        doc["engineering"] = []
+    else:
+        doc["experiments"][0][bad] = "y9" if bad == "scope" else "adapter"
+    with pytest.raises(ValueError):
+        accept()
+
+def test_plan_uses_the_version_of_each_open_experiment(tmp_path, monkeypatch):
+    doc = _plan()
+    row = dict(design="next_full", scope="y1", condition="transfer", version="1.7")
+    doc["experiments"] = [row]
+    doc["engineering"] = [dict(since=doc["reviewed"], state="checking",
+                               needs="stage_feedback", work="next_pretrain")]
+    batch = dict(design="next_full", prep=0, version="1.6", task=doc["task"], audit="1"*64)
+    definitions = dict(preparations=[["yambda_5b", "single", [19]]], studies=[batch])
+    monkeypatch.setattr(monitor, "catalog", lambda _: definitions)
+
+    def remaining():
+        raw = pages.encode(doc)
+        (tmp_path / "work-plan.json").write_bytes(raw)
+        monkeypatch.setattr(queue, "PLAN", pages.digest(raw))
+        return queue.compact(tmp_path)["experiments"]
+
+    assert remaining() == [row]
+    batch["version"] = "1.7"
+    assert remaining() == []
+    row["version"] = "1.8"
+    with pytest.raises(ValueError, match="版本"):
+        remaining()

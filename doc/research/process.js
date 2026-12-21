@@ -1,7 +1,7 @@
 // 04 §4、07 §5.4。工程状态只读工作计划，派发计数只读已核验的窗口快照。
 const workLabels={
  next_supervised:['NEXT 监督对照','从零训练六层 Transformer，与 E、J 和总量读出比较。'],
- next_pretrain:['next_full 预训练与微调','用训练窗内的下一期和下两期字段分布学习，再验证对主任务的帮助。'],
+ next_pretrain:['next_full','用训练窗内的下一期和下两期字段分布学习，再验证对主任务的帮助。'],
  input_preparation:['缩短训练前准备','减少每个对照重复整理特征的时间，保持用户、读序、信息截止和账本一致。'],
  tree_reference:['同范围强树对照','核对相同人群、输入、种子和留出，避免把对单网的差值算作对树的收益。']
 }
@@ -9,6 +9,8 @@ const workNeeds={
  panel_mapping:'接入匿名列、有效期掩码与训练分位数，验证保存重载和缺期。',
  device_probe:'核对单卡耗时、峰值和复现，再交付执行端。',
  release:'等待同版发布与设备验收。',
+ service_verification:'核对双机执行端能否按同一人群、时间边界和签名记录两个阶段。',
+ stage_feedback:'双机已安装，核对预训练、微调与留出推理的首批实际回传。',
  two_stage_usage:'通用入口已验证两阶段训练和推理。双机执行前仍需核验配方、签名与整段用量。',
  equivalence:'上次增加准备线程未稳定提速。先定位重复处理，再做等价核对。',
  matched_evaluation:'等待同一范围的独立评测回传，保持训练与测试隔离。'
@@ -17,7 +19,8 @@ const workState={implementing:'开发中',blocked:'受阻',investigating:'排查
 const workTrigger={
  paired:'前批核验完成后，核对输入、配方与可用设备。',
  parallel_question:'独立问题。沿用末窗全人群，不按另一数据集的成绩决定是否执行。',
- adapter:'监督入口、单卡验证与发布就绪后优先接续。仅检验随机初始化。',
+ transfer:'首选方案。前批结算、设备核验后，按 6 套配方、3 个配对种子验证。',
+ adapter:'同窗结构对照。接入与单卡验证完成后可接续。',
  backup:'若优先项尚未就绪，按顺序核实本项，避免等待。'
 }
 function workView(plan,data,studies,now){
@@ -80,10 +83,11 @@ function workRows(state){
   const name=next?workLabels.next_supervised[0]:info.label
   const question=next?workLabels.next_supervised[1]:info.question
   const scope=sysDataset(row.dataset)+' · W'+weeks[0]+(weeks.length>1?'–'+weeks.at(-1):'')
-  const link=next?a('pwm/next-full','方法与合成验证'):ext(repo+'/blob/main/doc/pwm/'+design+'.md','方法与反例')
+  const doc=design==='next_full'?'next_transfer':design
+  const link=next?a('pwm/next-full','方法与合成验证'):ext(repo+'/blob/main/doc/pwm/'+doc+'.md','方法与反例')
   return `<li><span class="work-no">${String(i+1).padStart(2,'0')}</span>
    <div><div class="work-note"><h3>${safe(name)}</h3><span>${safe(scope)}</span>
-    ${badge(row.index!==null?'已登记 · 待快照':({adapter:'依赖接入',backup:'备选'})[row.condition]||'拟执行')}</div>
+    ${badge(row.index!==null?'已登记 · 待快照':({adapter:'依赖接入',transfer:'拟执行',backup:'备选'})[row.condition]||'拟执行')}</div>
     <p>${safe(question)}</p><small>${workTrigger[row.condition]}</small></div>${link}</li>`
  }).join('')
 }

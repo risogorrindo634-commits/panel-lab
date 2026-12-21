@@ -127,7 +127,7 @@ function bmTraining(g){
  const watch=pts.length>1&&p!==first
  return `<div class="bm-panel">
   <div class="bm-sub"><h2>${safe(name(p))}</h2>${a(p.decision,'查看决策依据 →')}</div>
-  <p class="bm-note">${meta}　·　每次 ${p.steps.toLocaleString('zh-CN')} 步</p>
+  <p class="bm-note">${meta}　·　每次监督更新 ${p.steps.toLocaleString('zh-CN')} 步</p>
   ${bmSummary(r)}
   <div class="bm-baseline"><span>对固定单网 E 的 ΔAUC / ΔAP　<b>${delta(p)}</b></span>
     <span>对同范围 GBDT 的 ΔAUC　<b>${tree(p)}</b></span></div>

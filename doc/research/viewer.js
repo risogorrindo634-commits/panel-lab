@@ -1553,18 +1553,28 @@ function transformerPage(){
  <div class="links">${detail}${ext('https://arxiv.org/abs/2410.05258','Differential Transformer')}</div>
  </section>`
 }
+// 04 §4。方法页与路线卡只认本设计对应的执行批，不能借用同窗其他单网的进度。
+function nextAttempt(){
+ const spec=systemCatalog?.studies?.findLast(s=>s.design==='next_full'&&s.primary==='pwm_next_full')
+ return spec?sysItem(spec.key):null
+}
 function nextMethods(){
+ const item=nextAttempt()
+ const evidence=item?sysQueue(item)+'<div class="links">'+a('pwm/window-study/'+item.spec.key,'核对本批对照与结果')+
+    a('system-monitor/'+item.spec.key,'查看训练成本')+'</div>':'<p>尚无本设计的真实执行快照。安装和探针不计作训练。</p>'
  const path=repo+'/blob/1e03fd31ec869f7963dc7b1b5c0268b902e1e471/doc/pwm/'
  return '<section class="paper">'+intro('用户状态演化模型 / NEXT','历史分布预训练',
-   '已在合成数据上核对实现，并在昇腾上测量骨干开销。真实数据上的训练收益和跨期泛化仍待验证。')+
+   '用同一人群的配对实验检验历史学习。合成验证和训练内差值都不能替代跨期判定。')+evidence+
    '<h2>01　预测未来字段能否改善下游任务？</h2>'+
    '<p>在观测窗内用每期的状态预测后续字段和事件，恢复被遮住的数值。用独立任务查询汇总历史。保持模型结构一致，分别比较随机初始化、预训练后微调、微调保留辅助目标。</p>'+
    '<p>合成留出中，随机初始化的损失低于无辅助的预训练对照。小样本不足以认定预训练有效。真实任务仍需在相同用户、截止时间和配对种子下与原单网、两套强树比较。</p>'+
    '<h2>02　跨期只传状态能否减少计算？</h2>'+
    '<p>同期各槽相互可见。只保留以往有效状态作为跨期信息通道，用受限联合图检查输出与梯度。合成探针发现长窗的注意力分数明显减少，短窗并未同步提速。</p>'+
    '<p>两组昇腾测量都使用合成输入。先测单人六层骨干，再测数值编码到双任务输出。64 期、700 列、每批 4 人时，分解图把单批前反向从约 1.1 秒降至约 0.155 秒。12 期、72 列、每批 32 人时反而稍慢。两种图能看到的历史不同，仍须比较真实任务上的配对成绩。</p>'+
-   '<h2>03　先把六层结构与预训练分开验证</h2>'+
-   '<p>监督对照从零训练。先在同一训练末窗比较联合注意力、分解注意力和三组原单网。完整预训练仍限合成验证。</p>'+
+   '<h2>03　历史权重和微调辅助分别贡献多少？</h2>'+
+   '<p>Yambda 5B 末窗使用六层块因果骨干。主候选 NX 先预测训练历史内的下两期字段分布并恢复遮蔽字段，再微调和留出推理。该窗没有单独的事件列。</p>'+
+   '<p>NI 对 NR 单独检验初始权重。NX 对 NI 分离解冻后的辅助损失。再与旧配方 NJ、主力 E 和工作对照 J 作同批比较。另一个分解注意力方案独立保留。</p>'+
+   '<div class="links">'+ext(repo+'/blob/main/doc/pwm/next_transfer.md','六组配对与事前判据')+'</div>'+
    '<div class="links">'+a('process','查看任务计划与实际进度')+ext(repo+'/blob/main/doc/pwm/next_supervised.md','监督对照与反例')+
    ext(path+'next_full.md','机制、反例与实测')+ext(path+'next_full.json','基线配置')+
    ext(repo+'/blob/main/doc/pwm/next-ascend.md','昇腾耗时、显存与数值核对')+
@@ -1598,7 +1608,7 @@ function agendaPage(focus){
    </article>`}).join('')
  return `${backToRoutes('用户状态演化模型','研究方向')}
   <h1>用户状态演化的研究进展</h1>
-  <div class="links">${a('pwm/next-full','NEXT · 历史分布预训练与分解注意力（合成验证） →')}</div>
+  <div class="links">${a('pwm/next-full','NEXT · 历史分布预训练、配对实验和合成验证 →')}</div>
   <p class="lead">目标是每个判定期与独立锁定期相对两种强树的 ΔAUC 都大于 0.200。训练内留出分数只用于开发。</p>
   ${windowTrail()}
   <h2>早期五窗研究</h2>
@@ -1639,6 +1649,7 @@ const way=(url,name,desc,state='')=>`<a class="way" href="#${publicPath(url)}">
  <span><strong>${safe(name)}</strong>${state}</span><p>${safe(desc)}</p>${arrow}</a>`
 const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py'
 function routesPage(){
+ const currentNext=nextAttempt()
  const s=statusInfo
  return intro('Panel Lab   /   RSI','研究路线','两条建模路线分别检验单网和用户状态模型。可预测性诊断单独分析现有数据能给出哪些证据。')+
  `<div class="links fork-nav">${a('routes/map','打开研究路径图 →')}</div>
@@ -1666,7 +1677,7 @@ function routesPage(){
     ${groupingInfo?way('pwm/grouping','第三轮 · 字段分组','把 346 列按语义、均衡或单组聚合，用三个配对种子比较。',groupingBadge()):''}
     ${pilotInfo?.verified?way('pwm/bridge','第二轮 · 组均值与跨周传递','拆开同期令牌、消息来源和每周读出，查看五个问题的配对设计。',bridgeBadge()):''}
     ${pilotInfo?way('pwm/yambda','第一轮 · Yambda 五窗训练','三组主比较，四组结构消融。固定 3 个种子，只比较训练内留出。',badge(pilotStatus(),pilotInfo.stop?'bad':pilotInfo.verified?'good':'warn')):''}
-    ${way('pwm/next-full','NEXT · 历史分布预训练','六层结构先做监督对照。多步预测与遮蔽重建仍在合成阶段。',badge('仅合成验证'))}
+    ${way('pwm/next-full','NEXT · 历史分布预训练','同窗比较预训练、随机初始化和解冻辅助。首要问题是历史学习能否改善留出推理。',currentNext?sysState(currentNext.run):badge('待执行快照'))}
     ${way('pwm/bundle','合成对照 · 整体替换','保持训练方法一致，把原有逐列网络换成多组状态模型。在两个合成时期都落后。',badge(pwmDirection(0),'bad'))}
     ${way('pwm/groups','合成对照 · 分组消融','保持参数量一致，比较单组与多组。两期都没有足够证据支持多组更好。',badge(pwmDirection(1)))}
     ${pilotInfo?'':way('decisions/pwm','下一步怎样选','为什么先查末期捷径，再查状态写入？哪项观察能否定这些解释？',badge('待检验'))}
@@ -2210,7 +2221,7 @@ function method(){
  <h2>Yambda 跨期验证与目标</h2><p>实验限定为端到端纯单网。训练期指数移动平均（EMA）只输出一套参数。没有树网融合、树教师或独立网络预测集成。训练内筛选反复接触相同留出，无法证明时间外领先。另见${a('round','跨期验证预先登记的六项比较')}。</p>
  <h2>阅读和核对</h2><p>验证 AUC 衡量排序，AP 为平均精确率。↑、↓、= 表示对照与实验在报告原值上的数值变化，不表示统计显著。正式判定只显示核验后的评测反馈，页面不重新计算指标。时间均为北京时间。</p>
  <p>实验方案只显示科研内容。单次记录展示配方、指标和回执摘要，不含用户级数据、主机位置或授权材料。失联时保留最后可用的快照。网页在前台每 90 秒检查已发布的新版本，源端提交和 Pages 发布各有延迟。</p>
- <p>Yambda 训练探索和跨期验证使用契约 1.1 的版本 ${code(study.release)}。用户状态演化模型分别展示契约 1.3 的合成验证和契约 1.4、1.5 和 1.6 的 Yambda 训练内研究，单独记录成本、对照和结论。公开摘录 SHA-256</p><pre>${safe(revision)}</pre>
+ <p>Yambda 训练探索和跨期验证使用契约 1.1 的版本 ${code(study.release)}。用户状态演化模型区分契约 1.3 的合成验证与真实训练内研究。各批按实际契约版本、数据集和训练窗口分别核对成本、对照和结论。公开摘录 SHA-256</p><pre>${safe(revision)}</pre>
  <div class="links">${ext(repo+'/tree/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7','实验版本')}${ext(repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/contracts/04_research_contract.md','研究目标')}${ext(repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/contracts/02_eval_contract.md','评测规则')}</div>
  </article>`
 }

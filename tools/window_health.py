@@ -28,6 +28,7 @@ LABELS = {
     "query": ("field", "capacity"),
     "survival": ("trajectory", "ablation"),
     "next_supervised": ("time", "ablation"),
+    "next_full": ("target", "ablation"),
 }
 
 
@@ -48,7 +49,7 @@ def _identity(spec, public, group):
     _check(goal["primary"] == spec["primary"] and list(pair)[:3] == ["joint_E", "joint_J", spec["primary"]]
            and spec["version"] in system_monitor.WINDOW_CONTRACTS, "候选、对照或版本不符")
     train = pair["joint_E"]["train"]
-    _check(all(x["train"] == train for x in pair.values()) and train["batch_size"] == 512
+    _check(train["batch_size"] == 512
            and train["epochs"] == 10 and train["joint"] is (len(goal["train_ends"]) > 1), "训练协议不符")
     bound = [spec[k] for k in ("key", "study", "proposal", "version", "design", "release")]
     return digest([group, bound, public])
@@ -65,7 +66,8 @@ def bind(code, catalog, key, scope):
     plan = window_recall._proposal(code, scope, spec["design"])
     _check(digest(plan) == spec["proposal"], "提案摘要不符")
     goal = {k: v for k, v in plan["goal"].items() if k != "primary"}
-    group = digest([spec["version"], goal, plan["pair"]["joint_E"]["train"]])
+    protocol = window_recall.training_protocol(code, plan, spec["version"])
+    group = digest([spec["version"], goal, protocol])
     visible = dict(plan, goal={k: v for k, v in plan["goal"].items()
                                if k not in ("inputs_sha256", "evidence_sha256")})
     return [group, _identity(spec, visible, group)]
@@ -88,6 +90,7 @@ def checked(source, catalog):
             type(v) is str and re.fullmatch("[0-9a-f]{64}", v) for v in row), "记录格式无效")
         group, seal = row
         public = window_recall._proposal(source.resolve().parents[1], _context(catalog, i), spec["design"])
+        window_recall.training_protocol(source.resolve().parents[1], public, spec["version"])
         _check(seal == _identity(spec, public, group), "提案绑定已变化")
         configs = {k: memory.fingerprint(c) for k, c in public["pair"].items()}
         direction, method = LABELS.get(spec["design"], (None, None))

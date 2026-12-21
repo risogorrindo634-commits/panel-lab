@@ -763,3 +763,38 @@ def test_single_never_reclassifies_a_prior_batch(bad):
     data["digest"] = monitor.checksum(data)
     with pytest.raises(ValueError):
         monitor.validate(data, defs, plans, history)
+
+
+@pytest.mark.parametrize("bad", ["same", "scope", "primary", "memory", "borrow", "mixed", "audit", "proposal",
+                                 "study", "key", "open", "other", "repeat"])
+def test_next_same_preparation_requires_a_new_verified_identity(bad):
+    first = dict(key="a", prep=0, design="next_supervised", primary="pwm_next_joint", version="1.6",
+                 task="drop_50", study="s0", audit="a0", proposal="p0", memory=dict(use=[]))
+    other = dict(first, key="b", design="next_full", primary="pwm_next_full", study="s1", audit=None, proposal="p1")
+    data = dict(preparations=[["yambda_5b", "single", [19]]], studies=[first, other])
+    monitor._single(data, 0)
+    monitor._single(data, 1)
+    # 预训练排第一时，同样必须允许它先登记。不能过早关联历史监督结果。
+    monitor._single(dict(data, studies=[other]), 0)
+    if bad in ("key", "study", "proposal", "audit"):
+        other[bad] = first[bad]
+    elif bad == "same":
+        other.update(design=first["design"], primary=first["primary"])
+    elif bad == "scope":
+        data["preparations"][0][1] = "dense"
+    elif bad == "primary":
+        other["primary"] = first["primary"]
+    elif bad == "memory":
+        other["memory"] = None
+    elif bad == "borrow":
+        other["same_window_as"] = "a"
+    elif bad == "mixed":
+        other["version"] = "1.5"
+    elif bad == "open":
+        first["audit"] = None
+    elif bad == "other":
+        other["design"] = "unknown"
+    else:
+        first["design"] = "boundary"
+    with pytest.raises(ValueError):
+        monitor._single(data, 1)

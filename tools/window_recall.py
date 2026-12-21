@@ -36,6 +36,24 @@ def _proposal(code, scope, name):
     return plan
 
 
+def training_protocol(code, plan, version):
+    """04 §4。对照配方相同时沿用旧键。仅在同窗历史学习中匹配整套分阶段协议。"""
+    pair, goal = plan["pair"], plan["goal"]
+    if goal["primary"] == pwm_pilot.FULL:
+        # 预训练、解冻和随机初始化本就是三个不同的干预。逐一核对冻结配方，
+        # 不能仅按共享的 E、J 或任务名把整轮归入普通监督批，也不能发布输入摘要。
+        registered = records._proposal(code, "next_full")
+        _check(version == "1.7" and len(goal["train_ends"]) == 1
+               and list(pair) == list(registered["pair"])
+               and digest(pair) == digest(registered["pair"])
+               and digest(plan["classes"]) == digest(registered["classes"]),
+               "同窗历史学习对照或训练协议不符")
+        return {"next_full": {k: c["train"] for k, c in pair.items()}}
+    train = pair[goal["primary"]]["train"]
+    _check(all(c["train"] == train for c in pair.values()), "新对照没有使用同一训练协议")
+    return train
+
+
 def _compare(plan, source, target, run):
     """保留历史主候选的各组比较与实际复用的分支。不能用分数选择比较。"""
     main = plan["goal"]["primary"]
@@ -59,8 +77,7 @@ def recall(code, publication, scope, design, proposal, *, version=TARGET_CONTRAC
     _check(type(proposal) is str and re.fullmatch(r"[0-9a-f]{64}", proposal)
            and digest(target) == proposal, "目标提案摘要与设计或输入不符")
     source = code / "doc" / "research"
-    train = target["pair"][target["goal"]["primary"]]["train"]
-    _check(all(c["train"] == train for c in target["pair"].values()), "新对照没有使用同一训练协议")
+    training_protocol(code, target, version)
     catalog, batches = archive.checked_windows(source, publication, code)
     return _history(code, scope, target, catalog, batches, version=version)
 
@@ -70,14 +87,14 @@ def _history(code, scope, target, catalog, batches, *, version=TARGET_CONTRACT_S
     # 00 §7。显式回放旧版时只匹配当时的方案，不将历史证据改号用于新版本。
     _check(version in monitor.WINDOW_CONTRACTS, "不支持的公开登记版本")
     proposal = digest(target)
-    train = target["pair"][target["goal"]["primary"]]["train"]
+    protocol = training_protocol(code, target, version)
     anchor = records._proposal(code, "pilot")["pair"]["pwm_mean"]
     current = memory.describe(target, anchor)
     history, unavailable = [], []
     for i, batch in enumerate(batches):
         spec = catalog["studies"][i]
         # 老提案回放时硬截断。即使今日已有后验结果，也不能倒填其检索依据。
-        if spec["proposal"] == proposal:
+        if spec["proposal"] == proposal and spec["version"] == version:
             break
         dataset, _, weeks = catalog["preparations"][spec["prep"]]
         if (monitor._capacity(catalog, i) or dataset != scope["dataset"]
@@ -98,7 +115,7 @@ def _history(code, scope, target, catalog, batches, *, version=TARGET_CONTRACT_S
                and spec["audit"] == monitor.audit(run["rows"]),
                "历史主臂、任务或证据摘要不符")
         comparable = dict(goal, primary=target["goal"]["primary"]) == target["goal"]
-        if not comparable or any(x["train"] != train for x in plan["pair"].values()):
+        if not comparable or training_protocol(code, plan, version) != protocol:
             unavailable.append([spec["key"], "protocol_mismatch"])
             continue
         pages._validate_training(run, spec["study"], tuple(plan["pair"]))

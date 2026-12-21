@@ -36,10 +36,22 @@ python3 -B -m pytest -o addopts= -q tests/test_pwm_next_*.py tests/test_pwm_fact
 
 ## 执行服务适配与核查
 
-此次为负责人要求的独立开发稿，受保护包 9 → 10。复核对象包括 [训练流程边界](../../launcher/history_training.py)、[设备范围](../../launcher/device_pool.py)和[单网派发及回传](../../launcher/pwm_training.py)。只在已冻结的公开单窗主任务训练中接入 NEXT。当前单窗提案优先使用 NX，原五窗和多窗不获得新能力，旧版安装不可直接换用新配方。
+负责人已采纳 [#188 的执行接入](https://github.com/risogorrindo634-commits/panel-lab/pull/188)和 [#189 的契约 1.7](https://github.com/risogorrindo634-commits/panel-lab/pull/189)。两支分别从受保护包 9 升为 10，[#190](https://github.com/risogorrindo634-commits/panel-lab/pull/190) 合流后按 11 发布。两台昇腾节点已核对 [发布提交](https://github.com/risogorrindo634-commits/panel-lab/commit/7d31c3bd2cd99b773a4dc1fb751a6f0891d2eac7) 的安装文件、隔离与金丝雀。主机验证不能替代单卡验收或训练回传。复核对象包括 [训练流程边界](../../launcher/history_training.py)、[设备范围](../../launcher/device_pool.py)和[单网派发及回传](../../launcher/pwm_training.py)。只在已冻结的公开单窗主任务训练中接入 NEXT。当前单窗提案优先使用 NX，原五窗和多窗不获得新能力，旧版安装不可直接换用新配方。
 
 1. 安装、设备、金丝雀、签发、挂载、成本、停机和清账仍走原服务。两阶段在一次训练进程中连续运行，不接受额外路径、站外预训练或独立签发的第二次运行。既有总账研究身份仍由目标与 E、J 决定。精确配方、执行代码、输入和种子在批次身份中另行绑定。配置中必须明确非零预训练轮数。
 2. 服务只接受 NX、NI、NR 与 E、J、NJ 的匹配组合。校验单窗人群、读序、历史目标、非空更新、末轮指标和同种子重复性。回传的 `expected_steps` 只比较主任务的监督步数。预训练的批数、有效更新、损失分母和耗时在签名训练报告的 `pretraining.epochs` 独立核对。费用计入整次训练。预训练与微调的用数以整次进程可见的挂载为上限，阶段日志只作一致性核验。
 3. 命名对照使用 `rsi.window_controls --single-design next_full`，独立复核使用 `doc.pwm.bridge_review --next-full`，二者均要求已核实的单窗范围。未得到双树回传前不作挑战判定。容量测量不接纳两阶段批次。
 4. 本地验证用 `python3 -B -m pytest -o addopts= -q tests/test_next_service.py tests/test_m9_public_windows.py tests/test_m9_window_controls.py`。包括人工视图上的两阶段报告、越界和缺失反例，以及不接触真实卡位的双机队列模拟。验证不等同于版本审计或真机验收。
 5. 需要回退时停止向新批次分发候选版本。保留所有在途任务、失败记录和累计用量。由维护者以新的受保护版本提交回退，不能覆盖正在执行的安装或回写旧账。
+
+## 双机输入规模核对
+
+在已合入的 #187 模型代码上用独占昇腾设备分别核对。固定批量 512、12 周、346 列、17 个语义组和 1 个状态槽，12,481,009 个参数。两个节点均无标签、无优化器步，未登记模型成绩。表内是单批耗时中位数与张量分配峰值。未包含优化器状态、真实数据缓存和整轮前置时间。
+
+| 路径 | 第一台毫秒 | 第二台毫秒 | 两台各自峰值 GiB |
+| --- | ---: | ---: | ---: |
+| 历史目标前向和反传 | 646.33 | 645.92 | 28.253 |
+| 解冻辅助前向和反传 | 603.20 | 601.53 | 27.618 |
+| 推理 | 217.01 | 215.67 | 3.835 |
+
+两台的 V1、V2 分母均为 1,933,448 和 1,762,870。历史目标遮蔽分母为 317,339，解冻后为 0。真实任务仍须用对应安装逐卡通过验收并按实际开销结算。
