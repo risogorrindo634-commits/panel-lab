@@ -98,6 +98,35 @@ def _status(state, completed, skipped, current=None, key=None):
                 execution_authorized=False, registrable=False, promoted=False)
 
 
+def _eligible(entry, parent):
+    if entry["after"] is None:
+        return parent is None and entry["when"] == "start"
+    if parent is None:
+        return False
+    action = parent["decision"]["action"]
+    return entry["when"] in ("complete", action) or (
+        entry["when"] == "alternative" and action in ("stop_variant", "keep_control"))
+
+
+def service_event(entry, request, parent, proposal, frozen, *, verified=None):
+    """03 §5.1。部署端从已核实的重建图或验签整批反馈生成传输事件。
+
+    只做 JSON 投影与一致性检查。调用方使用自己的冻结计划、已核实父决定和服务原件。
+    本函数不读取密钥、不接受命令或写入投递目录，不能把宿主输出变成执行授权。
+    """
+    require(_eligible(entry, parent) and digest(request) == digest(_request(entry, parent)),
+            "04 §4：计划、父轮决定、接续条件或当前请求不符")
+    card = entry["card"]
+    projection = windows.project(card, proposal, frozen)
+    if verified is None:
+        phase, payload = "graph", projection
+    else:
+        windows.feedback(card, windows.bind(card, projection), verified)
+        phase, payload = "feedback", verified
+    return dict(request_sha256=digest(request), phase=phase, status="done",
+                payload_sha256=digest(payload), payload=payload)
+
+
 def _receive(inbox, request, phase):
     path = plain(inbox / digest(request))
     if not path.exists():
@@ -127,15 +156,11 @@ def advance(program, inbox, work):
         rebuilt = windows.dependencies(entry["card"], entry["discovery"])
         require(digest(rebuilt) == digest(entry["dependencies"]), "03 §4.2：恢复的阶段依赖与登记不一致")
     handoff._publish(work / "program.json", program)
-    completed, skipped = {}, []
+    completed, skipped, receipts = {}, [], set()
     for entry in program["rounds"]:
         current = entry["id"]
         parent = completed.get(entry["after"])
-        action = parent["decision"]["action"] if parent else None
-        conditions = {"complete", action}
-        if action in ("stop_variant", "keep_control"):
-            conditions.add("alternative")
-        if entry["after"] is not None and (parent is None or entry["when"] not in conditions):
+        if not _eligible(entry, parent):
             skipped.append(current)
             continue
         request = _request(entry, parent)
@@ -166,6 +191,11 @@ def advance(program, inbox, work):
                     graph=binding["graph"]["graph"], execution_authorized=False, test_queries=0))
             else:
                 result = windows.feedback(entry["card"], binding, event["payload"])
+                # 03 §4.2。复验、共享基线也要各自有真实的启动和结算。
+                # 每次恢复只重建本计划的去重集合，不改写执行服务的总账。
+                batch = {row["receipt"] for row in event["payload"]["packet"]["rows"]}
+                require(receipts.isdisjoint(batch), "03 §4.2：重复引用前轮训练回执")
+                receipts.update(batch)
                 handoff._publish(job / "decision.json", result)
                 completed[current] = result
     return _status("complete", completed, skipped)

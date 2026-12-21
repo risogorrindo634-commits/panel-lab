@@ -7,9 +7,10 @@ from pathlib import Path
 from tools import research_pages as pages
 from tools import system_monitor as monitor
 
-PLAN = "9a33dab8a84743420d6c9b53d1bde06b97cd9342439c599c26c454a95028df96"
+PLAN = "0d13d81a7db1698da0d9bea67ff5dcec63aece8c7ef9616fe40f865ed26e6e73"
 # 同一机制在两种人群、时间范围上的进度不能相互核销。末窗按实际周号核对。
 SCOPES = {"y9": ("yambda_5b", list(range(11, 20))), "v1": ("vk_lsvd", [20]),
+          "y3": ("yambda_5b", [11, 15, 19]), "y4": ("yambda_5b", [16, 17, 18, 19]),
           "y1": ("yambda_5b", [19]), "yprior": ("yambda_5b", [15])}
 WORK = {
     "next_supervised": {"panel_mapping", "device_probe", "release"},
@@ -45,7 +46,11 @@ def catalog(source, definitions):
         design, scope = row["design"], row["scope"]
         pages.require(scope in SCOPES and (design, scope) not in seen and
                       design in monitor.WINDOW_DESIGNS
-                      and row["condition"] in ("paired", "parallel_question", "adapter", "backup", "transfer")
+                      and row["condition"] in ("paired", "parallel_question", "adapter", "backup", "transfer",
+                                               "after_query")
+                      and (scope != "y3" or (design, row["condition"]) == ("query", "paired"))
+                      and (scope == "y4") == (row["condition"] == "after_query")
+                      and (scope != "y4" or design == "survival")
                       and (row["condition"] == "adapter") == (design == "next_supervised")
                       and (row["condition"] == "transfer") == (design == "next_full")
                       and (scope != "yprior" or (design == "next_full" and version in ("1.8", "1.9")))

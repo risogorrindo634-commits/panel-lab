@@ -128,7 +128,7 @@ function sysQueue(item){
  const {run,q}=item
  const completed=q.settled+q.failed
  return `<div class="sys-queue">${sysState(run)}
-   <span>排队 <b>${q.queued}</b></span><span>预留 <b>${q.reserved}</b></span>
+   <span>${run.stop?'未派发':'排队'} <b>${q.queued}</b></span><span>预留 <b>${q.reserved}</b></span>
    <span>在途 <b>${q.started}</b></span><span>结算 <b>${completed} / ${run.rows.length}</b></span>
    <span>失败 <b>${q.failed}</b></span><span>已结算 <b>${completed?num(q.cost,3):'—'}</b> 卡时</span></div>`
 }
@@ -260,7 +260,7 @@ function windowTrail(){
    <div class="wt-focus"><div>${sysState(run)}${a('pwm/window-study/'+spec.key,windowTitle(spec)+' →')}</div>
    <p>${safe(windowQuestion(spec))}</p>
    <div class="wt-facts"><time datetime="${safe(run.date)}">${routeClock(run)} 北京时间</time>
-   <span>契约 ${safe(spec.version)}</span><span>快照在途 ${latest.q.started} 项</span><span>排队 ${latest.q.queued} 项</span>
+   <span>契约 ${safe(spec.version)}</span><span>快照在途 ${latest.q.started} 项</span><span>${run.stop?'未派发':'排队'} ${latest.q.queued} 项</span>
    ${a('system-monitor/'+spec.key,'查看设备实测')}</div></div>
    <ol class="wt-grid">${cards.slice(0,6).join('')}</ol>
    ${old.length?'<details><summary>更早的 '+old.length+' 批窗口实验</summary><ol class="wt-grid">'+old.join('')+'</ol></details>':''}
@@ -273,7 +273,7 @@ function windowProgress(){
  return `<div class="route-progress"><div class="route-meta">${sysState(run)}<span>测试查询 ${run.queries} 次</span>
  <time datetime="${safe(run.date)}">${routeClock(run)} 北京时间</time></div>
  ${progressLine(windowTitle(spec)+'已结算',q.settled+q.failed,run.rows.length)}
- ${windowMain(item)||`<p>${windowQuestion(spec)}在途 ${q.started} 项，排队 ${q.queued} 项。${item.capacity?'只核对单窗执行成本。':'比较只在本批训练内留出进行。'}</p>`}
+ ${windowMain(item)||`<p>${windowQuestion(spec)}在途 ${q.started} 项，${run.stop?'未派发':'排队'} ${q.queued} 项。${item.capacity?'只核对单窗执行成本。':'比较只在本批训练内留出进行。'}</p>`}
  <p>${a('pwm/window-study/'+spec.key,'窗口复验 →')}　${a('system-monitor/'+spec.key,'系统监控')}　${windowOrigin(spec)}</p></div>`
 }
 function windowPage(k){
@@ -334,7 +334,7 @@ function systemTeaser(){
  const r=systemMonitor.report(item.b,item.spec,0,-1,!item.regular),s=r.latest
  const occupancy=s?.seen?' · 占用 '+s.own+' / '+s.seen+' 张可观测卡'+(s.unseen?' · 部分缺测':''):''
  return `<a class="sys-teaser" href="#system-monitor"><b>系统监控</b>
- <span>${windowTitle(item.spec)} · ${item.q.started} 项在途 / ${item.q.queued} 项排队</span>
+ <span>${windowTitle(item.spec)} · ${item.q.started} 项在途 / ${item.q.queued} 项${item.run.stop?'未派发':'排队'}</span>
  <span>${r.end?sysClock(r.end)+' 末次'+(item.regular?'常规':'短时')+'采样'+occupancy+' · AI Core 均值 '+sysPct(s.load):'无设备读数'}</span>
  <b>查看详情 ↗</b></a>`
 }

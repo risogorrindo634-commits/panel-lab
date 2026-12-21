@@ -148,6 +148,38 @@ def plan(code, scope):
                 execution_authorized=False, registrable=False, promoted=False)
 
 
+def project(card, proposal, frozen):
+    """03 §4.2。准备端已独立重建完整图，在传给宿主前只保留配对核验所需字段。
+
+    服务原图的 proposal_sha256 还绑定目录和资源，不能当作卡上纯配方的摘要。
+    投影本身不签发、不执行。接收端依旧只认独立身份投递的只读事件。
+    """
+    fields(frozen, "round_id max_card_hours proposal_sha256 study_sha256 matrix_sha256 jobs comparisons graph_sha256")
+    context = valid_hash(frozen["proposal_sha256"])
+    jobs = frozen["jobs"]
+    require(digest(proposal) == card["proposal_sha256"] and frozen["matrix_sha256"] is None
+            and frozen["comparisons"] == [] and isinstance(jobs, list) and len(jobs) == len(card["tasks"])
+            and digest([context, jobs]) == frozen["study_sha256"]
+            and digest({k: v for k, v in frozen.items() if k != "graph_sha256"}) == frozen["graph_sha256"],
+            "00 §5.3、04 §4：独立训练图、任务范围或计划摘要不符")
+    dispatch = []
+    for job in jobs:
+        fields(job, "phase role arm seed job_id backend recipe_sha256 view_sha256 task_order model fingerprint")
+        views = job["view_sha256"]
+        require(job["role"] == "train" and job["phase"] == "pwm_train" and job["model"] is None
+                and job["task_order"] == [card["scope"]["task"]]
+                and job["job_id"] == f'{job["arm"]}-{job["seed"]}-fit'
+                and type(views) is list and len(views) == len(card["scope"]["train_ends"])
+                and digest([valid_hash(v) for v in views]) == card["scope"]["inputs_sha256"]
+                and digest([context, {k: v for k, v in job.items() if k != "fingerprint"}]) == job["fingerprint"],
+                "01 §8、03 §4.2：训练任务用途、视图顺序或执行指纹不符")
+        dispatch.append({k: job[k] for k in ("arm", "seed", "backend", "recipe_sha256", "fingerprint")})
+    result = dict(proposal=digest(proposal), study=frozen["study_sha256"], graph=frozen["graph_sha256"],
+                  dispatch=dispatch)
+    bind(card, result)
+    return result
+
+
 def bind(card, graph):
     """03 §4.2。只接收服务核过的训练图投影。逐项核对全部配方与种子，不凭任务数放行。"""
     fields(graph, "proposal study graph dispatch")
