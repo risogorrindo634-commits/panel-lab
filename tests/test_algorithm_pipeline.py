@@ -185,14 +185,18 @@ def test_anonymous_batches_and_no_plugin_io():
     def forbidden(code):
         tree = ast.parse(code)
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module.split(".")[0] in {
-                    "panel_io", "ledger", "launcher", "rsi", "evaluator", "pathlib", "os"}:
-                return True
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else [node.module or ""]
+                if {name.split(".")[0] for name in names} & {
+                        "panel_io", "ledger", "launcher", "rsi", "evaluator", "pathlib", "os"}:
+                    return True
             if isinstance(node, ast.Call) and (getattr(node.func, "id", "") in {"open", "PanelReader", "__import__"}
                                              or getattr(node.func, "attr", "") in {"read_parquet", "open_labels"}):
                 return True
         return False
     assert forbidden("import pandas as pd\npd.read_parquet(source)")
+    assert forbidden("import panel_io.reader as reader")
+    assert forbidden("from ledger.usage import UsageLedger")
     for name in modules + ["catalog", "supervised"]:
         assert not forbidden((ROOT/"model"/(name+".py")).read_text())
 
@@ -209,7 +213,7 @@ def test_frozen_overlay_rechecked_and_duplicate_keys(tmp_path):
         load_recipe(path)
 
 
-def test_custom_stages_share_the_same_platform():
+def test_custom_stages_share_the_same_platform(views, tmp_path, monkeypatch):
     """替换整网与目标，故意使用没有 mix、body、head 的模块。"""
     from model.algorithm import Step
     from model.columns import ColumnPlan
@@ -235,14 +239,24 @@ def test_custom_stages_share_the_same_platform():
         loss, count = masked_bce(predict_step(model, x._replace(label=None), ctx), x)
         return Step(loss, count, loss.detach())
 
-    recipe = parse_recipe(spec("baseline"), path=None)
-    sample = parse_recipe(spec("next"), path=None)
-    custom = replace(recipe.settings.spec, name="tiny", stages=tuple(Stage), factory=factory,
+    def fit(model, batches, ctx):
+        # 简单线性层无需统计，仍要消费已登记的无标签特征并如实记录批数。
+        count = 0
+        for batch in batches:
+            assert batch.label is None and not hasattr(batch, "user_id")
+            count += 1
+        return dict(norm_stats=count, bins=0)
+
+    base = registry().get(spec("baseline")["algorithm"])
+    custom = replace(base, name="tiny", stages=tuple(Stage), factory=factory, fit=fit,
                      pretrain_step=pre, finetune_step=fine, transform=transform,
                      prediction_step=predict_step, inference_factory=factory)
-    settings = replace(recipe.settings, spec=custom, pretrain=sample.settings.pretrain,
-                       finetune=replace(recipe.settings.finetune, initialization="pretrained"))
-    flow = Pipeline.resolve(replace(recipe, settings=settings))
+    monkeypatch.setattr("model.catalog.registry", lambda: AlgorithmRegistry([custom]))
+    data = spec("baseline")
+    data["algorithm"]["name"] = "tiny"
+    data["pretrain"] = spec("next")["pretrain"]
+    data["finetune"]["initialization"] = "pretrained"
+    flow = Pipeline.resolve(parse_recipe(data, path=None))
     plan = ColumnPlan(numeric=("a", "b"), numeric_group_ids=(0, 0), n_periods=3)
     model = flow.build(plan, "合成")
     x = Batch(torch.ones(2, 3, 2), None, None, None, torch.ones(2, 3, 1), None, None, torch.ones(2))
@@ -266,6 +280,20 @@ def test_custom_stages_share_the_same_platform():
     other = flow.build(plan, "合成", inference=True)
     other.load_state_dict(model.state_dict())
     torch.testing.assert_close(flow.predict(other, x), model(2*x.numeric[:, -1]).flatten())
+
+    # 通过相同业务入口完成配方解析、拟合、两阶段更新、落盘和无标签视图重载。
+    recipe = tmp_path / "tiny.json"
+    recipe.write_text(json.dumps(data))
+    out = tmp_path / "model"
+    common = ["--task", "primary", "--quiet"]
+    assert train.main(common + ["--seed", "17", "--panel", str(views / "training"),
+                                "--out", str(out), "--recipe", str(recipe)]) == 0
+    report = json.loads((out / "train_report.json").read_text())
+    assert report["pipeline"]["effective"]["algorithm"] == data["algorithm"]
+    assert report["pretraining"]["epochs"][0]["updates"] == 2
+    assert report["model"]["n_params"] == 8
+    assert predict.main(common + ["--panel", str(views / "inference"), "--model", str(out),
+                                  "--out", str(tmp_path / "scores")]) == 0
 
 
 def test_differential_rates_and_pretrain_boundary():
