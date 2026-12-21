@@ -122,7 +122,7 @@ function sysTabs(kind,item){
  }).join('')}</div>`
 }
 function sysState(run){
- return badge(run.stop?'执行停止':run.verified?'整批核验完成':overdue(run)?'快照已过 2 小时':'进度快照',
+ return badge(run.stop?stoppedWindow(systemMonitor.queue(run)):run.verified?'整批核验完成':overdue(run)?'快照已过 2 小时':'进度快照',
     run.stop?'bad':run.verified?'good':'warn')
 }
 function sysQueue(item){
@@ -146,7 +146,7 @@ function windowPairs(run,design,spec){
    '每次训练 '+run.rows[0].expected_steps+' 步。'
  return `<h2>同批单网对照</h2>${sub('固定末轮，三次独立训练取指标均值。'+steps+'显存取三个种子中框架分配量的最大峰值。设备整体 HBM 占用见系统监控。')}
  ${table(['配置','机制','AUC','AP','参数量','峰值 GiB','总卡时'],means)}
- <h2>预登记的比较与交互</h2>${sub('每个种子单独比较，变化方向同时检查三个种子的 AUC 和 AP。所有差值都来自这个窗口组合。')}
+ <h2>${origin.contrasts.some(pair=>pair.length===4)?'预登记的比较与交互':'预登记的配对比较'}</h2>${sub('每个种子单独比较，变化方向同时检查三个种子的 AUC 和 AP。所有差值都来自这个窗口组合。')}
  ${table(['对照','指标',...seeds.map(s=>'种子 '+s),'平均差','六项方向'],pairs)}`
 }
 // 04 §4。总览和明细使用同一组预登记配对，不能用当前已结束的几项提前选优。
@@ -210,10 +210,14 @@ function windowMain(item){
  return `<p>有效总量上增加差分，VD 对 AV 平均 ΔAUC ${rows[0][5]}、ΔAP ${rows[1][5]}，六项${rows[0][6]}。总量读出 AV 对组均值 N 六项${rows[2][6]}。单周差分 D1 对两周水平 A1 六项${rows[4][6]}。</p>
  <p>同范围强树与跨期证据尚未齐备，不能判断 +0.200 挑战是否通过。</p>`
 }
+// 03 §4.2。停止派发与在途任务结清是两个时点。快照不能证明此刻设备有无计算。
+function stoppedWindow(q){
+ return q.started||q.reserved?'已停发 · 快照有在途记录':'已停发'
+}
 // 07 §5.4。登记的实验有固定范围。仅有设计说明时只能列为方法，不能宣称在排队。
 function windowOutcome(item){
  const {spec,run,q}=item
- if(run.stop)return ['halt','执行停止','已结算 '+(q.settled+q.failed)+' 项，失败 '+q.failed+' 项']
+ if(run.stop)return ['halt',stoppedWindow(q),'已结算 '+(q.settled+q.failed)+' 项，失败 '+q.failed+' 项']
  if(!run.verified){
    const state=overdue(run)?'进度已过期':q.started?'执行中':q.reserved?'已预留':q.queued?'等待领取':'核验中'
    return ['running',state,'已结算 '+(q.settled+q.failed)+' / '+run.rows.length+' 项']
@@ -532,7 +536,7 @@ function windowDecision(key){
    <p>${windowOrigin(spec)}　${prior}</p>`:
    `<p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
    <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>`
- const summary=spec.exclusion?'只核对训练步骤、执行回执和结算。':run.verified?windowPairs(run,design,spec):tip(run.stop?'执行已停止':'等待整批证据',
+ const summary=spec.exclusion?'只核对训练步骤、执行回执和结算。':run.verified?windowPairs(run,design,spec):tip(run.stop?stoppedWindow(q):'等待整批证据',
    '已结算 '+(q.settled+q.failed)+' 项，失败 '+q.failed+' 项。完整指标核对之前不据此取舍。')
  return `<section class="sys">${intro('窗口复验 · '+windowTitle(spec),'决策回放',introText)}
  <h2>当时的问题</h2>

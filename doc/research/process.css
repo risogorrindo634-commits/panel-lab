@@ -21,6 +21,11 @@
 .work-meter .held{background:var(--copper)}
 .work-meter .missing{background:repeating-linear-gradient(120deg,var(--fine) 0 2px,transparent 2px 4px)}
 .work-key{font-variant-numeric:tabular-nums}
+.work-primary,.work-legend{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 16px}
+.work-legend{margin-bottom:5px}
+.work-stats small{display:flex;flex-wrap:wrap;gap:0 12px}
+.work-stats small span{font-size:inherit}
+.work-primary span{text-wrap:balance}
 .work-action{padding:12px 15px;margin-top:18px;border-radius:9px;background:var(--shade);font-size:14px;line-height:1.65}
 .work-list{list-style:none;padding:0 24px;margin:0}
 .work-list li{display:grid;grid-template-columns:auto 1fr auto;gap:10px 22px;align-items:baseline;padding:20px 0}
@@ -41,8 +46,11 @@
  .work-stats>div{padding-left:9px}
  .work-stats{gap:14px 8px}
  .work-stats strong{font-size:22px}
+ .work-legend{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 8px}
+ .work-primary a{flex-basis:100%}
  .work-meter{gap:2px}
  .area-switch .process-tabs a{padding-inline:5px;font-size:13px}
  .work small{display:block}
+ .work-stats small{display:flex}
 }
 .work-grid .work-age{display:block;margin-top:8px;color:var(--rust)}

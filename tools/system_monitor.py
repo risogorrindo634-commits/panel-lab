@@ -7,7 +7,7 @@ import time
 
 from tools import research_pages as pages
 
-CATALOG = "4599dceb7f1b62a81d39c8bdb9332351291fd26ba3e3c8ae1e6b88fed52ebf83"
+CATALOG = "1cbd01beef585d1fc76d7dce184e1925f616ab282b5efb3384d74b16122e5d4e"
 # 01 §9、03 §4.2。只绑定发生问题的任务图，保留原试验与消耗。新图不能继承旧结论。
 EXCLUSIONS = {"36673b38b8234dabac6c4954f80bf7d7f584ad9ae8873be545b007de5766ccec": "cutoff_and_device"}
 BAD = "系统观测缺少证据或超出登记范围"
@@ -29,7 +29,7 @@ WINDOW_DESIGNS = {
     "projection": "f0d8ccad301aacf5c101445e62683a59d0d8f9f70be52aca3d17f9b5e481de65",
     "weekalign": "a49a82f2950f103795c410eb8cbde12af4d030e52e51c69f328ebfdb84cb4e4c",
     "boundary": "5e9760b3f02cf26fa871baee3e1cea79fed7686e67cb0df97aa25960901cacbf",
-    "query": "5fe24c59cfb474501df69f4314d48092f0644b1129bbb8ffcf7188f51d174139",
+    "query": "b6ba224938e87d59d319ec10f189b22cb47ac5b3d85a27e00fd654f9b2202fe3",
     "analog": "85c8074df9a8818f1391d1f6e4ac3658707105b7bea4cc78da4ff7a3b7ad404f",
 }
 

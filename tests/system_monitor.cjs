@@ -467,6 +467,8 @@ test('窗口研究总览分开执行状态、容量核对、方案停止和待�
  assert.equal(outcome(sample)[1],'进度已过期')
  sample.run.stop=true
  assert.equal(outcome(sample)[0],'halt')
+ assert.match(outcome(sample)[1],/在途记录/)
+ assert.equal(outcome({...sample,q:{...sample.q,started:0,reserved:0}})[1],'已停发')
  Object.assign(sample.run,{stop:false,late:false,verified:true})
  assert.equal(outcome({...sample,capacity:true})[1],'已核对容量')
  assert.equal(outcome(sample)[1],'建议复验')

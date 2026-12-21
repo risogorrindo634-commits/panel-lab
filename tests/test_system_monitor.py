@@ -613,6 +613,7 @@ def test_window_choice_excludes_invalid_sets(bad):
 
 def test_registered_window_designs_match_their_own_predeclarations():
     """04 §4。新窗口可以有多条研究分支，每条只能显示此前登记的比较。"""
+    from rsi import pairing
     from tools.research_records import _proposal
 
     catalog = monitor.catalog(SOURCE)
@@ -625,11 +626,27 @@ def test_registered_window_designs_match_their_own_predeclarations():
         assert definition["primary"] == plan["goal"]["primary"]
         pairs = plan["classes"]["contrasts"]
         expected = [[names[a], names[b]] for a, b in pairs.values()]
-        # 04 §4。NEXT 只登记了直接配对。末对仍是实测对照，不能当作额外的四臂交互。
-        if key not in monitor.SINGLE_CANDIDATES:
+        # 04 §4。交互由配对程序明确指定，不能从窗口数推断。查询和回访均为多窗，
+        # 但两组直接比较共用中间臂，相减不能解释为额外的四臂交互。
+        sample = {(arm, 17): dict(val_auc=.5, val_ap=.25) for arm in names}
+        derived = set(pairing.paired(sample, pairs, [17])) - set(pairs)
+        if derived:
+            assert len(derived) == 1 and next(iter(derived)).endswith("_interaction")
             expected.append(expected[0] + expected[1])
         assert definition["contrasts"] == expected
         assert any(row["design"] == key for row in catalog["studies"])
+
+
+@pytest.mark.parametrize("design", ["query", "survival"])
+def test_readout_contrasts_do_not_create_an_extra_interaction(design):
+    from rsi import pairing
+    from tools.research_records import _proposal
+
+    plan = _proposal(SOURCE.parents[1], design)
+    pairs = plan["classes"]["contrasts"]
+    assert len(pairs) == 5 and list(pairs.values())[0][1] == list(pairs.values())[1][0]
+    sample = {(arm, 17): dict(val_auc=.5, val_ap=.25) for arm in plan["pair"]}
+    assert list(pairing.paired(sample, pairs, [17])) == list(pairs)
 
 
 def test_independent_design_preserves_the_five_window_history():

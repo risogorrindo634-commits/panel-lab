@@ -43,7 +43,8 @@ function workView(plan,data,studies,now){
  const q=systemMonitor.queue(run)
  const gap=now-Date.parse(run.date)/1000
  const stale=gap>spec.interval*2||gap< -60
- const stage=run.stop||q.failed?'failed':run.verified?'verified':stale?'stale':
+ const stage=run.stop&&(q.started||q.reserved)?'settling':
+  run.stop||q.failed?'failed':run.verified?'verified':stale?'stale':
   q.started?'active':q.queued+q.reserved?'waiting':'feedback'
  return {pending,completed,stage,stale,q}
 }
@@ -55,7 +56,7 @@ function primaryProgress(spec,run){
  const counts=systemMonitor.queue({rows})
  const labels={settled:'完成',started:'已启动',reserved:'已预留',queued:run.stop?'未派发':'排队',failed:'失败'}
  const status=Object.keys(labels).filter(k=>counts[k]).map(k=>labels[k]+' '+counts[k]+' 项')
- return '<p class="work-key">'+a('pwm/window-study/'+spec.key,'主候选 '+arm[1]+' · 逐种子记录')+'　'+status.join(' · ')+'</p>'
+ return '<p class="work-key work-primary">'+a('pwm/window-study/'+spec.key,'主候选 '+arm[1]+' · 逐种子记录')+'<span>'+status.join(' · ')+'</span></p>'
 }
 function priorSettlement(spec){
  if(!spec.after_failure)return ''
@@ -71,8 +72,9 @@ function processNow(state){
  if(!item)return '<article class="work-current"><h2>尚无窗口执行快照</h2><p>下方只列工作计划。无法确认实际派发、设备占用或完成情况。</p></article>'
  const {run,spec,b,q}=item, key=spec.key
  const {stage}=state
- const status={failed:'有异常 · 先核账',verified:'回传已核验',stale:'快照待更新',active:'有任务已启动',waiting:'等待执行',feedback:'待核验回传'}
+ const status={settling:'停止新派发 · 仍有在途记录',failed:'有异常 · 先核账',verified:'回传已核验',stale:'快照待更新',active:'有任务已启动',waiting:'等待执行',feedback:'待核验回传'}
  const note={
+  settling:'本批已停止派发新任务。快照中还有 '+q.started+' 项已启动、'+q.reserved+' 项预留待结算。等待原执行端核账，不用部分结果选模型。',
   failed:'核对失败或停止原因，保留原账，不能据此重试。',
   verified:'先核对下一批现场状态，避免重复派发。此处只看到上一批回传。',
   stale:'已超过两个采样间隔或时间异常。下列数字仅代表快照当时，需先核实现场。',
@@ -83,7 +85,7 @@ function processNow(state){
  const stamp0=stamp(run.date)
  const recent=systemMonitor.report(b,spec).latest
  const time=systemMonitor.timing(b)
- const box=(title,value,detail)=>`<div><span>${title}</span><strong>${value}</strong><small>${detail}</small></div>`
+ const box=(title,value,detail)=>`<div><span>${title}</span><strong>${value}</strong><small>${detail.split(' · ').map(x=>'<span>'+safe(x)+'</span>').join(' ')}</small></div>`
  const cells=recent?.seen?Array.from({length:recent.cap},(_,i)=>
   `<i class="${i<recent.active?'on':i<recent.own?'held':i<recent.seen?'rest':'missing'}"></i>`).join(''):''
  return `<article class="work-current">
@@ -99,7 +101,8 @@ function processNow(state){
    ${box('训练前准备占比',time?sysFraction(time.before.total,time.total):'—',time?`覆盖 ${time.count} 项 · 平均 ${sysDuration(time.before.mean/1000)}`:'缺少完整计时')}
   </div>
   ${cells?`<div class="work-meter" aria-hidden="true">${cells}</div>
-  <div class="work-key">有计算 ${recent.active} · 占用未采到计算 ${recent.own-recent.active} · 未被本批占用 ${recent.seen-recent.own} · 缺测 ${recent.unseen}</div>`:''}
+  <div class="work-key work-legend"><span>本批有计算 ${recent.active}</span><span>占用未采到计算 ${recent.own-recent.active}</span><span>未被本批占用 ${recent.seen-recent.own}</span><span>缺测 ${recent.unseen}</span></div>
+  <small>其他任务可能占卡。未被本批占用或缺测都不能说明设备空闲。</small>`:''}
   <div class="work-action">${note[stage]}</div>
   ${priorSettlement(spec)}
   <div class="links">${a('timeline/window-study/'+key,'本批实验')}${a('system-monitor/'+key,'设备与分段耗时')}${a('decisions/window-study/'+key,'回传与取舍')}</div>

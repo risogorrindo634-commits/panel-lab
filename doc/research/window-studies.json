@@ -410,6 +410,30 @@
         "use": []
       },
       "after_failure": "28691d7e2b059671c36eca97d37f38a926b30b26b2495aaec1c1a237014e530b"
+    },
+    {
+      "key": "y3q",
+      "prep": 2,
+      "version": "1.9",
+      "release": "781204a8a3250159085d12b321ef8f286130f33a",
+      "study": "f68525d9bce056f4ce57c8491a8e2efa6e5a7061e369b341bfa3f02ae1046289",
+      "proposal": "ea0a08682169aea30b22822918feabcbc6675336ece832a978a095bcc18432b6",
+      "pools": [
+        8,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "query",
+      "primary": "pwm_query_groups",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "visible": 15,
+        "retrieval": "356cd136c9a9ab056f8afec425b6d52205ad77392d3f58d0e878f9c1e4a9daa9",
+        "use": []
+      },
+      "after_failure": "c00dd4520070f0caa08631c91937a8e1d67d5919c5102bb694d09e9254134f9d"
     }
   ],
   "selections": [
@@ -1059,6 +1083,59 @@
           "TX",
           "BF",
           "BX"
+        ]
+      ]
+    },
+    {
+      "key": "query",
+      "primary": "pwm_query_groups",
+      "design": [
+        [
+          "joint_E",
+          "E",
+          "主力单网"
+        ],
+        [
+          "joint_J",
+          "J",
+          "工作对照"
+        ],
+        [
+          "pwm_query_groups",
+          "QG",
+          "同一周的不同字段组分别打分"
+        ],
+        [
+          "pwm_volume_total",
+          "AV",
+          "仅四周总量"
+        ],
+        [
+          "pwm_query_mean",
+          "QM",
+          "同周字段组共用平均分数，保留选周能力"
+        ]
+      ],
+      "contrasts": [
+        [
+          "QG",
+          "QM"
+        ],
+        [
+          "QM",
+          "AV"
+        ],
+        [
+          "QG",
+          "AV"
+        ],
+        [
+          "QG",
+          "J"
+        ],
+        [
+          "QG",
+          "E"
         ]
       ]
     }
