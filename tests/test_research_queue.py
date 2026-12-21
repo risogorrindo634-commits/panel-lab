@@ -22,6 +22,7 @@ def _plan(source=SOURCE):
 
 
 @pytest.mark.parametrize("scope, design, condition", [
+    ("y1", "next_schedule", "paired"),
     ("y3", "survival", "paired"), ("y4", "query", "after_query"),
     ("y4", "survival", "paired"), ("y9", "survival", "after_query"),
     ("yfirst", "next_supervised", "adapter"), ("yfirst", "query", "paired")])

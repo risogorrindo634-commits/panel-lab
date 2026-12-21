@@ -7,7 +7,7 @@ from pathlib import Path
 from tools import research_pages as pages
 from tools import system_monitor as monitor
 
-PLAN = "eaac366ebcc059a57cd8a9c54aa4a255c3029310d080ad3013b492683b4d113b"
+PLAN = "96bd822c817b7f321cf5f3d607874c3604056260b48fe1a8190a1ec588a72c4e"
 # 同一机制在两种人群、时间范围上的进度不能相互核销。末窗按实际周号核对。
 SCOPES = {"y9": ("yambda_5b", list(range(11, 20))), "v1": ("vk_lsvd", [20]),
           "y3": ("yambda_5b", [11, 15, 19]), "y4": ("yambda_5b", [16, 17, 18, 19]),
@@ -15,6 +15,7 @@ SCOPES = {"y9": ("yambda_5b", list(range(11, 20))), "v1": ("vk_lsvd", [20]),
 WORK = {
     "next_supervised": {"panel_mapping", "device_probe", "release"},
     "next_pretrain": {"two_stage_usage", "service_verification", "stage_feedback", "release", "prior_transfer"},
+    "next_schedule": {"paired_rate"},
     "native_rounds": {"signed_feedback"},
     "downstream": {"linked_tasks"},
     "vk_capacity": {"time_limit"},
