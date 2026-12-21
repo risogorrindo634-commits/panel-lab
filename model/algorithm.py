@@ -76,6 +76,7 @@ class AlgorithmSpec:
     finetune_step: TrainingStep | None = None
     prediction_step: PredictionStep | None = None
     optimizer: Callable | None = None
+    totals: Callable | None = None
     transfer: Callable | None = None
     freeze: Callable | None = None
     objective: str = "bce"

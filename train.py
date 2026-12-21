@@ -272,7 +272,9 @@ def main(argv: list[str] | None = None) -> int:
     from model.joint import AnchorBatches
     from model.listens import check_listens
     from model.loop import CachedBatches, fit_normalizer, peak_memory, seed_everything
-    from model.net import PanelNet, load_init, save_model
+    from model.net import load_init, save_model
+    from model.pipeline import Pipeline
+    from model.artifacts import artifact, initial_digest, restore
     from model.repertoire import check_repertoire
     from model.repertoire_layout import check_windows
     from panel_io.session import check_session
@@ -281,6 +283,10 @@ def main(argv: list[str] | None = None) -> int:
         raise TrainError("04 §2：单网不得继承树对照，训练和推理须隔离树产物")
     validated = _validate_panels(panels + pretrain, ledger)
     recipe = parse_recipe(payload, path=args.recipe, tasks=(args.task,))
+    flow = Pipeline.resolve(recipe)
+    settings = flow.settings
+    if not settings.legacy and (args.init is not None) != (settings.finetune.initialization == "upstream"):
+        raise TrainError("03 §1：初始化来源与 --init 不一致")
     device = resolve_device(args.devices)
     if args.require_npu and device.type != "npu":
         raise TrainError("03 §3：本次要求昇腾设备，禁止自动回退到其他设备")
@@ -299,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if pretrain:
         raise TrainError("03 §1、01 §9：NEXT 仅接受同一训练窗的历史，尚未实现外部预训练面板")
-    staged = recipe.model.pwm_backbone in ("next_full", "next_sft_random")
+    staged = settings.staged or settings.pretrain is not None
     if staged and set(primary.tasks) != {args.task}:
         raise TrainError("01 §8、03 §1.1：NEXT 两阶段仅接受只挂载主任务标签的训练视图")
     if staged and (args.init is not None or args.unsafe_read):
@@ -314,10 +320,10 @@ def main(argv: list[str] | None = None) -> int:
     # 不把带标签的批次去掉标签后充当预训练流。预训练单独登记 features 及截止期。
     history_reader = None
     pretraining = None
-    if recipe.train.pretrain_epochs:
+    if settings.pretrain:
         history_reader = ledger.open_features(
             primary, "pretrain", user_filter=UserFilter(eligible=unique_users), seed=args.seed,
-            shuffle=True, batch_size=recipe.train.batch_size, column_chunks=recipe.model.column_chunks,
+            shuffle=True, batch_size=settings.pretrain.batch_size, column_chunks=recipe.model.column_chunks,
         )
         if history_reader.selected_users != unique_users or history_reader.selected_users & val_reader.selected_users:
             raise TrainError("01 §8：预训练人群和监督训练不一致或包含留出用户")
@@ -333,7 +339,9 @@ def main(argv: list[str] | None = None) -> int:
                    return_days=recipe.model.needs_daily_counts)
     plan = ColumnPlan.from_meta(primary, with_lags=recipe.model.pwm != "off")
     n_numeric = plan.n_numeric
-    model = PanelNet(recipe.model, meta_fingerprint(primary), plan=plan)
+    model = flow.build(plan, meta_fingerprint(primary))
+    initial = initial_digest(model)
+    transfer = dict(inherited=[], reinitialized=[], ignored=[])
 
     # 03 §1、§4.1：临时数据仅在本次训练期间、仅在 --out 所在文件系统内存在。
     cache_report = None
@@ -344,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
         _stage_training(stack, out, readers, norm_readers, val_reader, npu=device.type == "npu")
         fit_start = time.perf_counter()
         cpu_fit = time.process_time()
-        norm_batches = fit_normalizer(model, norm_readers, device)
+        norm_batches = flow.fit(model, norm_readers, device)
         device_start = time.perf_counter()
         cpu_device = time.process_time()
         model.to(device)
@@ -353,6 +361,15 @@ def main(argv: list[str] | None = None) -> int:
         inherited_usage = None
         inherited_weights = None
         if args.init is not None:
+            upstream = model_payload(args.init)
+            restore(args.init, upstream)
+            parent = json.loads((args.init / TRAIN_REPORT_FILE).read_text(encoding="utf-8"))
+            if (parent.get("anchors") != summaries or parent.get("task") != args.task
+                    or parent.get("val_split", {}).get("sha256") != canonical_user_digest(val_reader.selected_users)
+                    or parent.get("init") or parent.get("unsafe_read")
+                    or upstream.get("meta_fingerprint") != meta_fingerprint(primary)):
+                raise TrainError("00 §5.3、01 §9：上游任务、训练窗、留出或来源链无法核实")
+            transfer["upstream"] = parent.get("recipe_sha256")
             inherited_usage = ledger.inherit(args.init)
             inherited_weights = load_init(model, args.init, recipe.train.init_groups)
 
@@ -380,25 +397,25 @@ def main(argv: list[str] | None = None) -> int:
         train_start = time.perf_counter()
         cpu_train = time.process_time()
         if history_reader is not None:
-            from model.next_steps import pretrain_epochs
             seed_everything(args.seed)
             pretraining = dict(
                 panel=primary.panel_id, cutoff=primary.feature_end, n_train=history_reader.n_users,
                 sha256=canonical_user_digest(history_reader.selected_users),
-                order=history_reader.order_fingerprint(), mask_probability=0.15,
-                sigma=0.75, weights={"V1": 1., "V2": .5, "C": .5},
-                epochs=pretrain_epochs(model, history_reader, recipe.train, device),
+                order=history_reader.order_fingerprint(),
+                **flow.pretrain_description(),
+                epochs=flow.pretrain(model, history_reader, device),
             )
+            model, transfer = flow.transition(model)
         if staged:
             # 03 §3。随机对照和预训练组的微调种子一致，不因预训练批次数改变 dropout。
             seed_everything(args.seed + 1)
         history = train_epochs(
-            model, train_reader=training, val_reader=validation, cfg=recipe.train, device=device,
+            model, train_reader=training, val_reader=validation, cfg=recipe.train, device=device, pipeline=flow,
         )
         train_end = time.perf_counter()
         cpu_end = time.process_time()
         with torch.no_grad():
-            routing = _routing(model, validation, device) if model.moe is not None and validation is not None else None
+            routing = _routing(model, validation, device) if getattr(model, "moe", None) is not None and validation is not None else None
         del training, validation
 
     # 6. 落产物：权重（safetensors，不用 pickle）、config.json、train_report.json。
@@ -422,6 +439,10 @@ def main(argv: list[str] | None = None) -> int:
     }
     if recipe.model.pwm != "off":
         config_payload["pwm_layout"] = model.mix.audit()
+    transfer["freeze_epochs"] = settings.finetune.freeze_epochs
+    if inherited_weights:
+        transfer.update(inherited=list(inherited_weights.loaded), ignored=list(inherited_weights.skipped))
+    config_payload["pipeline"] = artifact(flow, recipe, model, out, config_payload, initial, transfer)
     (out / CONFIG_FILE).write_text(
         json.dumps(config_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -444,11 +465,11 @@ def main(argv: list[str] | None = None) -> int:
         "train_users": len(unique_users),
         "training_population": population,
         "training_order": [r.stream_order for r in readers],
+        "pipeline": config_payload["pipeline"],
         "recipe": recipe.to_json(),
         "recipe_sha256": recipe.sha256,
         "model": {
-            "n_params": model.n_params,
-            "params_by_group": model.param_counts(),
+            **flow.describe(model, recipe.train.batch_size),
             "meta_fingerprint": model.meta_fingerprint,
             "config_file": CONFIG_FILE,
             "input_layer": recipe.model.input_layer,
@@ -490,8 +511,7 @@ def main(argv: list[str] | None = None) -> int:
         "memory": {
             **peak_memory(device),
             # M4 第三条验收（700 列下按列轴分块后显存在卡内）要的那个估算
-            "column_tokens": model.memory_estimate(recipe.train.batch_size),
-            **({"pwm": model.body.cost(recipe.train.batch_size)} if recipe.model.pwm != "off" else {}),
+            **flow.resources(model, recipe.train.batch_size),
         },
         "environment": {
             "python": platform.python_version(),

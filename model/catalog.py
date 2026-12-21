@@ -1,0 +1,78 @@
+"""03 §5。唯一的受版本控制的算法列表。导入目录和校验配方无需初始化设备。"""
+from dataclasses import replace
+
+from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
+from model.algorithm_config import Baseline, Next
+
+
+def build_next(ctx, layout, cfg):
+    from model.net import NextNetwork
+    model = NextNetwork(cfg, layout.fingerprint, plan=layout.columns)
+    if ctx.settings.pretrain:
+        model.mix.mask_ratio = ctx.settings.pretrain.mask_ratio
+    return model
+
+
+def history(model, batch, ctx):
+    from model.next_steps import historical_forward
+    loss, terms, _ = historical_forward(model, batch, pretrain=True, objective=ctx.settings.pretrain.objective)
+    return Step(loss, sum(n for _, n in terms.values()).item(), loss.detach(), terms=terms)
+
+
+def downstream(model, batch, ctx):
+    from model.next_steps import historical_forward
+    from model.objectives import focal, masked_bce
+    ft = ctx.settings.finetune
+    terms = None
+    if ctx.epoch > ft.freeze_epochs and ft.history_aux:
+        extra, terms, logits = historical_forward(model, batch._replace(label=None), pretrain=False)
+    else:
+        logits = model(batch._replace(label=None))
+    main, n = masked_bce(logits, batch)
+    loss = focal(logits, batch)[0] if ft.objective == "focal" else main
+    if terms:
+        loss = loss + ft.history_aux * extra
+    return Step(loss, n, main.detach(), terms=terms)
+
+
+def next_freeze(model, ctx):
+    from model.next_steps import freeze
+    if ctx.settings.staged:
+        freeze(model, ctx.epoch <= ctx.settings.finetune.freeze_epochs)
+    elif ctx.settings.finetune.freeze_epochs:
+        for module in (model.mix, model.body):
+            module.requires_grad_(ctx.epoch > ctx.settings.finetune.freeze_epochs)
+            module.train(ctx.epoch > ctx.settings.finetune.freeze_epochs)
+        model.mix.mask_embed.requires_grad_(False)
+        model.mix.missing_embed.requires_grad_(False)
+
+
+def last(x, present, *, dim):
+    """最后一个在场期，全缺席返回零。"""
+    from model.next_attention import last_valid
+    return last_valid(x, present[..., 0] > .5)
+
+
+def transfer(model, ctx):
+    # 保留初始化时的下游头，不重采样。历史头在解冻后的辅助学习中按实际目标复用。
+    aux = ctx.settings.finetune.history_aux
+    return model, dict(inherited=["mix", "body"] + (["pretext.value"] if aux else []),
+                       initialized=["readout", "head"], reinitialized=[],
+                       ignored=["pretext.cell"] + ([] if aux else ["pretext.value"]))
+
+
+def history_totals():
+    from model.next_steps import HistoryTotals
+    return HistoryTotals()
+
+
+def registry():
+    base = AlgorithmSpec("baseline", 1, Baseline)
+    nxt = AlgorithmSpec("next", 1, Next, tuple(Stage), factory=build_next,
+                        pretrain_step=history, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
+    return AlgorithmRegistry((
+        base, nxt,
+        replace(base, name="focal_loss", objective="focal"),
+        replace(nxt, name="next_huber", history="huber"),
+        replace(base, name="last_pool", pooling="last"),
+    ))

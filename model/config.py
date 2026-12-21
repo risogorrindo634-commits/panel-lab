@@ -478,6 +478,7 @@ class Recipe:
     sha256: str
     #: 原始 JSON，原样进报告，省得日后对不上。
     raw: Mapping[str, Any] = field(default_factory=dict)
+    settings: Any = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -544,6 +545,9 @@ def recipe_payload(path: Path | None) -> dict[str, Any]:
 
 def parse_recipe(payload: dict[str, Any], *, path: Path | None, tasks: Sequence[str] = ()) -> Recipe:
     """单网不接受树对照字段，禁止把对照当作初始化或训练信号（04 §2）。"""
+    if "algorithm" in payload:
+        from model.algorithm_config import native
+        return native(payload, path, tasks)
     known_top = {"name", "model", "train", "note"}
     unknown = sorted(set(payload) - known_top)
     if unknown:

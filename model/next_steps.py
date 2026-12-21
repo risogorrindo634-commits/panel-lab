@@ -5,8 +5,6 @@
 """
 from __future__ import annotations
 
-import math
-import time
 
 import torch
 
@@ -39,13 +37,13 @@ def freeze(model, frozen):
         model.pretext.cell.requires_grad_(False)
 
 
-def historical_forward(model, batch, *, pretrain):
+def historical_forward(model, batch, *, pretrain, objective="distribution"):
     """在同一次因果前向上计算两个视野。仅预训练采样遮蔽，微调不再运行一遍骨干。"""
     if not model.training or not model.body.training or not model.mix.history:
         raise TrainError("04 §2：仅 next_full 的预训练或解冻训练可以计算历史目标")
     tokens, valid, u, masked = model.mix.encode(batch, supervise=True, mask=pretrain)
     hidden = model.body(tokens, valid)
-    loss, terms = model.pretext(hidden, valid, u, masked, model.mix.bin_count)
+    loss, terms = model.pretext(hidden, valid, u, masked, model.mix.bin_count, objective)
     logits = None
     if not pretrain:
         rep = model.readout(hidden, valid)[:, 0]
@@ -78,34 +76,3 @@ class HistoryTotals:
         v1, v2, c = values.tolist()
         return dict(steps=len(self.rows), counts=dict(zip(names, counts.tolist(), strict=True)),
                     losses=dict(zip(names, (v1, v2, c), strict=True)), loss=v1 + 0.5*v2 + 0.5*c)
-
-
-def pretrain_epochs(model, reader, cfg, device):
-    """每轮只遍历预先登记的特征流。未产生有效更新时不得将随机权重记作已预训练。"""
-    from model.loop import iter_tensor_batches
-
-    if not model.mix.history or not cfg.pretrain_epochs or reader.task or reader.split:
-        raise TrainError("03 §1：NEXT 预训练只接受同窗无标签特征")
-    model.train()
-    opt = optimizer(model, cfg.pretrain_lr, cfg.weight_decay)
-    rows = []
-    for epoch in range(1, cfg.pretrain_epochs + 1):
-        started = time.perf_counter()
-        totals = HistoryTotals()
-        updates = 0
-        for batch in iter_tensor_batches(reader, device):
-            opt.zero_grad(set_to_none=True)
-            loss, terms, _ = historical_forward(model, batch, pretrain=True)
-            totals.add(terms)
-            # 没有合法监督单元时也不能让动量或权重衰减改动参数。
-            if not sum(n for _, n in terms.values()).item():
-                continue
-            loss.backward()
-            opt.step()
-            updates += 1
-        row = totals.summary()
-        if not updates or row["steps"] != math.ceil(reader.n_users / cfg.batch_size):
-            raise TrainError("01 §8、03 §3：NEXT 缺少历史学习信号或未遍历完整训练人群")
-        rows.append(dict(epoch=epoch, updates=updates, seconds=time.perf_counter()-started, **row))
-    opt.zero_grad(set_to_none=True)
-    return rows

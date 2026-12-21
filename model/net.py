@@ -358,6 +358,7 @@ class PanelNet(ModelReport, nn.Module):
             n_heads=cfg.n_heads,
             dropout=cfg.dropout,
         )
+        self.pool = masked_mean
         self.readout = nn.Linear(2 * cfg.d_model, cfg.d_model)
         self.act = nn.GELU()
 
@@ -522,7 +523,7 @@ class PanelNet(ModelReport, nn.Module):
         else:
             h, tokens = self.body(inputs, with_tokens=True)
         anchor = h[:, -1, :]  # 锚点期：窗口内最后一个位置
-        pooled = masked_mean(h, batch.present, dim=1)
+        pooled = self.pool(h, batch.present, dim=1)
         r = self.readout(torch.cat([anchor, pooled], dim=-1))
         static = self.mix.static(self.norm.static(batch.static_num), batch.static_enum)
         if self.activity is not None:
