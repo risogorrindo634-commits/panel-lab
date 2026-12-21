@@ -387,7 +387,12 @@ def build(source: Path, study: Path, progress: Path, out: Path, check: bool = Fa
     # 旧版没有窗口摘录，不能强求它包含后来的五窗研究记忆。
     links = encode([window_links(source, s) for s in definitions["studies"]] if system else []).rstrip()
     require(b"<" not in links and b"&" not in links, "多窗研究记忆含非公开字段")
+    from tools import window_health
+    # 04 §4。不输出现场范围。分组标识与配方指纹均从已复核的提案取得。
+    groups = encode(window_health.checked(source, definitions) if system else {}).rstrip()
+    require(b"<" not in groups and b"&" not in groups, "窗口评测含非公开字段")
     resources = (b"const systemCatalog=" + encode(definitions).rstrip() + b";",
+                 b"const windowHealth=" + groups + b";", read(source / "window-health.js"),
                  b"const windowMemory=" + links + b";", read(source / "system.js"), read(source / "system-view.js"))
     files["viewer.js"] = files["viewer.js"].replace(token, b"\n".join(resources))
     files["study.css"] += b"\n" + read(source / "system.css")
