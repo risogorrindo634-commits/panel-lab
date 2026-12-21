@@ -7,7 +7,7 @@ import time
 
 from tools import research_pages as pages
 
-CATALOG = "5d985ff2469450daebe01dc5767df72eeac540a84b002810b8901f2937418185"
+CATALOG = "127084c64af00c0ba9aad5e5ad5af2dfdde4a62903eca9eea91f8710999636c4"
 # 01 §9、03 §4.2。只绑定发生问题的任务图，保留原试验与消耗。新图不能继承旧结论。
 EXCLUSIONS = {"36673b38b8234dabac6c4954f80bf7d7f584ad9ae8873be545b007de5766ccec": "cutoff_and_device"}
 BAD = "系统观测缺少证据或超出登记范围"
@@ -177,7 +177,9 @@ def _approved_sets(data):
             layouts[mode] = weeks
         _check(len(contexts) == 1 and next(iter(layouts)) == "dense")
         _check(all(set(w) <= set(layouts["dense"]) for w in layouts.values()))
-        expected = {m for ds, m, _ in data["preparations"] if ds == dataset and m != "capacity"}
+        # 04 §4。独立末窗与容量核对都不参加选窗，追加这两类记录不应改变原判定的分母。
+        expected = {m for ds, m, _ in data["preparations"]
+                    if ds == dataset and m not in ("capacity", "single")}
         _check(set(layouts) == expected)
         pages.exact(result, "selected next_trial missing better_than_dense feedback_sha256 "
                             "training_authorized registrable")

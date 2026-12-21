@@ -203,6 +203,9 @@ test('选窗依据只在同一末窗的完整批次出现，任一平手都不�
    assert.throws(read)
    r[field]=prev
  }
+ preparations[1][1]='single'
+ assert.throws(read)
+ preparations[1][1]='disjoint_targets'
  preparations[1][0]='other'
  assert.throws(read)
 })

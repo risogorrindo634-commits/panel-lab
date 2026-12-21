@@ -75,6 +75,13 @@
       [
         20
       ]
+    ],
+    [
+      "yambda_5b",
+      "single",
+      [
+        19
+      ]
     ]
   ],
   "studies": [
@@ -318,7 +325,7 @@
       "task": "drop_50",
       "design": "boundary",
       "primary": "pwm_boundary_half_step",
-      "audit": null,
+      "audit": "bd8123e0619d5900295a46a66e96f1a1c4423a574f5c9293544517ffab9c4f56",
       "diagnostic_until": 0,
       "memory": {
         "visible": 15,
@@ -327,6 +334,28 @@
       },
       "same_window_as": "vc",
       "exclusion": "cutoff_and_device"
+    },
+    {
+      "key": "yf",
+      "prep": 7,
+      "version": "1.7",
+      "release": "7d31c3bd2cd99b773a4dc1fb751a6f0891d2eac7",
+      "study": "ae797dc0f5dc57b65f3ec5cb46a37710744a5d1059d4656b044a2b35a0971a3c",
+      "proposal": "d10e5f07505750fcf8f0bee48fa908f2814ee08dee13763d4d60ec6fb5c80e7e",
+      "pools": [
+        6
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "next_full",
+      "primary": "pwm_next_full",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "visible": 15,
+        "retrieval": "d9ed6a7d0fa48dce06cae5e96f838344c1d43a3e93402651fa797943ca73b790",
+        "use": []
+      }
     }
   ],
   "selections": [
@@ -820,6 +849,68 @@
           "TC",
           "LH",
           "LC"
+        ]
+      ]
+    },
+    {
+      "key": "next_full",
+      "primary": "pwm_next_full",
+      "design": [
+        [
+          "joint_E",
+          "E",
+          "主力单网"
+        ],
+        [
+          "joint_J",
+          "J",
+          "工作对照"
+        ],
+        [
+          "pwm_next_full",
+          "NX",
+          "历史分布预测与遮蔽重建，解冻后保留辅助目标"
+        ],
+        [
+          "pwm_next_joint",
+          "NJ",
+          "六层块因果联合注意力，随机初始化"
+        ],
+        [
+          "pwm_next_initialized",
+          "NI",
+          "迁移同窗历史权重，解冻后关闭辅助目标"
+        ],
+        [
+          "pwm_next_random",
+          "NR",
+          "随机初始化，匹配冻结与学习率"
+        ]
+      ],
+      "contrasts": [
+        [
+          "NX",
+          "NJ"
+        ],
+        [
+          "NX",
+          "NI"
+        ],
+        [
+          "NI",
+          "NR"
+        ],
+        [
+          "NX",
+          "NR"
+        ],
+        [
+          "NX",
+          "J"
+        ],
+        [
+          "NX",
+          "E"
         ]
       ]
     }

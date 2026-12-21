@@ -467,6 +467,19 @@ def _window_choice():
     return dict(batches=batches), definitions
 
 
+def test_single_study_does_not_reopen_prior_window_selection():
+    data, definitions = _window_choice()
+    definitions["preparations"].append(["yambda_5b", "single", [5]])
+    definitions["studies"].append(dict(definitions["studies"][0], key="new", prep=3, audit=None))
+    monitor._approved_sets(definitions)
+    monitor._verify_decisions(data, definitions)
+    # 04 §4。独立末窗既不能补旧选择的缺项，也不能被算成第四种选窗。
+    definitions["studies"][-1]["audit"] = "a" * 64
+    definitions["selections"][0]["members"].append("new")
+    with pytest.raises(ValueError):
+        monitor._approved_sets(definitions)
+
+
 def test_choice_requires_verified_rows_and_uses_frozen_rule():
     data, definitions = _window_choice()
     monitor._approved_sets(definitions)
@@ -532,8 +545,11 @@ def test_registered_window_designs_match_their_own_predeclarations():
         assert list(names) == list(plan["pair"]) == plan["classes"]["order"]
         assert definition["primary"] == plan["goal"]["primary"]
         pairs = plan["classes"]["contrasts"]
-        assert [[names[a], names[b]] for a, b in pairs.values()] == definition["contrasts"][:-1]
-        assert definition["contrasts"][-1] == definition["contrasts"][0] + definition["contrasts"][1]
+        expected = [[names[a], names[b]] for a, b in pairs.values()]
+        # 04 §4。NEXT 只登记了直接配对。末对仍是实测对照，不能当作额外的四臂交互。
+        if key not in monitor.SINGLE_CANDIDATES:
+            expected.append(expected[0] + expected[1])
+        assert definition["contrasts"] == expected
         assert any(row["design"] == key for row in catalog["studies"])
 
 

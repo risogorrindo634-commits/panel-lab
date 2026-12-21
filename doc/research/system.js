@@ -235,7 +235,7 @@ const systemMonitor=(()=>{
      const run=data.batches[i]?.progress
      if(!run?.verified||run.stop||spec.exclusion)return null
      const [dataset,kind,weeks]=definitions.preparations[spec.prep]
-     assert(spec.audit&&run.study===spec.study&&kind!=='capacity')
+     assert(spec.audit&&run.study===spec.study&&kind!=='capacity'&&kind!=='single')
      const scope=[dataset,weeks.at(-1),spec.version,spec.release,spec.task,spec.design,spec.primary]
      if(!origin){assert(kind==='dense');origin={scope,base:run.rows}}
      const {base}=origin
