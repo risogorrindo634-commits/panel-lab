@@ -40,7 +40,7 @@ from model.config import (
 from model.errors import TrainError
 from model.backend import resolve_device, train_epochs
 from panel_io.tables import canonical_user_digest
-from panel_io.bridge import is_training_view, training_order
+from panel_io.bridge import training_order
 from panel_io.hashing import SALTS
 from panel_io.integrity import TARGET_CONTRACT_SET
 from panel_io.meta import PanelMeta, meta_fingerprint
@@ -197,48 +197,15 @@ def _supervised(args, panels, ledger, validated, settings, *, auxiliary=(), colu
     return readers, norm_readers, summaries, val_reader, unique_users, population
 
 
-def _stage_workers(readers, validation):
-    """03 §4.1。只在能减少一波等待时增加暂存并发，统计拟合仍走独立的内存预算。"""
-    n = len(readers)
-    previous = min(n, 5)
-    if n <= previous:
-        return previous
-    # 仅对准备端按整人分片导出的纯数值训练视图估算。每个数值按 64 字节估计
-    # 解码工作区，每位用户另估 256 字节供目的位置索引。它不是进程总内存。
-    peak = 0
-    for reader in readers:
-        meta = reader.meta
-        if (reader.stream_order != "shard" or not is_training_view(meta) or meta.static
-                or any(c.kind != "numeric" for c in meta.columns)):
-            return previous
-        # 只数已登记读取器的现成分片长度，不重新读文件。布局未知时沿用原并发。
-        parts = getattr(reader, "_index", None)
-        if not parts:
-            return previous
-        block = max(4096, max(len(part) for _, part in parts))
-        users = reader.n_users
-        if validation is not None and reader is readers[-1]:
-            users += validation.n_users
-        per_user = meta.n_periods * (len(meta.columns) + 1) * 64
-        peak = max(peak, block * per_user + users * 256)
-    # 每项训练允许至多 12 GiB 的暂存工作区估计量。九路以上没有并发对照证据。
-    limit = max(previous, min(n, 9, (12 * 2**30) // peak))
-    waves = (n + limit - 1) // limit
-    if waves >= (n + previous - 1) // previous:
-        return previous
-    return (n + waves - 1) // waves
-
-
 def _stage_training(stack, out, readers, norm_readers, validation, *, npu):
     """03 §1、§3：只并行不同窗的特征解码与暂存，全部成功后按原序拟合和训练。"""
-    stages, selected = [], []
+    stages = []
     for reader, stats in zip(readers, norm_readers, strict=True):
         if reader.stream_order == "default":
             continue
         # 01 §8：仅末窗附带独立的验证用户。打开标签与登记都已经在主线程完成。
         held = validation if reader is readers[-1] and validation.n_users else None
         stages.append(reader.stage_training(out, stats=stats, validation=held))
-        selected.append(reader)
     if not npu or len(stages) < 2:
         for ctx in stages:
             stack.enter_context(ctx)
@@ -246,11 +213,10 @@ def _stage_training(stack, out, readers, norm_readers, validation, *, npu):
 
     from concurrent.futures import ThreadPoolExecutor
 
-    # 03 §4.1：每窗独立的临时文件仍只在 --out。每个线程同时只解码一个分片，
+    # 03 §4.1：每窗独立的临时文件仍只在 --out。并行暂存最多同时解码五个分片，
     # 不缓存整窗。每个线程独占一份退出栈，防止另一窗出错时提前关闭在途文件。
     holders = [stack.enter_context(ExitStack()) for _ in stages]
-    held = validation if selected[-1] is readers[-1] else None
-    with ThreadPoolExecutor(max_workers=_stage_workers(selected, held)) as pool:
+    with ThreadPoolExecutor(max_workers=min(5, len(stages))) as pool:
         futures = [pool.submit(holder.enter_context, ctx)
                    for holder, ctx in zip(holders, stages, strict=True)]
         for future in futures:
