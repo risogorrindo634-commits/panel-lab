@@ -2,14 +2,8 @@
   "schema": 1,
   "version": "1.9",
   "task": "drop_50",
-  "reviewed": "2026-12-21T16:12:38Z",
+  "reviewed": "2026-12-21T16:53:55Z",
   "experiments": [
-    {
-      "design": "next_full",
-      "scope": "yprior",
-      "condition": "transfer",
-      "version": "1.9"
-    },
     {
       "design": "query",
       "scope": "y3",

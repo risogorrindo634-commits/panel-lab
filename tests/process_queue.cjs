@@ -32,6 +32,15 @@ test('断线时只展示历史状态，失败优先提示核账',()=>{
  assert.equal(view(batch(['queued'],{stop:true})).stage,'failed')
  assert.equal(view(batch(['settled'],{verified:true}),800).stage,'verified')
 })
+test('已有失败不等于所有任务退出，不能将未派发项计为在途',()=>{
+ for(const state of ['started','reserved']){
+  const item=view(batch(['failed',state,'queued'],{stop:true}),900)
+  assert.equal(item.stage,'settling')
+  assert.equal(item.stale,true)
+  assert.equal(item.q.started+item.q.reserved,1)
+ }
+ assert.equal(view(batch(['settled','failed','queued'],{stop:true})).stage,'failed')
+})
 test('主候选在途数只取自己的种子，停止时不能把未发任务说成排队',()=>{
  const render=Function('windowPlan','a',read('system.js')+'\n'+read('process.js')+'\nreturn primaryProgress')(
    ()=>({design:[['next','NX','主候选']]}),(_,text)=>text)
