@@ -140,7 +140,7 @@ def test_timeline_is_truncated_before_ranking_and_honors_capacity():
 def test_changed_inputs_are_always_context_not_repeat():
     scope = dict(route="pwm-public-v1", dataset="yambda_5b", task="drop_50", train_ends=list(range(11, 20)),
                  evidence_sha256="2" * 64, inputs_sha256="3" * 64)
-    frozen = pwm_pilot.for_training_windows(pwm_pilot.proposal(CODE), scope)
+    frozen = pwm_pilot.public_plan(CODE, scope)
     before = schema.digest(frozen)
     brief = research.proposed(CODE, scope)
     assert brief["proposal"] == before and schema.digest(frozen) == before
@@ -254,7 +254,7 @@ def test_scope_preview_can_be_bound_to_the_actual_proposal(tmp_path, capsys):
     with pytest.raises(ValueError, match="已登记提案"):
         research.main([*args, "0"*64])
     assert not capsys.readouterr().out
-    plan = pwm_pilot.for_training_windows(pwm_pilot.proposal(CODE), scope)
+    plan = pwm_pilot.public_plan(CODE, scope)
     research.main([*args, schema.digest(plan)])
     output = json.loads(capsys.readouterr().out)
     assert output["scope"]["dataset"] == "vk_lsvd"
