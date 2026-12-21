@@ -31,6 +31,35 @@ def _readers(path, *, mode="global", numeric=False):
     return ledger, train, stats, validation
 
 
+@pytest.mark.parametrize("mode", ["shard", "global"])
+@pytest.mark.parametrize("numeric", [False, True])
+def test_split_probe_matches_staged_bytes(tmp_path, mode, numeric):
+    """03 §4.1。在合成面板上和未修改的真实暂存器逐字节比较，特征以外不进探针。"""
+    from io import BytesIO
+    from doc.pwm.split_probe import _scatter
+
+    if numeric:
+        path = tmp_path / "numeric"
+        _split(path)
+    else:
+        _, path = _parts(tmp_path)
+    ledger, train, stats, val = _readers(path, mode=mode, numeric=numeric)
+    recorded = ledger.stamp()
+    files = [BytesIO(), BytesIO()]
+    positions = {u: (i, k) for i, r in enumerate((train, val)) for k, u in enumerate(r._order)}
+    for part, users in train._index:
+        block = np.ascontiguousarray(train._read_part(part))
+        rows = [(*positions.pop(u), j) for j, u in enumerate(users) if u in positions]
+        _scatter(block, rows, files, 64)
+    assert not positions
+    with train.stage_training(tmp_path, stats=stats, validation=val):
+        assert stats._staged is train._staged and train._staged is not val._staged
+        for reader, file in zip((train, val), files, strict=True):
+            reader._staged.seek(0)
+            assert reader._staged.read() == file.getvalue()
+    assert ledger.stamp() == recorded
+
+
 def _identical(before, after):
     for a, b in zip(before, after, strict=True):
         for x, y in zip(a, b, strict=True):
