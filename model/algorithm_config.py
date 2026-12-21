@@ -50,6 +50,7 @@ class Baseline:
 
 @dataclass(frozen=True)
 class Next:
+    tokenizer: str = rule("piecewise", choices=("piecewise", "threshold", "sqrt"))
     backbone: str = rule("block", choices=("block", "factored"))
     column_chunks: int = rule(1, 1)
     mode: str = rule("matched", choices=("matched", "supervised"))
@@ -75,7 +76,7 @@ class Schedule:
 
 @dataclass(frozen=True)
 class Pretrain(Schedule):
-    enabled: bool = True
+    enabled: bool = rule(True)
     objective: str = rule("distribution", choices=("distribution", "huber"))
     mask_ratio: float = rule(.15, 1e-9, 1)
 
@@ -111,6 +112,8 @@ def native(payload, path, tasks):
 
     if set(payload) - {"algorithm", "name", "model", "pretrain", "finetune", "inference", "note"}:
         raise ConfigError("03 §5：原生配方含未知字段或混入旧训练参数")
+    if any(not isinstance(payload.get(key, ""), str) for key in ("name", "note")):
+        raise ConfigError("03 §5：名称与备注必须是字符串")
     spec = registry().get(payload["algorithm"])
     p = payload.get("pretrain", {"enabled": False})
     if not isinstance(p, dict) or type(p.get("enabled")) is not bool:

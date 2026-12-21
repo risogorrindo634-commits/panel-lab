@@ -1,0 +1,22 @@
+{
+  "algorithm": {
+    "name": "next",
+    "version": 1
+  },
+  "finetune": {
+    "epochs": 2,
+    "batch_size": 16,
+    "lr": 0.0001,
+    "initialization": "pretrained",
+    "freeze_epochs": 1
+  },
+  "model": {
+    "column_chunks": 2
+  },
+  "pretrain": {
+    "enabled": true,
+    "epochs": 1,
+    "lr": 0.0003,
+    "batch_size": 32
+  }
+}

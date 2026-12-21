@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from rsi import priors
+from rsi import priors, overlay
 from rsi.schema import digest, require
 
 
@@ -24,9 +24,9 @@ def baseline(recipe: dict) -> dict:
 
 def candidate(reference: dict, factor: str) -> dict:
     require(factor in SPACE, "04§4：因子超出已声明的搜索空间", "POLICY_BLOCKED")
-    result = deepcopy(reference)
-    result["model"][factor] = SPACE[factor][0]
+    result = overlay.merge(reference, {"model": {factor: SPACE[factor][0]}})
     require(digest(result) != digest(reference), "03§5.1：改动未生效")
+    overlay.freeze(reference, result, ["model." + factor])
     return result
 
 

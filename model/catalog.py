@@ -8,6 +8,8 @@ from model.algorithm_config import Baseline, Next
 def build_next(ctx, layout, cfg):
     from model.net import NextNetwork
     model = NextNetwork(cfg, layout.fingerprint, plan=layout.columns)
+    if not ctx.settings.legacy:
+        model.mix.tokenizer = ctx.settings.model.tokenizer
     if ctx.settings.pretrain:
         model.mix.mask_ratio = ctx.settings.pretrain.mask_ratio
     return model

@@ -1,0 +1,11 @@
+{
+  "algorithm": {
+    "name": "last_pool",
+    "version": 1
+  },
+  "finetune": {
+    "epochs": 2,
+    "batch_size": 16,
+    "lr": 0.0001
+  }
+}

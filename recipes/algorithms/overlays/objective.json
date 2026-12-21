@@ -1,0 +1,11 @@
+{
+  "base_sha256": "6d4bd37f7687deac837641e4ec185c34eb179adfbe83750e5b45f263375703ea",
+  "factors": [
+    "pretrain.objective"
+  ],
+  "patch": {
+    "pretrain": {
+      "objective": "huber"
+    }
+  }
+}

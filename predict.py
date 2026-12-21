@@ -190,10 +190,10 @@ def main(argv: list[str] | None = None) -> int:
         device = "cpu"
     else:
         from model.artifacts import restore
-        flow = restore(model_dir, config_payload)
-        cfg = flow.cfg
+        cfg = ModelConfig.from_json(config_payload.get("model", config_payload))
         if cfg.tasks and cfg.tasks[0] != args.task:
             raise PredictError("03 §1：预测仅使用训练主任务")
+        flow = restore(model_dir, config_payload)
         by_user, device = _score_neural(args, cfg, ledger, meta, data_usage,
                                         flow=flow, pwm_layout=config_payload.get("pwm_layout"))
 
