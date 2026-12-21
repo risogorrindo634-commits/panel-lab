@@ -107,3 +107,62 @@ test('新增数据集单独选取独立锁定证据，不借给其他数据或�
  assert.equal(bm.select(all,['third','train_holdout']).chosen,undefined)
  assert.equal(bm.select(all,['yambda_5b','locked']).chosen,undefined)
 })
+
+// 只执行基准视图函数。任务说明不能给空阶段补上一条成绩。
+const viewSource=fs.readFileSync(path.join(__dirname,'../doc/research/benchmark-view.js'),'utf8')
+const viewWithTable=table=>Function('researchBenchmark','num','safe','code','ext','a','table','sub','repo',
+ viewSource+'\nreturn {bmDefinition,bmCoverage}')(
+ bm,String,x=>String(x).replaceAll('<','&lt;'),x=>String(x).replaceAll('<','&lt;'),
+ url=>url,url=>url,table,String,'')
+const view=viewWithTable((_,rows)=>JSON.stringify(rows))
+const describeTask=(key,task='drop_50')=>view.bmDefinition({key,groups:[]},{task})
+
+test('两套数据共享严格减半判定，单次达到一半已算有效，历史不足和未来不完整均不得判负',()=>{
+ const y=describeTask('yambda_5b'),v=describeTask('vk_lsvd')
+ for(const html of [y,v]){
+   assert.match(html,/drop_50/)
+   assert.match(html,/最近 4 周至少 20 次/)
+   assert.match(html,/2F &lt; H/)
+   assert.match(html,/9 次为正例，10 次为负例/)
+   assert.match(html,/历史不足 20 次或未来 4 周未观察完整/)
+   assert.match(html,/adapters\/panels\.py/)
+ }
+ assert.match(y,/50% 或以上，计 1 次有效收听/)
+ assert.match(y,/adapters\/yambda\.py/)
+ assert.match(v,/达到视频时长的一半，计 1 次有效观看/)
+ assert.match(v,/观看超过 10 秒.*只作历史特征/)
+ assert.match(v,/adapters\/vk_complete\.py/)
+ assert.doesNotMatch(y,/视频/)
+})
+
+test('Yambda 的辅助标签与需另行登记的首周扩展不会出现在 VK 或基准比较列表',()=>{
+ const y=describeTask('yambda_5b'),v=describeTask('vk_lsvd')
+ const all=bm.assemble(catalog,formal(),[],[],[])
+ for(const key of ['silent_1w','drop_days_50','drop_75','ratio_02','partial_07_01']){
+   assert.ok(y.includes(key))
+   assert.ok(!v.includes(key))
+   assert.ok(!view.bmCoverage(all,'locked').includes(key))
+ }
+ assert.match(y,/需单独登记训练视图/)
+ assert.match(v,/只生成主任务标签/)
+})
+
+test('暂无报告或整批待核验时可读定义，成绩保持为空，链接保留当前任务',()=>{
+ const all=bm.assemble(catalog,formal(),[],[recent({audit:null})],[])
+ const vk=bm.select(all,['vk_lsvd','locked'])
+ assert.equal(vk.chosen,undefined)
+ assert.match(view.bmDefinition(vk.d,vk.chosen),/数据集主任务.*drop_50/)
+ let rows
+ viewWithTable((_,list)=>{rows=list}).bmCoverage(all,'train_holdout')
+ assert.match(rows[0][0],/train_holdout\/y4.*收听次数比最近 4 周下降超过 50%/)
+ assert.match(rows[1][0],/观看次数比最近 4 周下降超过 50%/)
+ assert.deepEqual(rows.map(r=>r.slice(1)),['待整批核验','暂无报告'].map(x=>[x,'—','—','—','—','—']))
+})
+
+test('新数据集、新任务和多任务空阶段不套用既有规则，任务名按文本转义',()=>{
+ assert.doesNotMatch(describeTask('third'),/50%|收听|观看/)
+ assert.match(describeTask('yambda_5b','<alt>'),/&lt;alt>/)
+ assert.doesNotMatch(describeTask('yambda_5b','other'),/drop_50|20 次/)
+ assert.equal(view.bmDefinition({key:'yambda_5b',groups:[{task:'other'},{task:'drop_50'}]}),'')
+ assert.equal(view.bmDefinition({key:'third',groups:[]}),'')
+})
