@@ -12,7 +12,7 @@ const workLabels={
 const workNeeds={
  prior_transfer:'逐窗核对预训练、微调、留出推理和全部配对。任一项异常退出就只核账，不用残缺结果决定方向。',
  signed_feedback:'已核验首窗重放，未重复派发。三窗查询因故障中止，依赖它的回访分支没有启动。真实数据的条件接续仍待验证。',
- paired_rate:'已按窗口分别预检微调学习率。当前执行服务只接受原有六种配置，新增配方尚未入队。',
+ paired_rate:'首窗学习率配对已预检。执行服务需核对同版安装、输入、27 项任务图和新凭据。预检不代表已派发。',
  linked_tasks:'主任务已跑训练内留出推理。独立推理及多个微调任务复用同一份预训练权重目前只在合成数据上验过。',
  time_limit:'容量测量不计入模型收益。训练、推理和准备开销分开核算。',
  panel_mapping:'接入匿名列、有效期掩码与训练分位数，验证保存重载和缺期。',
@@ -159,7 +159,7 @@ function processPage(){
   return `<article><div class="work-note">${badge(workState[state],state==='blocked'?'warn':'')}<h3>${title}</h3></div>
    <p>${why}</p><small>${workNeeds[needs]}</small>
    ${work==='native_rounds'?ext(repo+'/blob/main/doc/pwm/yambda-29.md','查看首窗结算与重放'):''}
-   ${work==='next_schedule'?ext(repo+'/blob/main/doc/pwm/next-recipe.md','查看配对差值与反例'):''}
+   ${work==='next_schedule'?ext(repo+'/blob/main/doc/pwm/next-recipe.md','查看配对差值与反例')+ext(repo+'/blob/main/doc/pwm/next_rate.md','查看学习率实验设计'):''}
    ${work==='downstream'?ext(repo+'/blob/main/doc/algorithms/checkpoints.md','查看上游权重与推理验证'):''}
     <small class="work-age">登记于 ${stamp(since)}${Date.now()-Date.parse(since)>=86400000?' · 已满一天，需复盘':''}</small></article>`
  }).join('')

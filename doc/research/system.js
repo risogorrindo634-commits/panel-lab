@@ -78,16 +78,22 @@ const systemMonitor=(()=>{
    const i=definitions.studies.indexOf(spec)
    assert(i>=0)
    const prior=definitions.studies.slice(0,i).filter(s=>s.prep===spec.prep)
-   const single={next_supervised:'pwm_next_joint',next_full:'pwm_next_full'}
+   const single={next_supervised:'pwm_next_joint',next_full:'pwm_next_full',next_rate:'pwm_next_full_lr'}
    const first=fields[1]==='first',earlier=first||fields[1]==='prior'
-   assert(earlier===Object.hasOwn(spec,'time_check_of'))
+   const rate=spec.design==='next_rate'
+   assert(rate===Object.hasOwn(spec,'paired_with')&&(earlier&&!rate)===Object.hasOwn(spec,'time_check_of'))
    assert((fields[1]==='single'||earlier)===Object.hasOwn(single,spec.design))
    if(earlier||fields[1]==='single'){
      const dense=definitions.preparations.filter(([d,k])=>d===fields[0]&&k==='dense')
      assert(dense.length===1)
      const full=dense[0][2]
      const options=first?full.slice(0,1):earlier?full.filter(w=>w+4<=full.at(-1)):full
-     if(earlier){
+     if(rate){
+       // 04 §4。只链接原批次。下方照常核对独立身份、任务、版本和回执。
+       assert(first&&spec.version==='1.9'&&prior.length===1&&spec.paired_with===prior[0].key&&
+         prior[0].design==='next_full'&&!prior[0].exclusion&&
+         prior[0].proposal==='6c7823d015d91295a98181b1661e0ebee6bf350bff82a3545af34adf2cf70911')
+     }else if(earlier){
        const origin=definitions.studies.slice(0,i).filter(p=>p.key===spec.time_check_of)
        const old=origin[0]
        if(first){

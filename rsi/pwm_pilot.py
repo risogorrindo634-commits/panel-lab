@@ -718,6 +718,14 @@ FULL = "pwm_next_full"
 INITIALIZED = "pwm_next_initialized"
 RANDOM = "pwm_next_random"
 
+# 04 §4。只登记完整首窗的既有提案摘要。它绑定任务、输入、训练来源、消融与种子，
+# 不能按数据集名、窗口号或部分成绩让另一批自动改用新配方。摘要不提供执行权限。
+RATE_PARENT = "6c7823d015d91295a98181b1661e0ebee6bf350bff82a3545af34adf2cf70911"
+RATE_FULL = "pwm_next_full_lr"
+RATE_INITIALIZED = "pwm_next_initialized_lr"
+RATE_RANDOM = "pwm_next_random_lr"
+RATE_PAIRS = {RATE_FULL: FULL, RATE_INITIALIZED: INITIALIZED, RATE_RANDOM: RANDOM}
+
 
 def next_full_proposal(directory):
     """04 §2、§4。只提交两阶段研究设计。服务须另核已冻结的单窗，旧执行器继续拒绝。"""
@@ -747,6 +755,36 @@ def next_full_proposal(directory):
     return dict(pair=pair, goal=goal, classes=classes)
 
 
+def next_rate_proposal(directory):
+    """04 §4。原六项只重建一次。新增三项分别只对齐 NJ 的微调学习率。"""
+    old = next_full_proposal(directory)
+    original = old["pair"]
+    rate = original[NEXT_MAIN]["train"]["lr"]
+    variants = {}
+    for name, base in RATE_PAIRS.items():
+        cfg = original[base]
+        require(cfg["train"]["lr"] < rate, "04 §4：不具备提高学习率的基础配方")
+        variants[name] = dict(cfg, name=name, train=dict(cfg["train"], lr=rate))
+        recipe(variants[name])
+    # 主处理仍是完整预训练加解冻辅助。NI 的变化用于解释机制，不能接替主处理。
+    main = [*BASELINES, RATE_FULL, FULL, NEXT_MAIN]
+    prior = old["classes"]["controls"]
+    controls = {**prior,
+                RATE_INITIALIZED: dict(changes=dict(prior[INITIALIZED]["changes"], lr=rate)),
+                RATE_RANDOM: dict(changes=dict(prior[RANDOM]["changes"], lr=rate))}
+    all_configs = {**original, **variants}
+    pair = {name: all_configs[name] for name in [*main, *controls]}
+    contrasts = dict(rate_full=[RATE_FULL, FULL], rate_random=[RATE_RANDOM, RANDOM],
+                     rate_initialized=[RATE_INITIALIZED, INITIALIZED],
+                     initialization=[RATE_INITIALIZED, RATE_RANDOM], auxiliary=[RATE_FULL, RATE_INITIALIZED],
+                     transfer=[RATE_FULL, RATE_RANDOM], original=[RATE_FULL, NEXT_MAIN],
+                     incumbent=[RATE_FULL, "joint_E"], capacity=[RATE_FULL, "joint_J"],
+                     prior_initialization=[INITIALIZED, RANDOM], prior_auxiliary=[FULL, INITIALIZED])
+    classes = dict(main=main, parent=FULL, controls=controls, order=list(pair), contrasts=contrasts,
+                   recipes={name: digest(cfg) for name, cfg in pair.items()})
+    return dict(pair=pair, goal=dict(old["goal"], primary=RATE_FULL), classes=classes)
+
+
 def _window_question(ends):
     """04 §4。按预登记的监督跨度选择问题。只在各批内部作匹配比较。"""
     if len(ends) == 1:
@@ -769,7 +807,11 @@ def public_plan(code, scope):
         # 再用原批次换模型。旧版提案复核、非公开路线和独立单窗的配方均保持原样。
         factory = _window_question(scope["train_ends"])
         plan = factory(code / "recipes")
-    return for_training_windows(plan, scope)
+    current = for_training_windows(plan, scope)
+    if current["goal"]["primary"] == FULL and digest(current) == RATE_PARENT:
+        # 原安装、旧问题和不匹配的视图保持原有计划。新发行仍由服务绑定新图、计费与设备。
+        return for_training_windows(next_rate_proposal(code / "recipes"), scope)
+    return current
 
 
 def proposal(code):

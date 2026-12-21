@@ -57,7 +57,7 @@ def _bind(protocol, delivery):
             and number(packet["trials"], integer=True) == len(packet["rows"]),
             "01§8、04§3：只接收无推理、无查询的完整训练摘要")
     # 04 §3。仅命名的单窗两阶段设计允许历史目标。完整提案已与事前摘要逐项核过。
-    history = protocol.get("purpose") in ("single_next_full", "prior_next_full", "first_next_full")
+    history = protocol.get("purpose") in ("single_next_full", "prior_next_full", "first_next_full", "first_next_rate")
     train = pair[goal["primary"]]["train"]
     for name, config in pair.items():
         recipe(config)
@@ -113,7 +113,8 @@ def single(code, source, scope, verified=None, *, design="boundary", prior=False
     from rsi import pwm_pilot, window_capacity
 
     require(type(prior) is bool and type(first) is bool and not (prior and first)
-            and (not (prior or first) or design == "next_full"),
+            and (not (prior or first) or design == "next_full" or (first and design == "next_rate"))
+            and (design != "next_rate" or first),
             "04 §4：独立的时间稳定性研究只接受两阶段主候选")
     build = first_manifest if first else prior_manifest if prior else window_capacity.manifest
     manifest = build(source)
@@ -124,9 +125,12 @@ def single(code, source, scope, verified=None, *, design="boundary", prior=False
     valid_hash(scope["inputs_sha256"])
     # 绑定命名提案。单窗只关闭联合开关，不复用容量批次的差分设计，不随默认入口切换。
     factories = {"boundary": pwm_pilot.boundary_proposal, "next_supervised": pwm_pilot.next_supervised_proposal,
-                 "next_full": pwm_pilot.next_full_proposal}
+                 "next_full": pwm_pilot.next_full_proposal, "next_rate": pwm_pilot.next_rate_proposal}
     require(type(design) is str and design in factories, "04 §4：独立末窗提案未登记")
     frozen = pwm_pilot.for_training_windows(factories[design](plain(code)/"recipes"), scope)
+    if design == "next_rate":
+        require(digest(frozen) == digest(pwm_pilot.public_plan(code, scope)),
+                "04 §4：学习率复核必须与原首窗的来源、输入和协议完全匹配")
     purpose = ("first_" if first else "prior_" if prior else "single_") + design
     protocol = dict(_protocol(code, manifest), purpose=purpose,
                     proposal_sha256=digest(frozen), inputs_sha256=scope["inputs_sha256"],
@@ -183,7 +187,8 @@ def main(argv=None):
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--feedback", type=Path)
     parser.add_argument("--single-scope", type=Path, help="独立末窗研究的已冻结训练范围，不参与排布选择")
-    parser.add_argument("--single-design", choices=("boundary", "next_supervised", "next_full"), help="指定末窗设计，缺省保持已登记的减半对照")
+    parser.add_argument("--single-design", choices=("boundary", "next_supervised", "next_full", "next_rate"),
+                        help="指定单窗设计，缺省保持已登记的减半对照")
     anchor = parser.add_mutually_exclusive_group()
     anchor.add_argument("--prior", action="store_true", help="两阶段时间稳定性检查，使用最近的完整非重叠前窗")
     anchor.add_argument("--first", action="store_true", help="两阶段起点检查，使用数据起点的完整历史且标签不与前窗重叠")
@@ -196,7 +201,8 @@ def main(argv=None):
                 "04§3：复核调参须同时提供完整回传、排布和独立树回执")
         source = read(plain(args.source))
         require(args.single_design is None or args.single_scope is not None, "04 §4：独立设计须指定末窗")
-        require(not (args.prior or args.first) or (args.single_scope is not None and args.single_design == "next_full"),
+        require(not (args.prior or args.first) or (
+                    args.single_scope is not None and args.single_design in ("next_full", "next_rate")),
                 "04 §4：首窗和前窗检查须指定独立单窗范围和两阶段设计")
         if args.single_scope is not None:
             require(args.layout is None, "04 §4：独立末窗不参与排布的调参复核")
