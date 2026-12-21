@@ -1,5 +1,7 @@
 # Yambda 5B 第 29 批 · 从第一周开始学习历史
 
+> 后续工程核对在人工输入上发现了[末次有效状态的反向偏差](next_state_gradient.md)。保留本批原始记录和当时决定。无法据此确定本批实际受影响的程度，机制结论限于当时的实现。
+
 **停止扩大当前 `next_full` 配方。** 预训练后再微调的 NX 平均 AUC 为 0.721991，低于主力单网 E 的 0.754820。固定微调配方后，继承预训练权重的 NI 在三个种子的 AUC 和 AP 上都落后随机初始化 NR。解冻后加入辅助损失有两次改善、一次退化。
 
 [逐项结算](https://risogorrindo634-commits.github.io/panel-lab/#timeline/window-study/y11) · [决策回放](https://risogorrindo634-commits.github.io/panel-lab/#decisions/window-study/y11) · [系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor/y11) · [公开登记](../research/window-studies.json)

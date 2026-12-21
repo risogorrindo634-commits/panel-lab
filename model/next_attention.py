@@ -136,10 +136,12 @@ class Backbone(nn.Module):
 def last_valid(states, valid):
     """按原始物理期找末个有效位置。左填充和中间缺席不改变索引定义。"""
     positions = torch.arange(1, valid.size(1)+1, device=states.device)
-    last = (valid.long() * positions).amax(1)
-    index = (last-1).clamp_min(0)[:, None, None].expand(-1, 1, states.size(-1))
-    picked = states.gather(1, index).squeeze(1)
-    return picked.masked_fill((last == 0)[:, None], 0)
+    last = (valid.long() * positions).amax(1, keepdim=True)
+    # 03 §3。昇腾上沿时间轴 gather 曾出现前向正确、反向梯度与解析值不符的反例。
+    # 每行最多选中一期，空行的 last 为 0，和任何物理期都不相等。
+    # 用 where 隔离未选值，避免 0 乘非有限值污染输出。
+    selected = (positions == last).unsqueeze(-1)
+    return torch.where(selected, states, 0.0).sum(dim=1)
 
 
 class QueryReadout(nn.Module):
