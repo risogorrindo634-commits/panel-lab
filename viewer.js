@@ -1782,11 +1782,11 @@ function healthEvents(main){
 }
 
 const systemCatalog={"designs":[{"contrasts":[["R","U"],["L","D"],["R","L"],["U","D"],["R","C"],["C","AV"],["R","AV"],["R","J"],["R","E"],["R","U","L","D"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_local_scaled","R","相对四周均值，按个人波动缩放"],["pwm_volume_total","AV","仅四周总量"],["pwm_local_plain","U","相对四周均值，不缩放"],["pwm_lag_scaled","L","相对上周，按个人波动缩放"],["pwm_lag_plain","D","相对上周，不缩放"],["pwm_context","C","总量加波动与出席信息，不含偏差"]],"key":"rhythm","primary":"pwm_local_scaled"},{"contrasts":[["RT","RG"],["RB","RD"],["RT","RB"],["RG","RD"],["RD","RW"],["RD","AV"],["RW","AV"],["RT","RD"],["RT","AV"],["RT","J"],["RT","E"],["RT","RG","RB","RD"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_return_both","RT","历史回访间隔和当前等待偏置"],["pwm_volume_total","AV","仅四周总量"],["pwm_return_duration","RG","仅历史间隔长度"],["pwm_return_risk","RB","仅当前等待偏置"],["pwm_return_days","RD","保留日序，不加间隔或等待偏置"],["pwm_return_bag","RW","周内忽略日期，仅保留每日数量集合"]],"key":"cadence","primary":"pwm_return_both"},{"contrasts":[["ZL","ZG"],["ML","MG"],["ZL","AV"],["ZL","ZR"],["ZL","ML"],["ZG","MG"],["ZG","AV"],["ZR","ZG"],["ZL","J"],["ZL","E"],["ZL","ZG","ML","MG"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_projection_local","ZL","按正负方向投影到原组"],["pwm_volume_total","AV","仅四周总量"],["pwm_projection_shared","ZG","各组投影取均值广播"],["pwm_projection_magnitude","ML","绝对偏差投影到原组"],["pwm_projection_magnitude_shared","MG","绝对偏差投影取均值广播"],["pwm_projection_rotated","ZR","保留方向，循环错置一组"]],"key":"projection","primary":"pwm_projection_local"},{"contrasts":[["PS","PX"],["BS","BX"],["PS","BS"],["PX","BX"],["PS","PA"],["PA","AV"],["PX","AV"],["PS","AV"],["PS","J"],["PS","E"],["PS","PX","BS","BX"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_align_same","PS","最近四周每天查询此前八周同一位置"],["pwm_volume_total","AV","仅四周总量"],["pwm_align_shift","PX","历史日位逐周错开"],["pwm_align_all","PA","可见此前八周全部出席日"],["pwm_align_binary_same","BS","同一日位，仅保留活跃与周龄"],["pwm_align_binary_shift","BX","逐周错位，仅保留活跃与周龄"]],"key":"weekalign","primary":"pwm_align_same"},{"contrasts":[["TH","TC"],["LH","LC"],["TH","LH"],["TC","LC"],["TH","TW"],["TW","AV"],["TC","TW"],["LC","TW"],["TH","AV"],["TH","J"],["TH","E"],["TH","TC","LH","LC"]],"design":[["joint_E","E","主力单网"],["joint_J","J","工作对照"],["pwm_boundary_half_step","TH","减半边界与严格指示"],["pwm_volume_total","AV","仅四周总量"],["pwm_boundary_half_smooth","TC","减半边界，无严格指示"],["pwm_boundary_level_step","LH","当前水平与严格指示"],["pwm_boundary_level_smooth","LC","当前水平，无严格指示"],["pwm_boundary_windows","TW","只给滑动四周总量和可见性"]],"key":"boundary","primary":"pwm_boundary_half_step"}],"preparations":[["yambda_5b","dense",[11,12,13,14,15,16,17,18,19]],["vk_lsvd","dense",[11,12,13,14,15,16,17,18,19,20]],["yambda_5b","disjoint_targets",[11,15,19]],["yambda_5b","recent",[16,17,18,19]],["vk_lsvd","disjoint_targets",[12,16,20]],["vk_lsvd","recent",[17,18,19,20]],["vk_lsvd","capacity",[20]]],"selections":[{"decision":{"better_than_dense":[],"feedback_sha256":"9557c8c4ddc4f499e8a1b88d1726912ce8c2c2c4d6f305ffcfd69f2b4a9117e7","missing":[],"next_trial":null,"registrable":false,"selected":"dense","training_authorized":false},"members":["y9","y3","y4"],"sha256":"56ea93d838492e41607215694ec6fb50183a54bf146d94352b9d9fbaf6d675c8"}],"studies":[{"audit":"74d7f100ec93662556d394790dfe00d02fcb7d0db0ba0cc90443ce395b2ac65e","design":"weekpair","diagnostic_until":1797764950,"interval":300,"key":"y9","memory":{"retrieval":"549a9d8fd993fac8d0e85ce643759de471896b13d0bba833b6a849ca6ab47e5f","use":null,"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_volume_delta1","proposal":"3b3aedb45f8ac63d3e9de46b9bb15845a9ac6deb58e1d32b5de56bce7cb25386","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"188d1c2f7fcdce761f69b40e95cc6e2133bf35bc8b9d47f764e67f18751f36e2","task":"drop_50","version":"1.6"},{"audit":"30a187225dab124540ed178b20499892b0b1d05d473c6ec35263df6fc861ccc2","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y3","memory":{"retrieval":"8509ff6a4bc2f9bbaf10df69df2da46ab62de28f3a0806212f62abecf26ed3fe","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":2,"primary":"pwm_volume_delta1","proposal":"2323c9f58cc87ce3aa69d74f23d70e22d696c720b1543ed3b2694b4652447aed","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"3eaa2473dae6d809f58113b650686efb070543708de3a375875556af1ebc1448","task":"drop_50","version":"1.6"},{"audit":"81bc2089b160f392a95351fe5aba5d642c3eb04ed6891dcf31feb7c8a29dc963","design":"weekpair","diagnostic_until":0,"interval":300,"key":"y4","memory":{"retrieval":"53fdf4ff35e2f912fca402c0ab75332fb16eb5daad0c2345c3c51c4290d350a5","use":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["windows","pwm_delta1","pwm_level1"]],"visible":15},"pools":[8,8],"prep":3,"primary":"pwm_volume_delta1","proposal":"7e8e2679bb10a6db1aec7cdf0c4fff23961338ee138ba65cf9d8a3c7e8aaab79","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"cca57a841a8b8df30184d4619e504a3e7898a6f3357e0023cfbf171315796393","task":"drop_50","version":"1.6"},{"audit":"26337aeccc3f5e2e85b548fcd2af535f1037af28012e802cf999e750ca05e1e3","design":"rhythm","diagnostic_until":0,"interval":300,"key":"y9r","memory":{"retrieval":"714456ea9dd277d37defc19d82ef11e072d6fa8a3b5bf734935c04247ca79c4b","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_local_scaled","proposal":"24ff8eebf343497a79b155cb0c7dc3af3f86cd84f89a9fdf2ffaabb0b98d76d7","release":"2dfb5fd8c42f49bbd208684707a54f6441f89514","study":"17c9e19fc7ac1f4fe936cf0977dd02bbc7428f3bfdd85dae24a054432d134936","task":"drop_50","version":"1.6"},{"audit":"5199dcad0372ffbe9ad742d02f23fbc61ee3919a43ecdac64ddbdcee1232d9a1","design":"weekpair","diagnostic_until":0,"interval":300,"key":"vc","memory":null,"pools":[8,8],"prep":6,"primary":"pwm_volume_delta1","proposal":"57661833d0a5e77ab6a2f5d4d28b8c4c8337e03d809c8ee14d1e527cc32951f6","release":"68997c085e359252b6edc2667cd039199fed3d2f","study":"9b2e0c291b2d94ef282c9c86d27b764fe0abe45570d13c61ccaebc39f565dc64","task":"drop_50","version":"1.6"},{"audit":"da503559698cb347e077e9ff110425534f51020552ae8e7a4b19f7b2bd59ff41","design":"cadence","diagnostic_until":0,"interval":300,"key":"y9c","memory":{"retrieval":"1dcfcc197dab34d836764da05a79858c70979a4649f431b379252e8c52315368","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_return_both","proposal":"39de2c8d55cb335362e23ecd7001e4f4611702fea5ee8e8059bfdbb10796a673","release":"773ac66d3d3725c619e1ba0d6b65d0ab68ddb346","study":"ff615e238121f1da8683b517ccfdb7b5c0faca1536042f95b0c9e06c3c683ec3","task":"drop_50","version":"1.6"},{"audit":"fb4b7f081c76651caef50df63fdf1462ea1d50a29519214d1972253af02f6fcb","design":"projection","diagnostic_until":0,"interval":300,"key":"y9z","memory":{"retrieval":"b07b0b410697b67a37db63df48f1b55181dadce8988009ca017272e4095f9f0d","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_projection_local","proposal":"a6dc7d2f563b7d07f71c887958a2629f58ab99cddc364d379788a02196d11aa8","release":"b223ff76ad0cf825d4cbf1f020c09a42930496a3","study":"f65929d1ac3a2fdab69c7ee41fb98819c35d9df822185c0c8fa86177cfe81bc1","task":"drop_50","version":"1.6"},{"audit":"c78afed1c1b0103e1202e311144b5b897776c9c76bb3eceaf0230fb607622e55","design":"weekalign","diagnostic_until":0,"interval":300,"key":"y9p","memory":{"retrieval":"4323b22b6ed46de75d3479143e73eefe8ed4889f29934b82be04283c02416f14","use":[],"visible":15},"pools":[8,8],"prep":0,"primary":"pwm_align_same","proposal":"f91e356f609b007c9bbd523674260311a35f742db469adea79f18cd0c28208d5","release":"9d1554c453227e38ea0793b83a168bc50806c21f","study":"2fe19fbdf8c8297303b63cd1b5b5b4a4ac4aa8697d8fca17388c64e15bfd8562","task":"drop_50","version":"1.6"},{"audit":"6869a7cfee688f963c8a433171c4a6af9ff0b8969b3b256023fb2269cb0d8f8e","design":"boundary","diagnostic_until":0,"interval":300,"key":"y9t","memory":{"retrieval":"56f90ce3d12f4b40ac2d39ed28587f5c6ecb4f4ac7fa088e6eab81fb1baaf03a","use":[],"visible":15},"pools":[6,8],"prep":0,"primary":"pwm_boundary_half_step","proposal":"c960f0fc77e9e0abcee30df944da5be0c81585f0c2b40ccbf7398e81572abd50","release":"0d5d4be2d1692085d4025a133345e8fbb8112c5e","study":"5705fab6daf00fb9672a96edcd2440d66e18b8873e36849729d0cb7c2bc85831","task":"drop_50","version":"1.6"},{"audit":null,"design":"boundary","diagnostic_until":0,"interval":300,"key":"vt","memory":{"retrieval":"81848254d7c1da6130c69cc9eca42a41a823bcf23e41111bcf4fa81806444b8e","use":[],"visible":15},"pools":[6,8],"prep":6,"primary":"pwm_boundary_half_step","proposal":"b07f0e17100df2a61649c1b5b5519f49461413c8f948d02b84ea329b71d819cf","release":"0d5d4be2d1692085d4025a133345e8fbb8112c5e","same_window_as":"vc","study":"36673b38b8234dabac6c4954f80bf7d7f584ad9ae8873be545b007de5766ccec","task":"drop_50","version":"1.6"}]};
-const workPlan={"engineering":[{"needs":"two_stage_usage","since":"2026-12-21T01:57:22Z","state":"implementing","work":"next_pretrain"},{"needs":"device_probe","since":"2026-12-21T01:57:22Z","state":"checking","work":"next_supervised"},{"needs":"equivalence","since":"2026-12-21T01:57:22Z","state":"investigating","work":"input_preparation"},{"needs":"matched_evaluation","since":"2026-12-21T01:57:22Z","state":"blocked","work":"tree_reference"}],"experiments":[{"condition":"parallel_question","dataset":"vk_lsvd","design":"boundary","index":9,"scope":"v1","weeks":[20]},{"condition":"adapter","dataset":"yambda_5b","design":"next_supervised","index":null,"scope":"y1","weeks":[19]},{"condition":"backup","dataset":"yambda_5b","design":"analog","index":null,"scope":"y9","weeks":[11,12,13,14,15,16,17,18,19]},{"condition":"backup","dataset":"yambda_5b","design":"query","index":null,"scope":"y9","weeks":[11,12,13,14,15,16,17,18,19]},{"condition":"backup","dataset":"yambda_5b","design":"survival","index":null,"scope":"y9","weeks":[11,12,13,14,15,16,17,18,19]}],"reviewed":"2026-12-21T05:39:41Z","schema":1,"task":"drop_50","version":"1.6"};
+const workPlan={"engineering":[{"needs":"stage_feedback","since":"2026-12-21T01:57:22Z","state":"checking","work":"next_pretrain"},{"needs":"equivalence","since":"2026-12-21T01:57:22Z","state":"investigating","work":"input_preparation"},{"needs":"matched_evaluation","since":"2026-12-21T01:57:22Z","state":"blocked","work":"tree_reference"}],"experiments":[{"condition":"parallel_question","dataset":"vk_lsvd","design":"boundary","index":9,"scope":"v1","weeks":[20]},{"condition":"transfer","dataset":"yambda_5b","design":"next_full","index":null,"scope":"y1","version":"1.7","weeks":[19]},{"condition":"backup","dataset":"yambda_5b","design":"analog","index":null,"scope":"y9","version":"1.7","weeks":[11,12,13,14,15,16,17,18,19]},{"condition":"backup","dataset":"yambda_5b","design":"query","index":null,"scope":"y9","version":"1.7","weeks":[11,12,13,14,15,16,17,18,19]},{"condition":"backup","dataset":"yambda_5b","design":"survival","index":null,"scope":"y9","version":"1.7","weeks":[11,12,13,14,15,16,17,18,19]}],"reviewed":"2026-12-21T05:44:23Z","schema":1,"task":"drop_50","version":"1.6"};
 // 04 §4、07 §5.4。工程状态只读工作计划，派发计数只读已核验的窗口快照。
 const workLabels={
  next_supervised:['NEXT 监督对照','从零训练六层 Transformer，与 E、J 和总量读出比较。'],
- next_pretrain:['next_full 预训练与微调','用训练窗内的下一期和下两期字段分布学习，再验证对主任务的帮助。'],
+ next_pretrain:['next_full','用训练窗内的下一期和下两期字段分布学习，再验证对主任务的帮助。'],
  input_preparation:['缩短训练前准备','减少每个对照重复整理特征的时间，保持用户、读序、信息截止和账本一致。'],
  tree_reference:['同范围强树对照','核对相同人群、输入、种子和留出，避免把对单网的差值算作对树的收益。']
 }
@@ -1794,6 +1794,8 @@ const workNeeds={
  panel_mapping:'接入匿名列、有效期掩码与训练分位数，验证保存重载和缺期。',
  device_probe:'核对单卡耗时、峰值和复现，再交付执行端。',
  release:'等待同版发布与设备验收。',
+ service_verification:'核对双机执行端能否按同一人群、时间边界和签名记录两个阶段。',
+ stage_feedback:'双机已安装，核对预训练、微调与留出推理的首批实际回传。',
  two_stage_usage:'通用入口已验证两阶段训练和推理。双机执行前仍需核验配方、签名与整段用量。',
  equivalence:'上次增加准备线程未稳定提速。先定位重复处理，再做等价核对。',
  matched_evaluation:'等待同一范围的独立评测回传，保持训练与测试隔离。'
@@ -1802,7 +1804,8 @@ const workState={implementing:'开发中',blocked:'受阻',investigating:'排查
 const workTrigger={
  paired:'前批核验完成后，核对输入、配方与可用设备。',
  parallel_question:'独立问题。沿用末窗全人群，不按另一数据集的成绩决定是否执行。',
- adapter:'监督入口、单卡验证与发布就绪后优先接续。仅检验随机初始化。',
+ transfer:'首选方案。前批结算、设备核验后，按 6 套配方、3 个配对种子验证。',
+ adapter:'同窗结构对照。接入与单卡验证完成后可接续。',
  backup:'若优先项尚未就绪，按顺序核实本项，避免等待。'
 }
 function workView(plan,data,studies,now){
@@ -1865,10 +1868,11 @@ function workRows(state){
   const name=next?workLabels.next_supervised[0]:info.label
   const question=next?workLabels.next_supervised[1]:info.question
   const scope=sysDataset(row.dataset)+' · W'+weeks[0]+(weeks.length>1?'–'+weeks.at(-1):'')
-  const link=next?a('pwm/next-full','方法与合成验证'):ext(repo+'/blob/main/doc/pwm/'+design+'.md','方法与反例')
+  const doc=design==='next_full'?'next_transfer':design
+  const link=next?a('pwm/next-full','方法与合成验证'):ext(repo+'/blob/main/doc/pwm/'+doc+'.md','方法与反例')
   return `<li><span class="work-no">${String(i+1).padStart(2,'0')}</span>
    <div><div class="work-note"><h3>${safe(name)}</h3><span>${safe(scope)}</span>
-    ${badge(row.index!==null?'已登记 · 待快照':({adapter:'依赖接入',backup:'备选'})[row.condition]||'拟执行')}</div>
+    ${badge(row.index!==null?'已登记 · 待快照':({adapter:'依赖接入',transfer:'拟执行',backup:'备选'})[row.condition]||'拟执行')}</div>
     <p>${safe(question)}</p><small>${workTrigger[row.condition]}</small></div>${link}</li>`
  }).join('')
 }
@@ -2032,11 +2036,14 @@ const systemMonitor=(()=>{
    const i=definitions.studies.indexOf(spec)
    assert(i>=0)
    const prior=definitions.studies.slice(0,i).filter(s=>s.prep===spec.prep)
-   assert((fields[1]==='single')===(spec.design==='next_supervised'))
+   const single={next_supervised:'pwm_next_joint',next_full:'pwm_next_full'}
+   assert((fields[1]==='single')===Object.hasOwn(single,spec.design))
    if(fields[1]==='single'){
      const dense=definitions.preparations.filter(([d,k])=>d===fields[0]&&k==='dense')
-     assert(!prior.length&&dense.length===1&&same(dense[0][2].slice(-1),fields[2])&&
-       spec.primary==='pwm_next_joint'&&same(spec.memory?.use,[])&&!Object.hasOwn(spec,'same_window_as'))
+     assert(dense.length===1&&same(dense[0][2].slice(-1),fields[2])&&
+       spec.primary===single[spec.design]&&same(spec.memory?.use,[])&&!Object.hasOwn(spec,'same_window_as'))
+     assert(prior.every(p=>Object.hasOwn(single,p.design)&&p.design!==spec.design&&p.audit&&p.audit!==spec.audit&&
+       p.version===spec.version&&p.task===spec.task&&['key','study','proposal'].every(k=>p[k]!==spec[k])))
    }
    if(!Object.hasOwn(spec,'same_window_as')){
      if(fields[1]==='capacity')assert(!prior.length&&spec.design==='weekpair'&&spec.memory===null)
@@ -2280,6 +2287,11 @@ function sysPrep(i,spec){
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
 // 04 §4。只对已登记的配对给出开发建议。旁支和交互项用于解释，不能倒选主候选。
 const windowMechanisms={
+ next_full:{label:'next_full',candidate:'NX',checks:['NJ','NI','NR'],
+   question:'先学习历史字段分布，能否让用户状态比从零学习更有用？',
+   intro:'在同一训练人群上分开验证权重迁移与微调辅助目标。',
+   method:'用前一至两期的状态预测已知历史，恢复遮蔽字段。任务查询读取全部有效历史。',
+   controls:'NI 对 NR 验证迁移，NX 对 NI 验证辅助项。NX 与 NJ 的差异只能归因于整套方案。'},
  next_supervised:{label:'NEXT 监督对照',candidate:'NJ',checks:['AV','NF'],
    question:'随机初始化的六层联合注意力能否胜过同参数分解图和现有单网？',
    intro:'只用观测窗与主任务监督，比较联合图和仅跨期传递状态的分解图。',
@@ -2372,7 +2384,9 @@ function windowPairs(run,design,spec){
  const means=roundMeans(trial).map(({k,desc,auc,ap,cost,peak},i)=>[
    safe(k),safe(desc),num(auc),num(ap),run.rows.find(r=>r.arm===design[i][0]).parameters,
    num(peak,2),num(cost,3)])
- return `<h2>同批单网对照</h2>${sub('固定末轮，三次独立训练取指标均值。每次训练 '+run.rows[0].expected_steps+' 步。显存取三个种子中框架分配量的最大峰值。设备整体 HBM 占用见系统监控。')}
+ const steps=spec.design==='next_full'?'每次监督更新 '+run.rows[0].expected_steps+' 步。NX、NI 另有两轮历史学习，卡时包含全部阶段。':
+   '每次训练 '+run.rows[0].expected_steps+' 步。'
+ return `<h2>同批单网对照</h2>${sub('固定末轮，三次独立训练取指标均值。'+steps+'显存取三个种子中框架分配量的最大峰值。设备整体 HBM 占用见系统监控。')}
  ${table(['配置','机制','AUC','AP','参数量','峰值 GiB','总卡时'],means)}
  <h2>预登记的比较与交互</h2>${sub('每个种子单独比较，变化方向同时检查三个种子的 AUC 和 AP。所有差值都来自这个窗口组合。')}
  ${table(['对照','指标',...seeds.map(s=>'种子 '+s),'平均差','六项方向'],pairs)}`
@@ -2390,6 +2404,13 @@ function windowAdvice(item){
  const rows=pairedRows({info:run,design,contrasts:checks.map(k=>[candidate,k])})
  const missed=checks.filter((_,i)=>rows[i*2][6]!=='全部提高')
  const unmet=missed.filter(k=>mechanism.checks.includes(k))
+ // 04 §4。NI 对 NR 比较不能用 NX 对 NR 代替。与 bridge_review 的主对照逐一对应。
+ if(spec.design==='next_full'){
+   if(!plan.contrasts.some(p=>p.length===2&&p[0]==='NI'&&p[1]==='NR'))return null
+   const transfer=pairedRows({info:run,design,contrasts:[['NI','NR']]})
+   if(transfer[0][6]!=='全部提高')unmet.push('NI − NR')
+   return {candidate,checks,rows,missed,unmet,transfer}
+ }
  return {candidate,checks,rows,missed,unmet}
 }
 function windowMain(item){
@@ -2411,6 +2432,13 @@ function windowMain(item){
    const delta=k=>{
      const i=2*checks.indexOf(k)
      return '平均 ΔAUC '+rows[i][5]+'、ΔAP '+rows[i+1][5]
+   }
+   if(advice.transfer){
+     const [auc,ap]=advice.transfer
+     const summary=unmet.length?'停止加深这个组合。未稳定提高的比较为 '+unmet.map(k=>k==='NI − NR'?k:'NX − '+k).join('、')+'。':action
+     return `<p><strong>${summary}</strong> 初始权重 NI − NR 的平均 ΔAUC ${auc[5]}、ΔAP ${ap[5]}。解冻辅助 NX − NI 的${delta('NI')}。</p>
+       <p>完整方案 NX 对随机初始化 NR 的${delta('NR')}，对旧版 NJ 的${delta('NJ')}，对主力 E 的${delta('E')}，对工作对照 J 的${delta('J')}。</p>
+       <p>只按三个种子的 AUC 和 AP 均提高判定稳定收益。方向混合时保留不确定性。当前仅有训练内留出，未判定跨期或强树差距。</p>`
    }
    return `<p><strong>${action}</strong> 主候选 ${candidate} 对总量 AV 的${delta('AV')}，对主力 E 的${delta('E')}，对工作对照 J 的${delta('J')}。</p>
    <p>每组均要求三个种子的 AUC 和 AP 全部严格提高。结论只覆盖本次训练内留出，未判定跨期和强树差距。${spec.design==='projection'?'缺少同范围强树证据，不能采纳该模型。':''}</p>`
@@ -2439,6 +2467,7 @@ function windowOutcome(item){
  const advice=windowAdvice(item)
  if(!advice)return ['check','已核验','缺少主对照，暂不判断']
  const {candidate,unmet,missed}=advice
+ if(unmet.length&&advice.transfer)return ['end','停止加深','未稳定提高的比较有 '+unmet.map(k=>k==='NI − NR'?k:'NX − '+k).join('、')]
  if(unmet.length)return ['end','停止加深',candidate+' 未稳定胜过 '+unmet.join('、')]
  if(missed.length)return ['check','保留对照',candidate+' 未稳定胜过 '+missed.join('、')]
  return ['keep','建议复验',candidate+' 的配对均提高']
@@ -2463,7 +2492,7 @@ function windowTrail(){
  const efforts=new Set(items.map(x=>x.spec.design))
  const ideas=Object.entries(windowMechanisms).filter(([name])=>!efforts.has(name))
  const methods=ideas.length?`<div class="wt-ideas"><span>方法已实现 · 暂无公开执行记录</span>${
-   ideas.map(([name,m])=>ext(repo+'/blob/main/doc/pwm/'+name+'.md',m.label)).join('')}</div>`:''
+   ideas.map(([name,m])=>ext(repo+'/blob/main/doc/pwm/'+(name==='next_full'?'next_transfer':name)+'.md',m.label)).join('')}</div>`:''
  const old=cards.slice(6)
  return `<section class="window-trail" aria-label="用户状态演化的窗口实验">
    <div class="linehead"><h2>用户状态演化 · 窗口实验</h2><span>${completed} / ${items.length} 批已核验</span></div>
@@ -3007,7 +3036,7 @@ function bmTraining(g){
  const watch=pts.length>1&&p!==first
  return `<div class="bm-panel">
   <div class="bm-sub"><h2>${safe(name(p))}</h2>${a(p.decision,'查看决策依据 →')}</div>
-  <p class="bm-note">${meta}　·　每次 ${p.steps.toLocaleString('zh-CN')} 步</p>
+  <p class="bm-note">${meta}　·　每次监督更新 ${p.steps.toLocaleString('zh-CN')} 步</p>
   ${bmSummary(r)}
   <div class="bm-baseline"><span>对固定单网 E 的 ΔAUC / ΔAP　<b>${delta(p)}</b></span>
     <span>对同范围 GBDT 的 ΔAUC　<b>${tree(p)}</b></span></div>
@@ -3888,18 +3917,28 @@ function transformerPage(){
  <div class="links">${detail}${ext('https://arxiv.org/abs/2410.05258','Differential Transformer')}</div>
  </section>`
 }
+// 04 §4。方法页与路线卡只认本设计对应的执行批，不能借用同窗其他单网的进度。
+function nextAttempt(){
+ const spec=systemCatalog?.studies?.findLast(s=>s.design==='next_full'&&s.primary==='pwm_next_full')
+ return spec?sysItem(spec.key):null
+}
 function nextMethods(){
+ const item=nextAttempt()
+ const evidence=item?sysQueue(item)+'<div class="links">'+a('pwm/window-study/'+item.spec.key,'核对本批对照与结果')+
+    a('system-monitor/'+item.spec.key,'查看训练成本')+'</div>':'<p>尚无本设计的真实执行快照。安装和探针不计作训练。</p>'
  const path=repo+'/blob/1e03fd31ec869f7963dc7b1b5c0268b902e1e471/doc/pwm/'
  return '<section class="paper">'+intro('用户状态演化模型 / NEXT','历史分布预训练',
-   '已在合成数据上核对实现，并在昇腾上测量骨干开销。真实数据上的训练收益和跨期泛化仍待验证。')+
+   '用同一人群的配对实验检验历史学习。合成验证和训练内差值都不能替代跨期判定。')+evidence+
    '<h2>01　预测未来字段能否改善下游任务？</h2>'+
    '<p>在观测窗内用每期的状态预测后续字段和事件，恢复被遮住的数值。用独立任务查询汇总历史。保持模型结构一致，分别比较随机初始化、预训练后微调、微调保留辅助目标。</p>'+
    '<p>合成留出中，随机初始化的损失低于无辅助的预训练对照。小样本不足以认定预训练有效。真实任务仍需在相同用户、截止时间和配对种子下与原单网、两套强树比较。</p>'+
    '<h2>02　跨期只传状态能否减少计算？</h2>'+
    '<p>同期各槽相互可见。只保留以往有效状态作为跨期信息通道，用受限联合图检查输出与梯度。合成探针发现长窗的注意力分数明显减少，短窗并未同步提速。</p>'+
    '<p>两组昇腾测量都使用合成输入。先测单人六层骨干，再测数值编码到双任务输出。64 期、700 列、每批 4 人时，分解图把单批前反向从约 1.1 秒降至约 0.155 秒。12 期、72 列、每批 32 人时反而稍慢。两种图能看到的历史不同，仍须比较真实任务上的配对成绩。</p>'+
-   '<h2>03　先把六层结构与预训练分开验证</h2>'+
-   '<p>监督对照从零训练。先在同一训练末窗比较联合注意力、分解注意力和三组原单网。完整预训练仍限合成验证。</p>'+
+   '<h2>03　历史权重和微调辅助分别贡献多少？</h2>'+
+   '<p>Yambda 5B 末窗使用六层块因果骨干。主候选 NX 先预测训练历史内的下两期字段分布并恢复遮蔽字段，再微调和留出推理。该窗没有单独的事件列。</p>'+
+   '<p>NI 对 NR 单独检验初始权重。NX 对 NI 分离解冻后的辅助损失。再与旧配方 NJ、主力 E 和工作对照 J 作同批比较。另一个分解注意力方案独立保留。</p>'+
+   '<div class="links">'+ext(repo+'/blob/main/doc/pwm/next_transfer.md','六组配对与事前判据')+'</div>'+
    '<div class="links">'+a('process','查看任务计划与实际进度')+ext(repo+'/blob/main/doc/pwm/next_supervised.md','监督对照与反例')+
    ext(path+'next_full.md','机制、反例与实测')+ext(path+'next_full.json','基线配置')+
    ext(repo+'/blob/main/doc/pwm/next-ascend.md','昇腾耗时、显存与数值核对')+
@@ -3933,7 +3972,7 @@ function agendaPage(focus){
    </article>`}).join('')
  return `${backToRoutes('用户状态演化模型','研究方向')}
   <h1>用户状态演化的研究进展</h1>
-  <div class="links">${a('pwm/next-full','NEXT · 历史分布预训练与分解注意力（合成验证） →')}</div>
+  <div class="links">${a('pwm/next-full','NEXT · 历史分布预训练、配对实验和合成验证 →')}</div>
   <p class="lead">目标是每个判定期与独立锁定期相对两种强树的 ΔAUC 都大于 0.200。训练内留出分数只用于开发。</p>
   ${windowTrail()}
   <h2>早期五窗研究</h2>
@@ -3974,6 +4013,7 @@ const way=(url,name,desc,state='')=>`<a class="way" href="#${publicPath(url)}">
  <span><strong>${safe(name)}</strong>${state}</span><p>${safe(desc)}</p>${arrow}</a>`
 const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py'
 function routesPage(){
+ const currentNext=nextAttempt()
  const s=statusInfo
  return intro('Panel Lab   /   RSI','研究路线','两条建模路线分别检验单网和用户状态模型。可预测性诊断单独分析现有数据能给出哪些证据。')+
  `<div class="links fork-nav">${a('routes/map','打开研究路径图 →')}</div>
@@ -4001,7 +4041,7 @@ function routesPage(){
     ${groupingInfo?way('pwm/grouping','第三轮 · 字段分组','把 346 列按语义、均衡或单组聚合，用三个配对种子比较。',groupingBadge()):''}
     ${pilotInfo?.verified?way('pwm/bridge','第二轮 · 组均值与跨周传递','拆开同期令牌、消息来源和每周读出，查看五个问题的配对设计。',bridgeBadge()):''}
     ${pilotInfo?way('pwm/yambda','第一轮 · Yambda 五窗训练','三组主比较，四组结构消融。固定 3 个种子，只比较训练内留出。',badge(pilotStatus(),pilotInfo.stop?'bad':pilotInfo.verified?'good':'warn')):''}
-    ${way('pwm/next-full','NEXT · 历史分布预训练','六层结构先做监督对照。多步预测与遮蔽重建仍在合成阶段。',badge('仅合成验证'))}
+    ${way('pwm/next-full','NEXT · 历史分布预训练','同窗比较预训练、随机初始化和解冻辅助。首要问题是历史学习能否改善留出推理。',currentNext?sysState(currentNext.run):badge('待执行快照'))}
     ${way('pwm/bundle','合成对照 · 整体替换','保持训练方法一致，把原有逐列网络换成多组状态模型。在两个合成时期都落后。',badge(pwmDirection(0),'bad'))}
     ${way('pwm/groups','合成对照 · 分组消融','保持参数量一致，比较单组与多组。两期都没有足够证据支持多组更好。',badge(pwmDirection(1)))}
     ${pilotInfo?'':way('decisions/pwm','下一步怎样选','为什么先查末期捷径，再查状态写入？哪项观察能否定这些解释？',badge('待检验'))}
@@ -4545,7 +4585,7 @@ function method(){
  <h2>Yambda 跨期验证与目标</h2><p>实验限定为端到端纯单网。训练期指数移动平均（EMA）只输出一套参数。没有树网融合、树教师或独立网络预测集成。训练内筛选反复接触相同留出，无法证明时间外领先。另见${a('round','跨期验证预先登记的六项比较')}。</p>
  <h2>阅读和核对</h2><p>验证 AUC 衡量排序，AP 为平均精确率。↑、↓、= 表示对照与实验在报告原值上的数值变化，不表示统计显著。正式判定只显示核验后的评测反馈，页面不重新计算指标。时间均为北京时间。</p>
  <p>实验方案只显示科研内容。单次记录展示配方、指标和回执摘要，不含用户级数据、主机位置或授权材料。失联时保留最后可用的快照。网页在前台每 90 秒检查已发布的新版本，源端提交和 Pages 发布各有延迟。</p>
- <p>Yambda 训练探索和跨期验证使用契约 1.1 的版本 ${code(study.release)}。用户状态演化模型分别展示契约 1.3 的合成验证和契约 1.4、1.5 和 1.6 的 Yambda 训练内研究，单独记录成本、对照和结论。公开摘录 SHA-256</p><pre>${safe(revision)}</pre>
+ <p>Yambda 训练探索和跨期验证使用契约 1.1 的版本 ${code(study.release)}。用户状态演化模型区分契约 1.3 的合成验证与真实训练内研究。各批按实际契约版本、数据集和训练窗口分别核对成本、对照和结论。公开摘录 SHA-256</p><pre>${safe(revision)}</pre>
  <div class="links">${ext(repo+'/tree/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7','实验版本')}${ext(repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/contracts/04_research_contract.md','研究目标')}${ext(repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/contracts/02_eval_contract.md','评测规则')}</div>
  </article>`
 }
