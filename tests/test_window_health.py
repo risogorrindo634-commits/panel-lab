@@ -91,3 +91,16 @@ def test_public_registration_keeps_separate_populations():
                 health._context(catalog, i)
         elif spec["key"] in observed:
             assert spec["primary"] in observed[spec["key"]]["configs"]
+
+
+def test_original_version_is_bound_and_never_retrofitted(monkeypatch):
+    scope, catalog, old = _material(monkeypatch)
+    assert catalog["studies"][0]["version"] == "1.6"
+    catalog["studies"][0]["version"] = "1.7"
+    new = health.bind(ROOT, catalog, "one", scope)
+    assert old["one"][0] != new[0] and old["one"][1] != new[1]
+    with pytest.raises(ValueError, match="绑定"):
+        health.checked(SOURCE, catalog)
+    catalog["studies"][0]["version"] = "1.8"
+    with pytest.raises(ValueError, match="版本"):
+        health.bind(ROOT, catalog, "one", scope)

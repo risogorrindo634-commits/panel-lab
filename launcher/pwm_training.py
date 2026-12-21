@@ -80,6 +80,8 @@ def _public_views(views, catalog, evidence, scope):
         info = guard.panel_spec(views, scope["dataset"] + "/" + name, "train", scope["task"])
         meta = first_round._document(views / name / "meta.json")
         task = meta["tasks"][0]
+        # 00 §7#2。这里核对的是已冻结的公开视图生成版本。1.7 只修订外网治理，
+        # 01 内容不变。切勿替换成当前运行契约号，否则下一次部署会拒绝原有合法投影。
         require(info["contract_version"] == "1.6" and info["view_sha256"] == row["view_sha256"]
                 and meta["feature_end"] == end and meta["feature_start"] == end - 11
                 and meta["period_unit"] == "week" and not meta["static"]

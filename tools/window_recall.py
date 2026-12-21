@@ -52,7 +52,7 @@ def _compare(plan, source, target, run):
     return dict(primary=main, shared_arms=reused, shared_fields=changes, pairs=pairs)
 
 
-def recall(code, publication, scope, design, proposal):
+def recall(code, publication, scope, design, proposal, *, version=TARGET_CONTRACT_SET):
     """用当前输入复算既有提案。摘要不同则保留缺口，不跨样本或协议借用。"""
     archive.check_scope(scope)
     target = _proposal(code, scope, design)
@@ -62,11 +62,13 @@ def recall(code, publication, scope, design, proposal):
     train = target["pair"][target["goal"]["primary"]]["train"]
     _check(all(c["train"] == train for c in target["pair"].values()), "新对照没有使用同一训练协议")
     catalog, batches = archive.checked_windows(source, publication, code)
-    return _history(code, scope, target, catalog, batches)
+    return _history(code, scope, target, catalog, batches, version=version)
 
 
-def _history(code, scope, target, catalog, batches):
+def _history(code, scope, target, catalog, batches, *, version=TARGET_CONTRACT_SET):
     """顺序来自校验过的登记表。先截断到目标之前，再按范围筛选。"""
+    # 00 §7。显式回放旧版时只匹配当时的方案，不将历史证据改号用于新版本。
+    _check(version in monitor.WINDOW_CONTRACTS, "不支持的公开登记版本")
     proposal = digest(target)
     train = target["pair"][target["goal"]["primary"]]["train"]
     anchor = records._proposal(code, "pilot")["pair"]["pwm_mean"]
@@ -80,7 +82,7 @@ def _history(code, scope, target, catalog, batches):
         dataset, _, weeks = catalog["preparations"][spec["prep"]]
         if (monitor._capacity(catalog, i) or dataset != scope["dataset"]
                 or weeks != scope["train_ends"] or spec["task"] != scope["task"]
-                or spec["version"] != TARGET_CONTRACT_SET):
+                or spec["version"] != version):
             continue
         run = batch["progress"]
         if not run["verified"] or run["stop"] or not spec["audit"]:
@@ -114,9 +116,12 @@ def main(argv=None):
     parser.add_argument("--scope", required=True, type=Path, help="本批训练范围")
     parser.add_argument("--design", required=True, help="事先确定的设计键")
     parser.add_argument("--proposal-sha256", required=True, help="与范围、设计共同绑定的提案摘要")
+    parser.add_argument("--contract-version", choices=monitor.WINDOW_CONTRACTS, default=TARGET_CONTRACT_SET,
+                        help="公开研究登记的原版本。默认按当前版本检索，旧版只用于历史回放")
     args = parser.parse_args(argv)
     scope = json.loads(pages.read(args.scope), object_pairs_hook=pages._unique)
-    result = recall(args.code.resolve(), args.publication, scope, args.design, args.proposal_sha256)
+    result = recall(args.code.resolve(), args.publication, scope, args.design, args.proposal_sha256,
+                    version=args.contract_version)
     print(json.dumps(result, ensure_ascii=False, allow_nan=False, sort_keys=True))
 
 
