@@ -15,7 +15,7 @@ function setMonitor(snapshot){
  if(!Number.isFinite(first))return
  expiryTimer=setTimeout(()=>{
    setMonitor(monitorSnapshot)
-   if(currentPath.startsWith('system-monitor')){
+   if(currentPath.startsWith('system-monitor')||currentPath==='process'){
      const y=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      render(true)
      $('paper').querySelectorAll('details').forEach((d,i)=>{d.open=!!opened[i]})

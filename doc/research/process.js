@@ -1,0 +1,110 @@
+// 04 §4、07 §5.4。工程状态只读工作计划，派发计数只读已核验的窗口快照。
+const workLabels={
+ next_supervised:['NEXT 监督对照','从零训练六层 Transformer，与 E、J 和总量读出比较。'],
+ next_pretrain:['next_full 预训练与微调','用训练窗内的下一期和下两期字段分布学习，再验证对主任务的帮助。'],
+ input_preparation:['缩短训练前准备','减少每个对照重复整理特征的时间，保持用户、读序、信息截止和账本一致。'],
+ tree_reference:['同范围强树对照','核对相同人群、输入、种子和留出，避免把对单网的差值算作对树的收益。']
+}
+const workNeeds={
+ panel_mapping:'接入匿名列、有效期掩码与训练分位数，验证保存重载和缺期。',
+ device_probe:'核对单卡耗时、峰值和复现，再交付执行端。',
+ release:'等待同版发布与设备验收。',
+ two_stage_usage:'现有入口只允许监督训练。需支持两阶段权重、读取和结算记录。',
+ equivalence:'上次增加准备线程未稳定提速。先定位重复处理，再做等价核对。',
+ matched_evaluation:'等待同一范围的独立评测回传，保持训练与测试隔离。'
+}
+const workState={implementing:'开发中',blocked:'受阻',investigating:'排查中',checking:'核验中'}
+const workTrigger={
+ paired:'前批核验完成后，核对输入、配方与可用设备。',
+ parallel_question:'独立问题。沿用末窗全人群，不按另一数据集的成绩决定是否执行。',
+ adapter:'监督入口、单卡验证与发布就绪后优先接续。仅检验随机初始化。',
+ backup:'若优先项尚未就绪，按顺序核实本项，避免等待。'
+}
+function workView(plan,data,studies,now){
+ const batches=data?.batches??[],pending=[],completed=[]
+ for(const row of plan.experiments){
+  const batch=row.index===null?null:batches[row.index]
+  if(!batch)pending.push(row)
+  else if(batch.progress.verified)completed.push(studies[row.index].key)
+ }
+ if(!batches.length)return {pending,completed,stage:'missing'}
+ const index=batches.length-1,run=batches[index].progress,spec=studies[index]
+ const q=systemMonitor.queue(run)
+ const gap=now-Date.parse(run.date)/1000
+ const stale=gap>spec.interval*2||gap< -60
+ const stage=run.stop||q.failed?'failed':run.verified?'verified':stale?'stale':
+  q.started?'active':q.queued+q.reserved?'waiting':'feedback'
+ return {pending,completed,stage,stale,q}
+}
+function processNow(state){
+ const item=sysItem()
+ if(!item)return '<article class="work-current"><h2>尚无窗口执行快照</h2><p>下方只列工作计划。无法确认实际派发、设备占用或完成情况。</p></article>'
+ const {run,spec,b,q}=item, key=spec.key
+ const {stage}=state
+ const status={failed:'有异常 · 先核账',verified:'回传已核验',stale:'快照待更新',active:'有任务已启动',waiting:'等待执行',feedback:'待核验回传'}
+ const note={
+  failed:'核对失败或停止原因，保留原账，不能据此重试。',
+  verified:'先核对下一批现场状态，避免重复派发。此处只看到上一批回传。',
+  stale:'已超过两个采样间隔或时间异常。下列数字仅代表快照当时，需先核实现场。',
+  active:'任务启动包括特征暂存、统计拟合和训练。同步准备下一批输入。',
+  waiting:'先核对设备、输入与预留情况。队列有任务不代表卡上已有计算。',
+  feedback:'暂未看到执行中的任务。核对回传和结算后，再接续下一批。'
+ }
+ const stamp0=stamp(run.date)
+ const recent=systemMonitor.report(b,spec).latest
+ const time=systemMonitor.timing(b)
+ const box=(title,value,detail)=>`<div><span>${title}</span><strong>${value}</strong><small>${detail}</small></div>`
+ const cells=recent?.seen?Array.from({length:recent.cap},(_,i)=>
+  `<i class="${i<recent.active?'on':i<recent.own?'held':i<recent.seen?'rest':'missing'}"></i>`).join(''):''
+ return `<article class="work-current">
+  <div class="work-note">${badge(status[stage],stage==='failed'?'bad':stage==='verified'?'good':'warn')}
+  <span>执行快照 · 北京时间 ${stamp0}</span></div>
+  <h2>${safe(windowTitle(spec))}</h2><p>${safe(windowQuestion(spec))}</p>
+  <div class="work-stats">
+   ${box('已启动',q.started,`预留 ${q.reserved} · 排队 ${q.queued}`)}
+   ${box('已结算',`${q.settled+q.failed} / ${run.rows.length}`,`含失败 ${q.failed} · ${num(q.cost,2)} 卡时`)}
+   ${box('采到计算的卡',recent?.seen?`${recent.active} / ${recent.seen}`:'—',recent?.seen?`${sysClock(recent.end)} · 占用 ${recent.own} 张`:'无有效读数')}
+   ${box('训练前准备占比',time?sysFraction(time.before.total,time.total):'—',time?`覆盖 ${time.count} 项 · 平均 ${sysDuration(time.before.mean/1000)}`:'缺少完整计时')}
+  </div>
+  ${cells?`<div class="work-meter" aria-hidden="true">${cells}</div>
+  <div class="work-key">有计算 ${recent.active} · 占用未采到计算 ${recent.own-recent.active} · 未被本批占用 ${recent.seen-recent.own} · 缺测 ${recent.unseen}</div>`:''}
+  <div class="work-action">${note[stage]}</div>
+  <div class="links">${a('timeline/window-study/'+key,'本批实验')}${a('system-monitor/'+key,'设备与分段耗时')}${a('decisions/window-study/'+key,'回传与取舍')}</div>
+ </article>`
+}
+function workRows(state){
+ return state.pending.map((row,i)=>{
+  const {weeks,design}=row
+  const next=design==='next_supervised'
+  const info=windowMechanisms[design]
+  const name=next?workLabels.next_supervised[0]:info.label
+  const question=next?workLabels.next_supervised[1]:info.question
+  const scope=sysDataset(row.dataset)+' · W'+weeks[0]+(weeks.length>1?'–'+weeks.at(-1):'')
+  const link=next?a('pwm/next-full','方法与合成验证'):ext(repo+'/blob/main/doc/pwm/'+design+'.md','方法与反例')
+  return `<li><span class="work-no">${String(i+1).padStart(2,'0')}</span>
+   <div><div class="work-note"><h3>${safe(name)}</h3><span>${safe(scope)}</span>
+    ${badge(row.index!==null?'已登记 · 待快照':({adapter:'依赖接入',backup:'备选'})[row.condition]||'拟执行')}</div>
+    <p>${safe(question)}</p><small>${workTrigger[row.condition]}</small></div>${link}</li>`
+ }).join('')
+}
+function processPage(){
+ const state=workView(workPlan,monitorData,systemCatalog.studies,Date.now()/1000)
+ const engineering=workPlan.engineering.map(({work,state,needs,since})=>{
+  const [title,why]=workLabels[work]
+  return `<article><div class="work-note">${badge(workState[state],state==='blocked'?'warn':'')}<h3>${title}</h3></div>
+   <p>${why}</p><small>${workNeeds[needs]}</small>
+    <small class="work-age">登记于 ${stamp(since)}${Date.now()-Date.parse(since)>=86400000?' · 已满一天，需复盘':''}</small></article>`
+ }).join('')
+ const history=(monitorData?.batches??[]).flatMap((b,i)=>b.progress.verified?[systemCatalog.studies[i]]:[])
+  .slice(-3).reverse().map(s=>a('decisions/window-study/'+s.key,windowTitle(s)))
+ return `<section class="work" data-stage="${state.stage}">
+  ${intro('Panel Lab   /   RSI','研究过程','任务进度来自执行快照，后续顺序来自研究计划。拟执行和工程工作不计入排队。')}
+  ${processNow(state)}
+  <div class="linehead"><h2>下一批与备选</h2><span>计划更新 · ${stamp(workPlan.reviewed)}</span></div>
+  ${state.pending.length?`<ol class="work-list">${workRows(state)}</ol>`:'<p>计划内没有待接续项，需依据回传更新方向。</p>'}
+  <div class="linehead"><h2>并行工程与阻塞</h2></div><div class="work-grid">${engineering}</div>
+  ${history.length?`<div class="linehead"><h2>最近已核验的批次</h2></div><div class="links">${history.join('')}</div>`:''}
+  <div class="links">${ext(repo+'/blob/main/doc/research/work-plan.json','研究计划 JSON')}${a('system-monitor','系统监控')}${a('routes/map','研究路径')}</div>
+  ${sub('设备色块表示采样数量，不能推算连续空闲时长。准备占比只覆盖本批已成功结算且计时完整的任务，按五段总时长计算。')}
+  </section>`
+}

@@ -391,11 +391,15 @@ def build(source: Path, study: Path, progress: Path, out: Path, check: bool = Fa
     # 04 §4。不输出现场范围。分组标识与配方指纹均从已复核的提案取得。
     groups = encode(window_health.checked(source, definitions) if system else {}).rstrip()
     require(b"<" not in groups and b"&" not in groups, "窗口评测含非公开字段")
+    from tools import research_queue
+    work = encode(research_queue.catalog(source, definitions)).rstrip()
+    require(b"<" not in work and b"&" not in work, "研究计划含非公开字段")
     resources = (b"const systemCatalog=" + encode(definitions).rstrip() + b";",
+                 b"const workPlan=" + work + b";", read(source / "process.js"),
                  b"const windowHealth=" + groups + b";", read(source / "window-health.js"),
                  b"const windowMemory=" + links + b";", read(source / "system.js"), read(source / "system-view.js"))
     files["viewer.js"] = files["viewer.js"].replace(token, b"\n".join(resources))
-    files["study.css"] += b"\n" + read(source / "system.css")
+    files["study.css"] += b"\n" + read(source / "system.css") + b"\n" + read(source / "process.css")
     # 07 §5.4。只展示已有公开证据，不引入另一条获取数据的通道。
     marker = b"/*__BENCHMARK__*/"
     require(files["viewer.js"].count(marker) == 1, "07 §5.4 基准评测入口必须唯一")

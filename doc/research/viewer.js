@@ -1628,9 +1628,9 @@ function selectSeries(tab,current='explore',batchId=null){
    options.push([tab+'/window-study/'+spec.key,'窗口复验 · '+windowTitle(spec)])
  }
  const suffix=current==='explore'?(batchId?'/'+batchId:''):'/'+current
- const modes=[['timeline','实验时间线'],['decisions','决策回放']].map(([name,label])=>
-   `<a href="#${safe(publicPath(name+suffix))}"${tab===name?' aria-current="page"':''}>${label}</a>`).join('')
- return `<div class="area-switch"><div class="process-tabs" role="group" aria-label="研究过程视图">${modes}</div>${pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)}</div>`
+ const modes=[['process','任务计划'],['timeline','实验时间线'],['decisions','决策回放']].map(([name,label])=>
+   `<a href="#${safe(name==='process'?name:publicPath(name+suffix))}"${tab===name?' aria-current="page"':''}>${label}</a>`).join('')
+ return `<div class="area-switch"><div class="process-tabs" role="group" aria-label="研究过程视图">${modes}</div>${tab==='process'?'':pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)}</div>`
 }
 const way=(url,name,desc,state='')=>`<a class="way" href="#${publicPath(url)}">
  <span><strong>${safe(name)}</strong>${state}</span><p>${safe(desc)}</p>${arrow}</a>`
@@ -2217,18 +2217,18 @@ function focusTopic(){
 }
 function render(initial=false){
  const raw=location.hash.slice(1)||'home'
- const newest=sysItem()
- const focusSeries=newest?'window-study/'+newest.spec.key:currentRound()?.key||
-   (groupingInfo?'grouping':bridgeInfo?'bridge':pilotInfo?'pilot':'')
- const here=raw==='process'?(focusSeries?'timeline/'+focusSeries:'timeline'):
-   raw.startsWith('process/')?raw.slice('process/'.length):raw
+ const here=raw.startsWith('process/')?raw.slice('process/'.length):raw
  if(here==='paper'){$('paper').focus();return}
  const [route,k,p]=here.split('/')
  let nav='home',content,title
  const q=Object.hasOwn(Q,k), b=Object.hasOwn(B,k)
  const extra=lookupRound(k)
  const scoped=!!extra||k==='round'||k==='pwm'||k==='pilot'||(k==='bridge'&&!!bridgeInfo)||(k==='grouping'&&!!groupingInfo)
- if(route==='research-health'){nav=route;content=healthPage(k,p)}
+ if(here==='process'){
+   nav='process';title='研究过程 · 任务计划'
+   content=selectSeries('process',sysItem()?'window-study/'+sysItem().spec.key:'explore')+processPage()
+ }
+ else if(route==='research-health'){nav=route;content=healthPage(k,p)}
  else if(route==='benchmark'){nav=route;content=benchmarkPage(here.split('/').slice(1))}
  else if(route==='system-monitor'){nav=route;content=systemPage(k,p)}
  else if(route==='pwm'&&k==='next-full'){nav='routes';title='历史分布预训练';content=nextMethods()}
@@ -2276,13 +2276,7 @@ function render(initial=false){
  document.title=(title||pages[nav])+' · Panel Lab'
  document.querySelectorAll('nav a').forEach(el=>{
     const active=nav==='timeline'||nav==='decisions'
-    if(el.dataset.page==='process'){
-      const target=k==='window-study'&&sysItem(p)?'window-study/'+sysItem(p).spec.key:
-        route==='system-monitor'&&sysItem(k)?'window-study/'+sysItem(k).spec.key:
-        route==='pwm'&&extra?k:route==='round'?'round':route==='pwm'&&k==='yambda'?'pilot':
-        route==='pwm'&&['bridge','grouping'].includes(k)?k:''
-      el.href='#'+(active?publicPath(here):target?'process/timeline/'+target:'process')
-    }
+    if(el.dataset.page==='process')el.href='#process'
     if((active?'process':nav)===el.dataset.page)el.setAttribute('aria-current','page')
     else el.removeAttribute('aria-current')
  })
@@ -2503,7 +2497,7 @@ async function refresh(manual=false){
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
-   else if(changed&&(currentPath.startsWith('benchmark')||currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
+   else if(changed&&(currentPath==='process'||currentPath.startsWith('benchmark')||currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
      /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||(telemetryChanged&&currentPath==='home')||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
@@ -2544,7 +2538,16 @@ interactions()
 $('refresh').hidden=localCopy
 $('refresh').addEventListener('click',()=>refresh(true))
 if(!localCopy){
- setInterval(()=>{if(!document.hidden)refresh()},90000)
+ setInterval(()=>{
+   if(document.hidden)return
+   // 网络中断时同样要让旧进度过期。沿用页面现有刷新节奏，不另发请求。
+   if(currentPath==='process'){
+     const panel=document.querySelector('.work')
+     const stage=workView(workPlan,monitorData,systemCatalog.studies,Date.now()/1000).stage
+     if(panel&&panel.dataset.stage!==stage)render(true)
+   }
+   refresh()
+ },90000)
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})
 }
 refresh()
