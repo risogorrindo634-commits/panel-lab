@@ -27,6 +27,8 @@
 
 ## 复核
 
+[单窗配方复盘](next-recipe.md)把两个随机初始化方案的差距单列。它只用已公开、完整核验的同窗结果，不能用不同窗口的单臂成绩补缺。
+
 ```bash
 python3 -B -m pytest -o addopts= -q tests/test_next_history.py tests/test_next_supervised.py
 python3 -B -m pytest -o addopts= -q tests/test_pwm_next_*.py tests/test_pwm_factored_state.py

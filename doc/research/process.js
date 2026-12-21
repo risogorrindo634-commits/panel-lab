@@ -2,6 +2,7 @@
 const workLabels={
  next_supervised:['NEXT 监督对照','从零训练六层 Transformer，与 E、J 和总量读出比较。'],
  next_pretrain:['NEXT 预训练与微调','主候选用同一批训练用户先学习历史分布，再微调并推理。留出用户不参与拟合。'],
+ next_schedule:['微调配方的影响','先比较两套随机初始化方案，再检查继承预训练权重和保留辅助目标各自带来的变化。'],
  native_rounds:['真实回传与多轮接续','从安装包发现算法并核对冻结任务图。只有整批回传通过核验，才按约定条件决定下一轮。'],
  downstream:['一个预训练模型接多项任务','合成链路已验。真实数据还需核对各个任务的观察截止、用户范围和上游权重来源。'],
  vk_capacity:['VK-LSVD 全量单窗','先测同形状计算的耗时和峰值，再决定怎样在单次时限内完成这一范围的验证。'],
@@ -11,6 +12,7 @@ const workLabels={
 const workNeeds={
  prior_transfer:'逐窗核对预训练、微调、留出推理和全部配对。任一项异常退出就只核账，不用残缺结果决定方向。',
  signed_feedback:'检查中断恢复是否产生重复请求，并用签名回执核对下一批实际选择。',
+ paired_rate:'只看单窗完整结果。若 NX 和随机对照 NR 的各个种子在 AUC、AP 上都落后原监督版 NJ，单独预检微调学习率。草案未入队。',
  linked_tasks:'每个微调任务独立验收，推理只使用对应任务的微调结果。',
  time_limit:'容量测量不计入模型收益。训练、推理和准备开销分开核算。',
  panel_mapping:'接入匿名列、有效期掩码与训练分位数，验证保存重载和缺期。',
@@ -148,6 +150,7 @@ function processPage(){
   const [title,why]=workLabels[work]
   return `<article><div class="work-note">${badge(workState[state],state==='blocked'?'warn':'')}<h3>${title}</h3></div>
    <p>${why}</p><small>${workNeeds[needs]}</small>
+   ${work==='next_schedule'?ext(repo+'/blob/main/doc/pwm/next-recipe.md','查看配对差值与反例'):''}
     <small class="work-age">登记于 ${stamp(since)}${Date.now()-Date.parse(since)>=86400000?' · 已满一天，需复盘':''}</small></article>`
  }).join('')
  const history=(monitorData?.batches??[]).flatMap((b,i)=>b.progress.verified?[systemCatalog.studies[i]]:[])
