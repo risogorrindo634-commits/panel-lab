@@ -41,7 +41,7 @@ def freeze(model, frozen):
 
 def historical_forward(model, batch, *, pretrain):
     """在同一次因果前向上计算两个视野。仅预训练采样遮蔽，微调不再运行一遍骨干。"""
-    if not model.training or not model.body.training or model.cfg.pwm_backbone != "next_full":
+    if not model.training or not model.body.training or not model.mix.history:
         raise TrainError("04 §2：仅 next_full 的预训练或解冻训练可以计算历史目标")
     tokens, valid, u, masked = model.mix.encode(batch, supervise=True, mask=pretrain)
     hidden = model.body(tokens, valid)
@@ -84,7 +84,7 @@ def pretrain_epochs(model, reader, cfg, device):
     """每轮只遍历预先登记的特征流。未产生有效更新时不得将随机权重记作已预训练。"""
     from model.loop import iter_tensor_batches
 
-    if model.cfg.pwm_backbone != "next_full" or not cfg.pretrain_epochs or reader.task or reader.split:
+    if not model.mix.history or not cfg.pretrain_epochs or reader.task or reader.split:
         raise TrainError("03 §1：NEXT 预训练只接受同窗无标签特征")
     model.train()
     opt = optimizer(model, cfg.pretrain_lr, cfg.weight_decay)

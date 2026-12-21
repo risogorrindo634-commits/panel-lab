@@ -1,0 +1,108 @@
+"""03 §5、05 §2。算法的静态声明。这里没有运行账号、读取器或可执行的配方字符串。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Callable, NamedTuple, Any
+
+from model.config import ConfigError
+
+
+class Stage(StrEnum):
+    PRETRAIN = "pretrain"
+    FINETUNE = "finetune"
+    INFERENCE = "inference"
+
+
+class Batch(NamedTuple):
+    """05 §2。B×T×F，时间从早到晚。历史值的已知位、缺席期和补位用户相互独立。"""
+    numeric: Any
+    enum: Any
+    hist_value: Any
+    hist_known: Any
+    present: Any
+    static_num: Any
+    static_enum: Any
+    pad_mask: Any
+    label: Any = None
+
+    @property
+    def batch_size(self):
+        return self.pad_mask.shape[0]
+
+    @property
+    def n_periods(self):
+        return self.present.shape[1]
+
+    @classmethod
+    def features(cls, batch):
+        return cls(*(getattr(batch, name) for name in cls._fields[:-1]))
+
+
+@dataclass(frozen=True)
+class RuntimeContext:
+    stage: Stage
+    settings: Any
+    epoch: int = 0
+
+
+@dataclass(frozen=True)
+class Step:
+    loss: Any
+    count: float
+    main: Any
+    pairs: Any = None
+    terms: Any = None
+
+
+ModelFactory = Callable[[RuntimeContext, Any, Any], Any]
+TrainingStep = Callable[[Any, Batch, RuntimeContext], Step]
+PredictionStep = Callable[[Any, Batch, RuntimeContext], Any]
+
+
+@dataclass(frozen=True)
+class AlgorithmSpec:
+    """None 继承默认行为。阶段可用性独立声明，必需的覆盖在登记时检查。"""
+    name: str
+    version: int
+    config_schema: type
+    stages: tuple[Stage, ...] = (Stage.FINETUNE, Stage.INFERENCE)
+    required: tuple[str, ...] = ()
+    factory: ModelFactory | None = None
+    inference_factory: ModelFactory | None = None
+    transform: Callable | None = None
+    fit: Callable | None = None
+    pretrain_step: TrainingStep | None = None
+    finetune_step: TrainingStep | None = None
+    prediction_step: PredictionStep | None = None
+    optimizer: Callable | None = None
+    transfer: Callable | None = None
+    freeze: Callable | None = None
+    objective: str = "bce"
+    history: str = "distribution"
+    pooling: str = "default"
+
+
+class AlgorithmRegistry:
+    def __init__(self, specs):
+        self._specs = {}
+        for spec in specs:
+            if (not spec.name or type(spec.version) is not int or spec.version < 1
+                    or spec.name in self._specs):
+                raise ConfigError(f"03 §5：算法重名或版本无效 {spec.name}")
+            required = spec.required + (("pretrain_step",) if Stage.PRETRAIN in spec.stages else ())
+            if any(not callable(getattr(spec, key, None)) for key in required):
+                raise ConfigError(f"03 §5：{spec.name} 缺少必需组件 {required}")
+            self._specs[spec.name] = spec
+
+    def __iter__(self):
+        return iter(self._specs.values())
+
+    def get(self, identity):
+        if (not isinstance(identity, dict) or set(identity) != {"name", "version"}
+                or type(identity["version"]) is not int or not isinstance(identity["name"], str)):
+            raise ConfigError("03 §5：算法必须声明名称和整数版本")
+        spec = self._specs.get(identity["name"])
+        if spec is None or spec.version != identity["version"]:
+            raise ConfigError(f"03 §5：未登记的算法或版本 {identity}")
+        return spec
