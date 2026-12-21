@@ -207,3 +207,6 @@ class Pipeline:
             return dict(objective=cfg.objective)
         return dict(mask_probability=cfg.mask_ratio, weights={"V1": 1., "V2": .5, "C": .5},
                     **({"sigma": .75} if cfg.objective == "distribution" else {"objective": cfg.objective}))
+
+    def layout_audit(self, model):
+        return {"pwm_layout": model.mix.audit()} if self.cfg.pwm != "off" else {}

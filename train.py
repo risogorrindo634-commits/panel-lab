@@ -128,20 +128,6 @@ def _check_anchors(metas, task, joint):
         raise TrainError("01 §9：历史面板的主任务晚于最末锚点的训练截止期")
 
 
-def _routing(model, reader, device):
-    """只汇总验证用户的专家权重，补位用户不参与统计。"""
-    from model.loop import iter_tensor_batches
-
-    model.eval()
-    values = []
-    for batch in iter_tensor_batches(reader, device):
-        gates = model.moe.weights(batch.numeric, batch.present).cpu().numpy()
-        values.append(gates[batch.pad_mask.cpu().numpy() > 0])
-    scores = np.concatenate(values)
-    return dict(n_users=len(scores), mean=scores.mean(0).tolist(), std=scores.std(0).tolist(),
-                top_count=np.bincount(scores.argmax(1), minlength=scores.shape[1]).tolist())
-
-
 def _supervised(args, panels, ledger, validated, settings, *, auxiliary=(), column_chunks=1,
                 ordinal=False, first_week=False, shuffle=True):
     """04 §3：树和单网共用主标签、训练人群与留出规则。树按分片顺序构造外存矩阵。"""
@@ -267,18 +253,12 @@ def main(argv: list[str] | None = None) -> int:
 
     # 03 §2、04 §2：两个后端的线程运行库须在各自的子进程中加载。
     import torch
-    from model.activity import check_activity
-    from model.columns import ColumnPlan
+    from model.adapter import check_training, columns, routing_summary
     from model.joint import AnchorBatches
-    from model.listens import check_listens
-    from model.loop import CachedBatches, fit_normalizer, peak_memory, seed_everything
+    from model.loop import CachedBatches, peak_memory, seed_everything
     from model.net import load_init, save_model
     from model.pipeline import Pipeline
     from model.artifacts import artifact, initial_digest, restore
-    from model.repertoire import check_repertoire
-    from model.repertoire_layout import check_windows
-    from panel_io.session import check_session
-
     if args.init is not None and (args.init / CONFIG_FILE).is_file() and "estimator" in model_payload(args.init):
         raise TrainError("04 §2：单网不得继承树对照，训练和推理须隔离树产物")
     validated = _validate_panels(panels + pretrain, ledger)
@@ -294,18 +274,15 @@ def main(argv: list[str] | None = None) -> int:
 
     metas = [meta for meta, _ in panels]
     _check_anchors(metas, args.task, recipe.train.joint)
-    for meta in metas:
-        check_repertoire(meta, recipe.model.repertoire, recipe.model.direct, recipe.model.taste, role="train")
-    if recipe.model.repertoire != "off":
-        check_windows(metas, tasks=recipe.model.tasks, train_ends=recipe.model.repertoire_train_ends)
-        if args.init is not None:
-            raise TrainError("01 §9：复听对照从头训练，不继承其他模型的截止期和留出用户")
+    check_training(metas, recipe.model, initialize=args.init is not None)
     primary = metas[-1]
     auxiliary = recipe.model.tasks[1:]
 
     if pretrain:
         raise TrainError("03 §1、01 §9：NEXT 仅接受同一训练窗的历史，尚未实现外部预训练面板")
     staged = settings.staged or settings.pretrain is not None
+    if staged and len(metas) != 1:
+        raise TrainError("00 §5.3：同窗学习禁止跨窗共享")
     if staged and set(primary.tasks) != {args.task}:
         raise TrainError("01 §8、03 §1.1：NEXT 两阶段仅接受只挂载主任务标签的训练视图")
     if staged and (args.init is not None or args.unsafe_read):
@@ -328,16 +305,7 @@ def main(argv: list[str] | None = None) -> int:
         if history_reader.selected_users != unique_users or history_reader.selected_users & val_reader.selected_users:
             raise TrainError("01 §8：预训练人群和监督训练不一致或包含留出用户")
 
-    if recipe.model.hierarchy != "off":
-        from panel_io.item_context import check_days, check_context
-        check_days(primary)
-        if recipe.model.hierarchy == "context":
-            check_context(primary)
-    check_session(primary, args.task, recipe.model.behavior)
-    check_listens(primary, args.task, recipe.model.listen_mode)
-    check_activity(primary, args.task, recipe.model.activity, recipe.model.daily_encoder,
-                   return_days=recipe.model.needs_daily_counts)
-    plan = ColumnPlan.from_meta(primary, with_lags=recipe.model.pwm != "off")
+    plan = columns(primary, args.task, recipe.model)
     n_numeric = plan.n_numeric
     model = flow.build(plan, meta_fingerprint(primary))
     initial = initial_digest(model)
@@ -362,9 +330,12 @@ def main(argv: list[str] | None = None) -> int:
         inherited_weights = None
         if args.init is not None:
             upstream = model_payload(args.init)
-            restore(args.init, upstream)
+            parent_flow = restore(args.init, upstream)
             parent = json.loads((args.init / TRAIN_REPORT_FILE).read_text(encoding="utf-8"))
-            if (parent.get("anchors") != summaries or parent.get("task") != args.task
+            if (not (args.init / "access_log.json").is_file() or "pipeline" not in upstream
+                    or parent_flow.cfg != recipe.model
+                    or parent_flow.settings.model != settings.model
+                    or parent.get("anchors") != summaries or parent.get("task") != args.task
                     or parent.get("val_split", {}).get("sha256") != canonical_user_digest(val_reader.selected_users)
                     or parent.get("init") or parent.get("unsafe_read")
                     or upstream.get("meta_fingerprint") != meta_fingerprint(primary)):
@@ -372,6 +343,9 @@ def main(argv: list[str] | None = None) -> int:
             transfer["upstream"] = parent.get("recipe_sha256")
             inherited_usage = ledger.inherit(args.init)
             inherited_weights = load_init(model, args.init, recipe.train.init_groups)
+            if (not inherited_weights.loaded or inherited_weights.missing or inherited_weights.shape_mismatch
+                    or inherited_weights.unexpected):
+                raise TrainError("03 §5.1：初始化组缺失或结构不匹配")
 
         if not args.quiet:
             print(
@@ -415,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
         train_end = time.perf_counter()
         cpu_end = time.process_time()
         with torch.no_grad():
-            routing = _routing(model, validation, device) if getattr(model, "moe", None) is not None and validation is not None else None
+            routing = routing_summary(model, validation, device)
         del training, validation
 
     # 6. 落产物：权重（safetensors，不用 pickle）、config.json、train_report.json。
@@ -437,8 +411,7 @@ def main(argv: list[str] | None = None) -> int:
         # （`predict` 仍然从面板的 meta 重算一份，再靠 meta_fingerprint 对账）。
         "columns": plan.to_json(),
     }
-    if recipe.model.pwm != "off":
-        config_payload["pwm_layout"] = model.mix.audit()
+    config_payload.update(flow.layout_audit(model))
     transfer["freeze_epochs"] = settings.finetune.freeze_epochs
     if inherited_weights:
         transfer.update(inherited=list(inherited_weights.loaded), ignored=list(inherited_weights.skipped))

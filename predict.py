@@ -83,47 +83,22 @@ def _model_data_usage(model_dir: Path) -> list[dict[str, Any]]:
 
 def _score_neural(args, cfg, ledger, meta, data_usage, *, flow, pwm_layout=None):
     """04 §2：只加载单网参数，树对照的状态不进入单网计算。"""
-    from model.activity import check_activity
-    from model.columns import ColumnPlan
-    from model.listens import check_listens
     from model.loop import score_reader, seed_everything
     from model.net import load_weights
-    from model.repertoire import check_repertoire
-    from panel_io.session import check_session
-
     model_dir = Path(args.model)
-    if cfg.hierarchy != "off":
-        from panel_io.item_context import check_days, check_context
-        check_days(meta)
-        if cfg.hierarchy == "context":
-            check_context(meta)
-    check_session(meta, args.task, cfg.behavior)
-    check_listens(meta, args.task, cfg.listen_mode)
-    check_activity(meta, args.task, cfg.activity, cfg.daily_encoder,
-                   return_days=cfg.needs_daily_counts)
-    check_repertoire(meta, cfg.repertoire, cfg.direct, cfg.taste, role="inference")
-    if cfg.repertoire_train_ends:
-        from model.repertoire_layout import check_forecast
-
-        if cfg.repertoire == "off":
-            raise PredictError("01 §9：复听模型配置与训练末周不一致")
-        try:
-            check_forecast(meta, cfg.tasks, cfg.repertoire_train_ends, data_usage)
-        except ModelError as exc:
-            raise PredictError(str(exc)) from exc
-    elif cfg.repertoire != "off":
-        from panel_io.repertoire import LAST_FEATURE
-
-        if meta.feature_end != LAST_FEATURE or latest_cutoff_in(data_usage) != LAST_FEATURE:
-            raise PredictError("01 §9：早期三窗复听模型只能在训练截止期对应的下一窗推理")
+    from model.adapter import check_inference, columns
+    plan = columns(meta, args.task, cfg)
+    try:
+        check_inference(meta, args.task, cfg, data_usage)
+    except ModelError as exc:
+        raise PredictError(str(exc)) from exc
     # 第二步只读取特征，碰不到标签表。
     device = resolve_device(1)
     if args.require_npu and device.type != "npu":
         raise PredictError("03 §3：本次要求昇腾推理，禁止自动回退到其他设备")
     seed_everything(0)
-    plan = ColumnPlan.from_meta(meta, with_lags=cfg.pwm != "off")
     model = flow.build(plan, meta_fingerprint(meta), inference=True).to(device)
-    if cfg.pwm != "off" and pwm_layout != model.mix.audit():
+    if pwm_layout != flow.layout_audit(model).get("pwm_layout"):
         raise PredictError("03 §1、01 §10：PWM 分组或揭晓时延与模型登记不符")
     load_weights(model, model_dir)
 
