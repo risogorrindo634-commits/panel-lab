@@ -60,8 +60,8 @@ from model.joint import SegmentExperts
 from model.listens import ListenEncoder
 from model.mixer import ColumnMixer, SingleProjection, mix_columns
 from model.norm import PerPositionNormalizer
-from model.next_attention import QueryReadout, TaskHead
-from model.next_supervised import NextBody, NextMixer, present
+from model.next_core import NextCore
+from model.next_supervised import NextMixer
 from model.pwm import PwmBody, PwmMixer
 from model.ordinal import ordered
 from model.first_week import FirstWeek, threshold_logits
@@ -222,12 +222,82 @@ def shared_columns(cfg: ModelConfig, plan: ColumnPlan) -> ColumnPlan:
     )
 
 
-class PanelNet(nn.Module):
+class ModelReport:
+    # ------------------------------------------------------------------ 报告
+
+    @property
+    def n_params(self) -> int:
+        return sum(p.numel() for p in self.parameters())
+
+    def param_counts(self) -> dict[str, int]:
+        """按 `PARAM_GROUPS` 分组的参数量，进 `train_report.json`。
+
+        方案 要改的（一）的第二个副作用是「容量压在一个没有归纳偏置的矩阵上」，所以这一行
+        要能一眼看出容量分布：`projection`（按域）不该把 `body`（共享）压下去。
+        """
+        out: dict[str, int] = {g: 0 for g in PARAM_GROUPS}
+        out["(未分组)"] = 0
+        for name, p in self.named_parameters():
+            out[group_of(name) or "(未分组)"] += int(p.numel())
+        return {k: v for k, v in out.items() if v or k in PARAM_GROUPS}
+
+    def memory_estimate(self, batch_size: int) -> dict[str, int | float | None]:
+        """按列编码那一块中间量的估算，M4 第三条验收要的数（见 `peak_token_bytes`）。"""
+        chunks = self.column_chunks
+        per_chunk = max((sl.stop - sl.start for sl in chunks), default=0)
+        encoded = self.enc.plan.n_tokens if isinstance(self.enc, ColumnTokenEncoder) else self.plan.n_tokens
+        whole = peak_token_bytes(batch_size, self.n_periods, encoded, self.cfg.d_col, 1)
+        chunked = peak_token_bytes(
+            batch_size, self.n_periods, encoded, self.cfg.d_col, len(chunks)
+        )
+        return {
+            "n_tokens": self.plan.n_tokens,
+            "encoded_tokens": encoded,
+            "column_chunks": len(chunks),
+            "max_columns_per_chunk": int(per_chunk),
+            "token_bytes_unchunked": whole,
+            "token_bytes_per_chunk": chunked,
+            "recompute_chunks": self.cfg.recompute_chunks,
+            "note": (
+                "一张列令牌张量的大小，不是峰值：编码器每层和斜坡都各要留一份给反向。"
+                " 推理时分块把这一块的工作集按块数等比压下去；训练时每一块的中间量都要"
+                " 留到反向，所以只省掉前向的峰值（650+40+10 列、B=64 实测两成）。"
+                " 要把训练峰值也压下去得开 recompute_chunks。"
+            ),
+        }
+
+
+class NextNetwork(ModelReport, NextCore):
+    """03 §1。平台适配只保留布局、签名和资源核算，计算由可迁移核心完成。"""
+
+    def __init__(self, cfg, meta_fingerprint, *, plan):
+        super().__init__(NextMixer(plan, cfg))
+        self.cfg, self.plan, self.meta_fingerprint = cfg, plan, meta_fingerprint
+        self.n_periods, self.n_numeric = plan.n_periods, plan.n_numeric
+        self.base_width = plan.n_numeric
+        self.enc = nn.Identity()
+        self.moe = self.skip = self.group_query = self.aux_head = self.first_week = None
+
+    @property
+    def column_chunks(self):
+        return self.mix.chunks
+
+    def numeric_columns(self, x):
+        return self.mix.numeric(x)
+
+
+class PanelNet(ModelReport, nn.Module):
     """M4 的网。子模块按 `PARAM_GROUPS` 的前缀命名。
 
     `meta_fingerprint` 记进 `config.json`：一份权重是按某一组列、某个窗口长度训出来的，
     拿到列定义不同的面板上装回去，形状对得上也不该用。
     """
+
+    def __new__(cls, cfg, meta_fingerprint, *, plan):
+        # 保留旧探针构造方式。正式入口通过登记工厂直接构造相应网络。
+        if cfg.pwm_backbone != "standard":
+            return NextNetwork(cfg, meta_fingerprint, plan=plan)
+        return super().__new__(cls)
 
     def __init__(self, cfg: ModelConfig, meta_fingerprint: str, *, plan: ColumnPlan) -> None:
         super().__init__()
@@ -243,20 +313,6 @@ class PanelNet(nn.Module):
                 f"input_layer 只认 'columns'（两条轴）和 'projection'（段 1 的一次投影对照），"
                 f" 得到 {cfg.input_layer!r}"
             )
-
-        if cfg.pwm_backbone != "standard":
-            # 04 §2。相同种子先初始化共同模块，预训练不得改变随机对照的初始读出。
-            self.base_width = plan.n_numeric
-            self.mix = NextMixer(plan, cfg)
-            self.body = NextBody(self.mix)
-            self.readout = QueryReadout(1)
-            self.head = TaskHead()
-            if cfg.pwm_backbone == "next_full":
-                from model.next_history import HistoryHeads
-                self.pretext = HistoryHeads(self.mix.groups)
-            self.enc = nn.Identity()
-            self.moe = self.skip = self.group_query = self.aux_head = self.first_week = None
-            return
 
         # norm.*：永远重拟合，不继承。分段点和统计量在一起（见 model/norm.py）。
         self.norm = PerPositionNormalizer(
@@ -399,8 +455,6 @@ class PanelNet(nn.Module):
         """列轴的分块。`column_chunks = 1` 就是方案 风险 2 要的不分块对照。"""
         if isinstance(self.enc, ColumnTokenEncoder):
             return self.enc.chunks(self.cfg.column_chunks)
-        if isinstance(self.mix, NextMixer):
-            return self.mix.chunks
         return [slice(0, self.plan.n_tokens)]
 
     def normalized(self, batch: TensorBatch) -> torch.Tensor:
@@ -418,8 +472,6 @@ class PanelNet(nn.Module):
 
     def input_stage(self, batch: TensorBatch) -> torch.Tensor:
         """PWM 保留 (B, P, G, d)，其他路径输出 (B, P, d)。"""
-        if isinstance(self.mix, NextMixer):
-            return self.mix(batch)
         normalized = self.normalized(batch)
         numeric_norm = normalized[:, :, :self.base_width]
         if isinstance(self.enc, ColumnTokenEncoder):
@@ -465,9 +517,6 @@ class PanelNet(nn.Module):
     def representation(self, batch: TensorBatch) -> torch.Tensor:
         """多任务共享一个用户表示。路由和专家只见截止期内的历史。"""
         inputs = self.input_stage(batch)
-        if isinstance(self.mix, NextMixer):
-            valid = present(batch)
-            return self.readout(self.body(inputs, valid), valid)[:, 0]
         if self.group_query is None:
             h = self.body(inputs)  # (B, P, d)
         else:
@@ -525,50 +574,6 @@ class PanelNet(nn.Module):
             return scores
         return logit
 
-    # ------------------------------------------------------------------ 报告
-
-    @property
-    def n_params(self) -> int:
-        return sum(p.numel() for p in self.parameters())
-
-    def param_counts(self) -> dict[str, int]:
-        """按 `PARAM_GROUPS` 分组的参数量，进 `train_report.json`。
-
-        方案 要改的（一）的第二个副作用是「容量压在一个没有归纳偏置的矩阵上」，所以这一行
-        要能一眼看出容量分布：`projection`（按域）不该把 `body`（共享）压下去。
-        """
-        out: dict[str, int] = {g: 0 for g in PARAM_GROUPS}
-        out["(未分组)"] = 0
-        for name, p in self.named_parameters():
-            out[group_of(name) or "(未分组)"] += int(p.numel())
-        return {k: v for k, v in out.items() if v or k in PARAM_GROUPS}
-
-    def memory_estimate(self, batch_size: int) -> dict[str, int | float | None]:
-        """按列编码那一块中间量的估算，M4 第三条验收要的数（见 `peak_token_bytes`）。"""
-        chunks = self.column_chunks
-        per_chunk = max((sl.stop - sl.start for sl in chunks), default=0)
-        encoded = self.enc.plan.n_tokens if isinstance(self.enc, ColumnTokenEncoder) else self.plan.n_tokens
-        whole = peak_token_bytes(batch_size, self.n_periods, encoded, self.cfg.d_col, 1)
-        chunked = peak_token_bytes(
-            batch_size, self.n_periods, encoded, self.cfg.d_col, len(chunks)
-        )
-        return {
-            "n_tokens": self.plan.n_tokens,
-            "encoded_tokens": encoded,
-            "column_chunks": len(chunks),
-            "max_columns_per_chunk": int(per_chunk),
-            "token_bytes_unchunked": whole,
-            "token_bytes_per_chunk": chunked,
-            "recompute_chunks": self.cfg.recompute_chunks,
-            "note": (
-                "一张列令牌张量的大小，不是峰值：编码器每层和斜坡都各要留一份给反向。"
-                " 推理时分块把这一块的工作集按块数等比压下去；训练时每一块的中间量都要"
-                " 留到反向，所以只省掉前向的峰值（650+40+10 列、B=64 实测两成）。"
-                " 要把训练峰值也压下去得开 recompute_chunks。"
-            ),
-        }
-
-
 def group_of(name: str) -> str | None:
     """参数名属于哪个组（`PARAM_GROUPS`）。认不出来的返回 None。"""
     for group, prefixes in PARAM_GROUPS.items():
@@ -597,7 +602,7 @@ def load_weights(model: PanelNet, model_dir: Path) -> None:
     if not path.is_file():
         raise ModelError(f"03 §1：{path} 不存在")
     state = load_file(str(path))
-    if isinstance(model.mix, PwmMixer):
+    if isinstance(getattr(model, "mix", None), PwmMixer):
         layout = model.state_dict()
         for key in ("mix.signature", "enc.token_group_ids", "enc.enums.limits", "enc.enums.offsets"):
             # 03 §1：不能靠形状发现同宽列的归属错位或同形状的因果开关变化。
