@@ -4,13 +4,14 @@
     python3 -m tools.merge_scope --files <路径> ...
 
 仅凭路径不能证明等价。受保护包改动须将 PROTECTED_VERSION 恰好加一。
-equivalent 只描述受保护部分。自动合入仍要求只读同输入对照和完整验收通过。
+equivalent 与 recovery 只描述受保护部分。自动合入仍要求只读同输入对照和完整验收通过。
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+from itertools import product
 import json
 import re
 import subprocess
@@ -106,8 +107,12 @@ def review(base: str, head: str) -> dict:
     if result["level"] == "protected" and not result["version_bump_missing"]:
         # 普通模型、编排、文档和测试的同批修改不改变受保护文件的等价性。
         # 文件模式和改名两端仍从完整差异检查，不能靠额外普通文件掩盖受保护的删除或替换。
-        result["equivalent"] = _equivalent({p: row for p, row in changes.items()
-                                            if result["files"][p] == "protected"})
+        protected = {p: row for p, row in changes.items() if result["files"][p] == "protected"}
+        result["equivalent"] = _equivalent(protected)
+        # 核账反例本身不能由候选替换后再作为本次放行依据。
+        proofs = {"tests/test_failed_reconciliation.py", "tests/test_governance.py", "tests/test_merge_scope.py"}
+        if not result["equivalent"] and not proofs.intersection(changes) and _recovery(protected):
+            result["recovery"] = True
     return result
 
 
@@ -132,6 +137,49 @@ def _description_only(old_mode, new_mode, old, new, status):
         return metadata(old) == metadata(new)
     except (ValueError, KeyError, TypeError, RecursionError):
         return False
+
+
+def _recovery(changes):
+    """00§5.2#11。只核对调度端的纯布尔条件，不导入、编译或运行候选。"""
+    path = "launcher/dispatch.py"
+    if set(changes) != {path, VERSION_FILE} or any(
+            row[:2] != ["100644", "100644"] or row[4] != "M" for row in changes.values()):
+        return False
+    names = ("public_training", "failed", "pending", "evaluating")
+
+    def split(oid):
+        tree = ast.parse(_blob(oid))
+        func, = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "_needs_reconciliation"]
+        if tuple(a.arg for a in func.args.args) != names or not isinstance(func.body[-1], ast.Return):
+            raise ValueError
+        expr = func.body[-1].value
+        func.body[-1].value = ast.Constant(value=None)
+        return ast.dump(tree), expr
+
+    def value(expr, flags):
+        if isinstance(expr, ast.Name) and expr.id in flags:
+            return flags[expr.id]
+        if isinstance(expr, ast.Constant) and type(expr.value) is bool:
+            return expr.value
+        if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+            return not value(expr.operand, flags)
+        if isinstance(expr, ast.BoolOp) and isinstance(expr.op, (ast.And, ast.Or)):
+            # 必须遍历死分支，不能让短路逻辑藏入调用、属性或其他副作用。
+            args = [value(v, flags) for v in expr.values]
+            return all(args) if isinstance(expr.op, ast.And) else any(args)
+        raise ValueError
+
+    try:
+        (before, _), (after, expr) = (split(oid) for oid in changes[path][2:4])
+        if before != after:
+            return False
+        for flags in product((False, True), repeat=len(names)):
+            public, failed, pending, evaluating = flags
+            if value(expr, dict(zip(names, flags, strict=True))) != (public and failed and not pending and not evaluating):
+                return False
+    except (SyntaxError, ValueError, RecursionError, IndexError):
+        return False
+    return True
 
 
 def _equivalent(changes):

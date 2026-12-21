@@ -43,7 +43,7 @@ def training_protocol(code, plan, version):
         # 预训练、解冻和随机初始化本就是三个不同的干预。逐一核对冻结配方，
         # 不能仅按共享的 E、J 或任务名把整轮归入普通监督批，也不能发布输入摘要。
         registered = records._proposal(code, "next_full")
-        _check(version in ("1.7", "1.8") and len(goal["train_ends"]) == 1
+        _check(version in ("1.7", "1.8", "1.9") and len(goal["train_ends"]) == 1
                and list(pair) == list(registered["pair"])
                and digest(pair) == digest(registered["pair"])
                and digest(plan["classes"]) == digest(registered["classes"]),

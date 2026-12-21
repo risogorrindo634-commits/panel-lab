@@ -50,12 +50,12 @@ jobs:
           git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"
           echo "pr=$PR" >> "$GITHUB_OUTPUT"
           python3 -m tools.merge_scope --base "$BASE_SHA" --head "$HEAD_SHA" |
-            jq -er '"level=" + (if .version_bump_missing then "version" elif .equivalent then "equivalent" else .level end)' >> "$GITHUB_OUTPUT"
+            jq -er '"level=" + (if .version_bump_missing then "version" elif .equivalent then "equivalent" elif .recovery then "recovery" else .level end)' >> "$GITHUB_OUTPUT"
 
   audit:
     needs: scope
-    # 普通改动只看主干分级。等价改动仅在只读对照结束后写结果，避免两个事件竞争。
-    if: (needs.scope.outputs.level == 'equivalent') == (github.event_name == 'workflow_run')
+    # 普通改动只看主干分级。等价及可证明的故障恢复改动仅在只读对照结束后写结果，避免两个事件竞争。
+    if: (needs.scope.outputs.level == 'equivalent' || needs.scope.outputs.level == 'recovery') == (github.event_name == 'workflow_run')
     # 同一个受审头提交只串行写一次状态，状态写入不再触发工作流。
     concurrency:
       group: audit-v2-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.event.sha }}
@@ -88,11 +88,11 @@ jobs:
             .base.ref == "main" and .base.sha == env.BASE_SHA and .head.sha == env.HEAD_SHA) | .number == (env.PR|tonumber)' >/dev/null
           case "$LEVEL" in
             ordinary) state=success; desc="普通改动通过" ;;
-            equivalent)
+            equivalent|recovery)
               if [[ "$EXAMPLES" == success ]]; then
-                state=success; desc="受保护部分等价对照通过"
+                state=success; desc="受保护改动的只读对照和验收通过"
               else
-                state=failure; desc="受保护部分等价对照未通过"
+                state=failure; desc="受保护改动的只读对照或验收未通过"
               fi ;;
             protected|owner)
               # 00 §5.2。仅个人仓库负责人在当前差异上亲自转为待评审才算采纳。

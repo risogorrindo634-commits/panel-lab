@@ -77,7 +77,7 @@ const systemMonitor=(()=>{
      if(earlier){
        const origin=definitions.studies.slice(0,i).filter(p=>p.key===spec.time_check_of)
        const old=origin[0]
-       assert(spec.version==='1.8'&&spec.design==='next_full'&&!prior.length&&origin.length===1&&
+       assert(['1.8','1.9'].includes(spec.version)&&spec.design==='next_full'&&!prior.length&&origin.length===1&&
          old.audit&&old.audit!==spec.audit&&!old.exclusion&&['task','design','primary'].every(k=>old[k]===spec[k])&&
          same(definitions.preparations[old.prep].slice(0,2),[fields[0],'single']))
      }

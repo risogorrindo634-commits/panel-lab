@@ -12,7 +12,7 @@ CATALOG = "50680a484b7e46fe576f4ee9986357b4a163980c730d489a98225b75a4bd4fee"
 EXCLUSIONS = {"36673b38b8234dabac6c4954f80bf7d7f584ad9ae8873be545b007de5766ccec": "cutoff_and_device"}
 BAD = "系统观测缺少证据或超出登记范围"
 # 00 §7。只读登记保留各版原始证据，训练入口仍仅接受当前版本。研究组的摘要逐版绑定。
-WINDOW_CONTRACTS = ("1.6", "1.7", "1.8")
+WINDOW_CONTRACTS = ("1.6", "1.7", "1.8", "1.9")
 # 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
 WEEK = 7 * 24 * 3600
 # 04 §4。分别冻结每个新问题的主候选、臂序和比较。允许先有方法，窗口登记只收实际执行的设计。
@@ -86,7 +86,7 @@ def _single(data, index):
     if mode == "prior":
         # 04 §4。前窗来自同一数据集已核验的 NEXT 末窗问题。只链接历史，不借用成绩或训练回执。
         old = [p for p in data["studies"][:index] if p["key"] == spec["time_check_of"]]
-        _check(not prior and len(old) == 1 and spec["version"] == "1.8" and spec["design"] == "next_full"
+        _check(not prior and len(old) == 1 and spec["version"] in ("1.8", "1.9") and spec["design"] == "next_full"
                and all(old[0][k] == spec[k] for k in ("task", "design", "primary"))
                and old[0]["audit"] is not None and old[0]["audit"] != spec["audit"] and not old[0].get("exclusion")
                and data["preparations"][old[0]["prep"]][:2] == [dataset, "single"])

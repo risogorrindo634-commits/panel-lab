@@ -1,4 +1,4 @@
-# 00§5.2#2。等价的受保护改写必须带版本变化。普通 PR 不启动这份工作流。
+# 00§5.2#2。等价改写和故障调用条件改动必须带版本变化。普通 PR 不启动这份工作流。
 # 在 pull_request 的只读环境执行候选，不向候选授予状态写权限或发布权限。
 name: protected-examples
 on:
@@ -31,7 +31,7 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
           cd "$RUNNER_TEMP/base"
           python3 -m tools.merge_scope --base "$BASE" --head "$HEAD_SHA" |
-            jq -er '"compare=" + ((.equivalent == true) | tostring)' >> "$GITHUB_OUTPUT"
+            jq -er '"compare=" + ((.equivalent == true or .recovery == true) | tostring)' >> "$GITHUB_OUTPUT"
       - name: 对照旧实现并验证契约样例
         if: steps.scope.outputs.compare == 'true'
         run: |

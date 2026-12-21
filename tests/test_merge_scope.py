@@ -216,3 +216,55 @@ def test_ordinary_edits_never_hide_sensitive_change(repo, tmp_path, operation):
     result = merge_scope.review("HEAD~1", "HEAD")
     assert result["level"] == "protected" and not result.get("equivalent")
     assert result["version_bump_missing"] == (operation == "version_missing")
+
+
+@pytest.mark.parametrize("expression,auto", [
+    ("failed and public_training and not (evaluating or pending)", True),
+    ("not (not public_training or not failed or pending or evaluating)", True),
+    ("public_training and failed and not pending", False),
+    ("public_training and not evaluating and failed", False),
+    ("failed and not pending and not evaluating", False),
+    ("False", False),
+    ("True", False),
+    ("public_training and failed and not pending and not evaluating or (False and side_effect())", False),
+    ("getattr(public_training, 'allow')", False),
+    ("(marker := public_training) and failed and not pending and not evaluating", False),
+    ("failed and public_training and not pending and not evaluating\n\nother = 1", False),
+])
+def test_recovery_requires_exhaustive_pure_trigger(repo, tmp_path, expression, auto):
+    """修复漏掉的合法状态可走主干证明。未知表达式、短路调用或改到其他逻辑均不行。"""
+    path = tmp_path / "launcher/dispatch.py"
+    source = "def _needs_reconciliation(public_training, failed, pending, evaluating):\n    return "
+    path.write_text(source + "public_training and failed and not pending and not evaluating and False\n")
+    repo("add", "launcher/dispatch.py")
+    repo("commit", "-qm", "before")
+    path.write_text(source + expression + "\n")
+    (tmp_path / "PROTECTED_VERSION").write_text("3\n")
+    repo("commit", "-qam", "candidate")
+    result = merge_scope.review("HEAD~1", "HEAD")
+    assert result["level"] == "protected" and not result.get("equivalent")
+    assert result.get("recovery", False) is auto
+    if auto:
+        (tmp_path / "tests").mkdir()
+        (tmp_path / "tests/test_failed_reconciliation.py").write_text("pass\n")
+        repo("add", "tests")
+        repo("commit", "-qm", "proof")
+        assert not merge_scope.review("HEAD~2", "HEAD").get("recovery")
+        repo("revert", "--no-edit", "HEAD")
+        (tmp_path / "launcher/core.py").write_text("x = 2\n")
+        repo("commit", "-qam", "mixed")
+        assert not merge_scope.review("HEAD~4", "HEAD").get("recovery")
+
+
+def test_recovery_is_never_granted_by_name_or_missing_bump(tmp_path, repo):
+    path = tmp_path / "launcher/dispatch.py"
+    source = "def _needs_reconciliation(public_training, failed, pending, evaluating):\n    return "
+    path.write_text(source + "public_training and failed and not (evaluating or pending)\n")
+    (tmp_path / "PROTECTED_VERSION").write_text("3\n")
+    repo("add", "-A")
+    repo("commit", "-qm", "add")
+    assert not merge_scope.review("HEAD~1", "HEAD").get("recovery")
+    path.write_text(source + "failed and public_training and not pending and not evaluating\n")
+    repo("commit", "-qam", "change")
+    result = merge_scope.review("HEAD~1", "HEAD")
+    assert result["version_bump_missing"] and not result.get("recovery")

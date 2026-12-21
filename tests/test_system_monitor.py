@@ -899,6 +899,8 @@ def test_only_a_separate_earlier_next_run_can_check_stability(tmp_path, monkeypa
         return monitor.catalog(tmp_path)
 
     assert validate()["selections"] == doc["selections"]
+    target["version"] = "1.9"
+    assert validate()["selections"] == doc["selections"]
     if invalid == "overlap":
         sample[2] = [16]
     elif invalid == "older":
