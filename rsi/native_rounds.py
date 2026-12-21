@@ -21,6 +21,7 @@ def prepare(code, scope):
 
 
 QUESTIONS = {
+    pwm_pilot.RATE_FULL: "仅把微调学习率提高到原监督版的值，完整预训练方案和随机初始化对照能否同时改善？",
     pwm_pilot.FULL: "同窗历史预训练与解冻后的辅助损失，能否共同超过随机初始化和监督对照？",
     pwm_pilot.ANALOG_MAIN: "相似历史片段的后续能否超过总量、错配后续、均值和只看活跃标记的检索？",
     pwm_pilot.QUERY_MAIN: "逐组查询相对组均值和不加查询的读出是否都有稳定增益？",
@@ -38,6 +39,10 @@ def _route(card, previous, branches):
     else:
         parent, condition = previous, "alternative" if previous else "start"
     branches[main] = name
+    if main == pwm_pilot.RATE_FULL:
+        return dict(id=name, after=parent, when=condition, hypothesis=QUESTIONS[main],
+                    falsification="完整方案或随机初始化方案提高微调学习率后，任一个配对种子的留出 AUC 或 AP "
+                                  "未严格提高，就停止按共同学习率瓶颈解释。仅继承权重的对照不代替这两项检验。")
     return dict(id=name, after=parent, when=condition, hypothesis=QUESTIONS[main],
                 falsification="任一配对种子的 AUC 或 AP 未严格超过以下对照即停止加深。" +
                               "、".join(windows.TESTS[main]))

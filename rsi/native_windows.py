@@ -108,6 +108,8 @@ def _space(plan, resolved, code, source):
                             ["wait_empirical", "total", "wait_geometric"])
     if key == pwm_pilot.FULL:
         return _next_grids(plan, resolved, code, source)
+    if key == pwm_pilot.RATE_FULL:
+        return _rate_grids(plan, resolved, code, source)
     raise Blocked("04 §4：未登记该研究的原生搜索轴")
 
 
@@ -231,6 +233,50 @@ def _next_grids(plan, resolved, code, source):
     return grids, selected
 
 
+def matched_rates(code, task, actual, grids, keys, source):
+    """04 §4。事后预检与新研究使用同一原生网格。三条路径各自保留原始模型和冻结方式。"""
+    entries = {k: v for grid in grids for k, v in grid["arms"].items()}
+    reference = actual[pwm_pilot.NEXT_MAIN]["finetune"]["lr"]
+    checks = {}
+    for name in pwm_pilot.RATE_PAIRS.values():
+        key = keys[name]
+        base = entries[key]
+        rate = base["effective"]["finetune"]["lr"]
+        require(rate < reference, "04 §4：原学习率未低于参照，无法开展此消融")
+        space = dict(base_sha256=key, axes=[["finetune.lr", [rate, reference]]])
+        grid = native.grid(code, task, base["recipe"], space, source=source)
+        before, after = grid["arms"].values()
+        require(digest(before["effective"]) == key and not before["changes"],
+                "03 §5.1：历史干预对应的起始配置不符")
+        expected = dict(base["effective"], finetune=dict(base["effective"]["finetune"], lr=reference))
+        require(set(after["changes"]) == {"finetune.lr"} and digest(after["effective"]) == digest(expected),
+                "03 §5.1：学习率预检混入其他因素")
+        checks[name] = grid
+    return checks
+
+
+def _rate_grids(plan, resolved, code, source):
+    """03 §5.1。一次生成基线和两类消融，重复引用的网格起点不重复计为物理训练。"""
+    published = discover(code)["algorithms"].get("next@1", {})
+    require(published.get("matched_rate") is True and set(pwm_pilot.RATE_PAIRS) <= set(resolved),
+            "03 §5.1：目标版本缺少配对学习率研究或未登记全部反例")
+    prior = {name: value for name, value in resolved.items() if name not in pwm_pilot.RATE_PAIRS}
+    grids, selected = _next_grids(plan, prior, code, source)
+    checks = matched_rates(code, plan["goal"]["task"], prior, grids, selected, source)
+    rate = prior[pwm_pilot.NEXT_MAIN]["finetune"]["lr"]
+    for name, base in pwm_pilot.RATE_PAIRS.items():
+        old = prior[base]
+        expected = dict(old, train=dict(old["train"], lr=rate), finetune=dict(old["finetune"], lr=rate))
+        grid = checks[base]
+        first, changed = grid["arms"]
+        require(first == selected[base] and changed not in selected.values()
+                and digest(expected) == digest(resolved[name]),
+                "03 §5.1：微调目标与实际配方不一致或候选重复")
+        grids.append(grid)
+        selected[name] = changed
+    return grids, selected
+
+
 def discover(code):
     """只从受检版本枚举算法及可用阶段，算法声明不等同于执行能力。"""
     code = plain(code)
@@ -262,6 +308,11 @@ def discover(code):
             window_spaces[primary] = dict(algorithm=key, field=axis[0], values=axis[1])
         entries[key] = dict(stages=stages, declaration_sha256=digest(item), native_service=service["native"],
                             registered_windows=service.get("registered_windows", False))
+        if "matched_rate" in item.get("constraints", {}):
+            require(key == "next@1" and canonical(item["constraints"]["matched_rate"]) == canonical(
+                dict(axis="finetune.lr", source=pwm_pilot.NEXT_MAIN, pairs=3, pretrain_unchanged=True)),
+                "03 §5.1：目标版本的学习率配对声明不符")
+            entries[key]["matched_rate"] = True
     return dict(source=source, algorithms=entries, routes=routes, window_spaces=window_spaces,
                 execution_authorized=False)
 
@@ -311,6 +362,7 @@ def dependencies(card, catalog):
 
 # 只采用事先登记的问题。检索、组查询与预训练各自在自己的观测范围内判别。
 TESTS = {pwm_pilot.SURVIVAL_MAIN: ("original", "tail"),
+         pwm_pilot.RATE_FULL: ("rate_full", "rate_random"),
          pwm_pilot.ANALOG_MAIN: ("original", "follow", "retrieval", "amplitude"),
          pwm_pilot.QUERY_MAIN: ("original", "selection"),
          pwm_pilot.FULL: ("original", "initialization", "auxiliary", "transfer")}

@@ -18,9 +18,11 @@ WEEK = 7 * 24 * 3600
 # 04 §4。分别冻结每个新问题的主候选、臂序和比较。允许先有方法，窗口登记只收实际执行的设计。
 # 04 §4。前窗、末窗和容量检查均不参加选窗。前窗只验证时间稳定性。
 INDEPENDENT = ("capacity", "single", "prior", "first")
-# 04 §4。两项 NEXT 研究可以共享末窗的准备成本，不能共享任务和效果记录。
-SINGLE_CANDIDATES = {"next_supervised": "pwm_next_joint", "next_full": "pwm_next_full"}
+# 04 §4。同一训练视图的准备成本只算一次，各个研究保留独立的任务和效果记录。
+SINGLE_CANDIDATES = {"next_supervised": "pwm_next_joint", "next_full": "pwm_next_full",
+                     "next_rate": "pwm_next_full_lr"}
 WINDOW_DESIGNS = {
+    "next_rate": "adbb7f7c256dc6dddfbdae530de4c351e7960bafa3ba05fbb853216f46f0425c",
     "next_full": "09b5c68235d9a8241476d5c6339217db800b510fcffb032a2eeefae7630ef258",
     "next_supervised": "d337dc2663a4244ec83b37b883717dd8e1bdf4ff8d1690c64421d80e42667c17",
     "survival": "07d790d974f18e4bfa8eb8b774f35f2d890eafdc8934b6b1d01517ef417411c9",
@@ -76,14 +78,22 @@ def _single(data, index):
     spec = data["studies"][index]
     dataset, mode, _ = data["preparations"][spec["prep"]]
     single = mode in ("single", "prior", "first")
-    _check(("time_check_of" in spec) == (mode in ("prior", "first")))
+    rate = spec["design"] == "next_rate"
+    _check(("paired_with" in spec) == rate and ("time_check_of" in spec) == (
+        mode in ("prior", "first") and not rate))
     _check(type(spec["design"]) is str and single == (spec["design"] in SINGLE_CANDIDATES))
     if not single:
         return
     _check(spec["primary"] == SINGLE_CANDIDATES[spec["design"]] and "same_window_as" not in spec
            and spec["memory"] is not None and spec["memory"]["use"] == [])
     prior = [p for p in data["studies"][:index] if p["prep"] == spec["prep"]]
-    if mode in ("prior", "first"):
+    if rate:
+        from rsi.pwm_pilot import RATE_PARENT
+        # 04 §4。同一训练视图上的干预不能计入跨期复现。这里只链接原问题，不能借用它的成果。
+        _check(mode == "first" and spec["version"] == "1.9" and len(prior) == 1
+               and spec["paired_with"] == prior[0]["key"] and prior[0]["design"] == "next_full"
+               and not prior[0].get("exclusion") and prior[0]["proposal"] == RATE_PARENT)
+    elif mode in ("prior", "first"):
         # 04 §4。前窗来自同一数据集已核验的 NEXT 末窗问题。只链接历史，不借用成绩或训练回执。
         old = [p for p in data["studies"][:index] if p["key"] == spec["time_check_of"]]
         _check(not prior and len(old) == 1 and spec["version"] in ("1.8", "1.9") and spec["design"] == "next_full"
@@ -142,6 +152,7 @@ def catalog(source):
         pages.exact(spec, "key prep version release study proposal pools interval task design primary audit diagnostic_until memory"
                     + (" same_window_as" if "same_window_as" in spec else "")
                     + (" time_check_of" if "time_check_of" in spec else "")
+                    + (" paired_with" if "paired_with" in spec else "")
                     + (" exclusion" if "exclusion" in spec else "")
                     + (" after_failure" if "after_failure" in spec else ""))
         if "after_failure" in spec:

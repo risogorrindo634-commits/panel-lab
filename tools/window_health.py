@@ -29,6 +29,7 @@ LABELS = {
     "survival": ("trajectory", "ablation"),
     "next_supervised": ("time", "ablation"),
     "next_full": ("target", "ablation"),
+    "next_rate": ("target", "ablation"),
 }
 
 

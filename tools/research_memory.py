@@ -201,7 +201,8 @@ def _window_basis(source, spec, visible):
     _check([r["number"] for r in history] == list(range(1, visible+1)), "历史证据不连续")
     origin = next((r for r in history if r["key"] == spec["design"]), None)
     single = "same_window_as" in spec
-    next_keys = {"next_supervised": "pwm_next_joint", "next_full": "pwm_next_full"}
+    next_keys = {"next_supervised": "pwm_next_joint", "next_full": "pwm_next_full",
+                 "next_rate": "pwm_next_full_lr"}
     next_single = spec["design"] in next_keys
     if next_single:
         _check(not single and spec["primary"] == next_keys[spec["design"]] and spec.get("memory", {"use": []})["use"] == [],
@@ -209,7 +210,8 @@ def _window_basis(source, spec, visible):
     if single:
         _check(spec["design"] == "boundary" and spec["primary"] == "pwm_boundary_half_step"
                and spec.get("memory", {"use": []})["use"] == [], "末窗不能继承容量核对或多窗配对")
-    if single or (origin is None and spec["design"] in ("rhythm", "cadence", "projection", "weekalign", "boundary", "analog", "query", "survival", "next_supervised", "next_full")):
+    if single or (origin is None and (next_single or spec["design"] in (
+            "rhythm", "cadence", "projection", "weekalign", "boundary", "analog", "query", "survival"))):
         # 第一次换机制时只复算冻结的提案，不能把它放进既有研究历史或捏造结果。
         code = source.resolve().parents[1]
         draft = records._proposal(code, spec["design"])
@@ -268,10 +270,10 @@ def window_note(code, scope, proposal, use=None, *, historical_weekpair=False, s
              pwm_pilot.ALIGN_MAIN: "weekalign", pwm_pilot.BOUNDARY_MAIN: "boundary",
              pwm_pilot.ANALOG_MAIN: "analog", pwm_pilot.QUERY_MAIN: "query",
              pwm_pilot.SURVIVAL_MAIN: "survival", pwm_pilot.NEXT_MAIN: "next_supervised",
-             pwm_pilot.FULL: "next_full"}
+             pwm_pilot.FULL: "next_full", pwm_pilot.RATE_FULL: "next_rate"}
     _check(main in names, "尚未登记该主候选的结构")
     name = names[main]
-    if name in ("next_supervised", "next_full"):
+    if name in ("next_supervised", "next_full", "next_rate"):
         _check(len(scope["train_ends"]) == 1 and use == [] and same_window_as is None,
                "NEXT 只接受单窗自有视图，不复用跨范围结论")
     else:

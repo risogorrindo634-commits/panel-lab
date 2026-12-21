@@ -44,6 +44,10 @@ def capabilities(spec):
                        pretrain_mode="matched" if nxt else None, pretrain_required=mandatory,
                        single_window=True, forbidden=["external_pretrain", "test_labels"])
     if nxt:
+        if spec.name == "next":
+            # 03 §5.1。只声明配对搜索维度。实际执行仍由同版启动器独立检查每份配方。
+            constraints["matched_rate"] = dict(axis="finetune.lr", source="pwm_next_joint",
+                                               pairs=3, pretrain_unchanged=True)
         constraints["checkpoint"] = dict(
             export="matched_pretrained", recipient_algorithm="next", depth=1,
             groups=["mix", "body"], same=["model", "seed", "anchor", "features", "train_users",

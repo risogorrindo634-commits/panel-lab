@@ -45,6 +45,11 @@ function sysPrep(i,spec){
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
 // 04 §4。只对已登记的配对给出开发建议。旁支和交互项用于解释，不能倒选主候选。
 const windowMechanisms={
+ next_rate:{label:'NEXT 微调学习率',candidate:'LX',checks:['NX'],otherPair:['LR','NR'],
+   question:'仅提高微调学习率，完整方案和随机初始化能否同时改善？',
+   intro:'同窗重训原有六组，新增三组只改微调学习率的配对。',
+   method:'以 NJ 的学习率为参照。保留各自的初始化、冻结、输入、步数和任务读出。',
+   controls:'LX 对 NX、LR 对 NR 必须同时提高。LI 对 NI 只解释迁移，不补位。'},
  next_full:{label:'next_full',candidate:'NX',checks:['NJ','NI','NR'],otherPair:['NI','NR'],
    question:'先学习历史字段分布，能否让用户状态比从零学习更有用？',
    intro:'在同一训练人群上分开验证权重迁移与微调辅助目标。',
@@ -142,7 +147,8 @@ function windowPairs(run,design,spec){
  const means=roundMeans(trial).map(({k,desc,auc,ap,cost,peak},i)=>[
    safe(k),safe(desc),num(auc),num(ap),run.rows.find(r=>r.arm===design[i][0]).parameters,
    num(peak,2),num(cost,3)])
- const steps=spec.design==='next_full'?'每次监督更新 '+run.rows[0].expected_steps+' 步。NX、NI 另有两轮历史学习，卡时包含全部阶段。':
+ const steps=spec.design==='next_rate'?'每次监督更新 '+run.rows[0].expected_steps+' 步。NX、NI、LX、LI 另有两轮历史学习，卡时包含全部阶段。':
+   spec.design==='next_full'?'每次监督更新 '+run.rows[0].expected_steps+' 步。NX、NI 另有两轮历史学习，卡时包含全部阶段。':
    '每次训练 '+run.rows[0].expected_steps+' 步。'
  return `<h2>同批单网对照</h2>${sub('固定末轮，三次独立训练取指标均值。'+steps+'显存取三个种子中框架分配量的最大峰值。设备整体 HBM 占用见系统监控。')}
  ${table(['配置','机制','AUC','AP','参数量','峰值 GiB','总卡时'],means)}
@@ -167,9 +173,9 @@ function windowAdvice(item){
    const [left,right]=mechanism.otherPair
    if(![left,right].every(k=>design.some(([,label])=>label===k))||
       !plan.contrasts.some(p=>p.length===2&&p[0]===left&&p[1]===right))return null
-   const transfer=pairedRows({info:run,design,contrasts:[mechanism.otherPair]})
-   if(transfer[0][6]!=='全部提高')unmet.push(left+' − '+right)
-   return {candidate,checks,rows,missed,unmet,transfer}
+   const extra=pairedRows({info:run,design,contrasts:[mechanism.otherPair]})
+   if(extra[0][6]!=='全部提高')unmet.push(left+' − '+right)
+   return {candidate,checks,rows,missed,unmet,[spec.design==='next_rate'?'randomRate':'transfer']:extra}
  }
  return {candidate,checks,rows,missed,unmet}
 }
@@ -195,6 +201,12 @@ function windowMain(item){
    const delta=k=>{
      const i=2*checks.indexOf(k)
      return '平均 ΔAUC '+rows[i][5]+'、ΔAP '+rows[i+1][5]
+   }
+   if(advice.randomRate){
+     const [auc,ap]=advice.randomRate
+     const summary=unmet.length?'停止按共同学习率瓶颈解释。未稳定提高的比较为 '+unmet.map(k=>k==='NX'?'LX − NX':k).join('、')+'。':action
+     return `<p><strong>${summary}</strong> 完整方案 LX − NX 的${delta('NX')}。随机初始化 LR − NR 的平均 ΔAUC ${auc[5]}、ΔAP ${ap[5]}。</p>
+       <p>LX 对主力 E 的${delta('E')}，对工作对照 J 的${delta('J')}。LI 与 NI 仅作解释。只比较本批训练内留出。</p>`
    }
    if(advice.transfer){
      const [auc,ap]=advice.transfer
@@ -235,6 +247,7 @@ function windowOutcome(item){
  const advice=windowAdvice(item)
  if(!advice)return ['check','已核验','缺少主对照，暂不判断']
  const {candidate,unmet,missed}=advice
+ if(unmet.length&&advice.randomRate)return ['end','停止加深','未稳定提高的比较有 '+unmet.map(k=>k==='NX'?'LX − NX':k).join('、')]
  if(unmet.length&&advice.transfer)return ['end','停止加深','未稳定提高的比较有 '+unmet.map(k=>k==='NI − NR'?k:'NX − '+k).join('、')]
  if(unmet.length)return ['end','停止加深',candidate+' 未稳定胜过 '+unmet.join('、')]
  if(missed.length)return ['check','保留对照',candidate+' 未稳定胜过 '+missed.join('、')]
@@ -297,6 +310,7 @@ function windowPage(k){
      rows.some(r=>r.card_hours!=null)?num(rows.reduce((s,r)=>s+(r.card_hours??0),0),3):'—']
  })
  const base=spec.exclusion?'本批保留登记、假设与各次训练的实际消耗，效果证据不足。':item.capacity?'本批只核对单窗训练的时限与成本，保留全人群、完整观测期和预登记步数。不发布模型分数。':
+   spec.paired_with?'同一窗口，只对照微调学习率。全部配置重新训练，原批次用于提出问题。计入同窗消融，不计为跨期复现。':
    spec.time_check_of?'单独训练较早的完整窗口。与末窗的四周标签不重叠，用户和历史仍可能重叠。仅核对各自批内的差值方向，不能推断时间外泛化或对树增益。':
    spec.same_window_as?'只复用全人群末窗的训练视图。另行登记并完整训练全部对照，容量核对成绩不参与比较。仅比较本批留出结果，不替代多窗选优或跨期强树判定。':
    '窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。当前快照缺少该范围的配对强树，暂不报告对树收益。'
@@ -314,6 +328,7 @@ function windowPage(k){
  <div class="linehead"><h2>逐种子记录</h2>${windowOrigin(spec)}</div>
  ${table(['配置',...seeds.map(s=>'种子 '+s+(scored?' · AUC / AP':run.verified?' · 卡时':'')),'结算卡时'],matrix)}
  ${spec.time_check_of?'<p>'+a('pwm/window-study/'+spec.time_check_of,'查看独立末窗的配对证据')+'</p>':''}
+ ${spec.paired_with?'<p>'+a('pwm/window-study/'+spec.paired_with,'查看提出学习率问题的原批次')+'</p>':''}
  ${details('登记与核对依据',`<p>代码 ${ext(repo+'/tree/'+spec.release,spec.release.slice(0,10))}</p>
  <p>提案摘要 ${code(spec.proposal)}</p><p>任务图摘要 ${code(run.study)}</p>`)}
  </section>`

@@ -585,6 +585,55 @@ test('完整 NEXT 的决策单独检查初始化差值，缺少 NI 对 NR 不倒
  assert.equal(windowMain({run,spec}),'')
 })
 
+test('学习率配对只共享已登记首窗，不能借用原批回执或冒充跨期复验',()=>{
+ const defs=JSON.parse(fs.readFileSync(path.join(__dirname,'../doc/research/window-studies.json'),'utf8'))
+ const origin=defs.studies.find(s=>s.key==='y11')
+ const spec={...origin,key:'sample',paired_with:origin.key,design:'next_rate',primary:'pwm_next_full_lr',
+   study:hash('sample'),proposal:hash('rate'),audit:null}
+ delete spec.time_check_of
+ delete spec.after_failure
+ defs.studies.push(spec)
+ const check=()=>monitor.studyWindow(defs,spec)
+ assert.deepEqual(check(),defs.preparations[origin.prep])
+ for(const [k,v] of [['time_check_of',origin.key],['audit',origin.audit],['study',origin.study],
+                      ['paired_with','unrelated'],['prep',0],['version','1.8']]){
+   const prev=spec[k]
+   spec[k]=v
+   assert.throws(check)
+   if(prev===undefined)delete spec[k]
+   else spec[k]=prev
+ }
+ origin.audit=null
+ assert.throws(check)
+})
+
+test('提高学习率要同时验证两组，初始化对照有利也不能抵消随机组的反例',()=>{
+ const vm=require('node:vm'),read=name=>fs.readFileSync(path.join(__dirname,'../doc/research',name),'utf8')
+ const view=read('viewer.js'),system=read('system-view.js')
+ const code=view.slice(view.indexOf('function pairedRows('),view.indexOf('function previousResult('))+
+   system.slice(system.indexOf('function windowPairs('),system.indexOf('function windowProgress('))
+ const seeds=[17,29,43],spec={design:'next_rate',primary:'LX'}
+ const score={E:.73,J:.72,LX:.81,NX:.74,NJ:.77,NI:.67,NR:.68,LI:.83,LR:.7}
+ const design=Object.keys(score).map(k=>[k,k]),plan={design,contrasts:[
+   ['LX','NX'],['LR','NR'],['LI','NI'],['LX','E'],['LX','J']]}
+ const {windowMain,windowPairs}=vm.runInNewContext(mechanismCode(system)+code+';({windowMain,windowPairs})',{
+   safe:s=>s,signed:x=>x.toFixed(6),windowPlan:()=>plan,seeds,sub:s=>s,table:()=>'',num:x=>x
+ })
+ const run={rows:design.flatMap(([arm])=>seeds.map(seed=>({arm,seed,expected_steps:16,
+   val_auc:score[arm],val_ap:score[arm]-.1,parameters:7,peak_bytes:20,card_hours:.5})))}
+ const show=()=>windowMain({run,spec})
+ assert.equal(show(),'')
+ run.verified=true
+ assert.match(show(),/建议换范围复验/)
+ assert.match(show(),/LR − NR 的平均 ΔAUC 0.020000/)
+ assert.match(windowPairs(run,design,spec),/NX、NI、LX、LI 另有两轮/)
+ const low=run.rows.find(r=>r.arm==='NR'),high=run.rows.find(r=>r.arm==='LR')
+ high.val_ap=low.val_ap
+ assert.match(show(),/未稳定提高的比较为 LR − NR/)
+ plan.contrasts[1]=['LX','NR']
+ assert.equal(show(),'')
+})
+
 test('核账过的技术中止只允许衔接已绑定的新图，旧批次不获得结果',async()=>{
  const vm=require('node:vm')
  const view=fs.readFileSync(path.join(__dirname,'../doc/research/viewer.js'),'utf8')

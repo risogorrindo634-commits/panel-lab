@@ -39,16 +39,19 @@ def _proposal(code, scope, name):
 def training_protocol(code, plan, version):
     """04 §4。对照配方相同时沿用旧键。仅在同窗历史学习中匹配整套分阶段协议。"""
     pair, goal = plan["pair"], plan["goal"]
-    if goal["primary"] == pwm_pilot.FULL:
+    staged = {pwm_pilot.FULL: "next_full", pwm_pilot.RATE_FULL: "next_rate"}
+    if goal["primary"] in staged:
         # 预训练、解冻和随机初始化本就是三个不同的干预。逐一核对冻结配方，
         # 不能仅按共享的 E、J 或任务名把整轮归入普通监督批，也不能发布输入摘要。
-        registered = records._proposal(code, "next_full")
-        _check(version in ("1.7", "1.8", "1.9") and len(goal["train_ends"]) == 1
+        design = staged[goal["primary"]]
+        registered = records._proposal(code, design)
+        versions = ("1.9",) if design == "next_rate" else ("1.7", "1.8", "1.9")
+        _check(version in versions and len(goal["train_ends"]) == 1
                and list(pair) == list(registered["pair"])
                and digest(pair) == digest(registered["pair"])
                and digest(plan["classes"]) == digest(registered["classes"]),
                "同窗历史学习对照或训练协议不符")
-        return {"next_full": {k: c["train"] for k, c in pair.items()}}
+        return {design: {k: c["train"] for k, c in pair.items()}}
     train = pair[goal["primary"]]["train"]
     _check(all(c["train"] == train for c in pair.values()), "新对照没有使用同一训练协议")
     return train
