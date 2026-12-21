@@ -27,6 +27,7 @@ def _resolve(code, source, task, payload):
 def resolve(code, task, arms, *, source=None):
     source = source or guard.code_digest(code)
     task = identifier(task)
+    require(isinstance(arms, list) and arms, "03 §5.1：不能预检空候选集")
     result = []
     # 限制单次命令行长度。传递的只有公开配置，禁止使用面板、路径或密钥。
     for index in range(0, len(arms), 16):

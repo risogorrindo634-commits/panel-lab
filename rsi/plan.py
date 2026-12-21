@@ -65,7 +65,8 @@ def validate(card: dict, chosen: dict, control: dict, policy: dict, *, pwm_input
     require(digest(card["execution"]) == digest(expected), "02§6.1、03§4.2：设备、种子或资源与计划不一致")
     identifier(card["factor"])
     if native_inputs is None:
-        require("algorithm" not in control and "algorithm" not in chosen,
+        require(isinstance(control, dict) and isinstance(chosen, dict)
+                and "algorithm" not in control and "algorithm" not in chosen,
                 "03 §5.1：原生配方须由已登记搜索空间生成", "POLICY_BLOCKED")
         recipe(control)
         recipe(chosen)
@@ -100,10 +101,10 @@ def prepare(runtime, policy, journal, *, card=None, chosen=None, route="default"
     rows = journal.snapshot()
     journal.ready(rows)
     journal.capacity(rows)
-    control = baseline(read(runtime.code / "recipes/smoke.json"))
     previous = [r for r in rows if r["event"] == "receipt" and r["code"] == "DONE"]
     require(route in ("default", "pwm", *native.ROUTES), "04 §4：未知演练路线", "POLICY_BLOCKED")
     inputs = None
+    control = None if route in native.ROUTES else baseline(read(runtime.code / "recipes/smoke.json"))
     search = None
     if route in native.ROUTES:
         require(card is None and chosen is None, "00 §4：原生演练不接收外部卡或配方", "POLICY_BLOCKED")
