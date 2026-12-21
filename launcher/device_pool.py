@@ -9,7 +9,7 @@ import json
 import math
 import re
 
-from launcher import core, training_scope
+from launcher import core, history_training, training_scope
 
 
 INTAKE = "m9-intake-devices-v1"
@@ -139,6 +139,8 @@ def continues(previous, current):
 def plan_family(plan):
     """按原登记核对任务、方法和对照。每批的实际数据与时点仍由目标、清单和任务图分别锁定。"""
     goal, pair = plan["goal"], plan["pair"]
+    # 00 §4、§5.3。研究身份仍由同一目标及 E、J 决定，工作量另按完整配方和代码复算。
+    staged = history_training.profiles(plan)
     fixed = {k: v for k, v in goal.items() if k != "primary"}
     _check(goal["reference"] == "joint_J" and goal["primary"] not in ("joint_E", "joint_J")
            and {"joint_E", "joint_J", goal["primary"]} <= set(pair), "须保留主网、容量对照和状态候选")
@@ -148,7 +150,7 @@ def plan_family(plan):
             continue
         model = recipe["model"]
         _check(model.get("input_layer") == "columns" and model.get("pwm") in ("factored", "block", "local")
-               and recipe["train"] == controls["joint_J"]["train"],
+               and (name in staged or recipe["train"] == controls["joint_J"]["train"]),
                "自动调度只接受已登记输入与训练方法的状态模型")
     if goal["route"] == training_scope.PUBLIC:
         # 用首版范围复算既有账本的研究身份。实际训练范围始终取本批清单，不能从这里反推。

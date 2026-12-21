@@ -288,8 +288,9 @@ def _new_batch(previous, event, evidence, *, package=9, catalog=None):
     b, t = record["budget"], record["template"]
     b.update(goal_sha256=schema.digest(plan["goal"]), classes_sha256=schema.digest(plan["classes"]),
              family_sha256=device_pool.plan_family(plan), workload_sha256=device_pool.workload(plan))
+    # 合成夹具应与签发端一致，按这批的任务数量预留，不能复用其他排布的模型数。
     t.update(training_only=scope, catalog_sha256=schema.digest(catalog), protected_version=str(package),
-             protected_sha256=schema.digest(package))
+             protected_sha256=schema.digest(package), max_card_hours=device_pool.job_hours(plan, t["site"]["seconds"]))
     for w in record["workers"]:
         w["acceptance_sha256"] = campaign.station_hash(t, w)
     campaign.limits(record)

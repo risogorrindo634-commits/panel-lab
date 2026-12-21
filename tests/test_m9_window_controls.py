@@ -250,7 +250,9 @@ def _measurement(source):
     return {"capacity": delivery}
 
 
-def test_probing_cost_does_not_change_legal_training_boundary():
+def test_probing_cost_does_not_change_legal_training_boundary(monkeypatch):
+    # 容量核对登记的是周变化方案。末窗两阶段属于另一个问题，不能按当前默认候选重放旧记录。
+    monkeypatch.setattr(pwm_pilot, "proposal", lambda code: pwm_pilot.weekpair_proposal(code/"recipes"))
     from adapters import training_export
     from launcher import device_pool, pwm_training, training_scope
 
@@ -425,4 +427,4 @@ def test_next_single_freezes_five_arms_and_refuses_other_experiments():
     with pytest.raises(Blocked, match="最晚完整"):
         controls.single(CODE, source, dict(scope, train_ends=[18]), design=design)
     with pytest.raises(Blocked, match="未登记"):
-        controls.single(CODE, source, scope, design="next_full")
+        controls.single(CODE, source, scope, design="unknown_design")

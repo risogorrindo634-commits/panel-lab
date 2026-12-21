@@ -747,6 +747,14 @@ def next_full_proposal(directory):
     return dict(pair=pair, goal=goal, classes=classes)
 
 
+def public_plan(code, scope):
+    """04 §4：单窗 NEXT 默认核对两阶段研究。其他设计显式沿用当时的冻结配方。"""
+    plan = proposal(code)
+    if plan["goal"]["primary"] == NEXT_MAIN and len(scope["train_ends"]) == 1:
+        plan = next_full_proposal(code / "recipes")
+    return for_training_windows(plan, scope)
+
+
 def proposal(code):
     """执行端仅接受当前登记的提案。旧版函数供回看与精确复算。"""
     return next_supervised_proposal(code / "recipes")
