@@ -7,7 +7,6 @@ import torch
 
 from model.algorithm import Batch, RuntimeContext, Stage
 from model.algorithm_config import legacy
-from model.config import ModelConfig
 from model.errors import TrainError
 from model.supervised import supervised
 
@@ -53,6 +52,7 @@ class Pipeline:
         self.train = train_cfg
         self.settings = settings or legacy(model_cfg, train_cfg)
         self.spec = self.settings.spec
+        self.freeze_log = []
 
     @classmethod
     def resolve(cls, recipe):
@@ -126,8 +126,9 @@ class Pipeline:
         ctx = self.context(stage, epoch)
         model.train()
         schedule = self.settings.pretrain if stage == Stage.PRETRAIN else self.settings.finetune
+        lr = (self.spec.scheduler or rate)(schedule, epoch)
         for group in opt.param_groups:
-            group["lr"] = rate(schedule, epoch) * group.get("lr_scale", 1.)
+            group["lr"] = lr * group.get("lr_scale", 1.)
         if stage == Stage.FINETUNE:
             if self.spec.freeze:
                 self.spec.freeze(model, ctx)
@@ -136,7 +137,18 @@ class Pipeline:
                     layer = getattr(model, key)
                     layer.train(epoch > schedule.freeze_epochs)
                     layer.requires_grad_(epoch > schedule.freeze_epochs)
+            if epoch == 1 or epoch == schedule.freeze_epochs + 1 or self.spec.freeze:
+                frozen = [name for name, value in model.named_parameters() if not value.requires_grad]
+                if not self.freeze_log or self.freeze_log[-1]["parameters"] != frozen:
+                    self.freeze_log.append(dict(epoch=epoch, parameters=frozen))
         return ctx
+
+    def update(self, opt, step, ctx):
+        if self.spec.update:
+            self.spec.update(opt, step, ctx)
+        else:
+            step.loss.backward()
+            opt.step()
 
     def pretrain(self, model, reader, device):
         """平台掌管读取、更新和实际步数。零有效单元的批次也不更新动量。"""
@@ -165,8 +177,7 @@ class Pipeline:
                     mass += step.count
                 if not step.count:
                     continue
-                step.loss.backward()
-                opt.step()
+                self.update(opt, step, ctx)
                 updates += 1
             if not updates or steps != math.ceil(reader.n_users / cfg.batch_size):
                 raise TrainError("01 §8、03 §3：历史信号不足或未遍历完整人群")
@@ -184,7 +195,7 @@ class Pipeline:
             return self.spec.transfer(model, ctx)
         return model, dict(inherited=[], reinitialized=[], ignored=[])
 
-    def describe(self, model, batch_size):
+    def describe(self, model):
         from model.net import group_of
         groups = {}
         for name, p in model.named_parameters():

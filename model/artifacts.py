@@ -1,7 +1,8 @@
 """03 §1、§5.1。记录实际组件、拟合状态和参数传递。正式可信性仍由启动器核验。"""
-import torch
 import hashlib
 import json
+
+import torch
 
 from model.config import TRAIN_REPORT_FILE, WEIGHTS_FILE, parse_recipe, recipe_sha256
 from model.errors import ModelError
@@ -27,10 +28,11 @@ def artifact(flow, recipe, model, out, config, initial, transfer):
         effective.update(model=recipe.model.to_json(), train=recipe.train.to_json())
         if transfer.get("upstream"):
             effective["finetune"]["initialization"] = "upstream"
+    persistent = set(model.state_dict())
     record = dict(format=1, effective=effective, effective_sha256=recipe_sha256(effective),
                   recipe=recipe.raw, recipe_sha256=recipe.sha256,
                   model_sha256=weight_digest(out), initial_sha256=initial,
-                  inputs="periodic-v1", fitted=[k for k, _ in model.named_buffers()],
+                  inputs="periodic-v1", fitted=[k for k, _ in model.named_buffers() if k in persistent],
                   transfer=transfer, config_sha256=recipe_sha256(config))
     return record
 
@@ -58,3 +60,28 @@ def restore(directory, config):
             or (recipe.settings and entry["effective"] != flow.settings.effective())):
         raise ModelError("03 §5.1：算法版本或模型结构与训练记录不符")
     return flow
+
+
+def check_parent(directory, flow, anchors, task, validation, fingerprint):
+    """00 §5.3。签名与登记副本由启动器先核验。此处只再缩小到同窗同任务一次继承。"""
+    from model.config import model_payload
+    from model.errors import TrainError
+
+    path = directory / "access_log.json"
+    if not path.is_file() or path.is_symlink():
+        raise TrainError("03 §1.1：初始化缺少上游读取记录")
+    record = json.loads(path.read_text(encoding="utf-8"))
+    config = model_payload(directory)
+    parent = restore(directory, config)
+    report = json.loads((directory / TRAIN_REPORT_FILE).read_text(encoding="utf-8"))
+    if (record.get("role") != "train" or record.get("exit_code") != 0
+            or record.get("parents") != [] or record.get("inherited") != [] or not record.get("signature")
+            or record.get("task") != task or "pipeline" not in config
+            or parent.cfg != flow.cfg or parent.settings.model != flow.settings.model
+            or report.get("anchors") != anchors or report.get("task") != task
+            or report.get("val_split", {}).get("sha256") != validation
+            or report.get("init") or report.get("unsafe_read")
+            or config.get("meta_fingerprint") != fingerprint):
+        raise TrainError("00 §5.3、01 §9：上游任务、训练窗、留出或来源链无法核实")
+    return dict(run_id=record["run_id"], weights=config["pipeline"]["model_sha256"],
+                recipe=report["recipe_sha256"])

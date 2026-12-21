@@ -31,7 +31,8 @@ def downstream(model, batch, ctx):
     else:
         logits = model(batch._replace(label=None))
     main, n = masked_bce(logits, batch)
-    loss = focal(logits, batch)[0] if ft.objective == "focal" else main
+    objective = ctx.settings.spec.loss or (focal if ft.objective == "focal" else None)
+    loss = objective(logits, batch)[0] if objective else main
     if terms:
         loss = loss + ft.history_aux * extra
     return Step(loss, n, main.detach(), terms=terms)
@@ -63,6 +64,10 @@ def transfer(model, ctx):
                        ignored=["pretext.cell"] + ([] if aux else ["pretext.value"]))
 
 
+def fit_next(model, batches, ctx):
+    return model.mix.fit(batches)
+
+
 def history_totals():
     from model.next_steps import HistoryTotals
     return HistoryTotals()
@@ -70,7 +75,7 @@ def history_totals():
 
 def registry():
     base = AlgorithmSpec("baseline", 1, Baseline)
-    nxt = AlgorithmSpec("next", 1, Next, tuple(Stage), factory=build_next,
+    nxt = AlgorithmSpec("next", 1, Next, tuple(Stage), factory=build_next, fit=fit_next,
                         pretrain_step=history, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,

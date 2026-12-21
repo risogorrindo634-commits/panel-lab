@@ -258,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     from model.loop import CachedBatches, peak_memory, seed_everything
     from model.net import load_init, save_model
     from model.pipeline import Pipeline
-    from model.artifacts import artifact, initial_digest, restore
+    from model.artifacts import artifact, initial_digest, check_parent
     if args.init is not None and (args.init / CONFIG_FILE).is_file() and "estimator" in model_payload(args.init):
         raise TrainError("04 §2：单网不得继承树对照，训练和推理须隔离树产物")
     validated = _validate_panels(panels + pretrain, ledger)
@@ -329,18 +329,9 @@ def main(argv: list[str] | None = None) -> int:
         inherited_usage = None
         inherited_weights = None
         if args.init is not None:
-            upstream = model_payload(args.init)
-            parent_flow = restore(args.init, upstream)
-            parent = json.loads((args.init / TRAIN_REPORT_FILE).read_text(encoding="utf-8"))
-            if (not (args.init / "access_log.json").is_file() or "pipeline" not in upstream
-                    or parent_flow.cfg != recipe.model
-                    or parent_flow.settings.model != settings.model
-                    or parent.get("anchors") != summaries or parent.get("task") != args.task
-                    or parent.get("val_split", {}).get("sha256") != canonical_user_digest(val_reader.selected_users)
-                    or parent.get("init") or parent.get("unsafe_read")
-                    or upstream.get("meta_fingerprint") != meta_fingerprint(primary)):
-                raise TrainError("00 §5.3、01 §9：上游任务、训练窗、留出或来源链无法核实")
-            transfer["upstream"] = parent.get("recipe_sha256")
+            transfer["upstream"] = check_parent(args.init, flow, summaries, args.task,
+                                                canonical_user_digest(val_reader.selected_users),
+                                                meta_fingerprint(primary))
             inherited_usage = ledger.inherit(args.init)
             inherited_weights = load_init(model, args.init, recipe.train.init_groups)
             if (not inherited_weights.loaded or inherited_weights.missing or inherited_weights.shape_mismatch
@@ -412,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
         "columns": plan.to_json(),
     }
     config_payload.update(flow.layout_audit(model))
-    transfer["freeze_epochs"] = settings.finetune.freeze_epochs
+    transfer.update(freeze_epochs=settings.finetune.freeze_epochs, frozen=flow.freeze_log)
     if inherited_weights:
         transfer.update(inherited=list(inherited_weights.loaded), ignored=list(inherited_weights.skipped))
     config_payload["pipeline"] = artifact(flow, recipe, model, out, config_payload, initial, transfer)
@@ -442,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
         "recipe": recipe.to_json(),
         "recipe_sha256": recipe.sha256,
         "model": {
-            **flow.describe(model, recipe.train.batch_size),
+            **flow.describe(model),
             "meta_fingerprint": model.meta_fingerprint,
             "config_file": CONFIG_FILE,
             "input_layer": recipe.model.input_layer,

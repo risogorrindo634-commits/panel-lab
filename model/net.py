@@ -647,7 +647,7 @@ def load_init(
         raise ModelError(f"{never} 永远重拟合，不继承（见 model/config.py 的 NEVER_INHERITED）")
 
     incoming: Mapping[str, torch.Tensor] = load_file(str(path))
-    if isinstance(model.mix, (PwmMixer, NextMixer)) or "mix.signature" in incoming:
+    if isinstance(getattr(model, "mix", None), (PwmMixer, NextMixer)) or "mix.signature" in incoming:
         raise ModelError("04 §2：PWM 只允许同次运行内的权重衔接，禁止跨模型继承")
     own = model.state_dict()
     loaded: list[str] = []

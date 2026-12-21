@@ -1,5 +1,6 @@
 """03 §5.1。原生配方使用分阶段参数。旧配方仅在边界处解码，沿用原摘要和校验。"""
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
+from typing import get_type_hints
 import math
 
 from model.algorithm import Stage
@@ -7,12 +8,13 @@ from model.config import ConfigError, ModelConfig, TrainConfig, recipe_sha256
 
 
 def rule(default, low=None, high=None, choices=()):
-    from dataclasses import field
     return field(default=default, metadata=dict(min=low, max=high, choices=choices))
 
 
 def schema(cls):
-    return {f.name: dict(default=f.default, type=f.type.__name__, **f.metadata) for f in fields(cls)}
+    types = get_type_hints(cls)
+    return {f.name: dict(dict(min=None, max=None, choices=()), default=f.default,
+                         type=types[f.name].__name__, **f.metadata) for f in fields(cls)}
 
 
 def strict(cls, data):
@@ -28,7 +30,7 @@ def strict(cls, data):
                 or (f["min"] is not None and value < f["min"])
                 or (f["max"] is not None and value > f["max"])):
             raise ConfigError(f"03 §5：{key} 类型或范围无效 {value!r}")
-    return cls(**data)
+    return cls(**{k: float(v) if keys[k]["type"] == "float" else v for k, v in data.items()})
 
 
 @dataclass(frozen=True)
@@ -106,11 +108,37 @@ class Settings:
                     finetune=asdict(self.finetune), inference={"predictor": "default"})
 
 
+def check_ablation(record, effective, tasks):
+    """03 §5.1。独立展开原始基线，用全部生效叶子逐个复核，不能信任提案自报。"""
+    if (not isinstance(record, dict) or set(record) != {"task", "baseline", "base_sha256", "changes"}
+            or (tasks and tasks[0] != record["task"]) or not isinstance(record["baseline"], dict)
+            or "ablation" in record["baseline"] or "algorithm" not in record["baseline"]):
+        raise ConfigError("03 §5.1：消融基线、任务或字段不完整")
+    before = native(record["baseline"], None, tasks).settings.effective()
+    if recipe_sha256(before) != record["base_sha256"]:
+        raise ConfigError("03 §5.1：基线摘要不符")
+
+    def flatten(data, prefix=""):
+        for key, value in data.items():
+            name = prefix + key
+            if isinstance(value, dict):
+                yield from flatten(value, name + ".")
+            else:
+                yield name, value
+
+    left, right = dict(flatten(before)), dict(flatten(effective))
+    diff = {key: dict(before=left.get(key), after=right.get(key), added=key not in left, removed=key not in right)
+            for key in left.keys() | right.keys() if left.get(key) != right.get(key) or
+            type(left.get(key)) is not type(right.get(key))}
+    if not diff or recipe_sha256(diff) != recipe_sha256(record["changes"]):
+        raise ConfigError("03 §5.1：消融实际变化超出登记因素")
+
+
 def native(payload, path, tasks):
     from model.catalog import registry
     from model.config import parse_recipe
 
-    if set(payload) - {"algorithm", "name", "model", "pretrain", "finetune", "inference", "note"}:
+    if set(payload) - {"algorithm", "name", "model", "pretrain", "finetune", "inference", "note", "ablation"}:
         raise ConfigError("03 §5：原生配方含未知字段或混入旧训练参数")
     if any(not isinstance(payload.get(key, ""), str) for key in ("name", "note")):
         raise ConfigError("03 §5：名称与备注必须是字符串")
@@ -131,11 +159,11 @@ def native(payload, path, tasks):
         if "pooling" in payload.get("model", {}) and model.pooling != spec.pooling:
             raise ConfigError("03 §5：算法池化与配方冲突")
         model = replace(model, pooling=spec.pooling)
-    pre = strict(Pretrain, {"objective": spec.history, **p}) if enabled else None
+    pre = strict(spec.pretrain_schema or Pretrain, {"objective": spec.history, **p}) if enabled else None
     f = payload.get("finetune", {})
     if not isinstance(f, dict):
         raise ConfigError("03 §5：微调参数须为对象")
-    ft = strict(Finetune, {"objective": spec.objective, **f})
+    ft = strict(spec.finetune_schema or Finetune, {"objective": spec.objective, **f})
     if ((spec.objective != "bce" and ft.objective != spec.objective)
             or (pre and spec.history != "distribution" and pre.objective != spec.history)):
         raise ConfigError("03 §5：算法目标与配方冲突")
@@ -146,6 +174,8 @@ def native(payload, path, tasks):
     staged = layout.get("pwm_backbone") in ("next_full", "next_sft_random")
     if isinstance(model, Next) and ft.initialization == "upstream":
         raise ConfigError("01 §9：NEXT 禁止外部继承")
+    if ft.body_lr_scale != 1 and ft.freeze_epochs == ft.epochs:
+        raise ConfigError("03 §5：全程冻结的主干不能设置差异学习率")
     if isinstance(model, Baseline):
         layout["dropout"] = ft.dropout
     train = dict(epochs=ft.epochs, batch_size=ft.batch_size, lr=ft.lr, weight_decay=ft.weight_decay,
@@ -155,8 +185,10 @@ def native(payload, path, tasks):
         train.update(pretrain_epochs=pre.epochs if pre else 0, pretrain_lr=pre.lr if pre else 3e-4,
                      history_aux=ft.history_aux)
     base = parse_recipe(dict(name=payload.get("name", spec.name), model=layout, train=train), path=path, tasks=tasks)
-    return replace(base, raw=payload, sha256=recipe_sha256(payload),
-                   settings=Settings(spec, model, pre, ft, staged))
+    settings = Settings(spec, model, pre, ft, staged)
+    if "ablation" in payload:
+        check_ablation(payload["ablation"], settings.effective(), tasks)
+    return replace(base, raw=payload, sha256=recipe_sha256(payload), settings=settings)
 
 
 def legacy(model: ModelConfig, cfg: TrainConfig):

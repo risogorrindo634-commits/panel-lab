@@ -446,10 +446,9 @@ def evaluate(
 
 def epoch_lr(cfg: TrainConfig, epoch: int) -> float:
     """固定轮次退火。首轮取原学习率，末轮取十分之一，不依赖验证表现。"""
-    if not cfg.cosine_decay or cfg.epochs == 1:
-        return cfg.lr
-    phase = math.pi * (epoch - 1) / (cfg.epochs - 1)
-    return cfg.lr * (0.55 + 0.45 * math.cos(phase))
+    from model.algorithm_config import Schedule
+    from model.pipeline import rate
+    return rate(Schedule(lr=cfg.lr, epochs=cfg.epochs, scheduler="cosine" if cfg.cosine_decay else "constant"), epoch)
 
 
 class _ParameterEMA:
@@ -502,7 +501,7 @@ def train_epochs(
     history: list[EpochMetrics] = []
     for epoch in range(1, cfg.epochs + 1):
         started = time.perf_counter()
-        flow.epoch(model, optimizer, Stage.FINETUNE, epoch)
+        ctx = flow.epoch(model, optimizer, Stage.FINETUNE, epoch)
         extra_history = None
         prior_updates = ema.updates if ema is not None else 0
         total, main_total, n_total = 0.0, 0.0, 0.0
@@ -520,8 +519,7 @@ def train_epochs(
                     pairs = step.pairs.long()
                     history_pairs = pairs if history_pairs is None else history_pairs + pairs
                 if n > 0:
-                    loss.backward()
-                    optimizer.step()
+                    flow.update(optimizer, step, ctx)
                     if ema is not None:
                         ema.record(n)
                 total += float(loss.item()) * n

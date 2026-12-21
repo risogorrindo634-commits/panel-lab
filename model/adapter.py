@@ -60,5 +60,6 @@ def routing_summary(model, reader, device):
         gates = model.moe.weights(batch.numeric, batch.present).cpu().numpy()
         values.append(gates[batch.pad_mask.cpu().numpy() > 0])
     scores = np.concatenate(values)
+    winners = scores.argmax(1)
     return dict(n_users=len(scores), mean=scores.mean(0).tolist(), std=scores.std(0).tolist(),
-                top_count=np.bincount(scores.argmax(1), minlength=scores.shape[1]).tolist())
+                top_count=[int((winners == i).sum()) for i in range(scores.shape[1])])

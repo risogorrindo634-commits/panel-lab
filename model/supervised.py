@@ -65,7 +65,9 @@ def supervised(model, batch, ctx, cfg):
         logits = model(batch._replace(label=None))
         loss, n = masked_bce(logits, batch)
         main = loss.detach()
-        if ctx.settings.finetune.objective == "focal":
+        if ctx.settings.spec.loss:
+            loss, n = ctx.settings.spec.loss(logits, batch)
+        elif ctx.settings.finetune.objective == "focal":
             loss, n = focal(logits, batch)
     if n > 0 and cfg.forecast_weight:
         if cfg.forecast_target == "log_change":

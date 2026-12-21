@@ -195,3 +195,89 @@ def test_anonymous_batches_and_no_plugin_io():
     assert forbidden("import pandas as pd\npd.read_parquet(source)")
     for name in modules + ["catalog", "supervised"]:
         assert not forbidden((ROOT/"model"/(name+".py")).read_text())
+
+
+def test_frozen_overlay_rechecked_and_duplicate_keys(tmp_path):
+    data = spec("next")
+    arm = preview(data, "primary", spec("overlays/tokenizer"))["recipe"]
+    arm["finetune"]["batch_size"] *= 2
+    with pytest.raises(ConfigError, match="登记因素"):
+        preview(arm, "primary")
+    path = tmp_path/"bad.json"
+    path.write_text('{"algorithm": {}, "algorithm": {}}')
+    with pytest.raises(ConfigError, match="重复"):
+        load_recipe(path)
+
+
+def test_custom_stages_share_the_same_platform():
+    """替换整网与目标，故意使用没有 mix、body、head 的模块。"""
+    from model.algorithm import Step
+    from model.columns import ColumnPlan
+    from model.objectives import masked_bce
+
+    def factory(ctx, layout, cfg):
+        return torch.nn.Linear(layout.columns.n_numeric, 1)
+
+    def transform(x, ctx):
+        assert x.label is None and not hasattr(x, "user_id")
+        return x._replace(numeric=x.numeric * 2)
+
+    def pre(model, x, ctx):
+        assert x.label is None
+        loss = model(x.numeric).square().mean()
+        return Step(loss, x.batch_size, loss.detach())
+
+    def predict_step(model, x, ctx):
+        assert x.label is None
+        return model(x.numeric[:, -1]).squeeze(-1)
+
+    def fine(model, x, ctx):
+        loss, count = masked_bce(predict_step(model, x._replace(label=None), ctx), x)
+        return Step(loss, count, loss.detach())
+
+    recipe = parse_recipe(spec("baseline"), path=None)
+    sample = parse_recipe(spec("next"), path=None)
+    custom = replace(recipe.settings.spec, name="tiny", stages=tuple(Stage), factory=factory,
+                     pretrain_step=pre, finetune_step=fine, transform=transform,
+                     prediction_step=predict_step, inference_factory=factory)
+    settings = replace(recipe.settings, spec=custom, pretrain=sample.settings.pretrain,
+                       finetune=replace(recipe.settings.finetune, initialization="pretrained"))
+    flow = Pipeline.resolve(replace(recipe, settings=settings))
+    plan = ColumnPlan(numeric=("a", "b"), numeric_group_ids=(0, 0), n_periods=3)
+    model = flow.build(plan, "合成")
+    x = Batch(torch.ones(2, 3, 2), None, None, None, torch.ones(2, 3, 1), None, None, torch.ones(2))
+
+    class Stream:
+        task = split = None
+        n_users = 2
+
+        def __iter__(self):
+            from model.batch import TensorBatch
+            import numpy as np
+            yield TensorBatch(np.array(["a", "b"]), x.numeric.numpy(), np.empty((2,3,0)),
+                              np.empty((2,3,0)), np.empty((2,3,0)), x.present.numpy(),
+                              np.empty((2,0)), np.empty((2,0)), None, x.pad_mask.numpy())
+
+    assert flow.pretrain(model, Stream(), torch.device("cpu"))[0]["updates"] == 1
+    model, _ = flow.transition(model)
+    opt = flow.start(model, Stage.FINETUNE)
+    ctx = flow.epoch(model, opt, Stage.FINETUNE, 1)
+    flow.update(opt, flow.step(model, x._replace(label=torch.tensor([1., 0.])), 1), ctx)
+    other = flow.build(plan, "合成", inference=True)
+    other.load_state_dict(model.state_dict())
+    torch.testing.assert_close(flow.predict(other, x), model(2*x.numeric[:, -1]).flatten())
+
+
+def test_differential_rates_and_pretrain_boundary():
+    from model.columns import ColumnPlan
+    from types import SimpleNamespace
+    data = spec("next")
+    data["finetune"].update(body_lr_scale=.25, scheduler="cosine", optimizer="adam")
+    flow = Pipeline.resolve(parse_recipe(data, path=None))
+    plan = ColumnPlan(numeric=("a", "b"), numeric_group_ids=(0, 0), n_periods=3)
+    model = flow.build(plan, "合成")
+    opt = flow.start(model, Stage.FINETUNE)
+    flow.epoch(model, opt, Stage.FINETUNE, 2)
+    assert sorted(set(g["lr"] for g in opt.param_groups)) == pytest.approx([2.5e-6, 1e-5])
+    with pytest.raises(TrainError, match="无标签"):
+        flow.pretrain(model, SimpleNamespace(task="primary", split="train"), torch.device("cpu"))

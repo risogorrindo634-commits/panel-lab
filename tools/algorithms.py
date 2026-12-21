@@ -8,14 +8,14 @@ from model.algorithm_config import Finetune, Next, Pretrain, legacy, schema
 from model.catalog import registry
 from model.config import ConfigError, parse_recipe, recipe_payload, recipe_sha256
 from rsi.overlay import freeze, merge
-from rsi.schema import read, require
+from rsi.schema import read, require, save
 
 
 def capabilities(spec):
     nxt = spec.config_schema is Next
-    stages = dict(finetune=schema(Finetune), inference={"predictor": ["default"]})
+    stages = dict(finetune=schema(spec.finetune_schema or Finetune), inference={"predictor": ["default"]})
     if Stage.PRETRAIN in spec.stages:
-        stages["pretrain"] = schema(Pretrain)
+        stages["pretrain"] = schema(spec.pretrain_schema or Pretrain)
         if spec.history != "distribution":
             stages["pretrain"]["objective"].update(default=spec.history, choices=[spec.history])
     else:
@@ -54,8 +54,14 @@ def preview(payload, task, overlay=None):
     else:
         require(isinstance(overlay, dict) and set(overlay) == {"base_sha256", "factors", "patch"}
                 and overlay["base_sha256"] == recipe_sha256(before), "03 §5.1：基线摘要或覆盖字段不符")
+        baseline = payload
         payload = merge(payload, overlay["patch"])
         result = freeze(before, inspect(payload, task), overlay["factors"])
+        if "algorithm" in payload:
+            require("ablation" not in payload, "03 §5.1：禁止改写或嵌套已冻结消融")
+            payload["ablation"] = dict(task=task, baseline=baseline, base_sha256=overlay["base_sha256"],
+                                       changes=result["changes"])
+            inspect(payload, task)
     return dict(**result, task=task, recipe=payload, recipe_sha256=recipe_sha256(payload),
                 execution_authorized=False)
 
@@ -65,13 +71,17 @@ def main():
     parser.add_argument("--recipe", type=Path)
     parser.add_argument("--task")
     parser.add_argument("--overlay", type=Path)
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     try:
         if args.recipe:
             if not args.task:
                 raise ConfigError("01 §8：预检需指定主任务")
             result = preview(recipe_payload(args.recipe), args.task, read(args.overlay) if args.overlay else None)
-        elif args.overlay or args.task:
+            if args.out:
+                save(args.out / "plan.json", result)
+                save(args.out / "recipe.json", result["recipe"])
+        elif args.overlay or args.task or args.out:
             raise ConfigError("03 §5：缺少基线配方")
         else:
             result = dict(algorithms=[capabilities(s) for s in registry()])
