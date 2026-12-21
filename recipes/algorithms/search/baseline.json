@@ -1,0 +1,9 @@
+{
+  "base_sha256": "030802906898ca7c38da9cd755fe3a7e3e19c8634fdc679f0bcbc1fa1d4db3ea",
+  "axes": [
+    ["finetune.objective", ["bce", "focal"]],
+    ["model.pooling", ["default", "last"]],
+    ["finetune.lr", [0.0001, 0.0003]],
+    ["finetune.optimizer", ["adamw", "adam"]]
+  ]
+}

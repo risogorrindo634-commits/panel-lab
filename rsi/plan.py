@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import subprocess
 
-from rsi import priors, progress, pwm
+from rsi import native, priors, progress, pwm
 from rsi.dag_ledger import Journal, plan_hash
 from rsi.guard import SOURCE, argv, code_digest, development, panel_spec
 from rsi.policy import SEEDS
@@ -13,7 +13,7 @@ from rsi.propose import baseline, candidate, propose
 from rsi.schema import TARGET_CONTRACT_SET, canonical, digest, fields, file_hash, identifier, number, plain, read, recipe, require, save, words
 
 
-def validate(card: dict, chosen: dict, control: dict, policy: dict, *, pwm_inputs=None) -> None:
+def validate(card: dict, chosen: dict, control: dict, policy: dict, *, pwm_inputs=None, native_inputs=None) -> None:
     fields(card, "schema_version card_id lineage_id parent_card_ids tier hypothesis recipe controls question "
                  "execution priors_check disclosures factor stop_condition")
     require(card["schema_version"] == "rsi-card-v1" and card["tier"] in ("M", "L"), "04§4：快筛默认关闭")
@@ -28,7 +28,11 @@ def validate(card: dict, chosen: dict, control: dict, policy: dict, *, pwm_input
     words(card["disclosures"])
     priors.validate(card["factor"], card["priors_check"])
     reference = "smoke"
-    if pwm_inputs is not None:
+    if native_inputs is not None:
+        require(pwm_inputs is None and digest([card, chosen, control]) == digest(native_inputs[:3]),
+                "03 §5.1：原生卡片、基线或候选与独立复算不符", "POLICY_BLOCKED")
+        reference = native_inputs[0]["question"]["reference"]
+    elif pwm_inputs is not None:
         # 04 §4：从已检查的源码配方和冻结前的账本独立重建两臂，不能信任卡片自述。
         smoke, history = pwm_inputs
         expected_card, expected_chosen, expected_control = pwm.propose(policy, smoke, history)
@@ -36,7 +40,8 @@ def validate(card: dict, chosen: dict, control: dict, policy: dict, *, pwm_input
                 "03 §5.1：PWM 的反馈分支、卡片或任一配方与登记不一致", "POLICY_BLOCKED")
         reference = expected_card["question"]["reference"]
     else:
-        require(card["lineage_id"] != pwm.LINEAGE and card["factor"] not in pwm.QUESTIONS,
+        require(card["lineage_id"] not in native.LINEAGES and not card["factor"].startswith("native_")
+                and card["lineage_id"] != pwm.LINEAGE and card["factor"] not in pwm.QUESTIONS,
                 "00 §4：PWM 仅可由指定的合成演练提议", "POLICY_BLOCKED")
     require(card["controls"] == dict(baseline_arm=reference, without_change_arm=reference, reuse_best_arm=reference),
             "03§5.1：开发演练的固定对照不符", "POLICY_BLOCKED")
@@ -59,9 +64,12 @@ def validate(card: dict, chosen: dict, control: dict, policy: dict, *, pwm_input
                     timeout_seconds=policy["limits"]["timeout_seconds"], device_cache_mib=0)
     require(digest(card["execution"]) == digest(expected), "02§6.1、03§4.2：设备、种子或资源与计划不一致")
     identifier(card["factor"])
-    recipe(control)
-    recipe(chosen)
-    if pwm_inputs is None:
+    if native_inputs is None:
+        require("algorithm" not in control and "algorithm" not in chosen,
+                "03 §5.1：原生配方须由已登记搜索空间生成", "POLICY_BLOCKED")
+        recipe(control)
+        recipe(chosen)
+    if pwm_inputs is None and native_inputs is None:
         require(digest(candidate(control, card["factor"])) == digest(chosen)
                 and all(obj["model"].get("pwm", "off") == "off" for obj in (chosen, control)),
                 "03§5.1：只允许登记的一项变化，配方或摘要不符", "POLICY_BLOCKED")
@@ -94,22 +102,28 @@ def prepare(runtime, policy, journal, *, card=None, chosen=None, route="default"
     journal.capacity(rows)
     control = baseline(read(runtime.code / "recipes/smoke.json"))
     previous = [r for r in rows if r["event"] == "receipt" and r["code"] == "DONE"]
-    require(route in ("default", "pwm"), "04 §4：未知演练路线", "POLICY_BLOCKED")
+    require(route in ("default", "pwm", *native.ROUTES), "04 §4：未知演练路线", "POLICY_BLOCKED")
     inputs = None
-    if route == "pwm":
+    search = None
+    if route in native.ROUTES:
+        require(card is None and chosen is None, "00 §4：原生演练不接收外部卡或配方", "POLICY_BLOCKED")
+        search = native.propose(runtime, policy, rows, route)
+        card, chosen, control, _ = search
+    elif route == "pwm":
         development(runtime, policy)
         require(card is None and chosen is None, "00 §4：PWM 演练不接收外部卡或配方", "POLICY_BLOCKED")
         inputs = (control, rows)
         card, chosen, control = pwm.propose(policy, *inputs)
     elif card is None:
         card, chosen = propose(policy, control, previous, parent=progress.select_parent(rows, policy))
-    validate(card, chosen, control, policy, pwm_inputs=inputs)
+    validate(card, chosen, control, policy, pwm_inputs=inputs, native_inputs=search)
     require(set(card["parent_card_ids"]) <= {r["card_id"] for r in previous},
             "03§4.2：父卡未成功或不存在", "POLICY_BLOCKED")
     progress.require_open(rows, policy, card["parent_card_ids"])
     root = plain(runtime.work / "inputs")
     if not root.exists():
-        subprocess.run(argv("tools.m9_fixture", "--out", root), cwd=SOURCE, check=True, timeout=120,
+        flags = ["--numeric"] if search else []
+        subprocess.run(argv("tools.m9_fixture", "--out", root, *flags), cwd=SOURCE, check=True, timeout=120,
                        capture_output=True)
     train, evaluation = panels(runtime, policy)
     q = card["question"]
@@ -122,6 +136,8 @@ def prepare(runtime, policy, journal, *, card=None, chosen=None, route="default"
                          "seeds": policy["seeds"], "budget": policy["budget"], "protocol": f"02§6@{TARGET_CONTRACT_SET}",
                          "capability": "synthetic", "source": runtime.identity(),
                          "policy_sha256": digest(policy), "feedback_sha256": [r["sha256"] for r in previous]}}
+    if search:
+        data["manifest"]["native"] = search[3]
     data["plan_sha256"] = plan_hash(data)
     for obj in (chosen, control):
         save(runtime.work / "recipes/auto" / f"{digest(obj)}.json", obj)
@@ -139,21 +155,32 @@ def verify(runtime, policy, plan, *, rows=None) -> dict:
             and digest(read(runtime.ledger / "policies" / (policy["round_id"] + ".json"))) == digest(policy),
             "00§5.1、02§6：代码、策略、问题或卡片发生变化", "PREMISE_FAILED")
     inputs = None
-    if card["lineage_id"] == pwm.LINEAGE:
+    search = None
+    route = native.LINEAGES.get(card["lineage_id"])
+    require(bool(route) == ("native" in plan["manifest"]), "03 §5.1：搜索谱系与计划不匹配")
+    if card["lineage_id"] == pwm.LINEAGE or route:
         development(runtime, policy)
         # 结案端持有账本锁，沿用该快照。其他阶段使用同一账本的校验读取。
         records = Journal(runtime, policy).snapshot() if rows is None else rows
         frozen = [i for i, r in enumerate(records)
                   if r["event"] == "plan" and r["plan_sha256"] == plan["plan_sha256"]]
-        require(len(frozen) == 1, "03 §5.1：PWM 缺少唯一的冻结计划", "PREMISE_FAILED")
+        require(len(frozen) == 1, "03 §5.1：缺少唯一的冻结计划", "PREMISE_FAILED")
         history = records[:frozen[0]]
         require(plan["manifest"]["feedback_sha256"] == [r["sha256"] for r in history if r["event"] == "receipt"]
                 and plan["manifest"]["protocol"] == f"02§6@{TARGET_CONTRACT_SET}"
                 and plan["manifest"]["factor"] == card["factor"]
-                and plan["lineage_id"] == pwm.LINEAGE and plan["parents"] == card["parent_card_ids"],
-                "04 §4：PWM 反馈引用或谱系不符", "PREMISE_FAILED")
-        inputs = (baseline(read(runtime.code / "recipes/smoke.json")), history)
-    validate(card, plan["manifest"]["candidate"], plan["manifest"]["reference"], policy, pwm_inputs=inputs)
+                and plan["lineage_id"] == card["lineage_id"] and plan["parents"] == card["parent_card_ids"],
+                "04 §4：反馈引用或谱系不符", "PREMISE_FAILED")
+        if route:
+            search = native.propose(runtime, policy, history, route)
+            require(digest(search[3]) == digest(plan["manifest"]["native"])
+                    and plan["fingerprint"] == fingerprint(runtime, policy, plan["train"], plan["evaluation"],
+                                                          search[1], search[2]),
+                    "03 §5.1：冻结的搜索范围、版本或因素变化", "PREMISE_FAILED")
+        else:
+            inputs = (baseline(read(runtime.code / "recipes/smoke.json")), history)
+    validate(card, plan["manifest"]["candidate"], plan["manifest"]["reference"], policy,
+             pwm_inputs=inputs, native_inputs=search)
     require(panels(runtime, policy) == (plan["train"], plan["evaluation"]), "01§9：输入视图变更", "PREMISE_FAILED")
     for obj in (plan["manifest"]["candidate"], plan["manifest"]["reference"]):
         path = plain(runtime.work / "recipes/auto" / f"{digest(obj)}.json")

@@ -10,7 +10,7 @@ import sys
 from rsi import guard, priors, windows
 from rsi.policy import SEEDS
 from rsi.recorded import bounded, training_choice, valid_hash
-from rsi.schema import TARGET_CONTRACT_SET, Blocked, canonical, digest, fields, identifier, number, plain, read, recipe, require, save
+from rsi.schema import TARGET_CONTRACT_SET, Blocked, canonical, digest, fields, identifier, number, plain, read, legacy_recipe as recipe, require, save
 
 
 # 04§1：科研目标从问题登记进入比较，不能由 06 的经验值替换。

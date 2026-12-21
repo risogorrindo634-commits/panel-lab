@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from rsi import canary, decide, guard, judge, plan, policy, rehearse, runner, seal, views
+from rsi import canary, decide, guard, judge, native, plan, policy, rehearse, runner, seal, views
 from rsi.dag_ledger import Journal, outstanding, remaining, totals
 from rsi.schema import Blocked, canonical, identifier, plain, read, require
 
@@ -26,6 +26,8 @@ def parser() -> argparse.ArgumentParser:
         cmd.add_argument("--round-id", help="仅常设预算可指定新轮次，沿用原策略及共享账本")
         cmd.add_argument("--work-root", type=Path, help="单轮必填，常设预算默认用策略目录下的 work")
         cmd.add_argument("--ledger-root", type=Path, help="单轮必填，常设预算固定用策略目录下的 records")
+        if key in ("plan", "round"):
+            cmd.add_argument("--route", choices=("default", *native.ROUTES), default="default")
         if key == "round":
             cmd.add_argument("--steps", type=int, choices=(1, 2), default=1, help="受监督的合成演练步数")
             cmd.add_argument("--dry-run", action="store_true", help="只验证金丝雀和冻结计划，不训练实验臂")
@@ -40,8 +42,8 @@ def parser() -> argparse.ArgumentParser:
         drill.add_argument("--base", type=Path, required=True, help="代码目录之外的空目录或新目录")
         if name == "drill":
             drill.add_argument("--steps", type=int, choices=(1, 2), default=2)
-            drill.add_argument("--route", choices=("default", "pwm"), default="default",
-                               help="PWM 仅可选受监督的 CPU 合成演练，最多两张卡")
+            drill.add_argument("--route", choices=("default", "pwm", *native.ROUTES), default="default",
+                               help="原生或 PWM 受监督 CPU 合成演练。每次至多两张实验卡")
         drill.add_argument("--policy", type=Path, default=guard.SOURCE / "rsi" / "policy.example.json")
         drill.add_argument("--code-root", type=Path, default=guard.SOURCE)
     return root
@@ -170,9 +172,9 @@ def _dispatch(args, runtime, journal):
         require(bool(args.card) == bool(args.recipe), "03§5.1：请同时提供卡片和配方")
         card = read(plain(args.card)) if args.card else None
         chosen = read(plain(args.recipe)) if args.recipe else None
-        return _frozen(plan.prepare(runtime, settings, journal, card=card, chosen=chosen))
+        return _frozen(plan.prepare(runtime, settings, journal, card=card, chosen=chosen, route=args.route))
     if command == "round" and args.dry_run:
-        frozen = plan.prepare(runtime, settings, journal)
+        frozen = plan.prepare(runtime, settings, journal, route=args.route)
         journal.log("dry_run", **_frozen(frozen), launched=False)
         return {**_frozen(frozen), "status": "planned", "launched_trials": 0}
     if command == "run":

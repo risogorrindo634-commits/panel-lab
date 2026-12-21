@@ -34,7 +34,7 @@ def _predictions(panel, dest: Path) -> None:
             (root / "train_report.json").write_text(json.dumps(report), encoding="utf-8")
 
 
-def prepare(dest: Path, *, canary: bool = False, examples: bool = False) -> None:
+def prepare(dest: Path, *, canary: bool = False, examples: bool = False, numeric: bool = False) -> None:
     dest.mkdir(mode=0o700, parents=True, exist_ok=False)
     if canary:
         panel = make_panel(SynthConfig(n_users=480, anchor="A01", feature_start=4,
@@ -57,8 +57,10 @@ def prepare(dest: Path, *, canary: bool = False, examples: bool = False) -> None
     for i in range(3):
         anchor = f"A0{i}"
         # 固定 A00 标签可用期为 15。A01、A02 的预测时点分别是 15、19。
+        # NEXT 只接收纯数值。生成时确定布局，不能把已有面板的其他列静默丢掉。
+        layout = dict(n_enum=0, n_hist=0, n_static_numeric=0, n_static_enum=0) if numeric else {}
         panel = make_panel(SynthConfig(n_users=480, anchor=anchor, feature_start=i * 4,
-                                      label_signal=0.95, seed=120 + i))
+                                      label_signal=0.95, seed=120 + i, **layout))
         full = dest / "synthetic" / anchor
         panel.write(full)
         export_view(full, dest / "views" / anchor, training=i == 0)
@@ -75,6 +77,7 @@ def main(argv=None):
     selection.add_argument("--out", type=Path)
     selection.add_argument("--check-cpu", action="store_true", help="03§4：检查模型实际会选择的设备")
     sample = parser.add_mutually_exclusive_group()
+    sample.add_argument("--numeric", action="store_true", help="仅生成没有静态列、枚举和历史标签的数值视图")
     sample.add_argument("--canary", action="store_true")
     sample.add_argument("--examples", action="store_true", help="M9：只构造两个开发期的固定算例")
     args = parser.parse_args(argv)
@@ -85,7 +88,7 @@ def main(argv=None):
         if resolve_device(1).type != "cpu":
             parser.error("03§4.2：CPU 合成演练须使用纯 CPU 环境，当前模型会选用加速器")
         return
-    prepare(args.out, canary=args.canary, examples=args.examples)
+    prepare(args.out, canary=args.canary, examples=args.examples, numeric=args.numeric)
 
 
 if __name__ == "__main__":

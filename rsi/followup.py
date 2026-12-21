@@ -12,7 +12,7 @@ import sys
 from rsi import decide, first_round, followup_study, guard, notes, priors, space
 from rsi.recorded import valid_hash
 from rsi.space import WEEK_TARGETS
-from rsi.schema import Blocked, canonical, digest, identifier, plain, recipe, require, save
+from rsi.schema import Blocked, canonical, digest, identifier, plain, legacy_recipe as recipe, require, save
 
 
 def _experiments(matrix, route):
