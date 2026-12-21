@@ -76,6 +76,7 @@ def advance(code, spec, work, exchange):
 
     第三个参数区分首次提交和查询。恢复只允许查询同一请求，不能重试已失败或去向不明的任务。
     上游进入终态前不下发微调。微调之间互不等待，推理必须引用本路的微调产物。
+    任一路失败就停止新派发。还有在途请求时继续返回 waiting，全部核清后再返回 failed。
     """
     work, code = plain(work), plain(code)
     guard.disjoint(code, work)
@@ -90,11 +91,30 @@ def advance(code, spec, work, exchange):
         os.close(fd)
 
 
+def _issued(work, targets):
+    """先确认已发请求和父结果还在，不能把丢失请求当成一次新的训练机会。"""
+    parents = {"export": None}
+    for key in targets:
+        parents["sft-" + key] = "export"
+        parents["predict-" + key] = "sft-" + key
+    issued = set()
+    for name, parent in parents.items():
+        path = plain(work / name)
+        if path.exists():
+            require(plain(path / "request.json").is_file(), "03 §4.2：恢复时缺少原始执行请求")
+            if parent:
+                require(parent in issued and plain(work / parent / "result.json").is_file(),
+                        "03 §4.2：下游执行请求缺少父结果")
+            issued.add(name)
+    return issued
+
+
 def _advance(code, spec, work, exchange):
     require(not any(work.iterdir()) or plain(work / "plan.json").is_file(),
             "03 §4.2：恢复时缺少原始下游计划")
     plan = _plan(code, spec)
     handoff._publish(work / "plan.json", plan)
+    issued = _issued(work, plan["targets"])
     completed, waiting, failed = {}, [], []
 
     def visit(name, task, recipe, prior=None):
@@ -106,13 +126,14 @@ def _advance(code, spec, work, exchange):
                        source_sha256=file_hash(parent_dir / "access_log.json") if parent_dir else None,
                        recipe_sha256=digest(recipe) if recipe else None, execution_authorized=False)
         config = path / "recipe.json" if recipe else None
-        if config:
-            handoff._publish(config, recipe)
         output = plain(path / "result.json")
         pending = plain(path / "request.json")
-        fresh = not pending.exists()
-        require(not (fresh and output.exists()), "03 §4.2：旧结果对应的请求丢失")
+        fresh = name not in issued
+        require(pending.exists() == (name in issued) and not (fresh and output.exists()),
+                "03 §4.2：推进过程中请求记录发生变化")
         handoff._publish(pending, request)
+        if config:
+            handoff._publish(config, recipe)
         require(guard.code_digest(code) == plan["source"], "00 §5.1：目标版本在交接前变化")
         result = exchange(request, config, fresh, parent_dir)
         if result is None:
@@ -137,13 +158,19 @@ def _advance(code, spec, work, exchange):
     if upstream:
         bound = transfer.downstream(upstream[0], spec["targets"], code=code)
         handoff._publish(work / "dependencies.json", bound)
-        for name, target in sorted(bound["recipients"].items()):
-            if failed:
-                break
-            fine = visit("sft-" + name, target["task"], target["recipe"], upstream)
-            if fine:
-                visit("predict-" + name, target["task"], None, fine)
+        # 03 §4.2。先查完所有已发请求再下发。按名称边查边发会漏掉排在失败分支
+        # 后面的在途结算，也可能在读到失败前给前面的成功分支多发一次推理。
+        ready = {}
+        for replay in (True, False):
+            for name, target in sorted(bound["recipients"].items()):
+                if failed and not replay:
+                    break
+                fine, predict = "sft-" + name, "predict-" + name
+                if (fine in issued) == replay:
+                    ready[name] = visit(fine, target["task"], target["recipe"], upstream)
+                if ready.get(name) and (predict in issued) == replay:
+                    visit(predict, target["task"], None, ready[name])
     require(guard.code_digest(code) == plan["source"], "00 §5.1：处理期间目标版本变化")
-    return dict(state="failed" if failed else "waiting" if waiting else "complete",
+    return dict(state="waiting" if waiting else "failed" if failed else "complete",
                 completed=completed, failed=failed, waiting=waiting,
                 registrable=False, promoted=False, execution_authorized=False)
