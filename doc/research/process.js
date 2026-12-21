@@ -11,9 +11,9 @@ const workLabels={
 }
 const workNeeds={
  prior_transfer:'逐窗核对预训练、微调、留出推理和全部配对。任一项异常退出就只核账，不用残缺结果决定方向。',
- signed_feedback:'检查中断恢复是否产生重复请求，并用签名回执核对下一批实际选择。',
- paired_rate:'只看单窗完整结果。若 NX 和随机对照 NR 的各个种子在 AUC、AP 上都落后原监督版 NJ，单独预检微调学习率。草案未入队。',
- linked_tasks:'每个微调任务独立验收，推理只使用对应任务的微调结果。',
+ signed_feedback:'已核验首窗重放，未重复派发。三窗查询因故障中止，依赖它的回访分支没有启动。真实数据的条件接续仍待验证。',
+ paired_rate:'已按窗口分别预检微调学习率。当前执行服务只接受原有六种配置，新增配方尚未入队。',
+ linked_tasks:'主任务已跑训练内留出推理。独立推理及多个微调任务复用同一份预训练权重目前只在合成数据上验过。',
  time_limit:'容量测量不计入模型收益。训练、推理和准备开销分开核算。',
  panel_mapping:'接入匿名列、有效期掩码与训练分位数，验证保存重载和缺期。',
  device_probe:'核对单卡耗时、峰值和复现，再交付执行端。',
@@ -80,6 +80,13 @@ function priorSettlement(spec){
  return '<p>'+a('timeline/window-study/'+prior.key,'上批技术中止已核账')+' · 完成 '+q.settled+
   ' 项，失败 '+q.failed+' 项，未派发 '+q.queued+' 项。保留 '+num(q.cost,2)+' 卡时开销，不计入模型结论。</p>'
 }
+// 04 §4。沿用决策回放的成对比较。只完成部分任务时不能提前选优。
+function workResult(item){
+ const {run,q,spec}=item
+ if(!run.verified||run.stop||spec.exclusion||q.started||q.reserved||q.queued||q.failed||
+    !q.settled||q.settled!==run.rows.length)return ''
+ return windowMain(item)
+}
 function processNow(state){
  const item=sysItem()
  if(!item)return '<article class="work-current"><h2>尚无窗口执行快照</h2><p>下方只列工作计划。无法确认实际派发、设备占用或完成情况。</p></article>'
@@ -89,7 +96,7 @@ function processNow(state){
  const note={
   settling:'本批已停止派发新任务。快照中还有 '+q.started+' 项已启动、'+q.reserved+' 项预留待结算。等待原执行端核账，不用部分结果选模型。',
   failed:'核对失败或停止原因，保留原账，不能据此重试。',
-  verified:'先核对下一批现场状态，避免重复派发。此处只看到上一批回传。',
+  verified:'这批执行已结束。后续研究以新批次的执行快照为准。',
   stale:'已超过两个采样间隔或时间异常。下列数字仅代表快照当时，需先核实现场。',
   active:'启动后还要暂存特征、拟合统计量。设备采样只能说明采样时刻的占用和计算情况。',
   waiting:'先核对设备、输入与预留情况。队列有任务不代表卡上已有计算。',
@@ -97,6 +104,7 @@ function processNow(state){
  }
  const stamp0=stamp(run.date)
  const recent=systemMonitor.report(b,spec).latest
+ const ended=stage==='verified'||(stage==='failed'&&run.stop&&!q.started&&!q.reserved)
  const time=systemMonitor.timing(b)
  const box=(title,value,detail)=>`<div><span>${title}</span><strong>${value}</strong><small>${detail.split(' · ').map(x=>'<span>'+safe(x)+'</span>').join(' ')}</small></div>`
  const cells=recent?.seen?Array.from({length:recent.cap},(_,i)=>
@@ -109,15 +117,15 @@ function processNow(state){
   ${item.capacity?'':startedArms(spec,run)}
   ${spec.exclusion?windowMain(item):''}
   <div class="work-stats">
-   ${box('已启动',q.started,`预留 ${q.reserved} · ${run.stop?'未派发':'排队'} ${q.queued}`)}
+   ${box('已启动未结算',q.started,`预留 ${q.reserved} · ${run.stop?'未派发':'排队'} ${q.queued}`)}
    ${box('已结算',`${q.settled+q.failed} / ${run.rows.length}`,`含失败 ${q.failed} · ${num(q.cost,2)} 卡时`)}
-   ${box('采到计算的卡',recent?.seen?`${recent.active} / ${recent.seen}`:'—',recent?.seen?`${sysClock(recent.end)} · 占用 ${recent.own} 张`:'无有效读数')}
+   ${box(ended?'末次采样有计算的卡':'采到计算的卡',recent?.seen?`${recent.active} / ${recent.seen}`:'—',recent?.seen?`${sysClock(recent.end)} · 占用 ${recent.own} 张`:'无有效读数')}
    ${box('训练前准备占比',time?sysFraction(time.before.total,time.total):'—',time?`覆盖 ${time.count} 项 · 平均 ${sysDuration(time.before.mean/1000)}`:'缺少完整计时')}
   </div>
   ${cells?`<div class="work-meter" aria-hidden="true">${cells}</div>
-  <div class="work-key work-legend"><span>本批有计算 ${recent.active}</span><span>占用未采到计算 ${recent.own-recent.active}</span><span>未被本批占用 ${recent.seen-recent.own}</span><span>缺测 ${recent.unseen}</span></div>
-  <small>其他任务可能占卡。未被本批占用或缺测都不能说明设备空闲。</small>`:''}
-  <div class="work-action">${note[stage]}</div>
+  <div class="work-key work-legend"><span>采到本批计算 ${recent.active}</span><span>占用未采到计算 ${recent.own-recent.active}</span><span>未被本批占用 ${recent.seen-recent.own}</span><span>缺测 ${recent.unseen}</span></div>
+  <small>${ended?'仅为本批历史采样，不能说明当前设备占用。':'其他任务可能占卡。未被本批占用或缺测都不能说明设备空闲。'}</small>`:''}
+  <div class="work-action">${workResult(item)||note[stage]}</div>
   ${priorSettlement(spec)}
   <div class="links">${a('timeline/window-study/'+key,'本批实验')}${a('system-monitor/'+key,'设备与分段耗时')}${a('decisions/window-study/'+key,'回传与取舍')}</div>
  </article>`
@@ -150,7 +158,9 @@ function processPage(){
   const [title,why]=workLabels[work]
   return `<article><div class="work-note">${badge(workState[state],state==='blocked'?'warn':'')}<h3>${title}</h3></div>
    <p>${why}</p><small>${workNeeds[needs]}</small>
+   ${work==='native_rounds'?ext(repo+'/blob/main/doc/pwm/yambda-29.md','查看首窗结算与重放'):''}
    ${work==='next_schedule'?ext(repo+'/blob/main/doc/pwm/next-recipe.md','查看配对差值与反例'):''}
+   ${work==='downstream'?ext(repo+'/blob/main/doc/algorithms/checkpoints.md','查看上游权重与推理验证'):''}
     <small class="work-age">登记于 ${stamp(since)}${Date.now()-Date.parse(since)>=86400000?' · 已满一天，需复盘':''}</small></article>`
  }).join('')
  const history=(monitorData?.batches??[]).flatMap((b,i)=>b.progress.verified?[systemCatalog.studies[i]]:[])
@@ -159,7 +169,7 @@ function processPage(){
   ${intro('Panel Lab   /   RSI','研究过程','任务进度来自执行快照，后续顺序来自研究计划。拟执行和工程工作不计入排队。')}
   ${processNow(state)}
   <div class="linehead"><h2>RSI 研究任务 · 待接续 ${state.pending.length} 项</h2><span>计划更新 · ${stamp(workPlan.reviewed)}</span></div>
-  ${state.pending.length?`<ol class="work-list">${workRows(state)}</ol>`:'<p>计划内没有待接续项，需依据回传更新方向。</p>'}
+  ${state.pending.length?`<ol class="work-list">${workRows(state)}</ol>`:'<p>当前没有待接续的实验。下方工作和依赖不计入训练队列。</p>'}
   <div class="linehead"><h2>功能任务 · 进行中 ${workPlan.engineering.length} 项</h2></div><div class="work-grid">${engineering}</div>
   ${history.length?`<div class="linehead"><h2>最近已核验的批次</h2></div><div class="links">${history.join('')}</div>`:''}
   <div class="links">${ext(repo+'/blob/main/doc/research/work-plan.json','研究计划 JSON')}${a('system-monitor','系统监控')}${a('routes/map','研究路径')}</div>

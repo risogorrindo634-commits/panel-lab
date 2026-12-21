@@ -52,6 +52,10 @@ def test_pending_has_no_execution_evidence():
 @pytest.mark.parametrize("case", ["extra", "key", "repeated", "wrong", "link", "timestamp", "stage", "order"])
 def test_deny_unknown_fields_even_with_new_digest(tmp_path, case, monkeypatch):
     data = _plan()
+    # 07 §5.4。已完成的研究会移出当前待办。这里固定合法的未结计划再逐项破坏。
+    data["experiments"] = [dict(scope="yfirst", design="next_full", condition="transfer", version="1.9")]
+    data["engineering"] = [dict(work="next_pretrain", state="checking", needs="prior_transfer",
+                                since=data["reviewed"])]
     row = data["experiments"][0]
     if case == "extra":
         row["started"] = 8
@@ -219,6 +223,8 @@ def test_first_cannot_be_checked_off_by_earlier_studies(tmp_path, monkeypatch):
     doc = _plan()
     item = dict(design="next_full", scope="yfirst", condition="transfer", version="1.9")
     doc["experiments"] = [item]
+    doc["engineering"] = [dict(work="next_pretrain", state="checking", needs="prior_transfer",
+                               since=doc["reviewed"])]
     raw = pages.encode(doc)
     (tmp_path / "work-plan.json").write_bytes(raw)
     monkeypatch.setattr(queue, "PLAN", pages.digest(raw))
