@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "tasks": [
+    {
+      "dataset": "yambda_5b",
+      "task": "new_like_4w",
+      "version": 1,
+      "title": "新表达喜欢",
+      "role": "首选",
+      "weeks": 4,
+      "population": "最近四周有效收听至少 20 次，十二周内无喜欢动作。",
+      "positive": "至少标记喜欢一次，之后撤销仍算发生过。",
+      "caution": "检验能否学到主动表态。按动作时间统计，撤销本身不算，核实事件时点。"
+    },
+    {
+      "dataset": "yambda_5b",
+      "task": "reactivate_2w",
+      "version": 1,
+      "title": "沉默后回流",
+      "role": "首选",
+      "weeks": 2,
+      "population": "最近四周没有有效收听，此前四周有至少 20 次。",
+      "positive": "至少有一次有效收听。",
+      "caution": "覆盖主任务排除的人群。须按历史建立清单，保留未来完全没有记录的用户。"
+    },
+    {
+      "dataset": "yambda_5b",
+      "task": "organic_start_1w",
+      "version": 1,
+      "title": "开始自主收听",
+      "role": "候选",
+      "weeks": 1,
+      "population": "最近四周有效收听至少 20 次，其中自主收听为零。",
+      "positive": "有一次或更多标为自主来源的有效收听。",
+      "caution": "区分收听来源。须在同一条事件上核对有效收听和来源，不从周平均比例推算。"
+    },
+    {
+      "dataset": "yambda_5b",
+      "task": "new_pair_1w",
+      "version": 1,
+      "title": "接触新歌曲",
+      "role": "跨域对照",
+      "weeks": 1,
+      "population": "最近四周至少有一条用户与歌曲的首次收听记录。",
+      "positive": "至少首次收听一首曲目，不限播放比例。",
+      "caution": "按完整可见前缀去重。与新视频接触配对研究，不能据此断言用户喜欢这首歌。"
+    },
+    {
+      "dataset": "yambda_5b",
+      "task": "silent_4w",
+      "version": 1,
+      "title": "四周完全沉默",
+      "role": "诊断",
+      "weeks": 4,
+      "population": "最近四周有效收听至少 20 次。",
+      "positive": "没有有效收听。",
+      "caution": "它是活跃衰减的子集。用于检查稀少正例，不能单独证明跨任务泛化。"
+    },
+    {
+      "dataset": "vk_lsvd",
+      "task": "new_pair_1w",
+      "version": 1,
+      "title": "接触新视频",
+      "role": "首选",
+      "weeks": 1,
+      "population": "最近四周至少有一条用户与视频的首次交互记录。",
+      "positive": "至少出现一对新的用户与视频配对。",
+      "caution": "只用首次出现周。核实去重、覆盖与入样规则，排除累计时长和事后反馈及其派生量。"
+    },
+    {
+      "dataset": "vk_lsvd",
+      "task": "known_author_1w",
+      "version": 1,
+      "title": "再看熟悉作者",
+      "role": "待核时点",
+      "weeks": 1,
+      "population": "最近四周有新配对，十二周内接触过至少两位作者。",
+      "positive": "至少接触一条此前未接触过、且作者在过去十二周出现过的视频。",
+      "caution": "衡量作者层面的重复接触。核实视频与作者映射在当时已知，映射不完整时不能推定没有。"
+    },
+    {
+      "dataset": "vk_lsvd",
+      "task": "new_share_4w",
+      "version": 1,
+      "title": "首次出现分享",
+      "role": "待核时点",
+      "weeks": 4,
+      "population": "最近四周有新配对，十二周内没有分享动作。",
+      "positive": "至少发生一次分享动作。",
+      "caution": "检验主动传播。必须知道动作发生周，首次曝光周不能代替分享周。"
+    }
+  ]
+}
