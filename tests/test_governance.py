@@ -1,9 +1,8 @@
-"""00§4、§5.2：审计身份、回执和管理员一次性设置。只用内存与替身，不访问 GitHub。"""
+"""00§4、§5.2：外网代码分级、负责人操作和管理员一次性设置。只用内存与替身，不访问 GitHub。"""
 
 import json
 import os
 from pathlib import Path
-import runpy
 import shutil
 import subprocess
 import textwrap
@@ -13,37 +12,16 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 GITHUB = ROOT / ".github"
-verdict = runpy.run_path(str(GITHUB / "audit_receipt.py"))["verdict"]
-CONTEXT = "m9-full/7/" + "a"*40
-
-
-def mark(state="success", *, actor=51, context=CONTEXT, fingerprint="b"*64):
-    return dict(state=state, creator=dict(id=actor), context=context, description="sha256:"+fingerprint)
-
-
-@pytest.mark.parametrize("identity, rows, expected", [
-    ("", [mark()], "pending"),
-    ("51", [], "pending"),
-    ("51", [mark(actor=7)], "pending"),
-    ("51", [mark(context="m9-full/8/"+"a"*40)], "pending"),
-    ("51", [mark(context="m9-full/7/"+"c"*40)], "pending"),
-    ("7", [mark(actor=7)], "failure"),
-    ("51", [mark(fingerprint="")], "failure"),
-    ("51", [mark(),mark("failure")], "failure"),
-    ("51", [mark("error")], "failure"),
-    ("51", [mark(),mark(fingerprint="d"*64)], "failure"),
-    ("51", [mark("pending"),mark()], "pending"),
-    ("51", [mark(),mark("pending")], "success"),
-    ("51", [mark(actor=7),mark(),mark()], "success"),
-])
-def test_audit_result(identity, rows, expected):
-    assert verdict("7",identity,CONTEXT,[rows[:1],rows[1:]]) == expected
 
 
 def test_no_github_review_grant():
     flow = (GITHUB/"workflows/audit.yml").read_text()
     assert "pull-requests: write" not in flow and "APPROVE" not in flow
-    assert "context=audit-v2" in flow and "m9-full/$PR/$BASE_SHA" in flow
+    assert "context=audit-v2" in flow and "m9-full/" not in flow
+    assert "PANEL_AUDITOR_ID" not in flow and "  status:" not in flow
+    assert "github.event.repository.owner.id" in flow and "github.event.sender.id" in flow
+    assert "github.event.action" in flow and "ready_for_review" in flow
+    assert "pull_request_review" not in flow and "issues: write" not in flow
     assert ".base.sha == env.BASE_SHA" in flow and ".head.sha == env.HEAD_SHA" in flow
     assert 'git merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA"' in flow
 
@@ -107,38 +85,44 @@ esac
 
 
 @pytest.mark.parametrize("level,case,expected", [
-    ("ordinary","none","success"), ("equivalent","ok","success"), ("protected","none","pending"),
-    ("equivalent","none","failure"), ("equivalent","cancelled","failure"), ("equivalent","failure","failure"),
-    ("protected","ok","success"), ("protected","wrong","pending"), ("protected","refused","failure"),
-    ("version","ok","failure"), ("owner","ok","failure"), ("ordinary","old",None),
-    ("protected","draft",None), ("equivalent","moved",None),
+    ("ordinary", "none", "success"), ("equivalent", "ok", "success"),
+    ("equivalent", "none", "failure"), ("equivalent", "cancelled", "failure"),
+    ("equivalent", "failure", "failure"), ("version", "ok", "failure"), ("other", "ok", "failure"),
+    ("ordinary", "old", None), ("protected", "draft", None), ("equivalent", "moved", None),
+    ("owner", "closed", None), ("protected", "pr", None), ("protected", "target", None),
+    *((level, case, "success" if case == "ok" else "pending")
+      for level in ("owner", "protected") for case in
+      ("ok", "opened", "reopened", "synchronize", "sender", "actor", "missing", "organization",
+       "bot", "again", "dispatch", "zero")),
 ])
 def test_workflow_status(tmp_path, level, case, expected):
-    # 从实际工作流取发布状态的步骤。服务的结果只对目标基线、PR 和当前头提交有效。
+    # 从实际工作流取写入步骤。只核对当前 PR 的可信事件，不发出任何真实请求。
     flow = (GITHUB/"workflows/audit.yml").read_text()
     step = textwrap.dedent(flow.rsplit("        run: |\n", 1)[1])
-    if not all(shutil.which(tool) for tool in ("bash", "jq", "python3")):
-        assert "case" in step and "audit_receipt.py" in step and ".draft | not" in step
+    if not all(shutil.which(tool) for tool in ("bash", "jq")):
+        assert "case" in step and "ready_for_review" in step and ".draft | not" in step
         return
     base, head = "a"*40, "b"*40
-    pull = dict(state="open",draft=case=="draft",user=dict(id=7),
-                base=dict(ref="main",sha="c"*40 if case=="moved" else base),
-                head=dict(sha="d"*40 if case=="old" else head))
+    pull = dict(state="closed" if case == "closed" else "open", number=8 if case == "pr" else 7,
+                draft=case == "draft", user=dict(id=7),
+                base=dict(ref="other" if case == "target" else "main", sha="c"*40 if case == "moved" else base),
+                head=dict(sha="d"*40 if case == "old" else head))
     (tmp_path/"pr").write_text(json.dumps(pull))
-    receipt = mark("failure" if case=="refused" else "success",actor=8 if case=="wrong" else 51)
-    (tmp_path/"pages").write_text(json.dumps([[], [receipt]] if case!="none" else [[]]))
+    owner = "" if case == "missing" else "0" if case == "zero" else "51"
     env = _fake_cli(tmp_path, r"""
 case "$2" in
   repos/test/repo/pulls/7) cat "$STUB/pr" ;;
-  --paginate)
-    test "$3" = --slurp
-    test "$4" = "repos/test/repo/commits/$HEAD_SHA/statuses?per_page=100"
-    cat "$STUB/pages" ;;
   repos/test/repo/statuses/"$HEAD_SHA") echo "$@" > "$STUB/status" ;;
   *) exit 3 ;;
 esac
-""",GITHUB_REPOSITORY="test/repo",PR="7",BASE_SHA=base,HEAD_SHA=head,LEVEL=level,AUDITOR="51",
-    EXAMPLES="success" if case=="ok" else case)
+""", GITHUB_REPOSITORY="test/repo", PR="7", BASE_SHA=base, HEAD_SHA=head, LEVEL=level,
+        EXAMPLES="success" if case == "ok" else case,
+        GITHUB_EVENT_NAME="workflow_dispatch" if case == "dispatch" else "pull_request_target",
+        EVENT_ACTION=case if case in ("opened", "reopened", "synchronize") else "ready_for_review",
+        OWNER_TYPE="Organization" if case == "organization" else "User",
+        OWNER_ID=owner, SENDER_ID="8" if case == "sender" else owner,
+        SENDER_TYPE="Bot" if case == "bot" else "User", GITHUB_ACTOR_ID="8" if case == "actor" else owner,
+        GITHUB_RUN_ATTEMPT="2" if case == "again" else "1")
     run = subprocess.run(["bash", "-c", step], cwd=ROOT, env=env, capture_output=True)
     status = tmp_path / "status"
     if expected is None:
@@ -146,6 +130,7 @@ esac
     else:
         assert run.returncode == 0, run.stderr
         assert "context=audit-v2 -f state=" + expected in status.read_text()
+
 
 def test_daily_pr_does_not_require_full_checks():
     # 普通 PR 不触发全套验收，主干分级和回执不得等待已撤下的门禁。
