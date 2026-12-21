@@ -93,7 +93,7 @@ def verify(report, job, train, goal):
             and "init" not in report and "inherited" not in report, "03 §1：两阶段训练只允许独立同窗输入")
     end = goal["train_ends"][0]
     anchor = report["anchors"][0]
-    panel = goal["dataset"] + "/W" + str(end)
+    panel = "/".join((goal["dataset"], f"W{end}"))
     n = number(anchor["n_train"], integer=True, minimum=1)
     val = report["val_split"]
     batches = (n + train["batch_size"] - 1) // train["batch_size"]
