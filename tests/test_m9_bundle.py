@@ -298,6 +298,36 @@ def test_proposal_binds_identical_python_files_from_git_and_installed_code(repo,
                 path.chmod(0o755)
 
 
+def test_algorithm_examples_do_not_enter_release(repo):
+    """00§6、07§1。将真实开发样例放到交付范围之外，重新塞回配方子目录须拒绝。"""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    # 防止新增的样例留在交付目录，只有自动生成的宿主目录允许嵌套。
+    recipes = root / "recipes"
+    assert all(p.parent == recipes or p.is_relative_to(recipes / "auto")
+               for p in recipes.rglob("*.json"))
+    directory = root / "doc/algorithms/recipes"
+    examples = {p.relative_to(root): p.read_bytes() for p in directory.rglob("*.json")}
+    assert directory.joinpath("next.json").relative_to(root) in examples
+    assert directory.joinpath("overlays/objective.json").relative_to(root) in examples
+    assert directory.joinpath("search/next.json").relative_to(root) in examples
+    for rel, raw in examples.items():
+        dest = repo / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(raw)
+    _commit(repo)
+    files = bundle.source(repo, "HEAD")[1]
+    assert "recipes/first.json" in files
+    assert set(files).isdisjoint(rel.as_posix() for rel in examples)
+    bad = repo / "recipes/algorithms/next.json"
+    bad.parent.mkdir()
+    bad.write_bytes((directory / "next.json").read_bytes())
+    _commit(repo)
+    with pytest.raises(ValueError, match="00§6"):
+        bundle.source(repo, "HEAD")
+
+
 def test_reject_python_disguised_as_recipe(repo):
     (repo / "recipes/extra.py").write_text("跳过配方核对")
     _commit(repo)

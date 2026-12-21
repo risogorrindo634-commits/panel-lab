@@ -56,5 +56,5 @@ def run(root, recipes):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
-        for row in run(Path(directory).resolve(), Path("recipes/algorithms")):
+        for row in run(Path(directory).resolve(), Path("doc/algorithms/recipes")):
             print(json.dumps(row), flush=True)

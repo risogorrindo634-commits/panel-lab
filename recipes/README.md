@@ -2,7 +2,7 @@
 
 超参数和训练流程在这里，结构在 `model/`（契约 03 §5）。
 
-[分阶段配方](algorithms/) 显式指定 algorithm.name 与 version。参见[开发指南](../doc/algorithms/README.md)中的能力查询与消融命令。下文保留原 model/train 配方约定。
+[分阶段开发样例](../doc/algorithms/recipes/) 显式指定 algorithm.name 与 version。参见[开发指南](../doc/algorithms/README.md)中的能力查询与消融命令。下文保留原 model/train 配方约定。
 
 - **只有 JSON。** 依赖白名单（03 §2）里没有 yaml。要注释就加 `note` 字段。
 - **`recipe_sha256` 取规范化字节的哈希**（键排序、不留空格），进 `train_report.json`。

@@ -1,8 +1,8 @@
 # 一次预训练，独立微调三次
 
-[上游配方](../../recipes/algorithms/search/export.json) 在最后一个预训练更新与第一个监督更新之间，导出 `backbone.safetensors`。原训练随后照常完成微调。启动器把快照、配置、报告、最终权重一起签名封存。上游失败时整份产物无效。下游只读取快照里的 mix、body 参数，重新拟合训练统计并核对一致性，重新构造读出、任务头和优化器。上游最终监督权重不用于初始化。记账仍继承全部上游用量，包括上游可见的监督。
+[上游配方](recipes/search/export.json) 在最后一个预训练更新与第一个监督更新之间，导出 `backbone.safetensors`。原训练随后照常完成微调。启动器把快照、配置、报告、最终权重一起签名封存。上游失败时整份产物无效。下游只读取快照里的 mix、body 参数，重新拟合训练统计并核对一致性，重新构造读出、任务头和优化器。上游最终监督权重不用于初始化。记账仍继承全部上游用量，包括上游可见的监督。
 
-[接收方声明](../../recipes/algorithms/search/recipients.json) 中，same 先冻结一轮再解冻，frozen 仅把冻结轮数改成两轮。another 切换到另一个任务、全程冻结并用 Focal，演示接收能力，不作单因素对照。每个任务分别运行无标签推理。
+[接收方声明](recipes/search/recipients.json) 中，same 先冻结一轮再解冻，frozen 仅把冻结轮数改成两轮。another 切换到另一个任务、全程冻结并用 Focal，演示接收能力，不作单因素对照。每个任务分别运行无标签推理。
 
 ## 从合成数据复现
 
@@ -33,10 +33,10 @@ for task in ("primary", "other"):
 PY
 common=(--key "$run/key" --registry "$run/registry")
 python3 -m launcher train "${common[@]}" --task primary --seed 17 \
-  --panel "$run/primary/train" --recipe recipes/algorithms/search/export.json \
+  --panel "$run/primary/train" --recipe doc/algorithms/recipes/search/export.json \
   --out "$run/parent" -- --quiet
 python3 -m rsi.transfer --init "$run/parent" \
-  --targets recipes/algorithms/search/recipients.json --out "$run/plans"
+  --targets doc/algorithms/recipes/search/recipients.json --out "$run/plans"
 for name in same frozen another; do
   task=primary
   if [ "$name" = another ]; then task=other; fi

@@ -23,6 +23,9 @@ def checkout(tmp_path):
     for name in DELIVERED_DIRS:
         shutil.copytree(ROOT / name, base / name, ignore=shutil.ignore_patterns(
             "__pycache__", "*.pyc", "auto", "m9_fixture.py"))
+    # 04 §4、07 §1。原生演练用受检提交内的开发样例，与交付代码分开复制。
+    examples = Path('doc/algorithms/recipes')
+    shutil.copytree(ROOT / examples, base / examples)
     for name in ENTRY_MODULES:
         shutil.copyfile(ROOT / name, base / name)
     (base / ".gitignore").write_text("__pycache__/\n*.pyc\n")

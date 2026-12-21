@@ -18,7 +18,7 @@ from panel_io.views import export_view
 from rsi.transfer import downstream
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = json.loads((ROOT / "recipes/algorithms/next.json").read_text())
+BASE = json.loads((ROOT / "doc/algorithms/recipes/next.json").read_text())
 
 
 def child(source, task):
@@ -75,7 +75,7 @@ def test_signed_fanout(tmp_path):
                                                out=tmp_path / name, extra_args=["--quiet"], **opts))
 
     parent = tmp_path / "parent"
-    examples = ROOT / "recipes/algorithms/search"
+    examples = ROOT / "doc/algorithms/recipes/search"
     log = launch("parent", "primary", json.loads((examples / "export.json").read_text()))
     assert log["exit_code"] == 0
     assert "backbone.safetensors" in log["artifacts"]

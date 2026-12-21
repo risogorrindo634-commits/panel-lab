@@ -9,7 +9,7 @@ from rsi.dag_ledger import Journal, totals
 from test_m9_round import POLICY, checkout
 
 
-ROOT = guard.SOURCE / "recipes" / "algorithms"
+ROOT = guard.SOURCE / "doc" / "algorithms" / "recipes"
 
 
 @pytest.mark.parametrize("path", sorted(ROOT.glob("*.json")), ids=lambda p: p.stem)
@@ -120,9 +120,13 @@ def test_native_drill(checkout, capsys):
     assert receipt["code"] == "DONE" and not receipt["registrable"] and not receipt["promoted"]
     assert frozen["manifest"]["native"]["factor"] == "finetune.objective"
     plan.verify(runtime, policy, frozen)
-    path = checkout / "recipes/algorithms/search/baseline.json"
+    path = checkout / "doc/algorithms/recipes/search/baseline.json"
     original = schema.read(path)
     original["axes"].reverse()
     path.write_bytes(schema.canonical(original))
     with pytest.raises(schema.Blocked):
+        plan.verify(runtime, policy, frozen)
+    # 03 §5.1。宿主自己的原版搜索轴仍在，受检检出缺失时也不能用它兜底。
+    path.unlink()
+    with pytest.raises(schema.Blocked, match="不是普通文件"):
         plan.verify(runtime, policy, frozen)

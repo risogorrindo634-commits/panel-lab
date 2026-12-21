@@ -43,7 +43,7 @@ CPU 单线程，合成面板 107 人、7 个数值列，数据种子 13，训练
 ```bash
 OMP_NUM_THREADS=1 python3 -m doc.algorithms.verify_examples > tmp/examples.jsonl
 diff doc/algorithms/examples.jsonl tmp/examples.jsonl
-OMP_NUM_THREADS=1 python3 -m doc.algorithms.matrix --recipe recipes/algorithms/next.json \
+OMP_NUM_THREADS=1 python3 -m doc.algorithms.matrix --recipe doc/algorithms/recipes/next.json \
   --task primary --out tmp/matrix --smoke
 python3 -m pytest tests/test_algorithm_pipeline.py tests/test_algorithm_portable.py
 ```

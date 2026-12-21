@@ -6,22 +6,24 @@ NEXT 是仓库已有的[用户状态演化模型（PWM）的一条研究路线](
 
 ```bash
 python3 -m tools.algorithms
-python3 -m tools.algorithms --task primary --recipe recipes/algorithms/next.json
-python3 -m tools.algorithms --task primary --recipe recipes/algorithms/next.json \
-  --overlay recipes/algorithms/overlays/objective.json --out tmp/huber
-python3 -m doc.algorithms.matrix --task primary --recipe recipes/algorithms/next.json \
+python3 -m tools.algorithms --task primary --recipe doc/algorithms/recipes/next.json
+python3 -m tools.algorithms --task primary --recipe doc/algorithms/recipes/next.json \
+  --overlay doc/algorithms/recipes/overlays/objective.json --out tmp/huber
+python3 -m doc.algorithms.matrix --task primary --recipe doc/algorithms/recipes/next.json \
   --out tmp/matrix --smoke
 ```
 
 第一条输出算法目录、参数类型、默认值、范围与执行限制。第二条输出实际配置及摘要。第三条将预检记录和运行配方分别写入 `plan.json`、`recipe.json`，同名不同内容拒绝覆盖。第四条展开 24 臂并做纯张量检查。每臂目录名等于生效配置摘要。实际任务还要绑定用户、输入、模型代码、环境、种子和证据，不能仅凭配方摘要复用产物。
 
+按 [07 §1](../../contracts/07_engineering_reference.md)，合成样例及覆盖文件与本文一起保存在 [recipes/](recipes/)，不随正式代码包交付。仓库顶层 `recipes/` 中的交付配方仅限直接放在该层的 JSON。实际训练使用启动器核验的登记配方。
+
 ## 先判断改动的粒度
 
 | 目的 | 修改位置 | 当前可运行的例子 |
 | --- | --- | --- |
-| 换参数或已有组件 | JSON 配方或差异文件 | [池化加 Focal](../../recipes/algorithms/combined.json) |
-| 换目标 | 增加张量函数并在目录登记一个声明 | [Focal](../../recipes/algorithms/focal_loss.json)、[NEXT 秩回归](../../recipes/algorithms/next_huber.json) |
-| 换模型组件 | 用工厂组合现有部件，保持参数名和形状清晰 | [最后在场期池化](../../recipes/algorithms/last_pool.json) |
+| 换参数或已有组件 | JSON 配方或差异文件 | [池化加 Focal](recipes/combined.json) |
+| 换目标 | 增加张量函数并在目录登记一个声明 | [Focal](recipes/focal_loss.json)、[NEXT 秩回归](recipes/next_huber.json) |
+| 换模型组件 | 用工厂组合现有部件，保持参数名和形状清晰 | [最后在场期池化](recipes/last_pool.json) |
 | 换阶段 | 注册预训练步骤、统计器或微调步骤 | [NEXT 适配](../../model/catalog.py) |
 | 换整网 | 自己实现配置、构建、拟合、计算和迁移映射 | [极小整网测试](../../tests/test_algorithm_pipeline.py) 的 test_custom_stages_share_the_same_platform |
 
