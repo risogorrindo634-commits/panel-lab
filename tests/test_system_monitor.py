@@ -545,8 +545,11 @@ def test_registered_window_designs_match_their_own_predeclarations():
         assert list(names) == list(plan["pair"]) == plan["classes"]["order"]
         assert definition["primary"] == plan["goal"]["primary"]
         pairs = plan["classes"]["contrasts"]
-        assert [[names[a], names[b]] for a, b in pairs.values()] == definition["contrasts"][:-1]
-        assert definition["contrasts"][-1] == definition["contrasts"][0] + definition["contrasts"][1]
+        expected = [[names[a], names[b]] for a, b in pairs.values()]
+        # 04 §4。NEXT 只登记了直接配对。末对仍是实测对照，不能当作额外的四臂交互。
+        if key not in monitor.SINGLE_CANDIDATES:
+            expected.append(expected[0] + expected[1])
+        assert definition["contrasts"] == expected
         assert any(row["design"] == key for row in catalog["studies"])
 
 
