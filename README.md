@@ -6,6 +6,8 @@
 
 ## 从这里开始
 
+- [算法开发与配方预检](doc/algorithms/README.md) 介绍默认组件、同窗预训练、消融矩阵和签名推理。[NEXT 迁移规范](doc/algorithms/transfer.md) 配有独立训练器和合成一致性样例。
+
 - [研究手记](https://risogorrindo634-commits.github.io/panel-lab/) 展示公开数据上的并行问题、逐种子证据和决策回放。范围及更新方式见[研究页说明](doc/research/README.md)。
 - 开发改动看 [AGENTS.md](AGENTS.md)，合并和发布看 [GOVERNANCE.md](GOVERNANCE.md)。
 - 本地验证从 [M9 空跑](M9-START.md#无训练空跑)开始。真实开发研究用[离线安装](DEPLOY.md)和 [M9 启动说明](M9-START.md)，需要独立执行环境和有效授权。
