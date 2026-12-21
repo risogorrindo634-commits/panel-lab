@@ -272,11 +272,34 @@
       "task": "drop_50",
       "design": "weekalign",
       "primary": "pwm_align_same",
-      "audit": null,
+      "audit": "c78afed1c1b0103e1202e311144b5b897776c9c76bb3eceaf0230fb607622e55",
       "diagnostic_until": 0,
       "memory": {
         "visible": 15,
         "retrieval": "4323b22b6ed46de75d3479143e73eefe8ed4889f29934b82be04283c02416f14",
+        "use": []
+      }
+    },
+    {
+      "key": "y9t",
+      "prep": 0,
+      "version": "1.6",
+      "release": "0d5d4be2d1692085d4025a133345e8fbb8112c5e",
+      "study": "5705fab6daf00fb9672a96edcd2440d66e18b8873e36849729d0cb7c2bc85831",
+      "proposal": "c960f0fc77e9e0abcee30df944da5be0c81585f0c2b40ccbf7398e81572abd50",
+      "pools": [
+        6,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "boundary",
+      "primary": "pwm_boundary_half_step",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "visible": 15,
+        "retrieval": "56f90ce3d12f4b40ac2d39ed28587f5c6ecb4f4ac7fa088e6eab81fb1baaf03a",
         "use": []
       }
     }
@@ -674,6 +697,104 @@
           "PX",
           "BS",
           "BX"
+        ]
+      ]
+    },
+    {
+      "key": "boundary",
+      "primary": "pwm_boundary_half_step",
+      "design": [
+        [
+          "joint_E",
+          "E",
+          "主力单网"
+        ],
+        [
+          "joint_J",
+          "J",
+          "工作对照"
+        ],
+        [
+          "pwm_boundary_half_step",
+          "TH",
+          "减半边界与严格指示"
+        ],
+        [
+          "pwm_volume_total",
+          "AV",
+          "仅四周总量"
+        ],
+        [
+          "pwm_boundary_half_smooth",
+          "TC",
+          "减半边界，无严格指示"
+        ],
+        [
+          "pwm_boundary_level_step",
+          "LH",
+          "当前水平与严格指示"
+        ],
+        [
+          "pwm_boundary_level_smooth",
+          "LC",
+          "当前水平，无严格指示"
+        ],
+        [
+          "pwm_boundary_windows",
+          "TW",
+          "只给滑动四周总量和可见性"
+        ]
+      ],
+      "contrasts": [
+        [
+          "TH",
+          "TC"
+        ],
+        [
+          "LH",
+          "LC"
+        ],
+        [
+          "TH",
+          "LH"
+        ],
+        [
+          "TC",
+          "LC"
+        ],
+        [
+          "TH",
+          "TW"
+        ],
+        [
+          "TW",
+          "AV"
+        ],
+        [
+          "TC",
+          "TW"
+        ],
+        [
+          "LC",
+          "TW"
+        ],
+        [
+          "TH",
+          "AV"
+        ],
+        [
+          "TH",
+          "J"
+        ],
+        [
+          "TH",
+          "E"
+        ],
+        [
+          "TH",
+          "TC",
+          "LH",
+          "LC"
         ]
       ]
     }
