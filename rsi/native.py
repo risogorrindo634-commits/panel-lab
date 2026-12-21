@@ -112,7 +112,8 @@ def propose(runtime, policy, rows, route):
     """只在合成开发环境重训两臂。上一卡两期均支持才优先从候选扩展，否则先查其对照。"""
     guard.development(runtime, policy)
     require(route in ROUTES and "budget_id" not in policy["budget"], "00 §4：原生演练不接收外部授权")
-    root = runtime.code / "recipes" / "algorithms"
+    # 07 §1。搜索轴只随开发检出，必须从受检版本读取，缺失时禁止回退到宿主。
+    root = runtime.code / "doc" / "algorithms" / "recipes"
     filename = ROUTES[route] + ".json"
     doc = grid(runtime.code, policy["task"], read(root / filename), read(root / "search" / filename),
                source=runtime.source_sha256)
