@@ -318,16 +318,6 @@ def test_window_staging_does_not_change_training(tmp_path, monkeypatch, mode, pa
     serial_fit = loop.fit_normalizer
     monkeypatch.setattr(train, 'resolve_device', lambda devices: torch.device('cpu'))
     original = train._stage_training
-    # 人工 T 期视图没有正式周元数据。只替换线程调度的识别条件，不改登记或读取。
-    if len(starts) == 9:
-        monkeypatch.setattr(train, "is_training_view", lambda meta: True)
-    workers, schedule = [], train._stage_workers
-
-    def count(readers, held):
-        workers.append(schedule(readers, held))
-        return workers[-1]
-
-    monkeypatch.setattr(train, "_stage_workers", count)
     results = []
     for parallel in (False, True):
         dest = tmp_path / ("parallel" if parallel else "serial")
@@ -350,7 +340,6 @@ def test_window_staging_does_not_change_training(tmp_path, monkeypatch, mode, pa
         train.main([*args, "--out", str(dest)])
         results.append((json.loads((dest/"train_report.json").read_text()),
                         weights.load_file(dest/"model.safetensors")))
-    assert workers == [len(starts)]
     assert len(calls) == 2 and calls[0] == calls[1]
     (a, w), (b, v) = results
     assert all(d.get("split") != "test" for d in a["data_usage"])
@@ -626,48 +615,44 @@ def test_batch_probe_verifies_real_read_order(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def test_workers_use_registered_training_view(tmp_path):
-    """03 §4.1：真实格式的人工周窗只在减少批次、解码估计允许时提并发。"""
+@pytest.mark.parametrize("n,npu,expected", [
+    (0, True, []), (1, True, []), (4, True, [4]), (5, True, [5]),
+    (6, True, [5]), (9, True, [5]), (18, True, [5]), (9, False, []),
+])
+def test_staging_keeps_all_windows_but_limits_workers(tmp_path, monkeypatch, n, npu, expected):
+    """03 §4.1。并发按实际需要暂存的窗口计数。超过五窗也要全部完成，不能截断输入。"""
+    import concurrent.futures as futures
+    from contextlib import ExitStack, contextmanager
     from types import SimpleNamespace
-    from panel_io.meta import PanelMeta
-    from test_m9_public_windows import candidate, training_export
-    from train import _stage_workers
+    from train import _stage_training
 
-    _, names, _ = training_export(tmp_path, candidate(), with_days=True)
-    assert len(names) == 9
-    readers = [
-        SimpleNamespace(
-            meta=PanelMeta.load(tmp_path/"export"/"views"/name, allow_view=True),
-            stream_order="shard", n_users=900_000, _index=[(None, range(4096))],
-        ) for name in names
-    ]
-    validation = SimpleNamespace(n_users=100_000)
-    assert _stage_workers(readers, validation) == 9
-    for n, count in [(0, 0), (1, 1), (4, 4), (5, 5), (6, 6), (8, 8), (10, 5), (11, 6), (18, 9)]:
-        assert _stage_workers((readers*2)[:n], None) == count
-    r = readers[0]
-    for mode in ("global", "default"):
-        r.stream_order = mode
-        assert _stage_workers(readers, validation) == 5
-    r.stream_order = "shard"
-    for parts in (None, [], [(None, range(65536))]):
-        r._index = parts
-        assert _stage_workers(readers, validation) == 5
-    r._index = [(None, range(4096))]
-    meta = r.meta
-    r.meta = replace(meta, contract_version="1.1")
-    assert _stage_workers(readers, validation) == 5
-    r.meta = replace(meta, static=[meta.columns[0]])
-    assert _stage_workers(readers, validation) == 5
-    r.meta = replace(meta, columns=[replace(meta.columns[0], kind="enum"), *meta.columns[1:]])
-    assert _stage_workers(readers, validation) == 5
-    r.meta = replace(meta, columns=list(meta.columns)*10)
-    assert _stage_workers(readers, validation) == 5
-    r.meta = replace(meta, columns=(list(meta.columns)*5)[:346])
-    assert _stage_workers(readers, validation) == 9
-    validation.n_users = 8_000_000
-    assert _stage_workers(readers, validation) == 5
-    assert _stage_workers(readers, None) == 9
+    workers, seen, closed = [], [], []
+    executor = futures.ThreadPoolExecutor
+
+    def capture(*, max_workers):
+        workers.append(max_workers)
+        return executor(max_workers=max_workers)
+
+    held = SimpleNamespace(n_users=10)
+
+    @contextmanager
+    def stage(out, *, stats, validation):
+        assert out == tmp_path
+        assert validation is (held if stats == n-1 else None)
+        seen.append(stats)
+        try:
+            yield
+        finally:
+            closed.append(stats)
+
+    monkeypatch.setattr(futures, "ThreadPoolExecutor", capture)
+    # 整窗读取不占暂存线程。读者不提供分片索引，调度不得再翻查其内部布局。
+    readers = [SimpleNamespace(stream_order="default")]
+    readers.extend(SimpleNamespace(stream_order="shard", stage_training=stage) for _ in range(n))
+    with ExitStack() as stack:
+        _stage_training(stack, tmp_path, readers, [None, *range(n)], held, npu=npu)
+        assert workers == expected and sorted(seen) == list(range(n)) and not closed
+    assert sorted(closed) == list(range(n))
 
 
 def test_stage_probe_replays_order_and_removes_files(tmp_path):
