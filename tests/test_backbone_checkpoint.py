@@ -77,7 +77,7 @@ def test_signed_fanout(tmp_path):
 
     parent = tmp_path / "parent"
     examples = ROOT / "doc/algorithms/recipes/search"
-    spec = dict(task="primary", seed=17, export=json.loads((examples / "export.json").read_text()),
+    spec = dict(task="primary", seed=17, predict_primary=True, export=json.loads((examples / "export.json").read_text()),
                 targets=json.loads((examples / "recipients.json").read_text()))
     launched = []
 
@@ -94,11 +94,16 @@ def test_signed_fanout(tmp_path):
         return folder, core.verify_access_log(folder, key.read_bytes(), tmp_path / "registry")
 
     result = transfer_flow.advance(ROOT, spec, tmp_path / "flow", exchange)
-    assert result["state"] == "complete" and len(result["completed"]) == 7 and not result["registrable"]
+    assert result["state"] == "complete" and len(result["completed"]) == 8 and not result["registrable"]
     assert transfer_flow.advance(ROOT, spec, tmp_path / "flow", exchange) == result
-    assert launched[0] == "export" and len(launched) == 7
+    assert launched[:2] == ["export", "primary-predict"] and len(launched) == 8
     log = core.verify_access_log(parent, key.read_bytes(), tmp_path / "registry")
     assert log["exit_code"] == 0
+    primary = core.verify_access_log(tmp_path / "primary-predict", key.read_bytes(), tmp_path / "registry")
+    assert primary["parents"][0]["run_id"] == log["run_id"] and len(primary["inherited"]) == 1
+    assert [m["reads"] for m in primary["mounts"]] == ["features", "eval_users:primary"]
+    same = core.verify_access_log(tmp_path / "pred-same", key.read_bytes(), tmp_path / "registry")
+    assert primary["artifacts"]["result_0.csv"] == same["artifacts"]["result_0.csv"]
     assert "backbone.safetensors" in log["artifacts"]
     head = hashlib.sha256((parent / "access_log.json").read_bytes()).hexdigest()
     shared = load_file(parent / "backbone.safetensors")
@@ -149,7 +154,7 @@ def test_signed_fanout(tmp_path):
     snapshot.write_bytes(b"")
     with pytest.raises(core.LaunchError):
         transfer_flow.advance(ROOT, spec, tmp_path / "flow", exchange)
-    assert len(launched) == 7
+    assert len(launched) == 8
     with pytest.raises(core.LaunchError):
         launch("changed_weights", "other", child(head, "other"), parent)
 
@@ -173,12 +178,70 @@ def test_flow_defers_recipients_and_refuses_duplicate_or_changed_plans(tmp_path)
     assert transfer_flow.advance(ROOT, spec, work, waiting) == result
     assert events == [True, False]
     assert len(list(work.glob("*/request.json"))) == 1
+    for bad in (False, 1, None, "true"):
+        with pytest.raises(Blocked):
+            transfer_flow.advance(ROOT, dict(spec, targets={}, predict_primary=bad), tmp_path / "invalid", waiting)
     with pytest.raises(Blocked):
         transfer_flow.advance(ROOT, dict(spec, seed=18), work, waiting)
+    with pytest.raises(Blocked):
+        transfer_flow.advance(ROOT, dict(spec, predict_primary=True), work, waiting)
     duplicate = dict(spec, targets=dict(spec["targets"], copy=spec["targets"]["same"]))
     with pytest.raises(Blocked, match="重训"):
         transfer_flow.advance(ROOT, duplicate, tmp_path / "same", waiting)
     assert events == [True, False]
+
+
+def test_next_primary_inference_without_refit(tmp_path):
+    """合成小批量只核实 2+10 的阶段、独立无标签推理和断线恢复，不作模型对比。"""
+    from rsi.schema import Blocked, read
+
+    key = tmp_path / "key"
+    key.write_bytes(os.urandom(32))
+    key.chmod(0o600)
+    panel = make_panel(SynthConfig(n_users=64, n_numeric=5, n_enum=0, n_hist=0, n_static_numeric=0,
+                                   n_static_enum=0, tasks=("primary",), seed=13, test_share=.25))
+    panel.write(tmp_path / "source")
+    for role in ("train", "predict"):
+        export_view(tmp_path / "source", tmp_path / role, training=role == "train")
+    recipe = read(ROOT / "doc/algorithms/recipes/search/export.json")
+    recipe["pretrain"].update(epochs=2, weight_decay=.0001)
+    recipe["finetune"].update(epochs=10, batch_size=32, scheduler="cosine", weight_decay=.0001, history_aux=.1)
+    spec = dict(task="primary", seed=17, export=recipe, targets={}, predict_primary=True)
+    launched, work, registry = [], tmp_path / "flow", tmp_path / "registry"
+
+    def exchange(request, config, fresh, parent):
+        name, role = request["name"], request["role"]
+        folder = tmp_path / name
+        if fresh:
+            launched.append(name)
+            opts = dict(seed=request["seed"], recipe=config) if config else dict(model=parent)
+            core.launch(core.LaunchRequest(role=role, panels=[tmp_path / role], task=request["task"],
+                                           key=key, registry=registry, out=folder, extra_args=["--quiet"], **opts))
+            # 模拟结果已封存，但进程尚未通知研究端。下一次必须原请求只读查询。
+            return None
+        return folder, core.verify_access_log(folder, key.read_bytes(), registry)
+
+    assert transfer_flow.advance(ROOT, spec, work, exchange)["waiting"] == ["export"]
+    assert transfer_flow.advance(ROOT, spec, work, exchange)["waiting"] == ["primary-predict"]
+    result = transfer_flow.advance(ROOT, spec, work, exchange)
+    assert result["state"] == "complete" and not result["registrable"] and not result["promoted"]
+    assert transfer_flow.advance(ROOT, spec, work, exchange) == result
+    assert launched == ["export", "primary-predict"] == list(result["completed"])
+    train = read(tmp_path / "export" / "train_report.json")
+    assert len(train["pretraining"]["epochs"]) == 2
+    assert [e["next_stage"]["frozen"] for e in train["epochs"]] == [True] + [False] * 9
+    assert all(e["next_stage"]["auxiliary"]["counts"]["V2"] > 0 for e in train["epochs"][1:])
+    out = tmp_path / "primary-predict"
+    log = core.verify_access_log(out, key.read_bytes(), registry)
+    assert log["parents"][0]["run_id"] == result["completed"]["export"]["run_id"]
+    assert read(out / "predict_report.json")["model"] == str(tmp_path / "export")
+    labels = dict(log["mounts"][0], reads="labels:primary", split="train")
+    for bad in ([log["mounts"][0], labels], [*log["mounts"], labels],
+                [log["mounts"][0], dict(log["mounts"][1], reads="eval_users:other")]):
+        with pytest.raises(Blocked, match="推理"):
+            transfer_flow._forecast(out, dict(log, mounts=bad))
+    with pytest.raises(Blocked, match="推理报告"):
+        transfer_flow._forecast(out, dict(log, artifacts={}))
 
 
 def test_no_concurrent_transfer_claim_or_retry_after_lost_exchange(tmp_path):

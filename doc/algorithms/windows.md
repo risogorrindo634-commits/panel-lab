@@ -95,7 +95,7 @@ python3 -m rsi.window_controls --code "$CODE" --source "$SOURCE" \
 
 ## 一份预训练快照的下游任务
 
-`rsi.transfer_flow.advance(code, spec, work, exchange)` 消费预登记的 `task, seed, export, targets`。配方及接收方示例见[主干复用](checkpoints.md)。先预检所有接收方。上游成功封存后，按各个接收方生成带上游来源的独立微调配方。推理只依赖本路微调。微调间可并行。一个工作目录同时只允许一个推进者。
+`rsi.transfer_flow.advance(code, spec, work, exchange)` 消费预登记的 `task, seed, export, targets`。另可显式登记 `predict_primary=true`，直接对上游任务的微调终态发起独立推理请求，此时允许没有接收方。配方及签名验收示例见[主任务推理与主干复用](checkpoints.md)。先预检所有接收方。上游成功封存后，按各个接收方生成带上游来源的独立微调配方。接收方推理只依赖本路微调。微调间可并行。一个工作目录同时只允许一个推进者。
 
 执行集成给出 `exchange(request, recipe_path, fresh, parent_dir)`。第一次提交时 `fresh` 为真，恢复时只能按请求查询。独立端验签后返回产物目录及核验过的记录，未完成返回空值。依赖检查覆盖来源、可见性、用户、继承记录、任务和配置。当前真实窗口服务只接同任务内的阶段依赖。跨任务快照的接入验证使用合成数据和开发启动器，不能将其替换为真实训练输入，也不能把人工构造的回执送入执行流程。
 
