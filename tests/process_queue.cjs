@@ -50,6 +50,22 @@ test('主候选在途数只取自己的种子，停止时不能把未发任务�
  assert.equal(render({primary:'other'},{rows}),'')
 })
 
+test('真实启动与配方顺序分开，只展示已启动尚未结算的种子',()=>{
+ const render=Function('windowPlan','safe',read('process.js')+'\nreturn startedArms')(
+   ()=>({design:[['nx','NX','主候选'],['e','E','主力单网']]}),String)
+ const rows=[
+  {arm:'nx',seed:17,state:'queued'},{arm:'nx',seed:29,state:'reserved'},
+  {arm:'e',seed:17,state:'started'},{arm:'e',seed:29,state:'started'},
+  {arm:'e',seed:43,state:'settled'},{arm:'nx',seed:43,state:'failed'}
+ ]
+ const body=render({}, {rows,stop:true})
+ assert.match(body,/已启动未结算/)
+ assert.match(body,/E<\/strong> 主力单网 · 种子 17、29/)
+ assert.doesNotMatch(body,/NX|43|正在训练/)
+ assert.equal(render({}, {rows:rows.filter(r=>r.state!=='started')}),'')
+ assert.match(render({}, {rows:[...rows,{arm:'nx',seed:7,state:'started'}]}),/主候选 · 种子 7/)
+})
+
 test('不连续的监督周逐一展示，条件分支不能标成已排队',()=>{
  const fn=Function('safe','sysDataset','badge','ext','repo','windowMechanisms',
    read('process.js')+'\nreturn workRows')(String,String,String,String,'',
