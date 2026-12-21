@@ -16,6 +16,8 @@
 
 [负责人速览](https://risogorrindo634-commits.github.io/panel-lab/#research-health)按同口径训练范围分开显示。打开[契约 1.5 最近五轮](https://risogorrindo634-commits.github.io/panel-lab/#research-health/1.5/5)，点开 A、B、C 查看投入、模型效果和可复核结论，再点回研究问题、实验或决策。管理建议和本地笔记不会改变研究任务。
 
+[连续九窗的研究评测](https://risogorrindo634-commits.github.io/panel-lab/#research-health/1.6-y9/5)与三窗、四窗及旧五窗分开统计。容量核对单列成本。第一个结算到达前只显示进度。
+
 [指标与登记](health.md)说明可计算项、历史缺口、反例和后续记录流程。页面读取原有公开摘录、配对结果、计划和结算。新增的[公开索引](health-records.json)由研究 Agent 在整理研究手记时更新，不要求负责人逐轮填表。构建器把脚本、样式和核过摘要的索引打进现有资源，保留七文件发布方式以及逐轮链接。
 
 [研究记忆回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory)分别列出上轮交接、按当时设计找回的历史对照、原登记引用和后来观察。[多窗回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/y9)区分检索、采用和复验进度，原有[五窗历史](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/weekpair)保留。见[检索规则与交接命令](memory.md)。用户状态演化路线中的 [NEXT](https://risogorrindo634-commits.github.io/panel-lab/#pwm/next-full) 只展示合成机制验证，未计入真实研究成果。

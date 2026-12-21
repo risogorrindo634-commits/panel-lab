@@ -214,6 +214,10 @@ const researchHealth = (() => {
  function stopRule(r){
    const stop=r.note?.stop
    if(!stop||!r.ready||!r.audited)return null
+   if(stop.rule==='not_all_above'&&Array.isArray(stop.references)){
+     const tests=stop.references.map(ref=>differences(r,r.primary,ref))
+     return tests.length&&tests.every(Boolean)?tests.some(pair=>!pair.positive):null
+   }
    const pair=differences(r,r.primary,stop.reference)
    if(!pair)return null
    if(stop.rule==='all_below')return pair.negative
@@ -237,7 +241,8 @@ const researchHealth = (() => {
        let why='unknown',suspect=null
        if(identity){
          if(!prior){why=versions.has(config)?'seed':'first';suspect=false}
-         else if(control&&[r.scope.fixed,r.scope.working].includes(row.arm)){
+         else if(control&&([r.scope.fixed,r.scope.working].includes(row.arm)||
+                    r.window&&r.note?.test?.some(([a,b])=>a===r.primary&&b===row.arm))){
            why='control';suspect=false
          }else if(reason?.because==='control'&&control&&reason.source===prior.key){
            why='control';suspect=false
