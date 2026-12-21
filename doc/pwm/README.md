@@ -50,7 +50,7 @@
 
 [第 14 轮回顾](yambda-14.md) · [第 15 轮总量与周变化对照](weekpair.md) · [连续九窗](yambda-16.md) · [错开三窗](yambda-17.md) · [四窗与最终选窗](yambda-18.md) · [个人历史波动提案](rhythm.md) · [第 19 轮配对结果](yambda-19.md)
 
-[第 20 轮回访间隔](yambda-20.md) · [两组模型昇腾测量](next-ascend.md)
+[第 20 轮回访间隔](yambda-20.md) · [第 21 轮逐列投影](yambda-21.md) · [两组模型昇腾测量](next-ascend.md)
 
 [第 15 轮回顾](yambda-15.md) · [训练密度与跨数据复验](../operations/M9-WINDOWS.md)
 
