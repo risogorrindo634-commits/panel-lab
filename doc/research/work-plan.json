@@ -2,20 +2,8 @@
   "schema": 1,
   "version": "1.9",
   "task": "drop_50",
-  "reviewed": "2026-12-21T16:53:55Z",
+  "reviewed": "2026-12-21T17:12:23Z",
   "experiments": [
-    {
-      "design": "query",
-      "scope": "y3",
-      "condition": "paired",
-      "version": "1.9"
-    },
-    {
-      "design": "survival",
-      "scope": "y4",
-      "condition": "after_query",
-      "version": "1.9"
-    },
     {
       "design": "next_full",
       "scope": "yfirst",

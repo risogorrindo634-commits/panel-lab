@@ -1026,10 +1026,10 @@ def test_only_a_separate_earlier_next_run_can_check_stability(tmp_path, monkeypa
 def test_first_is_a_distinct_registered_origin_not_any_available_window(tmp_path, monkeypatch):
     doc = monitor.catalog(SOURCE)
     earlier = next(s for s in doc["studies"] if s["key"] == "y15")
-    item = dict(earlier, key="test-first", prep=len(doc["preparations"]), study="6"*64, proposal="a"*64)
-    item.pop("after_failure", None)
-    doc["preparations"].append(["yambda_5b", "first", [11]])
-    doc["studies"].append(item)
+    # 首窗已经登记。直接在快照副本上构造反例，保留其他研究问题及各自的准备记录。
+    item = next(s for s in doc["studies"] if s["key"] == "y11")
+    sample = doc["preparations"][item["prep"]]
+    assert sample == ["yambda_5b", "first", [11]]
 
     def validate():
         raw = json.dumps(doc).encode()
@@ -1037,17 +1037,21 @@ def test_first_is_a_distinct_registered_origin_not_any_available_window(tmp_path
         monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
         return monitor.catalog(tmp_path)
 
-    assert validate()["studies"][-1] == item
+    assert item in validate()["studies"]
+    doc["preparations"].append(["yambda_5b", "first", [11]])
+    with pytest.raises(ValueError):
+        validate()
+    doc["preparations"].pop()
     for key, value in (("version", "1.8"), ("time_check_of", "y15"), ("proposal", earlier["proposal"])):
         before, item[key] = item[key], value
         with pytest.raises(ValueError):
             validate()
         item[key] = before
     for ends in ([12], [10], [15], [11, 12]):
-        doc["preparations"][-1][2] = ends
+        sample[2] = ends
         with pytest.raises(ValueError):
             validate()
-    doc["preparations"][-1][2] = [11]
+    sample[2] = [11]
     doc["studies"].remove(earlier)
     with pytest.raises(ValueError):
         validate()

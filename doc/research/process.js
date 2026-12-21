@@ -9,7 +9,7 @@ const workLabels={
  tree_reference:['同范围强树对照','核对相同人群、输入、种子和留出，避免把对单网的差值算作对树的收益。']
 }
 const workNeeds={
- prior_transfer:'核对前窗的三阶段用量和全部配对。若有非零退出则只核账，不用残缺配对决定方向。',
+ prior_transfer:'逐窗核对预训练、微调、留出推理和全部配对。任一项异常退出就只核账，不用残缺结果决定方向。',
  signed_feedback:'检查中断恢复是否产生重复请求，并用签名回执核对下一批实际选择。',
  linked_tasks:'每个微调任务独立验收，推理只使用对应任务的微调结果。',
  time_limit:'容量测量不计入模型收益。训练、推理和准备开销分开核算。',
@@ -58,6 +58,17 @@ function primaryProgress(spec,run){
  const status=Object.keys(labels).filter(k=>counts[k]).map(k=>labels[k]+' '+counts[k]+' 项')
  return '<p class="work-key work-primary">'+a('pwm/window-study/'+spec.key,'主候选 '+arm[1]+' · 逐种子记录')+'<span>'+status.join(' · ')+'</span></p>'
 }
+// 03 §4.2。按服务发出的启动决定列出具体种子。派发顺序和整卡采样都不能证明某项已在训练。
+function startedArms(spec,run){
+ const started=run.rows.filter(r=>r.state==='started')
+ if(!started.length)return ''
+ const series=[]
+ for(const [name,code,why] of windowPlan(spec).design){
+  const seeds=started.filter(r=>r.arm===name).map(r=>r.seed)
+  if(seeds.length)series.push(`<span><strong>${safe(code)}</strong> ${safe(why)} · 种子 ${safe(seeds.join('、'))}</span>`)
+ }
+ return series.length?`<div class="work-starts work-key"><small>已启动未结算</small><div>${series.join('')}</div></div>`:''
+}
 function priorSettlement(spec){
  if(!spec.after_failure)return ''
  const index=systemCatalog.studies.indexOf(spec)-1,prior=systemCatalog.studies[index]
@@ -78,7 +89,7 @@ function processNow(state){
   failed:'核对失败或停止原因，保留原账，不能据此重试。',
   verified:'先核对下一批现场状态，避免重复派发。此处只看到上一批回传。',
   stale:'已超过两个采样间隔或时间异常。下列数字仅代表快照当时，需先核实现场。',
-  active:'任务启动包括特征暂存、统计拟合和训练。同步准备下一批输入。',
+  active:'启动后还要暂存特征、拟合统计量。设备采样只能说明采样时刻的占用和计算情况。',
   waiting:'先核对设备、输入与预留情况。队列有任务不代表卡上已有计算。',
   feedback:'暂未看到执行中的任务。核对回传和结算后，再接续下一批。'
  }
@@ -93,6 +104,7 @@ function processNow(state){
   <span>执行快照 · 北京时间 ${stamp0}</span></div>
   <h2>${safe(windowTitle(spec))}</h2><p>${safe(windowQuestion(spec))}</p>
   ${item.capacity?'':primaryProgress(spec,run)}
+  ${item.capacity?'':startedArms(spec,run)}
   ${spec.exclusion?windowMain(item):''}
   <div class="work-stats">
    ${box('已启动',q.started,`预留 ${q.reserved} · ${run.stop?'未派发':'排队'} ${q.queued}`)}
