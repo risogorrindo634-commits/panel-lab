@@ -27,7 +27,7 @@ from rsi.schema import Blocked
 from tools.algorithms import capabilities, preview
 
 ROOT = Path(__file__).resolve().parents[1]
-RECIPES = ROOT / "recipes/algorithms"
+RECIPES = ROOT / "doc/algorithms/recipes"
 
 
 def spec(name):

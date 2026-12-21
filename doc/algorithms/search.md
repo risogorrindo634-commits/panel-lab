@@ -1,14 +1,14 @@
 # 用原生配方做 RSI 对照
 
-在干净的检出根目录执行。宿主只处理 JSON。受检版本的配置解析器通过独立进程核对算法版本、阶段、默认值和参数范围，预检不打开面板、不训练、不授权。旧版正式服务继续按原路径核验登记配方。
+在干净的检出根目录执行。宿主只处理 JSON。受检版本的配置解析器通过独立进程核对算法版本、阶段、默认值和参数范围，预检不打开面板、不训练、不授权。原生搜索只从开发检出中的 `doc/algorithms/recipes/` 读取登记样例和搜索轴。正式服务继续核验原有登记配方。
 
 ## 生成矩阵
 
 ```bash
-python3 -m rsi.native --task churn --recipe recipes/algorithms/next.json \
-  --space recipes/algorithms/search/next.json --out tmp/next-grid
-python3 -m rsi.native --task churn --recipe recipes/algorithms/baseline.json \
-  --space recipes/algorithms/search/baseline.json --out tmp/base-grid
+python3 -m rsi.native --task churn --recipe doc/algorithms/recipes/next.json \
+  --space doc/algorithms/recipes/search/next.json --out tmp/next-grid
+python3 -m rsi.native --task churn --recipe doc/algorithms/recipes/baseline.json \
+  --space doc/algorithms/recipes/search/baseline.json --out tmp/base-grid
 ```
 
 每份 grid.json 有代码摘要、基线、搜索轴、原始配方、展开值、逐项变化和有效配置摘要。首值须与基线一致。任一组合不合法、重复或引入额外变化时整组拒绝。NEXT 的 24 组覆盖分词、注意力、历史目标和损失，基线的 16 组覆盖池化、损失、学习率和优化器。更改轴只需改 JSON。任意本地空间可用于预检，执行只从受检版本的登记文件重建。
