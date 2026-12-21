@@ -251,20 +251,35 @@ def test_failed_window_waits_for_others_before_cleanup(tmp_path, monkeypatch):
 @pytest.mark.parametrize("npu, count", [(True, 1), (False, 3)])
 def test_single_or_cpu_staging_uses_original_thread(tmp_path, npu, count, monkeypatch):
     """03 §3：单窗或处理器路径保留原串行行为。"""
-    from contextlib import ExitStack
+    from contextlib import ExitStack, contextmanager
+    from threading import current_thread
     from train import _stage_training
-    import concurrent.futures
 
-    def unexpected(*args, **kwargs):
-        pytest.fail("03 §3：此处应串行准备")
-
-    monkeypatch.setattr(concurrent.futures, "ThreadPoolExecutor", unexpected)
     base = tmp_path / "numeric"
     _split(base)
     _, readers, stats, held = zip(*[_readers(base, numeric=True) for _ in range(count)], strict=True)
+    # 03 §3。观察每个暂存上下文实际进入和退出的线程。全局替换线程池会误伤
+    # Parquet 库写入夹具时的内部工作，也无法识别绕开线程池的并发。
+    origin, entered, left = current_thread(), [], []
+
+    def watch(index, stage):
+        @contextmanager
+        def record(*args, **kwargs):
+            entered.append((index, current_thread()))
+            with stage(*args, **kwargs) as value:
+                yield value
+            left.append((index, current_thread()))
+        return record
+
+    for i, reader in enumerate(readers):
+        monkeypatch.setattr(reader, "stage_training", watch(i, reader.stage_training))
+    expected = [(i, origin) for i in range(count)]
     with ExitStack() as stack:
         _stage_training(stack, tmp_path, readers, stats, held[-1], npu=npu)
+        assert entered == expected and not left
         assert all(reader._staged is not None for reader in (*readers, *stats, held[-1]))
+    assert left == expected[::-1]
+    assert all(reader._staged is None for reader in (*readers, *stats, held[-1]))
 
 
 @pytest.mark.parametrize("mode,parallel_fit,starts", [

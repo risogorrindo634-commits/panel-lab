@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from rsi.schema import digest
+from rsi.schema import TARGET_CONTRACT_SET, digest
 from tools import research_memory as archive
 from tools import research_pages as pages
 from tools import system_monitor as monitor
@@ -34,7 +34,7 @@ def _setup(*names):
                                  parameters=107, peak_bytes=100, receipt=digest([number, arm, seed])))
         key = "case" + str(number)
         studies.append(dict(key=key, prep=0, design=name, study=digest(key), proposal=digest(plan),
-                            version="1.6", task="drop_50", primary=main, audit=monitor.audit(rows)))
+                            version=TARGET_CONTRACT_SET, task="drop_50", primary=main, audit=monitor.audit(rows)))
         run = dict(date="2026-12-20T12:25:00Z", study=digest(key), queries=0, predictions=0, stop=False,
                    verified=True, rows=rows)
         batches.append(dict(progress=run))
@@ -167,3 +167,16 @@ def test_active_batch_does_not_supply_even_a_partial_pair():
     batches[0]["progress"]["verified"] = False
     result = lookup._history(CODE, SCOPE, _plan("query"), catalog, batches)
     assert not result["history"] and result["unavailable"] == [["case0", "unverified"]]
+
+
+def test_recall_versions_are_separate_even_with_identical_windows():
+    catalog, batches = _setup("weekpair", "rhythm", "cadence")
+    catalog["studies"][0]["version"] = "1.6"
+    target = _plan("cadence")
+    now = lookup._history(CODE, SCOPE, target, catalog, batches)
+    old = lookup._history(CODE, SCOPE, target, catalog, batches, version="1.6")
+    assert [r["key"] for r in now["history"]] == ["case1"]
+    assert [r["key"] for r in old["history"]] == ["case0"]
+    assert not now["unavailable"] and not old["unavailable"]
+    with pytest.raises(ValueError, match="版本"):
+        lookup._history(CODE, SCOPE, target, catalog, batches, version="1.8")

@@ -129,8 +129,11 @@ def continues(previous, current):
     if type(new) is not int or new < 1:
         return False
     if old is None:
-        # 最新无版本登记来自 1.5。只允许由 1.6 的新部署接续，不能用旧记录倒退。
+        # 00 §5.2、03 §4.2。1.5 的无版本账只允许从受保护包 8 起接续。
+        # 1.6 引入此格式，1.7 继续使用。契约号、受保护包修订号和面板生成版本独立。
         return set(previous) == base and new >= 8 and previous["protected"] != current["protected"]
+    # 不能从同版号的另一份实现接账。跨提交遇到号相同而摘要不同，
+    # 须先按新的受保护包版本发布。保留最后结算批次，绝不回写其版本或清单。
     return (type(old) is int and old > 0 and previous["route"] in (training_scope.LEGACY, training_scope.PUBLIC)
             and ((new == old and previous["protected"] == current["protected"])
                  or (new > old and previous["protected"] != current["protected"])))

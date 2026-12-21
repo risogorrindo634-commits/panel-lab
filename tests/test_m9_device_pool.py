@@ -593,3 +593,18 @@ def test_followup_has_new_plan_and_inherits_costs(followup_round, nodes, tmp_pat
     bad["summary"]["feedback"] = schema.digest(bad["packet"])
     with pytest.raises(schema.Blocked, match="参数量"):
         review(cpu.paths["code"], [bad], **flag)
+
+
+def test_new_package_can_continue_without_reissuing_old_version():
+    # 00 §5.2。两个独立分支用了同一候选号时，不能给第二份实现复用前一次登记。
+    prior = dict(policy=device_pool.POLICY, budget_id="b", scheduler="s", family="f",
+                 data="input", env="env", site="site", memory=64, route="pwm-public-v1",
+                 protected=schema.digest("first"), revision=10)
+    different = dict(prior, protected=schema.digest("other"))
+    committed = dict(different, revision=11)
+    assert not device_pool.continues(prior, different)
+    assert device_pool.continues(prior, committed)
+    assert device_pool.continues(dict(prior, revision=9), committed)
+    assert not device_pool.continues(committed, prior)
+    assert not device_pool.continues(prior, dict(committed, family="other"))
+    assert not device_pool.continues(prior, dict(committed, protected=prior["protected"]))

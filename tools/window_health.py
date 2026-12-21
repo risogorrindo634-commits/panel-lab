@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from rsi import memory
-from rsi.schema import TARGET_CONTRACT_SET, digest
+from rsi.schema import digest
 from tools import research_pages as pages
 from tools import research_memory, system_monitor, window_recall
 
@@ -46,7 +46,7 @@ def _identity(spec, public, group):
     # 身份变化时不能按设计名续用。保留整份训练配置，包括单窗与联合训练的差异。
     goal, pair = public["goal"], public["pair"]
     _check(goal["primary"] == spec["primary"] and list(pair)[:3] == ["joint_E", "joint_J", spec["primary"]]
-           and spec["version"] == TARGET_CONTRACT_SET, "候选、对照或版本不符")
+           and spec["version"] in system_monitor.WINDOW_CONTRACTS, "候选、对照或版本不符")
     train = pair["joint_E"]["train"]
     _check(all(x["train"] == train for x in pair.values()) and train["batch_size"] == 512
            and train["epochs"] == 10 and train["joint"] is (len(goal["train_ends"]) > 1), "训练协议不符")

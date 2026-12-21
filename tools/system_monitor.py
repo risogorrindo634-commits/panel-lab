@@ -9,6 +9,8 @@ from tools import research_pages as pages
 
 CATALOG = "5591e05f31a013bd0023780819441fd0abd8c21652e3c4696398450810eb3c2d"
 BAD = "系统观测缺少证据或超出登记范围"
+# 00 §7。只读登记支持两代发布，训练入口仍仅接受当前版本。研究组的摘要逐版绑定。
+WINDOW_CONTRACTS = ("1.6", "1.7")
 # 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
 WEEK = 7 * 24 * 3600
 # 04 §4。分别冻结每个新问题的主候选、臂序和比较。允许先有方法，窗口登记只收实际执行的设计。
@@ -115,7 +117,7 @@ def catalog(source):
         _check(re.fullmatch("[a-z0-9-]+", spec["key"]) and re.fullmatch("[0-9a-f]{40}", spec["release"]))
         for k in ("study", "proposal"):
             _sha(spec[k])
-        _check(spec["task"] == "drop_50" and spec["version"] == "1.6"
+        _check(spec["task"] == "drop_50" and spec["version"] in WINDOW_CONTRACTS
                and type(spec["design"]) is str and spec["design"] in primary
                and spec["primary"] == primary[spec["design"]])
         _check(type(spec["pools"]) is list and spec["pools"])
