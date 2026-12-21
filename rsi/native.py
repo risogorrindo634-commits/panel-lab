@@ -9,7 +9,8 @@ from rsi import guard, overlay
 from rsi.propose import make_card
 from rsi.schema import Blocked, canonical, decode, digest, fields, identifier, plain, read, require, save
 
-ROUTES = {"native": "next", "native-baseline": "baseline"}
+ROUTES = {"native": "next", "native-baseline": "baseline", "native-huber": "next_huber",
+          "native-focal": "focal_loss", "native-last": "last_pool", "native-combined": "combined"}
 LINEAGES = {"synth-" + key: key for key in ROUTES}
 
 
@@ -44,7 +45,7 @@ def resolve(code, task, arms, *, source=None):
 def grid(code, task, base, space, *, source=None):
     """显式轴序决定探索顺序。枚举前核对默认值，合法组合还须经目标版本逐项解码。"""
     fields(space, "base_sha256 axes")
-    require("algorithm" in base and "ablation" not in base, "03 §5.1：只从独立原生基线展开")
+    require("algorithm" in base and "ablation" not in base and "checkpoint" not in base, "03 §5.1：只从独立原生基线展开")
     source = source or guard.code_digest(code)
     initial, = resolve(code, task, [base], source=source)
     require(digest(initial) == space["base_sha256"], "03 §5.1：搜索基线摘要不符")

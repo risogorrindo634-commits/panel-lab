@@ -24,12 +24,18 @@ def test_native_validation(path):
             schema.recipe(bad)
 
 
-@pytest.mark.parametrize("name,count", [("next", 24), ("baseline", 16)])
+@pytest.mark.parametrize("name,count", [("next", 24), ("baseline", 16), ("next_huber", 12),
+                                        ("last_pool", 4), ("focal_loss", 4), ("combined", 4)])
 def test_matrix(name, count):
     recipe = schema.read(ROOT / (name + ".json"))
     space = schema.read(ROOT / "search" / (name + ".json"))
     doc = native.grid(guard.SOURCE, "churn", recipe, space)
     assert len(doc["arms"]) == count and not doc["execution_authorized"] and not doc["registrable"]
+    runtime = guard.Runtime(guard.SOURCE, None, None, {"status": "development"}, doc["source"], "test", None)
+    route = next(route for route, base in native.ROUTES.items() if base == name)
+    card, candidate, control, info = native.propose(runtime, schema.read(POLICY), [], route)
+    assert control == recipe and info["algorithm"] == recipe["algorithm"]
+    assert list(candidate["ablation"]["changes"]) == [info["factor"]]
     assert all(schema.digest(arm["effective"]) == key for key, arm in doc["arms"].items())
     for bad in (dict(space, base_sha256="wrong"), dict(space, axes=space["axes"] * 2),
                 dict(space, axes=[["model.unknown", [1, 2]]]), dict(space, axes=[["finetune.lr", [.0001, -1]]])):
