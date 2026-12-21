@@ -2,6 +2,7 @@
 from dataclasses import asdict, dataclass, field, fields, replace
 from typing import get_type_hints
 import math
+import re
 
 from model.algorithm import Stage
 from model.config import ConfigError, ModelConfig, TrainConfig, recipe_sha256
@@ -85,12 +86,20 @@ class Pretrain(Schedule):
 
 @dataclass(frozen=True)
 class Finetune(Schedule):
-    initialization: str = rule("random", choices=("random", "pretrained", "upstream"))
+    initialization: str = rule("random", choices=("random", "pretrained", "upstream", "checkpoint"))
     objective: str = rule("bce", choices=("bce", "focal"))
     freeze_epochs: int = rule(0, 0)
     body_lr_scale: float = rule(1., 1e-8, 100)
     history_aux: float = rule(0., 0, 1)
     val_fraction: float = rule(.25, 1e-9, .999999)
+
+
+@dataclass(frozen=True)
+class Checkpoint:
+    export: bool = False
+    source_sha256: str = ""
+    source_task: str = ""
+    recipient: str = ""
 
 
 @dataclass(frozen=True)
@@ -101,11 +110,13 @@ class Settings:
     finetune: Finetune
     staged: bool
     legacy: bool = False
+    checkpoint: Checkpoint | None = None
 
     def effective(self):
         return dict(algorithm=dict(name=self.spec.name, version=self.spec.version),
                     model=asdict(self.model), pretrain=asdict(self.pretrain) if self.pretrain else {"enabled": False},
-                    finetune=asdict(self.finetune), inference={"predictor": "default"})
+                    finetune=asdict(self.finetune), inference={"predictor": "default"},
+                    **({"checkpoint": asdict(self.checkpoint)} if self.checkpoint else {}))
 
 
 def check_ablation(record, effective, tasks):
@@ -138,7 +149,7 @@ def native(payload, path, tasks):
     from model.catalog import registry
     from model.config import parse_recipe
 
-    if set(payload) - {"algorithm", "name", "model", "pretrain", "finetune", "inference", "note", "ablation"}:
+    if set(payload) - {"algorithm", "name", "model", "pretrain", "finetune", "inference", "note", "ablation", "checkpoint"}:
         raise ConfigError("03 §5：原生配方含未知字段或混入旧训练参数")
     if any(not isinstance(payload.get(key, ""), str) for key in ("name", "note")):
         raise ConfigError("03 §5：名称与备注必须是字符串")
@@ -185,7 +196,21 @@ def native(payload, path, tasks):
         train.update(pretrain_epochs=pre.epochs if pre else 0, pretrain_lr=pre.lr if pre else 3e-4,
                      history_aux=ft.history_aux)
     base = parse_recipe(dict(name=payload.get("name", spec.name), model=layout, train=train), path=path, tasks=tasks)
-    settings = Settings(spec, model, pre, ft, staged)
+    checkpoint = None
+    if "checkpoint" in payload:
+        checkpoint = strict(Checkpoint, payload["checkpoint"])
+        if not isinstance(model, Next) or not staged or "ablation" in payload:
+            raise ConfigError("00 §5.3：快照只接受独立登记的 NEXT 同窗配方")
+        if checkpoint.export:
+            if not enabled or checkpoint != Checkpoint(export=True):
+                raise ConfigError("03 §5.1：仅允许在本次预训练后导出，不得附带上游")
+        elif (ft.initialization != "checkpoint" or not re.fullmatch("[a-f0-9]{64}", checkpoint.source_sha256)
+              or not checkpoint.source_task or not checkpoint.recipient
+              or (tasks and checkpoint.recipient != tasks[0])):
+            raise ConfigError("00 §5.3：快照必须绑定来源摘要、原任务和接收任务")
+    if ft.initialization == "checkpoint" and (checkpoint is None or checkpoint.export):
+        raise ConfigError("00 §5.3：缺少冻结的上游快照来源")
+    settings = Settings(spec, model, pre, ft, staged, checkpoint=checkpoint)
     if "ablation" in payload:
         check_ablation(payload["ablation"], settings.effective(), tasks)
     return replace(base, raw=payload, sha256=recipe_sha256(payload), settings=settings)

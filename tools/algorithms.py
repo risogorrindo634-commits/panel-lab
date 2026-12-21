@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from model.algorithm import Stage
-from model.algorithm_config import Finetune, Next, Pretrain, legacy, schema
+from model.algorithm_config import Checkpoint, Finetune, Next, Pretrain, legacy, schema
 from model.catalog import registry
 from model.config import ConfigError, parse_recipe, recipe_payload, recipe_sha256
 
@@ -22,7 +22,10 @@ def capabilities(spec):
     if spec.objective != "bce":
         stages["finetune"]["objective"].update(default=spec.objective, choices=[spec.objective])
     if nxt:
-        stages["finetune"]["initialization"]["choices"] = ["random", "pretrained"]
+        stages["finetune"]["initialization"]["choices"] = ["random", "pretrained", "checkpoint"]
+        stages["checkpoint"] = schema(Checkpoint)
+    else:
+        stages["finetune"]["initialization"]["choices"] = ["random", "upstream"]
     model = schema(spec.config_schema)
     if spec.pooling != "default":
         model["pooling"].update(default=spec.pooling, choices=[spec.pooling])
