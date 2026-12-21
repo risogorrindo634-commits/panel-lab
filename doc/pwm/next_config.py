@@ -85,16 +85,9 @@ def groups_for(columns, *, single=False):
     check(columns and len(columns) == len(set(columns)) and all(map(_name, columns)), "列名重复或为空")
     if single:
         return [list(range(len(columns)))]
-    mapping = {}
-    for index, col in enumerate(columns):
-        prefix, mark, _ = col.partition("__")
-        mapping.setdefault(prefix if mark else "_misc", []).append(index)
-    groups = [g[i:i+32] for g in mapping.values() for i in range(0, len(g), 32)]
-    while len(groups) > 24:
-        j = min(range(len(groups)-1), key=lambda k: len(groups[k]) + len(groups[k+1]))
-        groups[j:j+2] = [groups[j] + groups[j+1]]
-    check(sorted(c for g in groups for c in g) == list(range(len(columns))), "分组没有覆盖每列恰好一次")
-    return groups
+    from model.next_fields import field_groups
+
+    return field_groups([name.partition("__")[0] if "__" in name else "_misc" for name in columns])
 
 
 @dataclass(frozen=True)

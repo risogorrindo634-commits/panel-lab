@@ -43,6 +43,11 @@ function sysPrep(i,spec){
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
 // 04 §4。只对已登记的配对给出开发建议。旁支和交互项用于解释，不能倒选主候选。
 const windowMechanisms={
+ next_supervised:{label:'NEXT 监督对照',candidate:'NJ',checks:['AV','NF'],
+   question:'随机初始化的六层联合注意力能否胜过同参数分解图和现有单网？',
+   intro:'只用观测窗与主任务监督，比较联合图和仅跨期传递状态的分解图。',
+   method:'每期保留分组投影与状态。主任务查询有效历史，叠加最后有效状态。没有预训练或自监督损失。',
+   controls:'与 NF 参数和训练步数相同。与总量 AV、E 和 J 只比较整体方案。'},
  rhythm:{label:'个人波动',candidate:'R',checks:['AV','C','U','L'],
    question:'相同幅度的活跃下降，对平时稳定和波动大的用户是否意义不同？',
    intro:'保留总量输入，分开检验个人参照点和缩放。',

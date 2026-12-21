@@ -36,6 +36,7 @@ from model.joint import AnchorBatches, joint_loss
 from model.first_week import objective as first_week_loss
 from model.ordinal import objective as ordinal_loss
 from model.net import PanelNet
+from model.next_supervised import NextMixer
 from model.norm import QuantileBins
 from panel_io.meta import meta_fingerprint
 from panel_io.reader import PanelReader
@@ -432,12 +433,15 @@ def fit_normalizer(
     统计量算的是特征，所以这条路由 `UsageLedger.open_features(..., use='norm_stats')`
     给出读取器——`cutoff` 因此一定是面板的 `feature_end`（01 §9）。
 
-    **要读两遍。** 第一遍双精度累加 出均值方差，第二遍把归一化后的值灌进直方图取分段点
+    NEXT 监督只需一次抽样，在原值上取分位数。常规路径要读两遍。第一遍双精度累加 出均值方差，第二遍把归一化后的值灌进直方图取分段点
     （见 `model/norm.py`：分段点取的是归一化之后的尺度）。两遍走的是同一批读取器、同一个
     用途、同一个截止期，所以 `data_usage` 还是一条——`UsageLedger` 在构造读取器时就记过
     账，重新迭代一遍不改变「读了哪些数据、截止期是多少」。
     """
     readers = list(readers)
+    if isinstance(getattr(model, "mix", None), NextMixer):
+        # 01 §8。只读一次 norm_stats，边界和统计共享同一遍读取，不触碰留出或推理人群。
+        return model.mix.fit(batch for reader in readers for batch in iter_tensor_batches(reader, torch.device("cpu")))
     groups = _fit_groups(model.norm, readers) if device.type == "npu" else ()
     if groups:
         return _fit_windows(model, groups)

@@ -27,6 +27,7 @@ LABELS = {
     "analog": ("time", "ablation"),
     "query": ("field", "capacity"),
     "survival": ("trajectory", "ablation"),
+    "next_supervised": ("time", "ablation"),
 }
 
 

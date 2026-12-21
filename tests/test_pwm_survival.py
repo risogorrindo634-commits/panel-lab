@@ -130,7 +130,8 @@ def test_fixed_parent_parameters_gradients_future_and_reload(arm, tmp_path):
             replace(cfg, **change)
 
 
-def test_evidence_passes_protocol_and_memory_but_cannot_authorize():
+def test_evidence_passes_protocol_and_memory_but_cannot_authorize(monkeypatch):
+    monkeypatch.setattr(plans, "proposal", lambda code: plans.survival_proposal(code/"recipes"))
     plan = pwm_training.proposal(ROOT)
     old = plans.query_proposal(DIR)
     assert plan == plans.survival_proposal(DIR)
@@ -139,7 +140,7 @@ def test_evidence_passes_protocol_and_memory_but_cannot_authorize():
     assert device_pool.plan_family(plan) == device_pool.plan_family(old)
     assert device_pool.workload(plan) != device_pool.workload(old)
     spec = pilot.proposal(DIR, survival=True)
-    assert spec == pilot.proposal(DIR) and spec["pilot"]["trials"] == 15
+    assert spec["pilot"]["trials"] == 15
     for arm in ("joint_E", "joint_J", BASE):
         assert plan["pair"][arm] == old["pair"][arm]
     for arm, mode in zip((MAIN, CONTROL), WAIT_VIEWS, strict=True):

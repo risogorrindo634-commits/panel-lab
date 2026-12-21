@@ -82,7 +82,7 @@ def _bind(protocol, delivery):
     return dict(bound, requests=requests)
 
 
-def single(code, source, scope, verified=None):
+def single(code, source, scope, verified=None, *, design="boundary"):
     """04 §3–4。末窗机制研究只复用准备端的视图，不能消费同一视图的容量测量成绩。"""
     from rsi import pwm_pilot, window_capacity
 
@@ -93,18 +93,21 @@ def single(code, source, scope, verified=None):
             "01 §8、04 §4：独立末窗必须与本来源的最晚完整训练窗一致")
     valid_hash(scope["inputs_sha256"])
     # 绑定命名提案。单窗只关闭联合开关，不复用容量批次的差分设计，不随默认入口切换。
-    frozen = pwm_pilot.for_training_windows(pwm_pilot.boundary_proposal(plain(code)/"recipes"), scope)
-    protocol = dict(_protocol(code, manifest), purpose="single_boundary",
+    factories = {"boundary": pwm_pilot.boundary_proposal, "next_supervised": pwm_pilot.next_supervised_proposal}
+    require(type(design) is str and design in factories, "04 §4：独立末窗提案未登记")
+    frozen = pwm_pilot.for_training_windows(factories[design](plain(code)/"recipes"), scope)
+    purpose = "single_" + design
+    protocol = dict(_protocol(code, manifest), purpose=purpose,
                     proposal_sha256=digest(frozen), inputs_sha256=scope["inputs_sha256"],
                     selection_eligible=False)
     if verified is None:
         return protocol
-    fields(verified, "single_boundary")
-    delivery = verified["single_boundary"]
+    fields(verified, purpose)
+    delivery = verified[purpose]
     require(digest(delivery["summary"]["proposal"]) == protocol["proposal_sha256"],
             "04 §4：末窗研究的具体配置、主候选或数据与事前提案不同")
-    reports = window_search._deliveries({"single_boundary": manifest}, verified)
-    window_search._paired_tables({"single_boundary": manifest}, reports)
+    reports = window_search._deliveries({purpose: manifest}, verified)
+    window_search._paired_tables({purpose: manifest}, reports)
     return _bind(protocol, delivery)
 
 
@@ -149,6 +152,7 @@ def main(argv=None):
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--feedback", type=Path)
     parser.add_argument("--single-scope", type=Path, help="独立末窗研究的已冻结训练范围，不参与排布选择")
+    parser.add_argument("--single-design", choices=("boundary", "next_supervised"), help="指定末窗设计，缺省保持已登记的减半对照")
     parser.add_argument("--layout")
     parser.add_argument("--reports", type=Path)
     args = parser.parse_args(argv)
@@ -157,10 +161,12 @@ def main(argv=None):
                 and (args.reports is None or args.feedback is not None),
                 "04§3：复核调参须同时提供完整回传、排布和独立树回执")
         source = read(plain(args.source))
+        require(args.single_design is None or args.single_scope is not None, "04 §4：独立设计须指定末窗")
         if args.single_scope is not None:
             require(args.layout is None, "04 §4：独立末窗不参与排布的调参复核")
             result = single(args.code, source, read(plain(args.single_scope)),
-                            None if args.feedback is None else read(plain(args.feedback)))
+                            None if args.feedback is None else read(plain(args.feedback)),
+                            design=args.single_design or "boundary")
         elif args.feedback is None:
             result = plan(args.code, source)
         else:

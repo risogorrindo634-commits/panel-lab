@@ -83,26 +83,39 @@ def _check(net, other, batch):
     require(max(dy, dg) <= 1e-4, "03 §3：分块改变结果或梯度")
     split = batch.numeric.shape[1] // 2
     x = batch.numeric.detach().requires_grad_()
-    states = net.body(net.input_stage(batch._replace(numeric=x)))
+    def body(tokens):
+        if net.cfg.pwm_backbone == "next_supervised":
+            from model.next_supervised import present
+            return net.body(tokens, present(batch))
+        return net.body(tokens)
+
+    states = body(net.input_stage(batch._replace(numeric=x)))
     future = x.detach().clone()
     future[:, split:] = 1 - future[:, split:]
     with torch.no_grad():
-        altered = net.body(net.input_stage(batch._replace(numeric=future)))
+        altered = body(net.input_stage(batch._replace(numeric=future)))
     require(torch.equal(states[:, :split], altered[:, :split])
             and not torch.equal(states[:, split:], altered[:, split:]),
             "01 §9：未来值影响了前缀，或反例未扰动后缀")
-    grad, = torch.autograd.grad(states[:, split - 1, 0].sum(), x)
+    sequence = states[:, :, -1] if states.ndim == 4 else states
+    grad, = torch.autograd.grad(sequence[:, split - 1, 0].sum(), x)
     require(torch.isfinite(grad).all().item() and grad[:, split:].abs().max().item() == 0
             and grad[:, split - 1].abs().sum().item() > 0, "01 §9：未来梯度泄漏或当期无响应")
     # 单独看状态主体。真实配方的逐列卷积也能读取过去，不能对原始输入要求同期臂没有历史梯度。
     groups = net.input_stage(batch).detach().requires_grad_()
-    final = net.body(groups)[:, -1, 0]
+    last = body(groups)
+    final = last[:, -1, -1, 0] if last.ndim == 4 else last[:, -1, 0]
     gradient, = torch.autograd.grad(final.sum(), groups)
     history = gradient[:, :-1].abs().max().item()
     scope = net.cfg.pwm_paths
     local = net.cfg.pwm == "local" or scope in ("self", "self_point")
     require(torch.isfinite(gradient).all().item() and (history == 0) == local
             and gradient[:, -1].abs().max().item() > 0, "04 §2：状态主体的历史通路与配方不符")
+    if net.cfg.pwm_backbone == "next_supervised":
+        require(not states[0].any().item(), "01 §6：全缺席用户的逐期表示不为零")
+        return dict(output_error=dy, gradient_error=dg, active_gradients=len(grads),
+                    future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0,
+                    slots=net.mix.slots)
     checks = {}
     if net.cfg.pwm_volume in BOUNDARY_VIEWS:
         # 用整数构造的独立参照同时核对严格等号和两个相对位置。
@@ -238,12 +251,61 @@ def _check(net, other, batch):
                 future_gradient=0, prefix_unchanged=True, body_history_visible=history > 0)
 
 
-def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False, analog=False, query=False, survival=False):
+def _reference_inputs(net, plan, sample):
+    """仅在合成设备反例中激活零起步层。NEXT 没有这些附加层或旧式归一化。"""
+    if net.cfg.pwm_backbone == "next_supervised":
+        net.mix.fit([sample(72, plan)])
+        return
+    # 01 §9：新增投影按零初始化。合成反例单独激活它，否则未来泄漏的路径可能被零权重遮住。
+    # 不保存人工权重，不进入真实训练、推理或登记。
+    if net.mix.field_projection is not None:
+        # 参数以零初始化。人工输入检查须先扰动，否则可能遗漏发生在新增路径的错误。
+        with torch.no_grad():
+            net.mix.field_projection.weight.normal_(std=.025)
+    if net.mix.window is not None:
+        with torch.no_grad():
+            net.mix.window.weight.normal_(std=.12)
+    if net.mix.change is not None:
+        with torch.no_grad():
+            net.mix.change.weight.normal_(std=.12)
+    if net.mix.memory is not None:
+        with torch.no_grad():
+            net.mix.memory.out.normal_(std=.12)
+    if net.mix.match is not None:
+        with torch.no_grad():
+            net.mix.match.projection.normal_(std=.12)
+    if net.mix.pool is not None:
+        with torch.no_grad():
+            net.mix.pool.slope.normal_(std=.3)
+    if net.returns is not None:
+        with torch.random.fork_rng(devices=[]), torch.no_grad():
+            net.returns.readout[-1].weight.normal_(std=.02)
+    if net.weekalign is not None:
+        # 新增层初始为零。主动激活后再检验分块和梯度，避免把恒零误判为一致。
+        with torch.random.fork_rng(devices=[]), torch.no_grad():
+            net.weekalign.output.weight.normal_(std=.02)
+    if net.analog is not None:
+        # 只在合成探针中将零起步残差激活，避免未训练的输出掩盖检索路径错误。
+        with torch.random.fork_rng(devices=[]), torch.no_grad():
+            net.analog.output.weight.normal_(std=.02)
+    if net.group_query is not None:
+        # 只在不更新权重的人工探针激活残差，核查查询和骨干之间的梯度。
+        with torch.random.fork_rng(devices=[]), torch.no_grad():
+            net.group_query.output.weight.normal_(std=.02)
+    ref = sample(72, plan)
+    ref = ref._replace(numeric=net.numeric_columns(ref.numeric))
+    net.norm.fit_from_batches([ref])
+    net.norm.fit_bins_from_batches([ref])
+
+
+def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=False, memory=False, match=False, pool=False, axis=False, volume=False, paths=False, contrast=False, refine=False, weekpair=False, rhythm=False, cadence=False, projection=False, weekalign=False, boundary=False, analog=False, query=False, survival=False, next_supervised=False):
     """两条路径同一初始化、同一输入。计时不含初始化和向主机复制。"""
     # 04 §4：只接受所选计划内的状态模型。历史配方名称不能替代本轮实物。
-    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign, boundary, analog, query, survival)) <= 1, "04 §4：一次只能检查一份计划")
+    require(sum((windows, grouping, grid, history, memory, match, pool, axis, volume, paths, contrast, refine, weekpair, rhythm, cadence, projection, weekalign, boundary, analog, query, survival, next_supervised)) <= 1, "04 §4：一次只能检查一份计划")
     if projection:
         pair = pwm_pilot.projection_proposal(directory)["pair"]
+    elif next_supervised:
+        pair = pwm_pilot.next_supervised_proposal(directory)["pair"]
     elif survival:
         pair = pwm_pilot.survival_proposal(directory)["pair"]
     elif query:
@@ -289,60 +351,24 @@ def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=
     require(arm in pair and arm not in pwm_pilot.BASELINES, "04 §4：所选方案中没有该状态模型")
     raw = pair[arm]
     cfg = parse_recipe(raw, path=None, tasks=("drop_50",))
-    require(cfg.model.pwm in ("local", "factored"), "04 §2：只核对本轮状态模型")
+    require(cfg.model.pwm in ("local", "factored") or cfg.model.pwm_backbone == "next_supervised", "04 §2：只核对本轮状态模型")
     device = resolve_device(1)
     require(device.type == "npu" and torch.npu.device_count() == 1, "03 §4：须独占单张昇腾卡")
     torch.npu.set_device(0)
     metas, plan = _geometry()
     torch.manual_seed(17)
     net = PanelNet(cfg.model, meta_fingerprint(metas[0]), plan=plan)
-    # 01 §9：新增投影按零初始化。合成反例单独激活它，否则未来泄漏的路径可能被零权重遮住。
-    # 不保存人工权重，不进入真实训练、推理或登记。
-    if net.mix.field_projection is not None:
-        # 参数以零初始化。人工输入检查须先扰动，否则可能遗漏发生在新增路径的错误。
-        with torch.no_grad():
-            net.mix.field_projection.weight.normal_(std=.025)
-    if net.mix.window is not None:
-        with torch.no_grad():
-            net.mix.window.weight.normal_(std=.12)
-    if net.mix.change is not None:
-        with torch.no_grad():
-            net.mix.change.weight.normal_(std=.12)
-    if net.mix.memory is not None:
-        with torch.no_grad():
-            net.mix.memory.out.normal_(std=.12)
-    if net.mix.match is not None:
-        with torch.no_grad():
-            net.mix.match.projection.normal_(std=.12)
-    if net.mix.pool is not None:
-        with torch.no_grad():
-            net.mix.pool.slope.normal_(std=.3)
-    if net.returns is not None:
-        with torch.random.fork_rng(devices=[]), torch.no_grad():
-            net.returns.readout[-1].weight.normal_(std=.02)
-    if net.weekalign is not None:
-        # 新增层初始为零。主动激活后再检验分块和梯度，避免把恒零误判为一致。
-        with torch.random.fork_rng(devices=[]), torch.no_grad():
-            net.weekalign.output.weight.normal_(std=.02)
-    if net.analog is not None:
-        # 只在合成探针中将零起步残差激活，避免未训练的输出掩盖检索路径错误。
-        with torch.random.fork_rng(devices=[]), torch.no_grad():
-            net.analog.output.weight.normal_(std=.02)
-    if net.group_query is not None:
-        # 只在不更新权重的人工探针激活残差，核查查询和骨干之间的梯度。
-        with torch.random.fork_rng(devices=[]), torch.no_grad():
-            net.group_query.output.weight.normal_(std=.02)
     sample = _boundary_batch if boundary else (_cadence_batch if cadence or weekalign or analog or query or survival else _batch)
-    ref = sample(72, plan)
-    ref = ref._replace(numeric=net.numeric_columns(ref.numeric))
-    net.norm.fit_from_batches([ref])
-    net.norm.fit_bins_from_batches([ref])
+    _reference_inputs(net, plan, sample)
     batch = sample(cfg.train.batch_size, plan)
     batch = TensorBatch(*(v.to(device) if torch.is_tensor(v) else v for v in batch))
-    chunks = replace(cfg.model, column_chunks=8, recompute_chunks=True)
+    is_next = cfg.model.pwm_backbone == "next_supervised"
+    chunks = replace(cfg.model, column_chunks=1 if is_next else 8, recompute_chunks=not is_next)
     other = PanelNet(chunks, meta_fingerprint(metas[0]), plan=plan)
     other.load_state_dict(net.state_dict())
-    checks = _check(net.to(device), other.to(device), batch)
+    # 03 §4.1。双份梯度图用小批次验等，后面的计时和显存仍按实际训练批量。
+    example = TensorBatch(*(v[:8] if v is not None else None for v in batch)) if is_next else batch
+    checks = _check(net.to(device), other.to(device), example)
     del other
     net.zero_grad(set_to_none=True)
     torch.npu.synchronize()
@@ -359,7 +385,7 @@ def probe(directory, arm, *, grouping=False, windows=False, grid=False, history=
             times.append(time.perf_counter() - start)
     elapsed = median(times)
     peak = peak_memory(device)["peak_bytes"]
-    if net.returns is not None:
+    if not is_next and net.returns is not None:
         layer = net.returns
         with torch.no_grad():
             summary, _, _, sides = layer.features(batch.numeric, batch.present)
@@ -393,6 +419,7 @@ if __name__ == "__main__":
     parser.add_argument("--arm", required=True, help="所选计划内的状态模型名称")
     version = parser.add_mutually_exclusive_group()
     version.add_argument("--survival", action="store_true", help="比较个人回访间隔与固定日回访率")
+    version.add_argument("--next-supervised", action="store_true", help="比较 NEXT 随机初始化的联合与分解图")
     version.add_argument("--query", action="store_true", help="比较末窗查询的独立组键与组均值键")
     version.add_argument("--analog", action="store_true", help="比较相似两周和它之后已见的四周")
     version.add_argument("--boundary", action="store_true", help="比较历史四周分布和严格减半界线")
@@ -415,4 +442,4 @@ if __name__ == "__main__":
     version.add_argument("--grouping", action="store_true", help="核对分组对照，默认核对第二轮")
     args = parser.parse_args()
     print(canonical(probe(args.recipes, args.arm, grouping=args.grouping,
-                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign, boundary=args.boundary, analog=args.analog, query=args.query, survival=args.survival)).decode())
+                    windows=args.windows, grid=args.grid, history=args.history, memory=args.memory, match=args.match, pool=args.pool, axis=args.axis, volume=args.volume, paths=args.paths, contrast=args.contrast, refine=args.refine, weekpair=args.weekpair, rhythm=args.rhythm, cadence=args.cadence, projection=args.projection, weekalign=args.weekalign, boundary=args.boundary, analog=args.analog, query=args.query, survival=args.survival, next_supervised=args.next_supervised)).decode())

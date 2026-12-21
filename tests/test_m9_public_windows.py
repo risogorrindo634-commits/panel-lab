@@ -191,10 +191,13 @@ def test_nine_anchors_reach_real_training_entry(tmp_path):
                                             training_scope.from_evidence(evidence))
     query = pwm_pilot.for_training_windows(pwm_pilot.query_proposal(ROOT/"recipes"),
                                            training_scope.from_evidence(evidence))
-    assert plan["goal"]["primary"] == pwm_pilot.SURVIVAL_MAIN
+    survival = pwm_pilot.for_training_windows(pwm_pilot.survival_proposal(ROOT/"recipes"),
+                                               training_scope.from_evidence(evidence))
+    assert plan["goal"]["primary"] == pwm_pilot.NEXT_MAIN
     for source_plan, arm in [(old, pwm_pilot.ALIGN_MAIN), (prior, pwm_pilot.BOUNDARY_MAIN),
                              (analog, pwm_pilot.ANALOG_MAIN), (query, "pwm_query_mean"),
-                             (query, pwm_pilot.QUERY_MAIN), (plan, "pwm_wait_geometric"),
+                             (query, pwm_pilot.QUERY_MAIN), (survival, "pwm_wait_geometric"),
+                             (survival, pwm_pilot.SURVIVAL_MAIN), (plan, pwm_pilot.NEXT_FACTORED),
                              (plan, "joint_E"), (plan, "joint_J"),
                              (plan, plan["goal"]["primary"])]:
         cfg = deepcopy(source_plan["pair"][arm])

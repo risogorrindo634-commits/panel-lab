@@ -403,3 +403,26 @@ def test_cannot_relabel_prior_measurement_or_weaken_controls(bad):
         data = entry["packet"]
     with pytest.raises(Blocked):
         controls.single(CODE, source, scope, data)
+
+
+def test_next_single_freezes_five_arms_and_refuses_other_experiments():
+    source = dict(_source(23), dataset="yambda_5b")
+    packet = _batch(source, "capacity", factory=pwm_pilot.next_supervised_proposal)
+    goal = packet["summary"]["proposal"]["goal"]
+    scope = {k: goal[k] for k in ("dataset", "route", "task", "train_ends", "inputs_sha256", "evidence_sha256")}
+    design = "next_supervised"
+    frozen = controls.single(CODE, source, scope, design=design)
+    assert frozen["purpose"] == "single_next_supervised" and frozen["train_ends"] == [19]
+    assert not frozen["training_authorized"] and not frozen["selection_eligible"]
+    bound = controls.single(CODE, source, scope, {frozen["purpose"]: packet}, design=design)
+    assert bound["primary"] == pwm_pilot.NEXT_MAIN and bound["protocol_sha256"] == digest(frozen)
+    assert not bound["promoted"] and not bound["registrable"]
+    assert all(not cfg["recipe"]["joint"] for cfg in bound["tree_search"]["grid"])
+    for factory in (pwm_pilot.boundary_proposal, pwm_pilot.weekpair_proposal):
+        other = _batch(source, "capacity", factory=factory)
+        with pytest.raises(Blocked, match="事前提案"):
+            controls.single(CODE, source, scope, {frozen["purpose"]: other}, design=design)
+    with pytest.raises(Blocked, match="最晚完整"):
+        controls.single(CODE, source, dict(scope, train_ends=[18]), design=design)
+    with pytest.raises(Blocked, match="未登记"):
+        controls.single(CODE, source, scope, design="next_full")

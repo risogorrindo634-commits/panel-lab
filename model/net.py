@@ -60,6 +60,8 @@ from model.joint import SegmentExperts
 from model.listens import ListenEncoder
 from model.mixer import ColumnMixer, SingleProjection, mix_columns
 from model.norm import PerPositionNormalizer
+from model.next_attention import QueryReadout, TaskHead
+from model.next_supervised import NextBody, NextMixer, present
 from model.pwm import PwmBody, PwmMixer
 from model.ordinal import ordered
 from model.first_week import FirstWeek, threshold_logits
@@ -242,6 +244,17 @@ class PanelNet(nn.Module):
                 f" 得到 {cfg.input_layer!r}"
             )
 
+        if cfg.pwm_backbone == "next_supervised":
+            # 04 §2。只使用监督骨干及一个主任务查询。校准仍由训练循环拿到无标签统计批次。
+            self.base_width = plan.n_numeric
+            self.mix = NextMixer(plan, cfg)
+            self.body = NextBody(self.mix)
+            self.readout = QueryReadout(1)
+            self.head = TaskHead()
+            self.enc = nn.Identity()
+            self.moe = self.skip = self.group_query = self.aux_head = self.first_week = None
+            return
+
         # norm.*：永远重拟合，不继承。分段点和统计量在一起（见 model/norm.py）。
         self.norm = PerPositionNormalizer(
             plan.n_numeric,
@@ -383,6 +396,8 @@ class PanelNet(nn.Module):
         """列轴的分块。`column_chunks = 1` 就是方案 风险 2 要的不分块对照。"""
         if isinstance(self.enc, ColumnTokenEncoder):
             return self.enc.chunks(self.cfg.column_chunks)
+        if isinstance(self.mix, NextMixer):
+            return self.mix.chunks
         return [slice(0, self.plan.n_tokens)]
 
     def normalized(self, batch: TensorBatch) -> torch.Tensor:
@@ -396,10 +411,12 @@ class PanelNet(nn.Module):
 
     def numeric_columns(self, x: torch.Tensor) -> torch.Tensor:
         """训练统计拟合和使用统计的各路径共用排列。"""
-        return self.mix.numeric(x) if isinstance(self.mix, PwmMixer) else x
+        return self.mix.numeric(x) if isinstance(self.mix, (PwmMixer, NextMixer)) else x
 
     def input_stage(self, batch: TensorBatch) -> torch.Tensor:
         """PWM 保留 (B, P, G, d)，其他路径输出 (B, P, d)。"""
+        if isinstance(self.mix, NextMixer):
+            return self.mix(batch)
         normalized = self.normalized(batch)
         numeric_norm = normalized[:, :, :self.base_width]
         if isinstance(self.enc, ColumnTokenEncoder):
@@ -445,6 +462,9 @@ class PanelNet(nn.Module):
     def representation(self, batch: TensorBatch) -> torch.Tensor:
         """多任务共享一个用户表示。路由和专家只见截止期内的历史。"""
         inputs = self.input_stage(batch)
+        if isinstance(self.mix, NextMixer):
+            valid = present(batch)
+            return self.readout(self.body(inputs, valid), valid)[:, 0]
         if self.group_query is None:
             h = self.body(inputs)  # (B, P, d)
         else:
@@ -618,7 +638,7 @@ def load_init(
         raise ModelError(f"{never} 永远重拟合，不继承（见 model/config.py 的 NEVER_INHERITED）")
 
     incoming: Mapping[str, torch.Tensor] = load_file(str(path))
-    if isinstance(model.mix, PwmMixer) or "mix.signature" in incoming:
+    if isinstance(model.mix, (PwmMixer, NextMixer)) or "mix.signature" in incoming:
         raise ModelError("04 §2：PWM 首阶段从头训练，禁止跨模型继承")
     own = model.state_dict()
     loaded: list[str] = []
