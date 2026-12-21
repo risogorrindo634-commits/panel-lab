@@ -748,10 +748,13 @@ def next_full_proposal(directory):
 
 
 def public_plan(code, scope):
-    """04 §4：单窗 NEXT 默认核对两阶段研究。其他设计显式沿用当时的冻结配方。"""
+    """04 §4：单窗优先两阶段 NEXT。另行登记的多窗研究检验相似片段之后的轨迹。"""
     plan = proposal(code)
-    if plan["goal"]["primary"] == NEXT_MAIN and len(scope["train_ends"]) == 1:
-        plan = next_full_proposal(code / "recipes")
+    if plan["goal"]["primary"] == NEXT_MAIN:
+        # NEXT 的执行和记忆登记只接受单窗。多窗预先选定独立假设，不能等某一组失败后
+        # 再用原批次换模型。旧版提案复核、非公开路线和独立单窗的配方均保持原样。
+        factory = next_full_proposal if len(scope["train_ends"]) == 1 else analog_proposal
+        plan = factory(code / "recipes")
     return for_training_windows(plan, scope)
 
 

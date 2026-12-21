@@ -193,11 +193,13 @@ def test_nine_anchors_reach_real_training_entry(tmp_path):
                                            training_scope.from_evidence(evidence))
     survival = pwm_pilot.for_training_windows(pwm_pilot.survival_proposal(ROOT/"recipes"),
                                                training_scope.from_evidence(evidence))
-    assert plan["goal"]["primary"] == pwm_pilot.NEXT_MAIN
+    previous = pwm_pilot.for_training_windows(pwm_pilot.next_supervised_proposal(ROOT/"recipes"),
+                                               training_scope.from_evidence(evidence))
+    assert plan == analog and plan["goal"]["primary"] == pwm_pilot.ANALOG_MAIN
     for source_plan, arm in [(old, pwm_pilot.ALIGN_MAIN), (prior, pwm_pilot.BOUNDARY_MAIN),
-                             (analog, pwm_pilot.ANALOG_MAIN), (query, "pwm_query_mean"),
+                             (previous, pwm_pilot.NEXT_MAIN), (query, "pwm_query_mean"),
                              (query, pwm_pilot.QUERY_MAIN), (survival, "pwm_wait_geometric"),
-                             (survival, pwm_pilot.SURVIVAL_MAIN), (plan, pwm_pilot.NEXT_FACTORED),
+                             (survival, pwm_pilot.SURVIVAL_MAIN), (previous, pwm_pilot.NEXT_FACTORED),
                              (plan, "joint_E"), (plan, "joint_J"),
                              (plan, plan["goal"]["primary"])]:
         cfg = deepcopy(source_plan["pair"][arm])
@@ -540,3 +542,28 @@ def test_preparation_rejects_stale_or_overwritten_choices(tmp_path, capsys, issu
     else:
         window_search.main(args+["--prepare-out", str(dest)])
         assert index.exists()
+
+
+def test_public_plans_bind_single_transfer_and_multi_window_memory_independently():
+    """04 §4：在真正的公开入口核对计划、记忆和训练登记，禁止拿旧版摘要替换新问题。"""
+    from tools import research_memory
+
+    single = dict(route="pwm-public-v1", dataset="yambda_5b", task="drop_50",
+                  train_ends=[19], evidence_sha256="1"*64, inputs_sha256="2"*64)
+    multi = dict(single, train_ends=list(range(11, 20)), evidence_sha256="3"*64, inputs_sha256="4"*64)
+    for scope, factory, trials in ((single, pwm_pilot.next_full_proposal, 18),
+                                   (multi, pwm_pilot.analog_proposal, 24)):
+        plan = pwm_training.proposal(ROOT, scope=scope)
+        assert plan == pwm_pilot.for_training_windows(factory(ROOT/"recipes"), scope)
+        assert len(plan["pair"]) * len(plan["goal"]["seeds"]) == trials
+        original = pwm_pilot.for_training_windows(pwm_pilot.next_supervised_proposal(ROOT/"recipes"), scope)
+        assert device_pool.plan_family(original) == device_pool.plan_family(plan)
+        assert device_pool.workload(original) != device_pool.workload(plan)
+        assert research_memory.proposed(ROOT, scope)["proposal"] == schema.digest(plan)
+        assert research_memory.window_note(ROOT, scope, schema.digest(plan), [])["use"] == []
+        with pytest.raises(ValueError):
+            research_memory.window_note(ROOT, scope, schema.digest(original), [])
+        old = dict(goal_sha256=schema.digest(original["goal"]), classes_sha256=schema.digest(original["classes"]))
+        with pytest.raises(schema.Blocked, match="摘要|目标"):
+            pwm_training.proposal(ROOT, old, scope=scope)
+    assert pwm_training.proposal(ROOT) == pwm_pilot.next_supervised_proposal(ROOT/"recipes")
