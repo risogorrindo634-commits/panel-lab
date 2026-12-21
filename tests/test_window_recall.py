@@ -180,8 +180,11 @@ def test_recall_versions_are_separate_even_with_identical_windows():
     assert not now["unavailable"] and not old["unavailable"]
     prior = lookup._history(CODE, SCOPE, target, catalog, batches, version="1.7")
     assert not prior["history"] and not prior["unavailable"]
+    previous = lookup._history(CODE, SCOPE, target, catalog, batches, version="1.8")
+    assert not previous["history"] and not previous["unavailable"]
+    assert lookup._history(CODE, SCOPE, target, catalog, batches, version="1.9") == now
     with pytest.raises(ValueError, match="版本"):
-        lookup._history(CODE, SCOPE, target, catalog, batches, version="1.9")
+        lookup._history(CODE, SCOPE, target, catalog, batches, version="99.0")
 
 
 def test_no_outcome_is_recalled_when_the_execution_is_excluded(monkeypatch):

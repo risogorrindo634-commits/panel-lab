@@ -122,6 +122,10 @@ def advance(program, inbox, work):
             "00 §5.3：服务收件和宿主工作目录必须分开")
     require(not work.exists() or plain(work / "program.json").exists() or not any(work.iterdir()),
             "03 §4.2：恢复时缺少原研究计划")
+    # 落盘恢复与首次派发用同一判据。不能把不一致的阶段图写成下次恢复的起点。
+    for entry in program["rounds"]:
+        rebuilt = windows.dependencies(entry["card"], entry["discovery"])
+        require(digest(rebuilt) == digest(entry["dependencies"]), "03 §4.2：恢复的阶段依赖与登记不一致")
     handoff._publish(work / "program.json", program)
     completed, skipped = {}, []
     for entry in program["rounds"]:

@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from rsi import guard, native, pairing, pwm_pilot, window_search
+from rsi.policy import SEEDS
 from rsi.recorded import bounded, valid_hash
 from rsi.schema import Blocked, canonical, decode, digest, fields, identifier, legacy_recipe, number, plain, require, save
 
@@ -129,7 +130,7 @@ def plan(code, scope):
     proposal = pwm_pilot.public_plan(code, scope)
     configs, goal, classes = (proposal[k] for k in ("pair", "goal", "classes"))
     require(goal["labels"] == "train" and goal["metric_source"] == "last_epoch_train_holdout"
-            and goal["test_queries"] == 0 and not goal["promoted"] and goal["seeds"] == [17, 29, 43]
+            and goal["test_queries"] == 0 and not goal["promoted"] and goal["seeds"] == SEEDS
             and classes["order"] == list(configs) and classes["recipes"] == {k: digest(v) for k, v in configs.items()}
             and all(cfg["train"]["joint"] is (len(scope["train_ends"]) > 1)
                     and cfg["train"]["stream_order"] == "shard" and cfg["train"]["val_fraction"] == .25
@@ -141,8 +142,7 @@ def plan(code, scope):
     arms = {name: dict(effective=resolved[name], effective_sha256=digest(resolved[name]),
                        recipe_sha256=classes["recipes"][name], candidate_sha256=selected.get(name))
             for name in classes["order"]}
-    tasks = [dict(arm=name, seed=s, backend="npu", recipe_sha256=v["recipe_sha256"])
-             for name, v in arms.items() for s in goal["seeds"]]
+    tasks = _tasks(arms, list(arms))
     return dict(schema="native-public-window-v1", source=source, scope=scope, primary=goal["primary"],
                 proposal_sha256=digest(proposal), grids=grids, arms=arms, tasks=tasks, test_queries=0,
                 execution_authorized=False, registrable=False, promoted=False)
@@ -234,11 +234,26 @@ def discover(code):
                 execution_authorized=False)
 
 
+def _tasks(arms, order):
+    """03 §4.2。任务数组是唯一的执行顺序，规范 JSON 会按键名排列映射。"""
+    return [dict(arm=name, seed=seed, backend="npu", recipe_sha256=arms[name]["recipe_sha256"])
+            for name in order for seed in SEEDS]
+
+
 def dependencies(card, catalog):
     """把阶段依赖与物理任务分开。一次服务训练内的预训练、微调、留出前向只记一笔。"""
     require(card["source"] == catalog["source"], "00 §5.1：算法目录和实验卡来自不同代码")
+    tasks, arms = card["tasks"], card["arms"]
+    require(type(tasks) is list and tasks and isinstance(arms, dict), "03 §4.2：缺少已登记的配对任务")
+    for task in tasks:
+        fields(task, "arm seed backend recipe_sha256")
+        identifier(task["arm"])
+    order = list(dict.fromkeys(task["arm"] for task in tasks))
+    require(set(order) == set(arms) and digest(tasks) == digest(_tasks(arms, order)),
+            "03 §4.2：候选覆盖、种子、后端或配方与派发顺序不一致")
     nodes = []
-    for name, arm in card["arms"].items():
+    for name in order:
+        arm = arms[name]
         effective = arm["effective"]
         algo = effective["algorithm"]
         key = f'{algo["name"]}@{algo["version"]}'
