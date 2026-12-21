@@ -2,7 +2,7 @@
 from dataclasses import replace
 
 from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
-from model.algorithm_config import Baseline, Next
+from model.algorithm_config import Baseline, Next, Window
 
 
 def build_next(ctx, layout, cfg):
@@ -106,4 +106,5 @@ def registry():
         replace(base, name="focal_loss", objective="focal"),
         replace(nxt, name="next_huber", history="huber"),
         replace(base, name="last_pool", pooling="last"),
+        replace(base, name="pwm_window", config_schema=Window),
     ))

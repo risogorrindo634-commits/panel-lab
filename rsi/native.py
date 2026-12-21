@@ -49,7 +49,13 @@ def grid(code, task, base, space, *, source=None):
     fields(space, "base_sha256 axes matched_factors" if matched else "base_sha256 axes")
     require("algorithm" in base and "ablation" not in base and "checkpoint" not in base, "03 §5.1：只从独立原生基线展开")
     source = source or guard.code_digest(code)
-    initial, = resolve(code, task, [base], source=source)
+    return _expand(task, base, space, source, lambda rows: resolve(code, task, rows, source=source))
+
+
+def _expand(task, base, space, source, resolver):
+    """04 §4。原生配方与登记窗口共用同一套基线、轴、实际差异及去重检查。"""
+    matched = "matched_factors" in space
+    initial, = resolver([base])
     require(digest(initial) == space["base_sha256"], "03 §5.1：搜索基线摘要不符")
     axes = {}
     require(isinstance(space["axes"], list) and space["axes"], "04 §4：搜索空间为空")
@@ -84,7 +90,7 @@ def grid(code, task, base, space, *, source=None):
             changes = space["matched_factors"]
         arms.append(overlay.merge(base, patch))
         declared.append(changes)
-    actual = resolve(code, task, arms, source=source)
+    actual = resolver(arms)
     table = {}
     for raw, effective, changes in zip(arms, actual, declared, strict=True):
         key = digest(effective)

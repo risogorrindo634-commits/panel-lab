@@ -7,7 +7,7 @@ from rsi.native import resolve
 from rsi.schema import canonical, digest, fields, file_hash, identifier, read, require, save
 
 
-def downstream(directory, targets):
+def downstream(directory, targets, *, code=guard.SOURCE):
     log = directory / "access_log.json"
     record = read(log)
     require(record.get("role") == "train" and record.get("exit_code") == 0 and record.get("signature")
@@ -31,7 +31,7 @@ def downstream(directory, targets):
         recipe = dict(algorithm=dict(name="next", version=1), model=parent["effective"]["model"],
                       checkpoint=dict(source_sha256=source, source_task=record["task"], recipient=task),
                       finetune=dict(target["finetune"], initialization="checkpoint"))
-        effective, = resolve(guard.SOURCE, task, [recipe])
+        effective, = resolve(code, task, [recipe])
         plans[name] = dict(task=task, recipe=recipe, recipe_sha256=digest(recipe), effective_sha256=digest(effective))
     return dict(parent=record["run_id"], source_sha256=source, seed=record["seed"], recipients=plans,
                 execution_authorized=False)

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from model.algorithm import Stage
-from model.algorithm_config import Checkpoint, Finetune, Next, Pretrain, legacy, schema
+from model.algorithm_config import Checkpoint, Finetune, Next, Pretrain, Window, legacy, schema
 from model.catalog import registry
 from model.config import ConfigError, parse_recipe, recipe_payload, recipe_sha256
 
@@ -53,13 +53,27 @@ def capabilities(spec):
         constraints["forbidden"].append("unverified_init")
     else:
         constraints["forbidden"].append("cross_task_init")
+    if spec.config_schema is Window:
+        constraints.update(single_window=False, joint=True, stream_order="shard")
+        for key, value in dict(initialization="random", objective="bce", optimizer="adamw",
+                               freeze_epochs=0, body_lr_scale=1.).items():
+            stages["finetune"][key].update(choices=[value])
+    # 只公布登记空间，具体研究问题仍由该版本执行端独立计算。轴首项固定为预登记主候选。
+    windows = {}
+    if spec.config_schema is Window:
+        windows = dict(pwm_query_groups=["pwm_query", ["groups", "off", "mean"]],
+                       pwm_analog_follow=["pwm_analog", ["follow", "off", "rotated", "binary",
+                                                       "binary_rotated", "uniform"]],
+                       pwm_wait_empirical=["pwm_volume", ["wait_empirical", "total", "wait_geometric"]])
     return dict(name=spec.name, version=spec.version, stages=spec.stages,
                 inputs="numeric" if nxt else "periodic", required=["present", "pad_mask", "columns"],
                 periods=[1, 64] if nxt else [1, None], fitted=["edges", "bin_count"] if nxt else ["norm"],
                 external_states=[], independent_inference=Stage.INFERENCE in spec.stages,
                 parameters=dict(model=model, **stages),
                 constraints=constraints,
-                service=dict(native=False, spaces=spaces, synthetic=f"rsi.cli drill --route {route}" if route else None,
+                service=dict(native=False, spaces=spaces,
+                             registered_windows=spec.config_schema is Window, window_spaces=windows,
+                             synthetic=f"rsi.cli drill --route {route}" if route else None,
                              legacy="launcher.history_training.profiles" if nxt else "rsi.plan.validate"))
 
 
@@ -72,13 +86,24 @@ def inspect(payload, task):
     return effective
 
 
+def project_window(payload, task):
+    """03 §5.1。按原生解析的真实配置投影至既有执行协议，核对全部模型及训练字段。"""
+    recipe = parse_recipe(payload, path=None, tasks=(task,))
+    settings = recipe.settings
+    if not settings or not isinstance(settings.model, Window):
+        raise ConfigError("00 §5.3：只投影已登记的组均值窗口算法")
+    return dict(effective_sha256=recipe_sha256(settings.effective()),
+                model=recipe.model.to_json(), train=recipe.train.to_json())
+
+
 def preview(payload, task, overlay=None):
-    from rsi.overlay import freeze, merge
-    from rsi.schema import require
+    # 无覆盖的只读预检也要能在不安装 RSI 宿主的代码包中运行。
     before = inspect(payload, task)
     if overlay is None:
         result = dict(effective=before, effective_sha256=recipe_sha256(before), changes={})
     else:
+        from rsi.overlay import freeze, merge
+        from rsi.schema import require
         require(isinstance(overlay, dict) and set(overlay) == {"base_sha256", "factors", "patch"}
                 and overlay["base_sha256"] == recipe_sha256(before), "03 §5.1：基线摘要或覆盖字段不符")
         baseline = payload
@@ -96,6 +121,7 @@ def preview(payload, task, overlay=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--resolve-json", help="03 §5.1：独立编排器传入的原生候选数组，仅展开配置")
+    parser.add_argument("--project-window", action="store_true", help="只读预检已登记的窗口算法执行字段")
     parser.add_argument("--recipe", type=Path)
     parser.add_argument("--task")
     parser.add_argument("--overlay", type=Path)
@@ -111,8 +137,13 @@ def main():
             if not isinstance(arms, list) or not arms or not all(isinstance(a, dict) and "algorithm" in a for a in arms):
                 raise ConfigError("03 §5.1：缺少原生算法声明")
             result = dict(effective=[inspect(a, args.task) for a in arms], execution_authorized=False)
+            if args.project_window:
+                result["projected"] = [project_window(a, args.task) for a in arms]
+        elif args.project_window:
+            raise ConfigError("03 §5.1：窗口执行字段须与原生预检同时生成")
         elif args.recipe:
-            from rsi.schema import read, save
+            if args.overlay or args.out:
+                from rsi.schema import read, save
             if not args.task:
                 raise ConfigError("01 §8：预检需指定主任务")
             result = preview(recipe_payload(args.recipe), args.task, read(args.overlay) if args.overlay else None)

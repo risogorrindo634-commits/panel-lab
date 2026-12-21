@@ -57,7 +57,7 @@ def _bind(protocol, delivery):
             and number(packet["trials"], integer=True) == len(packet["rows"]),
             "01§8、04§3：只接收无推理、无查询的完整训练摘要")
     # 04 §3。仅命名的单窗两阶段设计允许历史目标。完整提案已与事前摘要逐项核过。
-    history = protocol.get("purpose") == "single_next_full"
+    history = protocol.get("purpose") in ("single_next_full", "prior_next_full")
     train = pair[goal["primary"]]["train"]
     for name, config in pair.items():
         recipe(config)
@@ -85,22 +85,35 @@ def _bind(protocol, delivery):
     return dict(bound, requests=requests)
 
 
-def single(code, source, scope, verified=None, *, design="boundary"):
+def prior_manifest(source):
+    """01 §8、04 §4。按覆盖选择最近一个标签区间不与末窗重叠、且当时已知的锚点。"""
+    dense = window_search.schedules(source)["choices"]["dense"]
+    end = dense["train_ends"][-1]
+    earlier = [week for week in dense["train_ends"] if week + 4 <= end
+               and dense["available_at"][str(week)] <= end]
+    require(earlier, "01 §8：没有与末窗标签不重叠且届时已知的训练锚点")
+    week = earlier[-1]
+    return dict(dense, train_ends=[week], available_at={str(week): dense["available_at"][str(week)]})
+
+
+def single(code, source, scope, verified=None, *, design="boundary", prior=False):
     """04 §3–4。末窗机制研究只复用准备端的视图，不能消费同一视图的容量测量成绩。"""
     from rsi import pwm_pilot, window_capacity
 
-    manifest = window_capacity.manifest(source)
+    require(type(prior) is bool and (not prior or design == "next_full"),
+            "04 §4：独立的时间稳定性研究只接受两阶段主候选")
+    manifest = prior_manifest(source) if prior else window_capacity.manifest(source)
     fields(scope, "route dataset task train_ends evidence_sha256 inputs_sha256")
     require(scope["route"] == "pwm-public-v1" and scope["evidence_sha256"] == digest(manifest)
             and all(canonical(scope[k]) == canonical(manifest[k]) for k in ("dataset", "task", "train_ends")),
-            "01 §8、04 §4：独立末窗必须与本来源的最晚完整训练窗一致")
+            "01 §8、04 §4：独立末窗必须是本来源的最晚完整训练窗，前窗必须与预选非重叠范围一致")
     valid_hash(scope["inputs_sha256"])
     # 绑定命名提案。单窗只关闭联合开关，不复用容量批次的差分设计，不随默认入口切换。
     factories = {"boundary": pwm_pilot.boundary_proposal, "next_supervised": pwm_pilot.next_supervised_proposal,
                  "next_full": pwm_pilot.next_full_proposal}
     require(type(design) is str and design in factories, "04 §4：独立末窗提案未登记")
     frozen = pwm_pilot.for_training_windows(factories[design](plain(code)/"recipes"), scope)
-    purpose = "single_" + design
+    purpose = ("prior_" if prior else "single_") + design
     protocol = dict(_protocol(code, manifest), purpose=purpose,
                     proposal_sha256=digest(frozen), inputs_sha256=scope["inputs_sha256"],
                     selection_eligible=False)
@@ -157,6 +170,7 @@ def main(argv=None):
     parser.add_argument("--feedback", type=Path)
     parser.add_argument("--single-scope", type=Path, help="独立末窗研究的已冻结训练范围，不参与排布选择")
     parser.add_argument("--single-design", choices=("boundary", "next_supervised", "next_full"), help="指定末窗设计，缺省保持已登记的减半对照")
+    parser.add_argument("--prior", action="store_true", help="两阶段时间稳定性检查，使用最近的完整非重叠前窗")
     parser.add_argument("--layout")
     parser.add_argument("--reports", type=Path)
     args = parser.parse_args(argv)
@@ -166,11 +180,13 @@ def main(argv=None):
                 "04§3：复核调参须同时提供完整回传、排布和独立树回执")
         source = read(plain(args.source))
         require(args.single_design is None or args.single_scope is not None, "04 §4：独立设计须指定末窗")
+        require(not args.prior or (args.single_scope is not None and args.single_design == "next_full"),
+                "04 §4：前窗检查须指定独立单窗范围和两阶段设计")
         if args.single_scope is not None:
             require(args.layout is None, "04 §4：独立末窗不参与排布的调参复核")
             result = single(args.code, source, read(plain(args.single_scope)),
                             None if args.feedback is None else read(plain(args.feedback)),
-                            design=args.single_design or "boundary")
+                            design=args.single_design or "boundary", prior=args.prior)
         elif args.feedback is None:
             result = plan(args.code, source)
         else:
