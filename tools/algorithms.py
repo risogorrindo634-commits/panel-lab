@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from model.algorithm import Stage
-from model.algorithm_config import Finetune, Next, Pretrain, legacy, schema
+from model.algorithm_config import Checkpoint, Finetune, Next, Pretrain, legacy, schema
 from model.catalog import registry
 from model.config import ConfigError, parse_recipe, recipe_payload, recipe_sha256
 
@@ -22,10 +22,16 @@ def capabilities(spec):
     if spec.objective != "bce":
         stages["finetune"]["objective"].update(default=spec.objective, choices=[spec.objective])
     if nxt:
-        stages["finetune"]["initialization"]["choices"] = ["random", "pretrained"]
+        stages["finetune"]["initialization"]["choices"] = ["random", "pretrained", "checkpoint"]
+        stages["checkpoint"] = schema(Checkpoint)
+    else:
+        stages["finetune"]["initialization"]["choices"] = ["random", "upstream"]
     model = schema(spec.config_schema)
     if spec.pooling != "default":
         model["pooling"].update(default=spec.pooling, choices=[spec.pooling])
+    routes = {"baseline": "native-baseline", "next": "native", "focal_loss": "native-focal",
+              "next_huber": "native-huber", "last_pool": "native-last"}
+    route = routes.get(spec.name)
     return dict(name=spec.name, version=spec.version, stages=spec.stages,
                 inputs="numeric" if nxt else "periodic", required=["present", "pad_mask", "columns"],
                 periods=[1, 64] if nxt else [1, None], fitted=["edges", "bin_count"] if nxt else ["norm"],
@@ -34,7 +40,7 @@ def capabilities(spec):
                 constraints=dict(pretrained_requires_enabled=True, freeze_lte_epochs=True,
                                  pretrain_mode="matched" if nxt else None, single_window=True,
                                  forbidden=["external_pretrain", "cross_task_init", "test_labels"]),
-                service=dict(native=False, synthetic="rsi.cli drill --route native" if nxt else "rsi.cli drill --route native-baseline",
+                service=dict(native=False, synthetic=f"rsi.cli drill --route {route}" if route else None,
                              legacy="launcher.history_training.profiles" if nxt else "rsi.plan.validate"))
 
 

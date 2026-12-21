@@ -265,7 +265,9 @@ def main(argv: list[str] | None = None) -> int:
     recipe = parse_recipe(payload, path=args.recipe, tasks=(args.task,))
     flow = Pipeline.resolve(recipe)
     settings = flow.settings
-    if not settings.legacy and (args.init is not None) != (settings.finetune.initialization == "upstream"):
+    checkpoint = settings.checkpoint
+    from_checkpoint = settings.finetune.initialization == "checkpoint"
+    if not settings.legacy and (args.init is not None) != (settings.finetune.initialization in ("upstream", "checkpoint")):
         raise TrainError("03 §1：初始化来源与 --init 不一致")
     device = resolve_device(args.devices)
     if args.require_npu and device.type != "npu":
@@ -285,7 +287,9 @@ def main(argv: list[str] | None = None) -> int:
         raise TrainError("00 §5.3：同窗学习禁止跨窗共享")
     if staged and set(primary.tasks) != {args.task}:
         raise TrainError("01 §8、03 §1.1：NEXT 两阶段仅接受只挂载主任务标签的训练视图")
-    if staged and (args.init is not None or args.unsafe_read):
+    if checkpoint and not validated[0]["prepared_view"]:
+        raise TrainError("03 §1.1：共享快照要求经过核验的训练视图")
+    if staged and ((args.init is not None and not from_checkpoint) or args.unsafe_read):
         raise TrainError("01 §8–9、03 §1：NEXT 同窗微调拒绝外部权重和非常规读取")
     readers, norm_readers, summaries, val_reader, unique_users, population = _supervised(
         args, panels, ledger, validated, recipe.train, auxiliary=auxiliary,
@@ -329,11 +333,17 @@ def main(argv: list[str] | None = None) -> int:
         inherited_usage = None
         inherited_weights = None
         if args.init is not None:
-            transfer["upstream"] = check_parent(args.init, flow, summaries, args.task,
-                                                canonical_user_digest(val_reader.selected_users),
-                                                meta_fingerprint(primary))
+            validation_hash = canonical_user_digest(val_reader.selected_users)
+            if from_checkpoint:
+                from model.backbone_checkpoint import inherit
+                transfer["upstream"], inherited_weights = inherit(
+                    model, args.init, flow, panels[0][1], summaries[0], validation_hash, args.seed)
+                transfer["initialized"] = ["readout", "head"]
+            else:
+                transfer["upstream"] = check_parent(args.init, flow, summaries, args.task,
+                                                    validation_hash, meta_fingerprint(primary))
+                inherited_weights = load_init(model, args.init, recipe.train.init_groups)
             inherited_usage = ledger.inherit(args.init)
-            inherited_weights = load_init(model, args.init, recipe.train.init_groups)
             if (not inherited_weights.loaded or inherited_weights.missing or inherited_weights.shape_mismatch
                     or inherited_weights.unexpected):
                 raise TrainError("03 §5.1：初始化组缺失或结构不匹配")
@@ -370,7 +380,13 @@ def main(argv: list[str] | None = None) -> int:
                 **flow.pretrain_description(),
                 epochs=flow.pretrain(model, history_reader, device),
             )
+            # 快照在任何监督更新之前落盘，随本次训练产物一起封存签名。
+            if checkpoint and checkpoint.export:
+                from model.backbone_checkpoint import export
+                snapshot = export(model, out, panels[0][1])
             model, transfer = flow.transition(model)
+            if checkpoint and checkpoint.export:
+                transfer["checkpoint"] = snapshot
         if staged:
             # 03 §3。随机对照和预训练组的微调种子一致，不因预训练批次数改变 dropout。
             seed_everything(args.seed + 1)
