@@ -14,6 +14,40 @@ def _key(value):
             and value not in {"constructor", "prototype", "toString"}, "基准登记名无效")
 
 
+TASKS_REVIEWED = "cc28363fd3a226821842d0b93abfee86094ef7c18483aad8d5b13425e9d51d8a"
+
+
+def user_tasks(source, datasets):
+    """04 §2、07 §5.4。公开研究问题和实测报告独立，提案没有成绩、执行权限或晋级状态。"""
+    raw = read(source / "user-tasks.json")
+    require(digest(raw) == TASKS_REVIEWED, "任务提案清单未经核对")
+    data = json.loads(raw, object_pairs_hook=_unique)
+    exact(data, "schema tasks")
+    numeric(data["schema"], 1, 1, integer=True)
+    require(type(data["tasks"]) is list, "用户任务提案必须为列表")
+    seen = set()
+    for row in data["tasks"]:
+        exact(row, "dataset task version title role weeks population positive caution")
+        for key in ("dataset", "task"):
+            _key(row[key])
+        require(row["dataset"] in datasets and row["task"] != "drop_50",
+                "提案数据集未登记或替换了主任务")
+        numeric(row["version"], 1, 9999, integer=True)
+        numeric(row["weeks"], 1, 64, integer=True)
+        if horizon := re.search(r"_(\d+)w$", row["task"]):
+            require(int(horizon[1]) == row["weeks"], "提案观察期与编号不符")
+        key = row["dataset"], row["task"]
+        require(key not in seen, "同一用户任务有多个待验证定义")
+        seen.add(key)
+        require(row["role"] in ("首选", "候选", "诊断", "跨域对照", "待核时点"), "提案类别无效")
+        for field in ("title", "population", "positive", "caution"):
+            value = row[field]
+            require(type(value) is str and value == value.strip() and
+                    re.fullmatch(r"[\u4e00-\u9fff0-9 ，。、“”]{1,100}", value),
+                    "用户任务提案只允许简短的公开中文说明")
+    return data["tasks"]
+
+
 def _metrics(row):
     """02 §3、§7。没有头部指标可以整组缺失，不能用 AP 倒推精确率或 lift。"""
     exact(row, "auc ap positive_rate top5")

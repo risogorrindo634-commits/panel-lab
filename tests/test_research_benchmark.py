@@ -108,3 +108,30 @@ def test_rejects_duplicate_json_keys(tmp_path, monkeypatch):
     monkeypatch.setattr(benchmark, "REVIEWED", pages.digest(raw))
     with pytest.raises(ValueError):
         benchmark.catalog(tmp_path)
+
+def test_user_task_proposals_separate_from_reports(tmp_path):
+    datasets = benchmark.catalog(SOURCE)["datasets"]
+    rows = benchmark.user_tasks(SOURCE, datasets)
+    keys = {(r["dataset"], r["task"]) for r in rows}
+    assert len(keys) == len(rows) == 8
+    assert {("vk_lsvd", "new_pair_1w"), ("yambda_5b", "new_pair_1w"),
+            ("yambda_5b", "reactivate_2w")} <= keys
+    (tmp_path / "user-tasks.json").write_bytes((SOURCE / "user-tasks.json").read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="未经核对"):
+        benchmark.user_tasks(tmp_path, datasets)
+
+
+@pytest.mark.parametrize("change", [
+    {"task": "drop_50"}, {"dataset": "other"}, {"role": "已通过"}, {"weeks": True},
+    {"weeks": 2}, {"version": 0}, {"positive": "<b>喜欢</b>"}, {"population": ""},
+    {"auc": 0.9}, {"source": "private"}, {"task": "reactivate_2w", "weeks": 2},
+])
+def test_user_task_proposals_reject_ambiguity(tmp_path, monkeypatch, change):
+    datasets = benchmark.catalog(SOURCE)["datasets"]
+    rows = benchmark.user_tasks(SOURCE, datasets)
+    rows[0].update(change)
+    raw = pages.encode({"schema": 1, "tasks": rows})
+    monkeypatch.setattr(benchmark, "TASKS_REVIEWED", pages.digest(raw))
+    (tmp_path / "user-tasks.json").write_bytes(raw)
+    with pytest.raises(ValueError):
+        benchmark.user_tasks(tmp_path, datasets)

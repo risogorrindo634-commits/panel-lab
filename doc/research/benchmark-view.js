@@ -87,6 +87,50 @@ const bmLink=(key,title,active)=>`<a href="#${safe(key)}"${active?' aria-current
 const bmPath=(d,phase)=>'benchmark/'+d.key+'/'+phase
 const bmCite=report=>report.route?a(report.route,'查看原始比较 →'):
  ext(repo+'/blob/main/doc/research/benchmark.json','公开汇总')
+// 04 §2、07 §5.4。作者原表按原精度摘录，只用于阅读，不进入 bmData、差值和晋级。
+function bmSources(key){
+ const music=key==='yambda_5b'
+ if(!music&&key!=='vk_lsvd')return ''
+ const cols=music?['模型','NDCG@10','Recall@10']:['模型','ROC AUC','NDCG@20']
+ const tables=music?[
+  ['有效收听 · Listen+',5,[['SASRec','0.0647','0.0289'],['iALS','0.0388','0.0132']]],
+  ['喜欢 · Like',6,[['SASRec','0.0136','0.0217'],['iALS','0.0052','0.0076']]]
+ ]:[['视频推荐 · 时间切分',4,[['Conversion','0.60341','0.00000'],['iALS','0.58126','0.02623']]]]
+ const paper='https://arxiv.org/pdf/'+(music?'2505.22238':'2602.04567')
+ const split=music?'5B 全量。训练 300 天，间隔 30 分钟，评测随后 1 天，为用户排歌曲。':
+  '作者指定的 ur0.01_ir0.01 子集。只列全局时间切分，预测对象是用户与视频的配对。'
+ const limit=music?
+   '先核对有效收听边界、空历史用户、重复推荐和候选歌曲，再用同一指标复现。':
+   '先核对样本版本、训练与评测周、正负例、候选视频和 AUC 聚合方式。表中 0.00000 按原文精度显示。'
+ return `<details class="bm-references"><summary>论文基线 · ${music?'歌曲排序':'视频推荐'} <span>外部参照</span></summary>
+  <p>${split} 以下分数均来自论文，尚未在本项目复现，不参与用户级 AUC 挑战。</p>
+  <div class="bm-papers">${tables.map(([title,page,rows],i)=>`<table>
+    <caption>${title} · ${ext(paper+'#page='+page,'表 '+(music?6+i:4))}</caption>
+    <thead><tr>${cols.map(c=>`<th scope="col">${c}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(([model,m,n])=>`<tr><th scope="row">${model}</th><td>${m}</td><td>${n}</td></tr>`).join('')}</tbody></table>`).join('')}
+  </div>
+  <p>${limit}</p>
+  ${music?`<p>${ext('https://habr.com/en/articles/1039450/','第三方流失研究')} 使用 50M 子集和末 30 天无活动标签。特征截止等条件尚未对齐，不能作为本项目的强树基线。</p>`:''}
+ </details>`
+}
+function bmOutcomes(d){
+ // 即使新定义已经有同名结果，也不从这里生成报告或替代实测任务。
+ const rows=benchmarkIdeas.filter(r=>r.dataset===d.key)
+ if(!rows.length)return ''
+ const chosen=rows.filter(r=>r.role==='首选').map(r=>safe(r.title)).join('、')
+ return `<div class="bm-portfolio">
+  <details class="bm-ideas"><summary>候选任务 · ${rows.length} 项 <span>研究计划</span></summary>
+   <p>${chosen?'优先验证'+chosen+'。':''}观察截至锚点的完整 12 周。满足历史条件后，在未来窗口满足目标条件记为正例，完整观察且不满足目标记为负例。入组不符、时间未核实或观察不完整均不判负。</p>
+   <ul>${rows.map(r=>`<li><div class="bm-role"><b>${safe(r.title)}</b><span>${safe(r.role)}</span></div>
+    <small>${code(r.task)} · v${r.version}</small>
+    <p><b>入组</b> ${safe(r.population)}</p><p><b>未来 ${r.weeks} 周</b> ${safe(r.positive)}</p>
+    <p class="bm-why">${safe(r.caution)}</p></li>`).join('')}</ul>
+   <p>这些问题还没有实测成绩。共用预训练前，逐项核对人群、输入和信息截止。 ${ext(repo+'/blob/main/doc/research/benchmark.md#任务选择','研究依据与对照')}</p>
+  </details>
+  ${bmSources(d.key)}
+ </div>`
+}
+
 function bmData(){
  const preparations=systemCatalog.preparations.map(([dataset,mode,weeks],i)=>({
    dataset,weeks,mode,state:monitorData?.preparations[i]?.[2]??null
@@ -253,6 +297,7 @@ function benchmarkPage(parts){
    '按数据集追踪纯单网的排序表现、头部覆盖与强树差距。',dataset)}
    <div class="bm-bar"><div class="bm-tabs" role="group" aria-label="评测阶段">${nav}</div>${groups}</div>
    ${bmDefinition(d,g)}
+   ${bmOutcomes(d)}
    ${!g?bmNone(d,phase):period?bmPinned(d,phase,g,period):bmTraining(g)}
    ${bmCoverage(all,phase)}${details('如何阅读 AUC、AP 和 Lift@5%',guide)}
  </section>`

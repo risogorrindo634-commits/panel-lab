@@ -405,7 +405,9 @@ def build(source: Path, study: Path, progress: Path, out: Path, check: bool = Fa
     require(files["viewer.js"].count(marker) == 1, "07 §5.4 基准评测入口必须唯一")
     from tools import research_benchmark
     catalog = research_benchmark.catalog(source)
+    ideas = research_benchmark.user_tasks(source, catalog["datasets"])
     benchmark = (b"const benchmarkCatalog=" + encode(catalog).rstrip() + b";",
+                 b"const benchmarkIdeas=" + encode(ideas).rstrip() + b";",
                  read(source / "benchmark.js"), read(source / "benchmark-view.js"))
     files["viewer.js"] = files["viewer.js"].replace(marker, b"\n".join(benchmark))
     files["study.css"] += b"\n" + read(source / "benchmark.css")
