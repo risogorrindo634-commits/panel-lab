@@ -21,7 +21,8 @@ def _source(last=23):
 
 
 def _batch(source, name="dense", *, factory=pwm_pilot.weekpair_proposal):
-    manifest = (window_capacity.manifest(source) if name == "capacity"
+    manifest = (controls.prior_manifest(source) if name == "prior" else
+                window_capacity.manifest(source) if name == "capacity"
                 else window_search.schedules(source)["choices"][name])
     scope = {k: manifest[k] for k in ("dataset", "task", "train_ends")}
     scope.update(route="pwm-public-v1", evidence_sha256=digest(manifest),
@@ -428,3 +429,26 @@ def test_next_single_freezes_five_arms_and_refuses_other_experiments():
         controls.single(CODE, source, dict(scope, train_ends=[18]), design=design)
     with pytest.raises(Blocked, match="未登记"):
         controls.single(CODE, source, scope, design="unknown_design")
+
+
+def test_previous_window_uses_only_disjoint_already_observable_supervision():
+    source = dict(_source(23), dataset="yambda_5b")
+    manifest = controls.prior_manifest(source)
+    assert manifest["train_ends"] == [15] and manifest["available_at"] == {"15": 19}
+    delayed = dict(source, available_at={**source["available_at"], "15": 20})
+    assert controls.prior_manifest(delayed)["train_ends"] == [14]
+    with pytest.raises(ValueError, match="没有"):
+        controls.prior_manifest(_source(18))
+    delivery = _batch(source, "prior", factory=pwm_pilot.next_full_proposal)
+    goal = delivery["summary"]["proposal"]["goal"]
+    scope = {k: goal[k] for k in ("route", "dataset", "task", "train_ends", "inputs_sha256", "evidence_sha256")}
+    frozen = controls.single(CODE, source, scope, design="next_full", prior=True)
+    assert frozen["purpose"] == "prior_next_full" and frozen["train_ends"] == [15]
+    assert not frozen["selection_eligible"] and not frozen["training_authorized"]
+    bound = controls.single(CODE, source, scope, {frozen["purpose"]: delivery}, design="next_full", prior=True)
+    assert bound["feedback_sha256"] == digest(delivery["packet"])
+    for options in (dict(design="next_full"), dict(design="boundary", prior=True)):
+        with pytest.raises(ValueError):
+            controls.single(CODE, source, scope, **options)
+    with pytest.raises(ValueError):
+        controls.single(CODE, source, dict(scope, train_ends=[18]), design="next_full", prior=True)

@@ -126,12 +126,7 @@ def plan(code, scope):
     _scope(scope)
     code = plain(code)
     source = guard.code_digest(code)
-    catalog = discover(code)
-    if len(scope["train_ends"]) > 1 and "pwm_window@1" not in catalog["algorithms"]:
-        # 由已发布旧版本的执行图精确复核检索试验，不能把它重新登记为新增原生算法。
-        proposal = pwm_pilot.for_training_windows(pwm_pilot.analog_proposal(code / "recipes"), scope)
-    else:
-        proposal = pwm_pilot.public_plan(code, scope)
+    proposal = pwm_pilot.public_plan(code, scope)
     configs, goal, classes = (proposal[k] for k in ("pair", "goal", "classes"))
     require(goal["labels"] == "train" and goal["metric_source"] == "last_epoch_train_holdout"
             and goal["test_queries"] == 0 and not goal["promoted"] and goal["seeds"] == [17, 29, 43]

@@ -210,7 +210,7 @@ def test_history_does_not_enter_capacity_or_mixed_layout_review():
     other = dict(scope, train_ends=[19, 20])
     multi = pwm_training.proposal(ROOT, scope=other)
     prior = pwm_pilot.for_training_windows(pwm_pilot.next_supervised_proposal(ROOT/"recipes"), other)
-    assert single["goal"]["primary"] == pwm_pilot.FULL and multi["goal"]["primary"] == pwm_pilot.QUERY_MAIN
+    assert single["goal"]["primary"] == pwm_pilot.FULL and multi["goal"]["primary"] == pwm_pilot.ANALOG_MAIN
     assert not history_training.profiles(multi)
     assert device_pool.plan_family(single) == device_pool.plan_family(multi) == device_pool.plan_family(prior)
     for key in ("joint_E", "joint_J", pwm_pilot.NEXT_MAIN):

@@ -19,13 +19,13 @@ def scope(single=False):
 
 def step(name, parent=None, when="start", *, single=False):
     return dict(id=name, after=parent, when=when, code=str(ROOT), scope=scope(single),
-                hypothesis="两阶段训练能改善排序" if single else "字段组查询能改善排序",
-                falsification="不及匹配的随机初始化" if single else "对组均值无增量")
+                hypothesis="两阶段训练能改善排序" if single else "检索后续能改善排序",
+                falsification="不及匹配的随机初始化" if single else "打乱键值后不下降")
 
 
 @pytest.fixture(scope="module")
 def program():
-    return rounds.campaign([step("transfer", single=True), step("selection", "transfer", "stop_variant")])
+    return rounds.campaign([step("transfer", single=True), step("retrieval", "transfer", "stop_variant")])
 
 
 def graph(card):
@@ -74,13 +74,13 @@ def test_registered_discovery_and_grid(program):
     assert paths[pwm_pilot.FULL] == ["pretrain", "finetune", "inference"]
     assert paths[pwm_pilot.RANDOM] == ["finetune", "inference"]
     assert one["dependencies"]["trials"] == 18
-    assert many["dependencies"]["trials"] == 15
+    assert many["dependencies"]["trials"] == 24
     assert not many["card"]["execution_authorized"]
     grid, = many["card"]["grids"]
-    assert len(grid["arms"]) == 3
+    assert len(grid["arms"]) == 6
     for i, trial in enumerate(grid["arms"].values()):
-        assert set(trial["changes"]) == ({"model.pwm_query"} if i else set())
-    assert len({x["recipe_sha256"] for x in many["card"]["tasks"]}) == 5
+        assert set(trial["changes"]) == ({"model.pwm_analog"} if i else set())
+    assert len({x["recipe_sha256"] for x in many["card"]["tasks"]}) == 8
 
 
 def test_one_batch_only_and_restart(tmp_path, monkeypatch, program):
@@ -99,7 +99,7 @@ def test_one_batch_only_and_restart(tmp_path, monkeypatch, program):
         submit(inbox, request, "feedback", delivery(r["card"]))
         result = rounds.advance(program, inbox, work)
     assert result["state"] == "complete" and not result["promoted"]
-    assert [q["trials"] for q in result["completed"].values()] == [18, 15]
+    assert [q["trials"] for q in result["completed"].values()] == [18, 24]
     assert rounds.advance(program, inbox, work) == result
     assert len(list(work.glob("*/request.json"))) == 2
     (inbox / digest(request) / "feedback.json").unlink()
@@ -130,7 +130,7 @@ def test_triggers_and_renamed_duplicates(tmp_path, monkeypatch, program):
     submit(inbox, request, "graph", graph(first["card"]))
     submit(inbox, request, "feedback", delivery(first["card"], improves=True))
     result = rounds.advance(program, inbox, tmp_path / "work")
-    assert result["skipped"] == ["selection"]
+    assert result["skipped"] == ["retrieval"]
     assert result["completed"]["transfer"]["decision"]["action"] == "replicate"
     with pytest.raises(Blocked):
         rounds.campaign([step("a"), step("b", "a", "complete")])
@@ -203,7 +203,7 @@ def test_feedback_triggers_next_request_without_restart(program, monkeypatch, tm
     pins = []
     result = rounds.follow(program, inbox, work, wait_seconds=120, validate=lambda: pins.append(1))
     assert result["state"] == "complete" and len(pins) == 5
-    assert events == [(key, step) for key in ("transfer", "selection") for step in ("graph", "feedback")]
+    assert events == [(key, step) for key in ("transfer", "retrieval") for step in ("graph", "feedback")]
     assert len(list(work.glob("*/dispatch.json"))) == 2
     assert all(not d["registrable"] and d["decision"]["action"] == "stop_variant"
                for d in result["completed"].values())
@@ -250,8 +250,8 @@ def test_new_window_declarations_are_not_a_raw_dispatch_permission(program):
     assert spec["registered_windows"] and not spec["native_service"]
     assert len(batch["discovery"]["window_spaces"]) == 3
     pipes = {p["arm"]: p for p in batch["dependencies"]["pipelines"]}
-    assert pipes[pwm_pilot.QUERY_MAIN]["search_algorithm"] == "pwm_window@1"
-    assert pipes[pwm_pilot.QUERY_MAIN]["algorithm"] == "baseline@1"
+    assert pipes[pwm_pilot.ANALOG_MAIN]["search_algorithm"] == "pwm_window@1"
+    assert pipes[pwm_pilot.ANALOG_MAIN]["algorithm"] == "baseline@1"
     assert pipes["joint_E"]["search_algorithm"] is None
     for extra in (dict(model=dict(pwm_query="groups", pwm_analog="binary")),
                   dict(pretrain=dict(enabled=True)), dict(finetune=dict(objective="focal")),

@@ -195,10 +195,10 @@ def test_nine_anchors_reach_real_training_entry(tmp_path):
                                                training_scope.from_evidence(evidence))
     previous = pwm_pilot.for_training_windows(pwm_pilot.next_supervised_proposal(ROOT/"recipes"),
                                                training_scope.from_evidence(evidence))
-    assert plan == query and plan["goal"]["primary"] == pwm_pilot.QUERY_MAIN
+    assert plan == analog and plan["goal"]["primary"] == pwm_pilot.ANALOG_MAIN
     for source_plan, arm in [(old, pwm_pilot.ALIGN_MAIN), (prior, pwm_pilot.BOUNDARY_MAIN),
                              (previous, pwm_pilot.NEXT_MAIN), (query, "pwm_query_mean"),
-                             (analog, pwm_pilot.ANALOG_MAIN), (survival, "pwm_wait_geometric"),
+                             (query, pwm_pilot.QUERY_MAIN), (survival, "pwm_wait_geometric"),
                              (survival, pwm_pilot.SURVIVAL_MAIN), (previous, pwm_pilot.NEXT_FACTORED),
                              (plan, "joint_E"), (plan, "joint_J"),
                              (plan, plan["goal"]["primary"])]:
@@ -570,7 +570,7 @@ def test_public_plans_bind_single_transfer_and_multi_window_memory_independently
                   train_ends=[19], evidence_sha256="1"*64, inputs_sha256="2"*64)
     multi = dict(single, train_ends=list(range(11, 20)), evidence_sha256="3"*64, inputs_sha256="4"*64)
     for scope, factory, trials in ((single, pwm_pilot.next_full_proposal, 18),
-                                   (multi, pwm_pilot.query_proposal, 15)):
+                                   (multi, pwm_pilot.analog_proposal, 24)):
         plan = pwm_training.proposal(ROOT, scope=scope)
         assert plan == pwm_pilot.for_training_windows(factory(ROOT/"recipes"), scope)
         assert len(plan["pair"]) * len(plan["goal"]["seeds"]) == trials
