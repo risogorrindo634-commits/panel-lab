@@ -133,7 +133,7 @@ function sysQueue(item){
 }
 // 04 §4。沿用冻结的配对与交互项，不给切换后的窗口借用老样本的步数、参数量或强树。
 function windowPairs(run,design,spec){
- if(!run.verified||run.stop)return ''
+ if(!run.verified||run.stop||spec.exclusion)return ''
  const origin=windowPlan(spec)
  const trial={info:run,design,contrasts:origin.contrasts}
  const pairs=pairedRows(trial)
@@ -150,7 +150,7 @@ function windowPairs(run,design,spec){
 // 04 §4。总览和明细使用同一组预登记配对，不能用当前已结束的几项提前选优。
 function windowAdvice(item){
  const {spec,run}=item,mechanism=windowMechanism(spec)
- if(!run.verified||run.stop||item.capacity||!mechanism)return null
+ if(!run.verified||run.stop||item.capacity||spec.exclusion||!mechanism)return null
  const plan=windowPlan(spec),design=plan.design
  const {candidate}=mechanism
  const checks=[...mechanism.checks,'E','J']
@@ -171,6 +171,9 @@ function windowAdvice(item){
 }
 function windowMain(item){
  const {run,spec}=item
+ if(spec.exclusion)return tip('只保留执行与成本记录',
+   '观看时长包含重复观看，尚未核清每周截止时的可见值。本批另有设备独占异常。保留原问题与结算，不展示成绩、不选模型，不支持也不排除该假设。'+
+   a('benchmark/vk_lsvd/train_holdout','查看标签与后续核查 →'))
  if(!run.verified||run.stop)return ''
  if(item.capacity){
    const max=Math.max(...run.rows.map(r=>r.card_hours))
@@ -213,6 +216,7 @@ function windowOutcome(item){
    const state=overdue(run)?'进度已过期':q.started?'执行中':q.reserved?'已预留':q.queued?'等待领取':'核验中'
    return ['running',state,'已结算 '+(q.settled+q.failed)+' / '+run.rows.length+' 项']
  }
+ if(spec.exclusion)return ['check','不参与选优','时点待核，设备独占异常']
  if(item.capacity)return ['check','已核对容量','仅核对时限与成本']
  if(!windowMechanism(spec)){
    const set=systemMonitor.selection(monitorData,systemCatalog,spec.key)
@@ -277,17 +281,17 @@ function windowPage(k){
  const {spec,run}=item
  const weeks=systemCatalog.preparations[spec.prep][2]
  const design=windowPlan(spec).design
- const scored=run.verified&&!item.capacity
+ const scored=run.verified&&!item.capacity&&!spec.exclusion
  const matrix=design.map(([arm,label,desc])=>{
    const rows=run.rows.filter(r=>r.arm===arm)
    return [`<b>${safe(label)}</b> · ${safe(desc)}`,...rows.map(r=>scored?
-     num(r.val_auc)+' / '+num(r.val_ap):item.capacity&&run.verified?num(r.card_hours,4):pilotState[r.state]),
+     num(r.val_auc)+' / '+num(r.val_ap):(item.capacity||spec.exclusion)&&run.verified?num(r.card_hours,4):pilotState[r.state]),
      rows.some(r=>r.card_hours!=null)?num(rows.reduce((s,r)=>s+(r.card_hours??0),0),3):'—']
  })
- const base=item.capacity?'本批只核对单窗训练的时限与成本，保留全人群、完整观测期和预登记步数。不发布模型分数。':
+ const base=spec.exclusion?'本批保留登记、假设与各次训练的实际消耗，效果证据不足。':item.capacity?'本批只核对单窗训练的时限与成本，保留全人群、完整观测期和预登记步数。不发布模型分数。':
    spec.same_window_as?'只复用全人群末窗的训练视图。另行登记并完整训练全部对照，容量核对成绩不参与比较。仅比较本批留出结果，不替代多窗选优或跨期强树判定。':
    '窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。当前快照缺少该范围的配对强树，暂不报告对树收益。'
- const contrasts=scored?windowPairs(run,design,spec):run.verified?'':tip('只显示执行进度',
+ const contrasts=scored?windowPairs(run,design,spec):run.verified||spec.exclusion?'':tip('只显示执行进度',
    '完整回传核验前不展示任何单次指标。失败尝试的结算卡时计入成本。')
  return `<section class="sys">${intro('用户状态演化模型 · 训练内留出','窗口复验',base)}
  ${sysTabs('pwm/window-study',item)}
@@ -524,7 +528,7 @@ function windowDecision(key){
    <p>${windowOrigin(spec)}　${prior}</p>`:
    `<p>在相同有效总量特征上加入单周差分，主候选 VD 能否稳定超过 AV？其他六组用于检查参照水平和机制边界。</p>
    <p>先看 ${a('pwm/weekpair','五窗实验依据')}。跨窗口训练样本和任务可见信息可能变化，不能把五窗成绩或强树对照移到本批。</p>`
- const summary=run.verified?windowPairs(run,design,spec):tip(run.stop?'执行已停止':'等待整批证据',
+ const summary=spec.exclusion?'只核对训练步骤、执行回执和结算。':run.verified?windowPairs(run,design,spec):tip(run.stop?'执行已停止':'等待整批证据',
    '已结算 '+(q.settled+q.failed)+' 项，失败 '+q.failed+' 项。完整指标核对之前不据此取舍。')
  return `<section class="sys">${intro('窗口复验 · '+windowTitle(spec),'决策回放',introText)}
  <h2>当时的问题</h2>
@@ -532,6 +536,6 @@ function windowDecision(key){
  <p>本批提案摘要 ${code(spec.proposal)} · 种子 ${seeds.join('、')}</p>
  ${windowMain({spec,run})}
  ${windowSelection(key)}
- ${details('展开执行证据与限制',summary+sub('只记录执行端已核验的训练内留出结果。选窗决定不改变正式判定、晋级或设备调度。'))}
+ ${details('展开执行证据与限制',summary+(spec.exclusion?'':sub('只记录执行端已核验的训练内留出结果。选窗决定不改变正式判定、晋级或设备调度。')))}
  <p>${a('timeline/window-study/'+spec.key,'查看这一批的逐项记录 →')}　${a('system-monitor/'+spec.key,'系统监控 →')}</p></section>`
 }

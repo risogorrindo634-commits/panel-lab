@@ -63,6 +63,7 @@ function processNow(state){
   <div class="work-note">${badge(status[stage],stage==='failed'?'bad':stage==='verified'?'good':'warn')}
   <span>执行快照 · 北京时间 ${stamp0}</span></div>
   <h2>${safe(windowTitle(spec))}</h2><p>${safe(windowQuestion(spec))}</p>
+  ${spec.exclusion?windowMain(item):''}
   <div class="work-stats">
    ${box('已启动',q.started,`预留 ${q.reserved} · 排队 ${q.queued}`)}
    ${box('已结算',`${q.settled+q.failed} / ${run.rows.length}`,`含失败 ${q.failed} · ${num(q.cost,2)} 卡时`)}

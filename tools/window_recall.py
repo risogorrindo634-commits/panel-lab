@@ -102,6 +102,9 @@ def _history(code, scope, target, catalog, batches, *, version=TARGET_CONTRACT_S
                 or spec["version"] != version):
             continue
         run = batch["progress"]
+        if spec.get("exclusion") or spec["study"] in monitor.EXCLUSIONS:
+            unavailable.append([spec["key"], "excluded"])
+            continue
         if not run["verified"] or run["stop"] or not spec["audit"]:
             unavailable.append([spec["key"], "unverified"])
             continue

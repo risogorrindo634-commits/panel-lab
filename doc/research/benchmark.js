@@ -62,7 +62,7 @@ const researchBenchmark=(()=>{
    const [dataset,layout,weeks]=prep
    if(layout==='capacity'||!run||spec.study!==run.study)return null
    const main=means?.find(x=>x.arm===spec.primary),e=means?.find(x=>x.arm==='joint_E')
-   const ok=training(run)&&!!spec.audit&&scores(main)&&scores(e)&&means.every(scores)&&
+   const ok=!spec.exclusion&&training(run)&&!!spec.audit&&scores(main)&&scores(e)&&means.every(scores)&&
      new Set(means.map(x=>x.arm)).size===means.length
    const label=({dense:'连续',disjoint_targets:'错开目标周',recent:'最近',single:'独立末窗'})[layout]||'单独登记'
    const name=label+' · '+weeks.length+' 窗'+(mechanism?' · '+mechanism:'')
@@ -71,7 +71,7 @@ const researchBenchmark=(()=>{
      metrics:ok?{auc:main.auc,ap:main.ap}:null,
      fixed:ok?{auc:main.auc-e.auc,ap:main.ap-e.ap}:null,tree:null,
      steps:ok?run.rows[0].expected_steps:null,arms:ok?means:null,
-     reason:ok?'':run.stop?'已停止':'待整批核验'}
+     reason:ok?'':spec.exclusion?'证据不足，仅保留成本':run.stop?'已停止':'待整批核验'}
    return {id:spec.key,dataset,task:spec.task,contract:spec.version,phase:'train_holdout',name,weeks,
      holdout:weeks.at(-1),date:run.date,seed_count:3,points:[point]}
  }

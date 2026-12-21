@@ -328,7 +328,22 @@ test('容量只认结算与步数，禁止露出分数、排名、配对结果�
  }
  defs.preparations[0][1]='dense'
  await assert.rejects(check(raw))
+ spec.exclusion='cutoff_and_device'
+ await assert.rejects(check(raw))
+ const isolated=monitor.audit(progress.rows,false,true)
+ assert.deepEqual(isolated[0],['excluded','single',17,hash('0'),12,'3fd0000000000000'])
+ spec.audit=hash(JSON.stringify(isolated))
+ assert.ok(await check(raw))
+ const bad=structuredClone(raw)
+ bad.batches[0].progress.rows[0].val_auc=.61
+ await assert.rejects(check(bad))
+ spec.exclusion='unknown'
+ await assert.rejects(check(raw))
  defs.preparations[0][1]='capacity'
+ spec.exclusion='cutoff_and_device'
+ await assert.rejects(check(raw))
+ delete spec.exclusion
+ spec.audit=hash(JSON.stringify(proof))
  const ui=system.slice(system.indexOf('const windowPlan='),system.indexOf('function systemTeaser('))+
    system.slice(system.indexOf('function windowDecision('))+
    bm.slice(bm.indexOf('function bmData('),bm.indexOf('function bmMetric('))

@@ -798,3 +798,65 @@ def test_next_same_preparation_requires_a_new_verified_identity(bad):
         first["design"] = "boundary"
     with pytest.raises(ValueError):
         monitor._single(data, 1)
+
+
+def test_excluded_trial_retains_only_its_own_cost_evidence(monkeypatch):
+    """01 §9、03 §4.2。隔离不改原始记录，不得混用正常评分或容量核对。"""
+    data, defs, plans, history = _separate_window()
+    spec = defs["studies"][-1]
+    batch = data["batches"][-1]
+    full = copy.deepcopy(batch["progress"])
+    arms = tuple(r[0] for r in defs["designs"][0]["design"])
+    with pytest.raises(ValueError):
+        monitor.excluded_projection(full, spec["study"], arms)
+    monkeypatch.setitem(monitor.EXCLUSIONS, spec["study"], "cutoff_and_device")
+    spec["exclusion"] = "cutoff_and_device"
+    with pytest.raises(ValueError):
+        monitor.validate(data, defs, plans, history)
+    with pytest.raises(ValueError):
+        monitor.capacity_projection(full, spec["study"], arms)
+    with pytest.raises(ValueError):
+        monitor.excluded_projection(dict(full, verified=False), spec["study"], arms)
+    safe = monitor.excluded_projection(full, spec["study"], arms)
+    assert full == batch["progress"]
+    for a, b in zip(safe["rows"], full["rows"], strict=True):
+        assert all(a[k] == b[k] for k in a)
+        assert set(b) - set(a) == {"val_auc", "val_ap", "peak_bytes", "parameters"}
+    batch["progress"] = safe
+    old = spec["audit"]
+    new = monitor.audit(safe["rows"], excluded=True)
+    capacity = monitor.audit(safe["rows"], capacity=True)
+    assert len({old, new, capacity}) == 3
+    spec["audit"] = new
+    assert monitor.validate(data, defs, plans, history) == data
+    for patch in (dict(exclusion=None), dict(exclusion="other"), dict(audit=capacity), dict(audit=old)):
+        changed = copy.deepcopy(defs)
+        changed["studies"][-1].update(patch)
+        with pytest.raises(ValueError):
+            monitor.validate(data, changed, plans, history)
+    for field in (dict(card_hours=0.5), dict(expected_steps=13), dict(val_auc=.91), dict(val_ap=.88)):
+        tampered = copy.deepcopy(data)
+        tampered["batches"][-1]["progress"]["rows"][0].update(field)
+        with pytest.raises(ValueError):
+            monitor.validate(tampered, defs, plans, history)
+
+
+def test_public_exclusion_cannot_be_reassigned_to_other_trials(tmp_path, monkeypatch):
+    original = monitor.catalog(SOURCE)
+    affected, = [s for s in original["studies"] if s.get("exclusion")]
+    assert affected["key"] == "vt"
+    for change in ("missing", "move", "unlisted"):
+        data = copy.deepcopy(original)
+        first = data["studies"][0]
+        row = next(s for s in data["studies"] if s["key"] == "vt")
+        if change == "missing":
+            del row["exclusion"]
+        elif change == "move":
+            first["exclusion"] = row["exclusion"]
+        else:
+            row["exclusion"] = "unlisted"
+        raw = pages.encode(data)
+        (tmp_path / "window-studies.json").write_bytes(raw)
+        monkeypatch.setattr(monitor, "CATALOG", pages.digest(raw))
+        with pytest.raises(ValueError):
+            monitor.catalog(tmp_path)

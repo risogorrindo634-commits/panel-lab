@@ -22,7 +22,7 @@ function healthWindowRound(item,number,identity){
  const valid=checks?.length&&tags[2]===(initial?'VD':mechanism.candidate)&&
    checks.every(k=>tags.includes(k)&&contrasts.some(p=>p.length===2&&p[0]===tags[2]&&p[1]===k))
  const test=valid?checks.map(k=>[primary,arms[tags.indexOf(k)]]):[]
- const verified=!!(valid&&steps&&run.verified&&!run.stop&&spec.audit&&run.queries===0&&run.predictions===0)
+ const verified=!!(valid&&!spec.exclusion&&steps&&run.verified&&!run.stop&&spec.audit&&run.queries===0&&run.predictions===0)
  const outcome=verified?windowOutcome(item):null
  const reviewed=!!outcome&&['keep','end','check'].includes(outcome[0])&&
     (initial?outcome[0]!=='check':!!windowAdvice(item))
@@ -33,7 +33,7 @@ function healthWindowRound(item,number,identity){
  const note={hypothesis:topic,method,test,stop,previous:[],action,reviewed}
  return {...run,window:spec,key:spec.key,scope,number,arms,tags,primary,tag:tags[2],configs,topic,registeredTopic:topic,
    family:direction,title:mechanism?.label??(initial?'总量与单周变化':'待核对方案'),question:windowQuestion(spec),
-   steps,bound:!!(steps&&spec.audit),audited:reviewed,decision,note,hypothesis:topic,treeDelta:null,replication:null}
+   steps,bound:!!(steps&&spec.audit&&!spec.exclusion),audited:reviewed,decision,note,hypothesis:topic,treeDelta:null,replication:null}
 }
 
 // 顶层按数据集分别编号。原五窗的登记序列保持不变，容量核对不占研究轮次。

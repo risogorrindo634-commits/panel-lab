@@ -182,3 +182,17 @@ def test_recall_versions_are_separate_even_with_identical_windows():
     assert not prior["history"] and not prior["unavailable"]
     with pytest.raises(ValueError, match="版本"):
         lookup._history(CODE, SCOPE, target, catalog, batches, version="1.9")
+
+
+def test_no_outcome_is_recalled_when_the_execution_is_excluded(monkeypatch):
+    """04 §4。结算记录存在不代表训练结果能成为下一次提案依据。"""
+    catalog, batches = _setup("rhythm", "cadence")
+    first = catalog["studies"][0]
+    for with_flag in (True, False):
+        if with_flag:
+            first["exclusion"] = "cutoff_and_device"
+        else:
+            del first["exclusion"]
+            monkeypatch.setitem(lookup.monitor.EXCLUSIONS, first["study"], "cutoff_and_device")
+        brief = lookup._history(CODE, SCOPE, _plan("cadence"), catalog, batches)
+        assert not brief["history"] and brief["unavailable"] == [["case0", "excluded"]]

@@ -35,22 +35,30 @@ function bmOrigin(music){
  const paper=music?'https://arxiv.org/html/2505.22238v1#S4':'https://arxiv.org/pdf/2602.04567#page=3'
  const data='https://huggingface.co/datasets/'+(music?'yandex/yambda':'deepvk/VK-LSVD')
  const original=music?
-  '用收听和喜欢两类信号，评估能否为用户找对歌曲、排好顺序。数据卡写的是播放超过一半，本项目包含恰好一半。':
-  '作者用观看超过 10 秒作为一种推荐模型的正信号，还介绍了为新视频寻找 100 位用户的冷启动任务。'
+  '作者用有效收听与喜欢评估歌曲排序。数据卡写的是播放超过一半，公开 SANSA 实现与本项目均包含恰好一半。':
+  '作者以观看超过 10 秒训练一种推荐基线，另用点赞或打开评论且未点踩研究相似度，并介绍了为新视频寻找 100 位用户的任务。'
  return `<div class="bm-origin">
   <div><b>数据集作者研究什么</b><p>${original}</p>
-    <div class="bm-sources">${ext(data,'Hugging Face 数据卡')}${ext(paper,'作者论文')}</div></div>
+    <div class="bm-sources">${ext(data,'Hugging Face 数据卡')}${ext(paper,'作者论文')}
+    ${music?ext(data+'/blob/main/benchmarks/yambda/constants.py','阈值')+ext(data+'/blob/d1acfaacb42fc90aca0f836be3ed7f0e2a86a12d/benchmarks/models/sansa/main.py','基线代码'):ext(paper.replace('page=3','page=4'),'反馈组合的用途')}</div></div>
   <div><b>项目拟新增的任务 · 尚无成绩</b>
-   <p>未来 4 周是否完全没有有效${music?'收听':'观看'}？过去 12 周未${music?'标记喜欢':'点赞'}的用户，未来 4 周是否会${music?'标记喜欢':'点赞'}？</p>
+   <p>${music?'未来 4 周是否完全没有有效收听？过去 12 周未标记喜欢，未来 4 周是否会标记喜欢？撤销操作不算新的喜欢。':
+   '先验证下一周是否接触新视频。只用首次交互记录，不依赖累计观看时长。过去 12 周未点赞、未来 4 周是否点赞，以及未来 4 周是否完全没有有效观看，均待核实时间边界。'}</p>
    <div class="bm-sources">${ext(repo+'/blob/main/doc/research/benchmark.md#预训练复用方案','预训练与分任务微调方案')}</div>
   </div></div>`
+}
+function bmCaveat(d,task){
+ if(d.key!=='vk_lsvd'||task!=='drop_50')return ''
+ return `<aside class="bm-caveat"><strong>时间边界待核实</strong>
+  <p>同一用户和视频只有一条记录，时长可累计多次观看。尚不能确认历史周的数值当周就已可见。原任务保留，不据此判断跨期收益。</p>
+  ${ext('https://arxiv.org/pdf/2602.04567#page=3','查看作者的数据说明 →')}</aside>`
 }
 function bmDefinition(d,g){
  const task=g?g.task:bmDefaultTask(d),event=bmEvents.get(d.key)
  if(!task)return ''
  if(!event||task!=='drop_50')return `<p class="bm-unmapped">任务 ${code(task)} · 暂无标签定义</p>`
  const source=repo+'/blob/main/',music=d.key==='yambda_5b'
- return `<details class="bm-definition">
+ return `${bmCaveat(d,task)}<details class="bm-definition">
   <summary><span class="bm-question"><span><b>${g?'评测任务':'数据集主任务'}</b> ${code(task)}</span>
     <strong>${safe(bmTask(d,task))}？</strong>
     <span>${safe(event.rule)}最近 4 周至少 20 次才参与评测。</span>
@@ -86,7 +94,7 @@ function bmData(){
  const windows=systemCatalog.studies.flatMap(spec=>{
    const item=sysItem(spec.key),design=windowPlan(spec).design
    if(!item||item.capacity||!design)return []
-   const means=item.run.verified&&!item.run.stop&&spec.audit?roundMeans({info:item.run,design}).map((v,i)=>({
+   const means=!spec.exclusion&&item.run.verified&&!item.run.stop&&spec.audit?roundMeans({info:item.run,design}).map((v,i)=>({
      arm:design[i][0],tag:bmArm(design[i][0]).length===1?bmArm(design[i][0]):v.k.split(' · ')[0],
      auc:v.auc,ap:v.ap
    })):[]
@@ -233,7 +241,7 @@ function benchmarkPage(parts){
  const dataset=pick('bm-dataset','数据集',all.map(x=>[bmPath(x,phase),x.name]),base)
  const groups=options.length>1?pick('bm-scope',phase==='train_holdout'?'比较范围':'评测报告',
    options.map(z=>[base+'/'+z.id,[z.name||z.candidate,'契约 '+z.contract,
-     z.task!=='drop_50'?z.task:null,!z.points?z.date:null,z.points&&!z.points.some(t=>t.metrics)?'待核验':null].filter(Boolean).join(' · ')]),
+     z.task!=='drop_50'?z.task:null,!z.points?z.date:null,z.points&&!z.points.some(t=>t.metrics)?z.points.at(-1).reason:null].filter(Boolean).join(' · ')]),
    base+'/'+g.id):''
  const nav=researchBenchmark.phases.map(k=>bmLink(bmPath(d,k),bmLabel[k],phase===k)).join('')
  const guide=`<div class="bm-key">
@@ -259,7 +267,10 @@ function bmCoverage(all,phase){
    if(!tasks.size)return [[name(bmDefaultTask(d)),'暂无报告','—','—','—','—','—']]
    return [...tasks].map(task=>{
      const group=d.groups.find(g=>g.task===task&&g.phase===phase&&(!g.points||g.points.some(p=>p.metrics)))
-     if(!group)return [name(task,d.groups.find(g=>g.task===task&&g.phase===phase)),'待整批核验','—','—','—','—','—']
+     if(!group){
+       const pending=d.groups.find(g=>g.task===task&&g.phase===phase)
+       return [name(task,pending),safe(pending?.points?.at(-1)?.reason||'待整批核验'),'—','—','—','—','—']
+     }
      const period=group.periods?.at(-1),point=group.points?.filter(p=>p.metrics).at(-1)
      const metric=period?.metrics??point?.metrics,delta=period?.contrasts.frozen.mean_d_auc??point?.tree
      const code=period?'第 '+period.anchor+' 期 · '+bmArm(group.candidate):group.name+' · '+point.tag

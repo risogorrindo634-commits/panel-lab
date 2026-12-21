@@ -325,7 +325,8 @@
         "retrieval": "81848254d7c1da6130c69cc9eca42a41a823bcf23e41111bcf4fa81806444b8e",
         "use": []
       },
-      "same_window_as": "vc"
+      "same_window_as": "vc",
+      "exclusion": "cutoff_and_device"
     }
   ],
   "selections": [
