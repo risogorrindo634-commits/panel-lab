@@ -39,13 +39,14 @@ const systemMonitor=(()=>{
      last=row
    }
  }
- function audit(rows,capacity=false){
+ function audit(rows,capacity=false,excluded=false){
+   assert(!(capacity&&excluded))
    return rows.map(r=>{
-     const values=capacity?[r.card_hours]:[r.card_hours,r.val_auc,r.val_ap]
+     const values=capacity||excluded?[r.card_hours]:[r.card_hours,r.val_auc,r.val_ap]
      const bytes=new Uint8Array(values.length*8),view=new DataView(bytes.buffer)
      values.forEach((x,i)=>view.setFloat64(8*i,x))
      const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
-     return capacity?['capacity',r.arm,r.seed,r.receipt,r.expected_steps,hex]:
+     return capacity||excluded?[excluded?'excluded':'capacity',r.arm,r.seed,r.receipt,r.expected_steps,hex]:
        [r.arm,r.seed,r.receipt,r.expected_steps,r.parameters,r.peak_bytes,hex]
    })
  }
@@ -115,7 +116,9 @@ const systemMonitor=(()=>{
      const design=plan(definitions,plans,spec).design
      assert(run&&prior.at(-1)?.verified&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
      const capacity=studyWindow(definitions,spec)[1]==='capacity'
-     checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity)
+     const excluded=Object.hasOwn(spec,'exclusion')
+     assert(!excluded||(!capacity&&spec.exclusion==='cutoff_and_device'))
+     checkTraining(run,prior.at(-1),was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity||excluded)
      if(was){
        const order={queued:0,reserved:1,started:2,settled:3,failed:3}
        assert(!was.progress.stop||run.stop)
@@ -123,7 +126,7 @@ const systemMonitor=(()=>{
      }
      const end=Date.parse(run.date)/1000,prep=data.preparations[spec.prep]
      assert(prep?.[2]==='done'&&end>=prep[1]&&end<=data.at&&new Date(end*1000).toISOString().replace('.000','')===run.date)
-     if(run.verified)assert(await sha(JSON.stringify(audit(run.rows,capacity)))===spec.audit)
+     if(run.verified)assert(await sha(JSON.stringify(audit(run.rows,capacity,excluded)))===spec.audit)
      list(b.pools,spec.pools.length)
      b.pools.forEach((rows,j)=>{
        const cut=spec.diagnostic_until, oldRows=was?.pools[j]??[]
@@ -230,7 +233,7 @@ const systemMonitor=(()=>{
    for(const k of set.members){
      const i=definitions.studies.findIndex(s=>s.key===k), spec=definitions.studies[i]
      const run=data.batches[i]?.progress
-     if(!run?.verified||run.stop)return null
+     if(!run?.verified||run.stop||spec.exclusion)return null
      const [dataset,kind,weeks]=definitions.preparations[spec.prep]
      assert(spec.audit&&run.study===spec.study&&kind!=='capacity')
      const scope=[dataset,weeks.at(-1),spec.version,spec.release,spec.task,spec.design,spec.primary]

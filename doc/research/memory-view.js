@@ -82,7 +82,7 @@ function previousLayout(spec,definitions,get){
       !['version','release','design','primary','task'].every(k=>old[k]===spec[k]))continue
    const entry=get(old.key)
    // 证据缺口不能跳过，以免展示更早且无关的方向。
-   if(!entry?.run.verified||entry.run.stop||entry.run.study!==old.study||!old.audit)return null
+   if(old.exclusion||!entry?.run.verified||entry.run.stop||entry.run.study!==old.study||!old.audit)return null
    return entry
  }
  return null
@@ -128,14 +128,14 @@ function windowRecall(item){
  const labels=known?healthLabels(known):Object.fromEntries(windowPlan(spec).design.map(([k,t])=>[k,t]))
  const hits=links.hits.map(h=>memoryArticle({...h,r:byKey.get(h.key)})).join('')
  const n=note.use===null?'未登记是否采用':note.use.length?'明确采用 '+note.use.length+' 组对照':'明确未采用'
- const status=run.stop?'已中止':run.verified?'整批已核验':'整批尚未核验'
+ const status=spec.exclusion?'不参与选优':run.stop?'已中止':run.verified?'整批已核验':'整批尚未核验'
  return '<div class="rh rm">'+header+trail+
    '<section class="paper rh-section rm-lead">'+healthPanelTitle('01',title,back)+
    '<p class="rm-question">检索时有 '+note.visible+' 轮五窗记录，找到 '+links.matches+' 轮相关证据，'+n+'。</p>'+
    '<p>检索按提案的配置和对照匹配，下面的结论来自各自原始轮次，不计为这个窗口的新发现。</p>'+
    '<div class="rm-sources">'+hits+'</div></section>'+
    '<section class="paper rh-section rm-lead">'+healthPanelTitle('02','这次实际采用了什么',a('pwm/window-study/'+spec.key,'查看执行矩阵 →'))+
-   memoryUse(spec,run,byKey,labels)+priorEvidence(spec,run,labels)+'<p class="rh-foot">'+status+' · '+
+   (spec.exclusion?windowMain(item):memoryUse(spec,run,byKey,labels)+priorEvidence(spec,run,labels))+'<p class="rh-foot">'+status+' · '+
    a('decisions/window-study/'+spec.key,'核对研究取舍')+'　'+a('system-monitor/'+spec.key,'系统监控')+'</p>'+
    details('核对检索和提案','<p>检索摘要 '+code(note.retrieval)+'</p><p>提案摘要 '+code(spec.proposal)+'</p>'+
    ext(repo+'/blob/main/doc/research/memory.md','登记与核对方法'))+'</section></div>'

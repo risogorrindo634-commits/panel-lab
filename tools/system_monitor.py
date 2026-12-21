@@ -7,7 +7,9 @@ import time
 
 from tools import research_pages as pages
 
-CATALOG = "6c8c6acb9fc6d3b1531415234129978a64ba44c3b6c69fb16e2e66494683b5df"
+CATALOG = "5d985ff2469450daebe01dc5767df72eeac540a84b002810b8901f2937418185"
+# 01 §9、03 §4.2。只绑定发生问题的任务图，保留原试验与消耗。新图不能继承旧结论。
+EXCLUSIONS = {"36673b38b8234dabac6c4954f80bf7d7f584ad9ae8873be545b007de5766ccec": "cutoff_and_device"}
 BAD = "系统观测缺少证据或超出登记范围"
 # 00 §7。只读登记保留各版原始证据，训练入口仍仅接受当前版本。研究组的摘要逐版绑定。
 WINDOW_CONTRACTS = ("1.6", "1.7", "1.8")
@@ -114,7 +116,8 @@ def catalog(source):
                    sum(w == weeks for _, w in same) == 1)
     for index, spec in enumerate(specs):
         pages.exact(spec, "key prep version release study proposal pools interval task design primary audit diagnostic_until memory"
-                    + (" same_window_as" if "same_window_as" in spec else ""))
+                    + (" same_window_as" if "same_window_as" in spec else "")
+                    + (" exclusion" if "exclusion" in spec else ""))
         note = spec["memory"]
         if note is not None:
             pages.exact(note, "visible retrieval use")
@@ -131,6 +134,9 @@ def catalog(source):
         _check(re.fullmatch("[a-z0-9-]+", spec["key"]) and re.fullmatch("[0-9a-f]{40}", spec["release"]))
         for k in ("study", "proposal"):
             _sha(spec[k])
+        _check(spec.get("exclusion") == EXCLUSIONS.get(spec["study"]))
+        if "exclusion" in spec:
+            _check(spec["exclusion"] is not None and not _capacity(data, index))
         _check(spec["task"] == "drop_50" and spec["version"] in WINDOW_CONTRACTS
                and type(spec["design"]) is str and spec["design"] in primary
                and spec["primary"] == primary[spec["design"]])
@@ -259,7 +265,19 @@ def _phases(phase, row):
 
 
 def capacity_projection(progress, study, arms):
-    """03 §4.1。只在发布前从已核验的整批公开摘录取计费和步数，不接受额外字段。"""
+    """03 §4.1。旧容量核对入口不能更改已隔离的研究用途。"""
+    _check(study not in EXCLUSIONS)
+    return _cost_projection(progress, study, arms)
+
+
+def excluded_projection(progress, study, arms):
+    """01 §9、03 §4.2。只为已登记排除的任务图生成不含成绩的公开计费记录。"""
+    _check(study in EXCLUSIONS)
+    return _cost_projection(progress, study, arms)
+
+
+def _cost_projection(progress, study, arms):
+    """完整核对后只取计费和步数。训练证据及账本保留原样。"""
     pages._validate_training(progress, study, arms)
     _check(progress["verified"] and not progress["stop"])
     fields = "arm seed state card_hours exit_code expected_steps receipt".split()
@@ -268,11 +286,13 @@ def capacity_projection(progress, study, arms):
     return result
 
 
-def audit(rows, *, capacity=False):
+def audit(rows, *, capacity=False, excluded=False):
     # 避免浏览器与 Python 对相同的浮点数采用不同的十进制序列化。
-    if capacity:
-        # 与研究结果使用不同的摘要结构，容量核对不能当作可评分的实验。
-        payload = [["capacity", r["arm"], r["seed"], r["receipt"], r["expected_steps"],
+    _check(not (capacity and excluded))
+    if capacity or excluded:
+        # 同为计费字段，必须区分主动容量核对与因证据问题排除的研究。
+        tag = "excluded" if excluded else "capacity"
+        payload = [[tag, r["arm"], r["seed"], r["receipt"], r["expected_steps"],
                     struct.pack(">d", r["card_hours"]).hex()] for r in rows]
         return pages.digest(pages.encode(payload).rstrip())
     payload = [[r["arm"], r["seed"], r["receipt"], r["expected_steps"], r["parameters"], r["peak_bytes"],
@@ -338,7 +358,10 @@ def validate(data, definitions, plans, history, *, incoming=False):
         # 配方顺序可复用，参数量、步数和回执不能跨窗口借用。整批成绩另绑定已核验的摘录摘要。
         _check(previous[-1]["verified"])
         capacity = _capacity(definitions, index)
-        pages._validate_training(run, spec["study"], tuple(item[0] for item in base["design"]), capacity=capacity)
+        excluded = spec["study"] in EXCLUSIONS
+        _check(spec.get("exclusion") == EXCLUSIONS.get(spec["study"]))
+        pages._validate_training(run, spec["study"], tuple(item[0] for item in base["design"]),
+                                 capacity=capacity or excluded)
         _check(run["date"] >= previous[-1]["date"])
         end = _seconds(run)
         prep = data["preparations"][spec["prep"]]
@@ -346,7 +369,7 @@ def validate(data, definitions, plans, history, *, incoming=False):
         if run["verified"]:
             old = {r["receipt"] for p in previous for r in p["rows"]}
             _check(not any(row["receipt"] in old for row in run["rows"]))
-            _check(spec["audit"] == audit(run["rows"], capacity=capacity))
+            _check(spec["audit"] == audit(run["rows"], capacity=capacity, excluded=excluded))
         _array(batch["pools"], len(spec["pools"]))
         for series, cap in zip(batch["pools"], spec["pools"], strict=True):
             cut = spec["diagnostic_until"]
