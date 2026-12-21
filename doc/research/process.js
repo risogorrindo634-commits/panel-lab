@@ -9,7 +9,7 @@ const workLabels={
  tree_reference:['同范围强树对照','核对相同人群、输入、种子和留出，避免把对单网的差值算作对树的收益。']
 }
 const workNeeds={
- prior_transfer:'独立准备前窗输入，核对三阶段用量和固定的 3 个配对种子。',
+ prior_transfer:'核对前窗的三阶段用量和全部配对。若有非零退出则只核账，不用残缺配对决定方向。',
  signed_feedback:'检查中断恢复是否产生重复请求，并用签名回执核对下一批实际选择。',
  linked_tasks:'每个微调任务独立验收，推理只使用对应任务的微调结果。',
  time_limit:'容量测量不计入模型收益。训练、推理和准备开销分开核算。',
@@ -24,7 +24,8 @@ const workNeeds={
 }
 const workState={implementing:'开发中',blocked:'受阻',investigating:'排查中',checking:'核验中'}
 const workTrigger={
- paired:'前批核验完成后，核对输入、配方与可用设备。',
+ paired:'独立问题。前批完成核账后核对输入、配方与设备，不把故障算作算法反例。',
+ after_query:'仅当组查询整批核验后决定停止加深或只保留作对照时接续。技术中止不触发。',
  parallel_question:'独立问题。沿用末窗全人群，不按另一数据集的成绩决定是否执行。',
  transfer:'首选方案。前批结算、设备核验后，按 6 套配方、3 个配对种子验证。',
  adapter:'同窗结构对照。接入与单卡验证完成后可接续。',
@@ -92,7 +93,7 @@ function processNow(state){
   ${item.capacity?'':primaryProgress(spec,run)}
   ${spec.exclusion?windowMain(item):''}
   <div class="work-stats">
-   ${box('已启动',q.started,`预留 ${q.reserved} · 排队 ${q.queued}`)}
+   ${box('已启动',q.started,`预留 ${q.reserved} · ${run.stop?'未派发':'排队'} ${q.queued}`)}
    ${box('已结算',`${q.settled+q.failed} / ${run.rows.length}`,`含失败 ${q.failed} · ${num(q.cost,2)} 卡时`)}
    ${box('采到计算的卡',recent?.seen?`${recent.active} / ${recent.seen}`:'—',recent?.seen?`${sysClock(recent.end)} · 占用 ${recent.own} 张`:'无有效读数')}
    ${box('训练前准备占比',time?sysFraction(time.before.total,time.total):'—',time?`覆盖 ${time.count} 项 · 平均 ${sysDuration(time.before.mean/1000)}`:'缺少完整计时')}
@@ -113,12 +114,13 @@ function workRows(state){
   const name=prior?'next_full · 较早窗口复验':next?workLabels.next_supervised[0]:info.label
   const question=prior?'换到更早的训练窗口，预训练初始化和微调辅助损失的影响方向是否仍然相反？':next?workLabels.next_supervised[1]:info.question
   const condition=prior?'仅当上一批停止扩展或只保留为对照时接续。6 套配方、3 个配对种子。两窗的标签期不重叠，历史可能重叠。':workTrigger[row.condition]
-  const scope=sysDataset(row.dataset)+' · W'+weeks[0]+(weeks.length>1?'–'+weeks.at(-1):'')
+  const consecutive=weeks.at(-1)-weeks[0]+1===weeks.length
+  const scope=sysDataset(row.dataset)+' · W'+(consecutive&&weeks.length>1?weeks[0]+'–'+weeks.at(-1):weeks.join('、'))
   const doc=design==='next_full'?'next_transfer':design
   const link=next?a('pwm/next-full','方法与合成验证'):ext(repo+'/blob/main/doc/pwm/'+doc+'.md','方法与反例')
   return `<li><span class="work-no">${String(i+1).padStart(2,'0')}</span>
    <div><div class="work-note"><h3>${safe(name)}</h3><span>${safe(scope)}</span>
-    ${badge(row.index!==null?'已登记 · 待快照':({adapter:'依赖接入',transfer:'拟执行',backup:'备选'})[row.condition]||'拟执行')}</div>
+    ${badge(row.index!==null?'已登记 · 待快照':({adapter:'依赖接入',transfer:'拟执行',backup:'备选',after_query:'条件分支'})[row.condition]||'拟执行')}</div>
     <p>${safe(question)}</p><small>${condition}</small></div>${link}</li>`
  }).join('')
 }

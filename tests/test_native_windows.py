@@ -64,6 +64,116 @@ def submit(inbox, request, phase, payload, status="done"):
                                                           payload_sha256=digest(payload)))
 
 
+@pytest.fixture(scope="module")
+def paired_program():
+    items = []
+    for ends in ([11, 15, 19], [16, 17, 18, 19]):
+        views = [digest(["v", end]) for end in ends]
+        bounds = dict(scope(), train_ends=ends, evidence_sha256=digest(ends), inputs_sha256=digest(views))
+        items.append(dict(code=str(ROOT), scope=bounds))
+    return rounds.campaign(items, automatic=True)
+
+
+def _frozen(entry):
+    from rsi import study
+
+    card = entry["card"]
+    context = digest(["冻结", card["scope"]])
+    plan = pwm_pilot.public_plan(ROOT, card["scope"])
+    inputs = [dict(view_sha256=digest(["v", end]), task_order=["drop_50"])
+              for end in card["scope"]["train_ends"]]
+    jobs = []
+    for name in plan["classes"]["order"]:
+        recipes = {name: plan["classes"]["recipes"][name]}
+        jobs.extend(study._training("pwm_train", context, plan["goal"]["seeds"], recipes, {name: inputs}))
+    frozen = dict(round_id="paired", max_card_hours=30, proposal_sha256=context, matrix_sha256=None,
+                  jobs=jobs, study_sha256=digest([context, jobs]), comparisons=[])
+    return plan, dict(frozen, graph_sha256=digest(frozen))
+
+
+def _settled(entry, frozen):
+    result = delivery(entry["card"])
+    packet, summary = result["packet"], result["summary"]
+    packet.update(study_sha256=frozen["study_sha256"], graph_sha256=frozen["graph_sha256"])
+    for job, row in zip(frozen["jobs"], packet["rows"], strict=True):
+        row.update(fingerprint=job["fingerprint"], receipt=digest(["收据", job]))
+    summary.update(graph=packet["graph_sha256"], feedback=digest(packet))
+    return result
+
+
+@pytest.mark.parametrize("reuse", [True, False])
+def test_service_projection_to_next_real_space(paired_program, tmp_path, monkeypatch, reuse):
+    monkeypatch.setattr(handoff, "_immutable", lambda _: None)
+    inbox, work = tmp_path / "inbox", tmp_path / "work"
+    inbox.mkdir()
+    first, second = paired_program["rounds"]
+    assert first["card"]["primary"] == pwm_pilot.QUERY_MAIN and first["when"] == "start"
+    assert second["card"]["primary"] == pwm_pilot.SURVIVAL_MAIN
+    assert second["when"] == "alternative" and second["after"] == first["id"]
+    outcome = rounds.advance(paired_program, inbox, work)
+    parent, previous = None, None
+    for entry in (first, second):
+        assert entry["dependencies"]["trials"] == 15 and outcome["current"] == entry["id"]
+        request = read(work / outcome["request_sha256"] / "request.json")
+        base = inbox / digest(request)
+        plan, frozen = _frozen(entry)
+        event = rounds.service_event(entry, request, parent, plan, frozen)
+        assert "view_sha256" not in str(event) and "jobs" not in event["payload"]
+        save(base / "graph.json", event)
+        assert rounds.advance(paired_program, inbox, work)["state"] == "await_feedback"
+        report = _settled(entry, frozen)
+        if parent is not None:
+            with pytest.raises(Blocked, match="父轮"):
+                rounds.service_event(entry, request, None, plan, frozen)
+            if reuse:
+                report["packet"]["rows"][0]["receipt"] = previous
+                report["summary"]["feedback"] = digest(report["packet"])
+        previous = report["packet"]["rows"][0]["receipt"]
+        event = rounds.service_event(entry, request, parent, plan, frozen, verified=report)
+        save(base / "feedback.json", event)
+        if entry == second and reuse:
+            with pytest.raises(Blocked, match="前轮"):
+                rounds.advance(paired_program, inbox, work)
+            assert not (work / digest(request) / "decision.json").exists()
+            return
+        outcome = rounds.advance(paired_program, inbox, work)
+        parent = outcome["completed"][entry["id"]]
+        assert parent["trials"] == 15 and parent["decision"]["action"] == "stop_variant"
+        assert rounds.advance(paired_program, inbox, work) == outcome
+    assert outcome["state"] == "complete" and len(outcome["completed"]) == 2
+    assert len(list(work.glob("*/request.json"))) == 2 and not outcome["registrable"]
+
+
+@pytest.mark.parametrize("bad", ["未来", "角色", "顺序", "比较", "另一请求", "拓展字段", "图摘要", "指纹"])
+def test_project_only_exact_registered_jobs(paired_program, bad):
+    entry = paired_program["rounds"][0]
+    request = rounds._request(entry, None)
+    plan, frozen = _frozen(entry)
+    job = frozen["jobs"][0]
+    if bad == "未来":
+        job["view_sha256"][0] = digest("future")
+    elif bad == "角色":
+        job["role"] = "predict"
+    elif bad == "顺序":
+        frozen["jobs"].reverse()
+    elif bad == "比较":
+        frozen["comparisons"].append({"task": "drop_50"})
+    elif bad == "另一请求":
+        request["parent"] = digest("another")
+    elif bad == "拓展字段":
+        job["extra"] = "不应回传"
+    elif bad == "指纹":
+        job["fingerprint"] = digest("wrong")
+    if bad != "指纹":
+        job["fingerprint"] = digest([frozen["proposal_sha256"], {k: v for k, v in job.items() if k != "fingerprint"}])
+    frozen["study_sha256"] = digest([frozen["proposal_sha256"], frozen["jobs"]])
+    frozen["graph_sha256"] = digest({k: v for k, v in frozen.items() if k != "graph_sha256"})
+    if bad == "图摘要":
+        frozen["graph_sha256"] = digest("bad")
+    with pytest.raises(Blocked):
+        rounds.service_event(entry, request, None, plan, frozen)
+
+
 def test_registered_discovery_and_grid(program):
     one, many = program["rounds"]
     assert one["discovery"]["source"] == many["discovery"]["source"]

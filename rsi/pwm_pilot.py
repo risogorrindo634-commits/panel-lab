@@ -747,13 +747,27 @@ def next_full_proposal(directory):
     return dict(pair=pair, goal=goal, classes=classes)
 
 
+def _window_question(ends):
+    """04 §4。按预登记的监督跨度选择问题。只在各批内部作匹配比较。"""
+    if len(ends) == 1:
+        return next_full_proposal
+    # 01 §8、04 §4。四周降幅任务的三个不重叠目标段可检验字段读出，
+    # 不让相同的未来周在多次监督中出现。相邻四窗单独检验短时回访尾部。
+    # 两者不拿来选窗口，不能用不同范围的分数差证明前一个机制更好。
+    if len(ends) == 3 and all(b - a >= 4 for a, b in zip(ends, ends[1:])):
+        return query_proposal
+    if len(ends) == 4 and all(b - a == 1 for a, b in zip(ends, ends[1:])):
+        return survival_proposal
+    return analog_proposal
+
+
 def public_plan(code, scope):
-    """04 §4：单窗优先两阶段 NEXT。另行登记的多窗研究检验相似片段之后的轨迹。"""
+    """04 §4：单窗保留两阶段 NEXT，各种多窗独立登记，不能在同一批中临时换臂。"""
     plan = proposal(code)
     if plan["goal"]["primary"] == NEXT_MAIN:
         # NEXT 的执行和记忆登记只接受单窗。多窗预先选定独立假设，不能等某一组失败后
         # 再用原批次换模型。旧版提案复核、非公开路线和独立单窗的配方均保持原样。
-        factory = next_full_proposal if len(scope["train_ends"]) == 1 else analog_proposal
+        factory = _window_question(scope["train_ends"])
         plan = factory(code / "recipes")
     return for_training_windows(plan, scope)
 

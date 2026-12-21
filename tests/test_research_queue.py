@@ -21,6 +21,19 @@ def _plan(source=SOURCE):
     return json.loads((source / "work-plan.json").read_bytes())
 
 
+@pytest.mark.parametrize("scope, design, condition", [
+    ("y3", "survival", "paired"), ("y4", "query", "after_query"),
+    ("y4", "survival", "paired"), ("y9", "survival", "after_query")])
+def test_reject_crossed_followup_questions(tmp_path, monkeypatch, scope, design, condition):
+    doc = _plan()
+    doc["experiments"] = [dict(scope=scope, design=design, condition=condition)]
+    raw = pages.encode(doc)
+    (tmp_path / "work-plan.json").write_bytes(raw)
+    monkeypatch.setattr(queue, "PLAN", pages.digest(raw))
+    with pytest.raises(ValueError, match="实验项"):
+        queue.catalog(tmp_path, _index())
+
+
 def test_pending_has_no_execution_evidence():
     latest = dict(study=pages.REVIEWED, schema=1)
     result = queue.checklist(SOURCE, latest, 4102444000)

@@ -40,3 +40,18 @@ test('主候选在途数只取自己的种子，停止时不能把未发任务�
  assert.match(render({primary:'next'},{rows,stop:true}),/未派发 1 项/)
  assert.equal(render({primary:'other'},{rows}),'')
 })
+
+test('不连续的监督周逐一展示，条件分支不能标成已排队',()=>{
+ const fn=Function('safe','sysDataset','badge','ext','repo','windowMechanisms',
+   read('process.js')+'\nreturn workRows')(String,String,String,String,'',
+   {query:{label:'组查询',question:'假设一'},survival:{label:'回访',question:'假设二'}})
+ const body=fn({pending:[
+  {index:null,design:'query',condition:'paired',dataset:'Y',weeks:[11,15,19]},
+  {index:null,design:'survival',condition:'after_query',dataset:'Y',weeks:[16,17,18,19]}
+ ]})
+ assert.match(body,/W11、15、19/)
+ assert.doesNotMatch(body,/W11–19|已排队/)
+ assert.match(body,/W16–19/)
+ assert.match(body,/条件分支/)
+ assert.match(body,/技术中止不触发/)
+})
