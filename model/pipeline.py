@@ -28,9 +28,6 @@ def optimizer(model, ctx):
     s = ctx.settings
     cfg = s.pretrain if ctx.stage == Stage.PRETRAIN else s.finetune
     scale = getattr(cfg, "body_lr_scale", 1.)
-    if s.staged and cfg.optimizer == "adamw" and scale == 1:
-        from model.next_steps import optimizer as staged_optimizer
-        return staged_optimizer(model, cfg.lr, cfg.weight_decay)
     cls = {"adam": torch.optim.Adam, "adamw": torch.optim.AdamW}[cfg.optimizer]
     if scale == 1 and not s.staged:
         return cls(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
@@ -73,10 +70,12 @@ class Pipeline:
         if factory:
             model = factory(ctx, Layout(columns, fingerprint), self.cfg)
         else:
-            model = PanelNet(self.cfg, fingerprint, plan=columns)
-            if getattr(self.settings.model, "pooling", None) == "last":
-                from model.catalog import last
-                model.pool = last
+            from model.catalog import panel_parts
+            from model.panel_parts import PanelParts
+            parts = (self.spec.panel_parts or panel_parts)(ctx)
+            if not isinstance(parts, PanelParts):
+                raise TrainError("03 §5：基线构造器须返回完整的面板部件")
+            model = PanelNet(self.cfg, fingerprint, plan=columns, parts=parts)
         model.meta_fingerprint = fingerprint
         return model
 
@@ -208,16 +207,15 @@ class Pipeline:
         info = {}
         if hasattr(model, "memory_estimate"):
             info["column_tokens"] = model.memory_estimate(batch_size)
-        if self.cfg.pwm != "off":
-            info["pwm"] = model.body.cost(batch_size)
+        if hasattr(model, "component_cost"):
+            info.update(model.component_cost(batch_size))
         return info
 
     def pretrain_description(self):
         cfg = self.settings.pretrain
-        if not self.settings.staged:
-            return dict(objective=cfg.objective)
-        return dict(mask_probability=cfg.mask_ratio, weights={"V1": 1., "V2": .5, "C": .5},
-                    **({"sigma": .75} if cfg.objective == "distribution" else {"objective": cfg.objective}))
+        if self.spec.pretrain_report:
+            return self.spec.pretrain_report(cfg)
+        return dict(objective=cfg.objective)
 
     def layout_audit(self, model):
-        return {"pwm_layout": model.mix.audit()} if self.cfg.pwm != "off" else {}
+        return model.layout_audit() if hasattr(model, "layout_audit") else {}
