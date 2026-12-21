@@ -268,7 +268,7 @@ function bmNone(d,phase){
    phase==='out_of_time'?'训练内表现不能替代跨期双树报告。':'窗口准备和训练中途的快照都不计作成绩。'
  const prep={done:'准备完成',running:'准备中',failed:'准备失败'}
  const tracks=d.preparations.map(t=>[
-   safe(({dense:'连续',recent:'最近',disjoint_targets:'错开目标周',capacity:'单窗容量核对'})[t.mode]??t.mode),
+   safe(({dense:'连续',recent:'最近',disjoint_targets:'错开目标周',capacity:'单窗容量核对',single:'独立末窗',prior:'独立前窗'})[t.mode]??t.mode),
    t.weeks.length+' 窗',safe(prep[t.state]??'暂无记录')])
  return `<div class="bm-panel bm-wait"><h2>尚无${bmLabel[phase]}成绩</h2>
    <p>${message}</p>${available.map(k=>a(bmPath(d,k),'查看'+bmLabel[k]+' →')).join('　')}</div>

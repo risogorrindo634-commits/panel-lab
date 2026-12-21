@@ -65,6 +65,8 @@ def test_deny_unknown_fields_even_with_new_digest(tmp_path, case, monkeypatch):
 
 def test_compaction_does_not_remove_unconfirmed_or_cross_scope(tmp_path, monkeypatch):
     data = _plan()
+    # 00 §7。固定这条历史研究原始版本，后续工作清单可独立升版。
+    data["version"] = "1.6"
     data["experiments"] = [dict(scope=scope, design="weekalign", condition="paired") for scope in ("y9", "v1")]
     raw = pages.encode(data)
     (tmp_path / "work-plan.json").write_bytes(raw)
@@ -158,3 +160,37 @@ def test_plan_uses_the_version_of_each_open_experiment(tmp_path, monkeypatch):
     row["version"] = "1.9"
     with pytest.raises(ValueError, match="版本"):
         remaining()
+
+
+def test_prior_plan_needs_a_separate_verified_batch(tmp_path, monkeypatch):
+    doc = _plan()
+    doc.update(version="1.8", experiments=[dict(design="next_full", scope="yprior", condition="transfer")],
+               engineering=[dict(work="next_pretrain", state="checking", needs="prior_transfer",
+                                 since=doc["reviewed"])])
+    last = dict(version="1.7", task=doc["task"], design="next_full", prep=0, audit="e"*64)
+    specs = dict(preparations=[["yambda_5b", "single", [19]], ["yambda_5b", "prior", [15]]],
+                 studies=[last])
+    monkeypatch.setattr(monitor, "catalog", lambda _: specs)
+
+    def pending():
+        body = pages.encode(doc)
+        (tmp_path/"work-plan.json").write_bytes(body)
+        monkeypatch.setattr(queue, "PLAN", pages.digest(body))
+        return queue.compact(tmp_path)["experiments"]
+
+    assert pending() == doc["experiments"]
+    prior = dict(last, version="1.8", prep=1, audit=None)
+    specs["studies"].append(prior)
+    assert pending() == doc["experiments"]
+    prior["audit"] = "d"*64
+    assert not pending()
+    specs["preparations"][1][1] = "capacity"
+    assert pending() == doc["experiments"]
+    doc["engineering"][0]["needs"] = "stage_feedback"
+    with pytest.raises(ValueError, match="前窗"):
+        pending()
+    doc["engineering"][0]["needs"] = "prior_transfer"
+    doc["experiments"][0]["design"] = "weekalign"
+    doc["experiments"][0]["condition"] = "paired"
+    with pytest.raises(ValueError, match="实验项"):
+        pending()

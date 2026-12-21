@@ -66,10 +66,23 @@ const systemMonitor=(()=>{
    assert(i>=0)
    const prior=definitions.studies.slice(0,i).filter(s=>s.prep===spec.prep)
    const single={next_supervised:'pwm_next_joint',next_full:'pwm_next_full'}
-   assert((fields[1]==='single')===Object.hasOwn(single,spec.design))
-   if(fields[1]==='single'){
+   const earlier=fields[1]==='prior'
+   assert(earlier===Object.hasOwn(spec,'time_check_of'))
+   assert((fields[1]==='single'||earlier)===Object.hasOwn(single,spec.design))
+   if(earlier||fields[1]==='single'){
      const dense=definitions.preparations.filter(([d,k])=>d===fields[0]&&k==='dense')
-     assert(dense.length===1&&same(dense[0][2].slice(-1),fields[2])&&
+     assert(dense.length===1)
+     const full=dense[0][2]
+     const options=earlier?full.filter(w=>w+4<=full.at(-1)):full
+     if(earlier){
+       const origin=definitions.studies.slice(0,i).filter(p=>p.key===spec.time_check_of)
+       const old=origin[0]
+       assert(spec.version==='1.8'&&spec.design==='next_full'&&!prior.length&&origin.length===1&&
+         old.audit&&old.audit!==spec.audit&&!old.exclusion&&['task','design','primary'].every(k=>old[k]===spec[k])&&
+         same(definitions.preparations[old.prep].slice(0,2),[fields[0],'single']))
+     }
+     assert(options.length&&same(options.slice(-1),fields[2])&&
+       definitions.preparations.filter(([d,,w])=>d===fields[0]&&same(w,fields[2])).length===1&&
        spec.primary===single[spec.design]&&same(spec.memory?.use,[])&&!Object.hasOwn(spec,'same_window_as'))
      assert(prior.every(p=>Object.hasOwn(single,p.design)&&p.design!==spec.design&&p.audit&&p.audit!==spec.audit&&
        p.version===spec.version&&p.task===spec.task&&['key','study','proposal'].every(k=>p[k]!==spec[k])))
@@ -235,7 +248,7 @@ const systemMonitor=(()=>{
      const run=data.batches[i]?.progress
      if(!run?.verified||run.stop||spec.exclusion)return null
      const [dataset,kind,weeks]=definitions.preparations[spec.prep]
-     assert(spec.audit&&run.study===spec.study&&kind!=='capacity'&&kind!=='single')
+     assert(spec.audit&&run.study===spec.study&&!['capacity','single','prior'].includes(kind))
      const scope=[dataset,weeks.at(-1),spec.version,spec.release,spec.task,spec.design,spec.primary]
      if(!origin){assert(kind==='dense');origin={scope,base:run.rows}}
      const {base}=origin

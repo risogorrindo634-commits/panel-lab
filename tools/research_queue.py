@@ -7,13 +7,16 @@ from pathlib import Path
 from tools import research_pages as pages
 from tools import system_monitor as monitor
 
-PLAN = "cbf3a9012c3d0b6ba3b76e6bade60d568cecf38134a42028c770482b048f3c4b"
+PLAN = "6849225c5eb69b03089cf2f91ebb911338b51dabb167160e54f400e6925a1375"
 # 同一机制在两种人群、时间范围上的进度不能相互核销。末窗按实际周号核对。
 SCOPES = {"y9": ("yambda_5b", list(range(11, 20))), "v1": ("vk_lsvd", [20]),
-          "y1": ("yambda_5b", [19])}
+          "y1": ("yambda_5b", [19]), "yprior": ("yambda_5b", [15])}
 WORK = {
     "next_supervised": {"panel_mapping", "device_probe", "release"},
-    "next_pretrain": {"two_stage_usage", "service_verification", "stage_feedback", "release"},
+    "next_pretrain": {"two_stage_usage", "service_verification", "stage_feedback", "release", "prior_transfer"},
+    "native_rounds": {"signed_feedback"},
+    "downstream": {"linked_tasks"},
+    "vk_capacity": {"time_limit"},
     "input_preparation": {"equivalence"},
     "tree_reference": {"matched_evaluation"},
 }
@@ -45,7 +48,9 @@ def catalog(source, definitions):
                       and row["condition"] in ("paired", "parallel_question", "adapter", "backup", "transfer")
                       and (row["condition"] == "adapter") == (design == "next_supervised")
                       and (row["condition"] == "transfer") == (design == "next_full")
-                      and (design not in monitor.SINGLE_CANDIDATES or scope == "y1"), "实验项重复或不合法")
+                      and (scope != "yprior" or (design == "next_full" and version == "1.8"))
+                      and (design not in monitor.SINGLE_CANDIDATES or scope in ("y1", "yprior")),
+                      "实验项重复或不合法")
         seen.add((design, scope))
         dataset, ends = SCOPES[scope]
         matches = []
@@ -53,7 +58,10 @@ def catalog(source, definitions):
             # 只给相同机制和范围建立链接。是否启动、排队、结算取决于现场摘录。
             if (spec["version"], spec["task"], spec["design"]) != (version, doc["task"], design):
                 continue
-            ds, _, weeks = definitions["preparations"][spec["prep"]]
+            ds, mode, weeks = definitions["preparations"][spec["prep"]]
+            # 04 §4。不能用相同周号的容量或其他单窗试验核销预训练前窗。
+            if design in monitor.SINGLE_CANDIDATES and mode != ("prior" if scope == "yprior" else "single"):
+                continue
             if (ds, weeks) == (dataset, ends):
                 matches.append(i)
         pages.require(len(matches) <= 1, "同一机制存在多批，请先细分任务")
@@ -73,6 +81,9 @@ def catalog(source, definitions):
                   "监督接入必须登记工程依赖")
     pages.require(not any(d == "next_full" for d, _ in seen) or "next_pretrain" in works,
                   "同窗历史学习缺少工程依赖")
+    if ("next_full", "yprior") in seen:
+        pages.require(any(e["work"] == "next_pretrain" and e["needs"] == "prior_transfer"
+                          for e in doc["engineering"]), "前窗稳定性研究缺少独立交接")
     return doc
 
 

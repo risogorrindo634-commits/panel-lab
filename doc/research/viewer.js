@@ -1555,12 +1555,14 @@ function transformerPage(){
 }
 // 04 §4。方法页与路线卡只认本设计对应的执行批，不能借用同窗其他单网的进度。
 function nextAttempt(){
- const spec=systemCatalog?.studies?.findLast(s=>s.design==='next_full'&&s.primary==='pwm_next_full')
+ const spec=systemCatalog?.studies?.findLast(s=>s.design==='next_full'&&s.primary==='pwm_next_full'&&sysItem(s.key))
  return spec?sysItem(spec.key):null
 }
 function nextMethods(){
  const item=nextAttempt()
- const evidence=item?sysQueue(item)+'<div class="links">'+a('pwm/window-study/'+item.spec.key,'核对本批对照与结果')+
+ const prior=item?.spec.time_check_of
+ const origin=prior?a('pwm/window-study/'+prior,'末窗的独立结果'):''
+ const evidence=item?'<h2>'+safe(windowTitle(item.spec))+'</h2>'+sysQueue(item)+'<div class="links">'+a('pwm/window-study/'+item.spec.key,'核对本批对照与结果')+origin+
     a('system-monitor/'+item.spec.key,'查看训练成本')+'</div>':'<p>尚无本设计的真实执行快照。安装和探针不计作训练。</p>'
  const path=repo+'/blob/1e03fd31ec869f7963dc7b1b5c0268b902e1e471/doc/pwm/'
  return '<section class="paper">'+intro('用户状态演化模型 / NEXT','历史分布预训练',

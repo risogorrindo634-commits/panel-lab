@@ -38,7 +38,7 @@ function sysDuration(n){
 }
 function sysPrep(i,spec){
  const [dataset,mode,weeks]=spec?systemMonitor.studyWindow(systemCatalog,spec):systemCatalog.preparations[i]
- return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对',single:'独立末窗'})[mode]
+ return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对',single:'独立末窗',prior:'独立前窗'})[mode]
 }
 const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
 // 04 §4。只对已登记的配对给出开发建议。旁支和交互项用于解释，不能倒选主候选。
@@ -289,6 +289,7 @@ function windowPage(k){
      rows.some(r=>r.card_hours!=null)?num(rows.reduce((s,r)=>s+(r.card_hours??0),0),3):'—']
  })
  const base=spec.exclusion?'本批保留登记、假设与各次训练的实际消耗，效果证据不足。':item.capacity?'本批只核对单窗训练的时限与成本，保留全人群、完整观测期和预登记步数。不发布模型分数。':
+   spec.time_check_of?'单独训练较早的完整窗口。与末窗的四周标签不重叠，用户和历史仍可能重叠。仅核对各自批内的差值方向，不能推断时间外泛化或对树增益。':
    spec.same_window_as?'只复用全人群末窗的训练视图。另行登记并完整训练全部对照，容量核对成绩不参与比较。仅比较本批留出结果，不替代多窗选优或跨期强树判定。':
    '窗口变化也会改变监督行和人群。只比较同一批内的配置，沿用原配方顺序。当前快照缺少该范围的配对强树，暂不报告对树收益。'
  const contrasts=scored?windowPairs(run,design,spec):run.verified||spec.exclusion?'':tip('只显示执行进度',
@@ -304,6 +305,7 @@ function windowPage(k){
  ${windowMain(item)}${windowSelection(k)}${contrasts}
  <div class="linehead"><h2>逐种子记录</h2>${windowOrigin(spec)}</div>
  ${table(['配置',...seeds.map(s=>'种子 '+s+(scored?' · AUC / AP':run.verified?' · 卡时':'')),'结算卡时'],matrix)}
+ ${spec.time_check_of?'<p>'+a('pwm/window-study/'+spec.time_check_of,'查看独立末窗的配对证据')+'</p>':''}
  ${details('登记与核对依据',`<p>代码 ${ext(repo+'/tree/'+spec.release,spec.release.slice(0,10))}</p>
  <p>提案摘要 ${code(spec.proposal)}</p><p>任务图摘要 ${code(run.study)}</p>`)}
  </section>`

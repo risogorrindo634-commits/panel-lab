@@ -1,11 +1,18 @@
 // 04 §4、07 §5.4。工程状态只读工作计划，派发计数只读已核验的窗口快照。
 const workLabels={
  next_supervised:['NEXT 监督对照','从零训练六层 Transformer，与 E、J 和总量读出比较。'],
- next_pretrain:['next_full','用训练窗内的下一期和下两期字段分布学习，再验证对主任务的帮助。'],
+ next_pretrain:['NEXT 预训练与微调','主候选用同一批训练用户先学习历史分布，再微调并推理。留出用户不参与拟合。'],
+ native_rounds:['真实回传与多轮接续','从安装包发现算法并核对冻结任务图。只有整批回传通过核验，才按约定条件决定下一轮。'],
+ downstream:['一个预训练模型接多项任务','合成链路已验。真实数据还需核对各个任务的观察截止、用户范围和上游权重来源。'],
+ vk_capacity:['VK-LSVD 全量单窗','先测同形状计算的耗时和峰值，再决定怎样在单次时限内完成这一范围的验证。'],
  input_preparation:['缩短训练前准备','减少每个对照重复整理特征的时间，保持用户、读序、信息截止和账本一致。'],
  tree_reference:['同范围强树对照','核对相同人群、输入、种子和留出，避免把对单网的差值算作对树的收益。']
 }
 const workNeeds={
+ prior_transfer:'独立准备前窗输入，核对三阶段用量和固定的 3 个配对种子。',
+ signed_feedback:'检查中断恢复是否产生重复请求，并用签名回执核对下一批实际选择。',
+ linked_tasks:'每个微调任务独立验收，推理只使用对应任务的微调结果。',
+ time_limit:'容量测量不计入模型收益。训练、推理和准备开销分开核算。',
  panel_mapping:'接入匿名列、有效期掩码与训练分位数，验证保存重载和缺期。',
  device_probe:'核对单卡耗时、峰值和复现，再交付执行端。',
  release:'等待同版发布与设备验收。',
@@ -81,15 +88,17 @@ function workRows(state){
   const {weeks,design}=row
   const next=design==='next_supervised'
   const info=windowMechanisms[design]
-  const name=next?workLabels.next_supervised[0]:info.label
-  const question=next?workLabels.next_supervised[1]:info.question
+  const prior=row.scope==='yprior'
+  const name=prior?'next_full · 较早窗口复验':next?workLabels.next_supervised[0]:info.label
+  const question=prior?'换到更早的训练窗口，预训练初始化和微调辅助损失的影响方向是否仍然相反？':next?workLabels.next_supervised[1]:info.question
+  const condition=prior?'仅当上一批停止扩展或只保留为对照时接续。6 套配方、3 个配对种子。两窗的标签期不重叠，历史可能重叠。':workTrigger[row.condition]
   const scope=sysDataset(row.dataset)+' · W'+weeks[0]+(weeks.length>1?'–'+weeks.at(-1):'')
   const doc=design==='next_full'?'next_transfer':design
   const link=next?a('pwm/next-full','方法与合成验证'):ext(repo+'/blob/main/doc/pwm/'+doc+'.md','方法与反例')
   return `<li><span class="work-no">${String(i+1).padStart(2,'0')}</span>
    <div><div class="work-note"><h3>${safe(name)}</h3><span>${safe(scope)}</span>
     ${badge(row.index!==null?'已登记 · 待快照':({adapter:'依赖接入',transfer:'拟执行',backup:'备选'})[row.condition]||'拟执行')}</div>
-    <p>${safe(question)}</p><small>${workTrigger[row.condition]}</small></div>${link}</li>`
+    <p>${safe(question)}</p><small>${condition}</small></div>${link}</li>`
  }).join('')
 }
 function processPage(){
@@ -105,9 +114,9 @@ function processPage(){
  return `<section class="work" data-stage="${state.stage}">
   ${intro('Panel Lab   /   RSI','研究过程','任务进度来自执行快照，后续顺序来自研究计划。拟执行和工程工作不计入排队。')}
   ${processNow(state)}
-  <div class="linehead"><h2>下一批与备选</h2><span>计划更新 · ${stamp(workPlan.reviewed)}</span></div>
+  <div class="linehead"><h2>RSI 研究任务 · 待接续 ${state.pending.length} 项</h2><span>计划更新 · ${stamp(workPlan.reviewed)}</span></div>
   ${state.pending.length?`<ol class="work-list">${workRows(state)}</ol>`:'<p>计划内没有待接续项，需依据回传更新方向。</p>'}
-  <div class="linehead"><h2>并行工程与阻塞</h2></div><div class="work-grid">${engineering}</div>
+  <div class="linehead"><h2>功能任务 · 进行中 ${workPlan.engineering.length} 项</h2></div><div class="work-grid">${engineering}</div>
   ${history.length?`<div class="linehead"><h2>最近已核验的批次</h2></div><div class="links">${history.join('')}</div>`:''}
   <div class="links">${ext(repo+'/blob/main/doc/research/work-plan.json','研究计划 JSON')}${a('system-monitor','系统监控')}${a('routes/map','研究路径')}</div>
   ${sub('设备色块表示采样数量，不能推算连续空闲时长。准备占比只覆盖本批已成功结算且计时完整的任务，按五段总时长计算。')}

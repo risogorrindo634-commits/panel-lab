@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "version": "1.6",
+  "version": "1.8",
   "task": "drop_50",
-  "reviewed": "2026-12-21T11:22:18Z",
+  "reviewed": "2026-12-21T12:39:34Z",
   "experiments": [
     {
       "design": "analog",
@@ -11,19 +11,37 @@
       "version": "1.8"
     },
     {
-      "design": "query",
-      "scope": "y9",
-      "condition": "backup",
-      "version": "1.8"
-    },
-    {
-      "design": "survival",
-      "scope": "y9",
-      "condition": "backup",
+      "design": "next_full",
+      "scope": "yprior",
+      "condition": "transfer",
       "version": "1.8"
     }
   ],
   "engineering": [
+    {
+      "work": "native_rounds",
+      "state": "checking",
+      "needs": "signed_feedback",
+      "since": "2026-12-21T12:39:34Z"
+    },
+    {
+      "work": "next_pretrain",
+      "state": "checking",
+      "needs": "prior_transfer",
+      "since": "2026-12-21T12:39:34Z"
+    },
+    {
+      "work": "downstream",
+      "state": "implementing",
+      "needs": "linked_tasks",
+      "since": "2026-12-21T12:39:34Z"
+    },
+    {
+      "work": "vk_capacity",
+      "state": "investigating",
+      "needs": "time_limit",
+      "since": "2026-12-21T12:39:34Z"
+    },
     {
       "work": "input_preparation",
       "state": "investigating",
