@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-import math
 
 import torch
-from torch import nn
 from torch.nn import functional as F
 
-from doc.pwm.next_attention import RMSNorm
+from model.next_history import MaskedCellHead, ValueHead, cell_loss, expected_rank, hl_gauss
 from doc.pwm.next_config import check
-from doc.pwm.next_tokens import D, K
 
 
 @dataclass
@@ -21,63 +18,13 @@ class Loss:
     counts: dict[str, int]
 
 
-class ValueHead(nn.Module):
-    """两个视野共用权重。保留时间轴，输出期数是 T-h。"""
-
-    def __init__(self, fields):
-        super().__init__()
-        self.horizon_embed = nn.Parameter(torch.zeros(2, D))
-        self.norm = RMSNorm()
-        self.output = nn.Linear(D, fields*K)
-
-    def forward(self, states, h=1):
-        check(type(h) is int and h in (1, 2), "预测视野须为 1 或 2")
-        hidden = self.norm(states[:, :-h] + self.horizon_embed[h-1])
-        return self.output(hidden).unflatten(-1, (self.output.out_features // K, K))
-
-
-class MaskedCellHead(nn.Module):
-    def __init__(self, groups):
-        super().__init__()
-        self.outputs = nn.ModuleList(nn.Linear(D, len(g)*K) for g in groups)
-        self.register_buffer("inverse", torch.tensor([j for g in groups for j in g]).argsort())
-
-    def forward(self, hidden):
-        chunks = [proj(hidden[:, :, i]).unflatten(-1, (-1, K)) for i, proj in enumerate(self.outputs)]
-        return torch.cat(chunks, dim=2).index_select(2, self.inverse)
-
-
-def hl_gauss(u, count):
-    """每列截断到该列真实箱，按箱边界的正态累积概率差归一化。"""
-    x = torch.arange(K+1, device=u.device, dtype=torch.float32)
-    cdf = 0.5 * (1 + torch.erf((x-u.float()[..., None]) / (0.75*math.sqrt(2.0))))
-    live = x[:-1] < count[:, None]
-    mass = (cdf[..., 1:] - cdf[..., :-1]).masked_fill(~live, 0.0)
-    return mass / mass.sum(-1, keepdim=True).clamp_min(1e-12)
-
-
-def _log_probs(logits, count):
-    live = torch.arange(K, device=logits.device) < count[:, None]
-    z = logits.float().masked_fill(~live, torch.finfo(torch.float32).min)
-    return F.log_softmax(z, dim=-1), live
-
-
-def expected_rank(logits, count):
-    """有效箱中心的归一化秩期望，不能解释为原字段单位。"""
-    log_prob, live = _log_probs(logits, count)
-    centers = torch.arange(K, device=logits.device) + 0.5
-    return (log_prob.exp().masked_fill(~live, 0) * centers).sum(-1) / count
-
-
 def _mean(values, eligible):
     n = int(eligible.sum().item())
     return values.float().masked_fill(~eligible, 0.0).sum() / max(1, n), n
 
 
 def distribution_loss(logits, u, eligible, count):
-    log_prob, live = _log_probs(logits, count)
-    loss = -(hl_gauss(u, count) * log_prob.masked_fill(~live, 0.0)).sum(-1)
-    return _mean(loss, eligible)
+    return _mean(cell_loss(logits, u, count), eligible)
 
 
 def auxiliary(core, output, E, *, mcm):

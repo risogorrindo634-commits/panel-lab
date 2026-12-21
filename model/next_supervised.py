@@ -1,8 +1,8 @@
-"""04 §2、01 §6、§8。NEXT 随机初始化监督对照，主任务只在锚点输出。
+"""04 §2、01 §6、§8。NEXT 同窗共享输入与骨干，主任务只在锚点输出。
 
 只接收匿名、全数值的周期面板。01 §6 的有限数值没有缺失哨兵，不能把合法的 -101
 改成缺失。周期缺席与补位靠两个上游掩码处理。真实全零期参与分位数校准与建模。
-不读取标签，不生成自监督目标，不复用其他批次的统计量或权重。
+训练与推理共享列序和周期定义。只在显式的历史目标路径提供未遮蔽分箱坐标。
 """
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ class NextMixer(FieldProjection):
         self.register_buffer("numeric_order", idx, persistent=False)
         self.register_buffer("signature", torch.tensor(list(bytes.fromhex(recipe_sha256(self.audit()))),
                                                        dtype=torch.uint8))
-        self.mask_embed.requires_grad_(False)
+        self.mask_embed.requires_grad_(cfg.pwm_backbone == "next_full")
         self.missing_embed.requires_grad_(False)
         self.ready = False
 
@@ -90,7 +90,7 @@ class NextMixer(FieldProjection):
         return dict(backbone=self.cfg.pwm_backbone, attention=self.attention, input=self.raw.to_json(),
                     order=list(self.order), group_ids=ids, members=self.groups, tasks=list(self.cfg.tasks),
                     readout="query_last_valid", activation="present_and_pad", statistic="observed_training_rows",
-                    limit=SAMPLE_SIZE, seed=SAMPLE_SEED, pretraining=False)
+                    limit=SAMPLE_SIZE, seed=SAMPLE_SEED, pretraining=self.cfg.pwm_backbone == "next_full")
 
     def numeric(self, values):
         return values if self.numeric_order is None else values.index_select(-1, self.numeric_order)
@@ -125,7 +125,12 @@ class NextMixer(FieldProjection):
         super()._load_from_state_dict(state, prefix, *args)
         self.ready = True
 
-    def forward(self, batch):
+    def encode(self, batch, *, supervise=False, mask=False):
+        """01 §8。遮蔽只影响历史预训练的输入；无效期、原始坐标和分位点不随掩码改变。"""
+        if batch.label is not None:
+            raise ModelError("01 §8：NEXT 编码器只接受无标签输入")
+        if mask and (not supervise or not self.training or self.cfg.pwm_backbone != "next_full"):
+            raise ModelError("04 §2：仅 next_full 训练中的历史预训练阶段可以人工遮蔽")
         if not self.ready:
             raise ModelError("01 §8：NEXT 尚未完成训练分位数校准")
         x = self.numeric(batch.numeric)
@@ -133,7 +138,13 @@ class NextMixer(FieldProjection):
             raise ModelError("01 §6：NEXT 输入期数或列数变化")
         valid = present(batch)
         missing = ~valid[..., None].expand_as(x)
-        return self.project(x.masked_fill(missing, 0), missing, valid, chunks=self.chunks)[0]
+        masked = (torch.rand_like(x) < 0.15) & ~missing if mask else None
+        tokens, u = self.project(x.masked_fill(missing, 0), missing, valid, chunks=self.chunks,
+                                 masked=masked, supervise=supervise)
+        return tokens, valid, u, masked
+
+    def forward(self, batch):
+        return self.encode(batch._replace(label=None))[0]
 
 
 class NextBody(Backbone):

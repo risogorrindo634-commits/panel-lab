@@ -118,6 +118,7 @@ class EpochMetrics:
     seconds: float = 0.0
     ema_updates: int = 0
     history_pairs: int | None = None
+    next_stage: dict[str, Any] | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -132,6 +133,7 @@ class EpochMetrics:
             "seconds": round(self.seconds, 3),
             **({"ema_updates": self.ema_updates} if self.ema_updates else {}),
             **({"history_pairs": self.history_pairs} if self.history_pairs is not None else {}),
+            **({"next_stage": self.next_stage} if self.next_stage is not None else {}),
         }
 
 
@@ -547,7 +549,12 @@ def train_epochs(
     没有「挑最好的 epoch」这一步：验证集来自同一个锚点的 train 用户，按它挑 epoch 就是
     内部口径的选模（审视（二）、06§3#2）。
     """
-    optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
+    staged = isinstance(model, PanelNet) and model.cfg.pwm_backbone in ("next_full", "next_sft_random")
+    if staged:
+        from model import next_steps
+        optimizer = next_steps.optimizer(model, cfg.lr, cfg.weight_decay)
+    else:
+        optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     ema = _ParameterEMA(model, cfg.ema_samples) if cfg.ema_samples else None
     history: list[EpochMetrics] = []
     for epoch in range(1, cfg.epochs + 1):
@@ -555,13 +562,25 @@ def train_epochs(
             group["lr"] = epoch_lr(cfg, epoch)
         started = time.perf_counter()
         model.train()
+        extra_history = None
+        if staged:
+            frozen = epoch <= cfg.freeze_epochs
+            next_steps.freeze(model, frozen)
+            if not frozen and cfg.history_aux:
+                extra_history = next_steps.HistoryTotals()
         prior_updates = ema.updates if ema is not None else 0
         total, main_total, n_total = 0.0, 0.0, 0.0
         history_pairs = None
         with _epoch_stream(train_reader, device) as batches:
             for batch in batches:
                 optimizer.zero_grad(set_to_none=True)
-                if cfg.aux_weight:
+                if extra_history is not None:
+                    extra, terms, logits = next_steps.historical_forward(model, batch._replace(label=None),
+                                                                          pretrain=False)
+                    main, n = masked_bce(logits, batch)
+                    loss = main + cfg.history_aux * extra
+                    extra_history.add(terms)
+                elif cfg.aux_weight:
                     history_only = batch._replace(label=None)
                     if model.cfg.first_week != "off":
                         logits, terms = model(history_only, all_tasks=True, week_terms=True)
@@ -613,6 +632,10 @@ def train_epochs(
             history_pairs=int(history_pairs.item()) if history_pairs is not None else None,
             train_main_bce=main_total / n_total, n_train=int(n_total),
         )
+        if staged:
+            if not math.isfinite(row.train_loss):
+                raise TrainError("03 §3：NEXT 主任务损失非有限")
+            row.next_stage = dict(frozen=frozen, auxiliary=extra_history.summary() if extra_history else None)
         if val_reader is not None:
             row.val_loss, row.val_auc, row.val_ap, row.n_val = evaluate(model, val_reader, device)
         row.seconds = time.perf_counter() - started

@@ -54,7 +54,7 @@ PARAM_GROUPS: dict[str, tuple[str, ...]] = {
         "repertoire.", "listen_values.", "direct.", "taste.",
     ),
     "body": ("body.", "readout.", "residual.", "moe."),  # 共享
-    "head": ("head.", "aux_head.", "cuts.", "skip.", "activity.", "window.", "first_week.", "returns.", "weekalign.", "analog.", "group_query."),  # 按任务
+    "head": ("head.", "pretext.", "aux_head.", "cuts.", "skip.", "activity.", "window.", "first_week.", "returns.", "weekalign.", "analog.", "group_query."),  # 按任务
     "norm": ("norm.",),  # 永远重拟合，不继承
 }
 
@@ -173,9 +173,9 @@ class ModelConfig:
     pwm_refine: str = "off"
 
     def __post_init__(self) -> None:
-        if self.pwm_backbone not in ("standard", "next_supervised"):
+        if self.pwm_backbone not in ("standard", "next_supervised", "next_full", "next_sft_random"):
             raise ConfigError("03 §1：未知的用户状态骨干")
-        if self.pwm_backbone == "next_supervised":
+        if self.pwm_backbone != "standard":
             # 不使用的开关也要拒绝非默认值，防止配方看似改变了未接入的机制。
             allowed = dict(asdict(ModelConfig()), d_model=256, d_col=16, n_layers=6, n_heads=8,
                            dropout=0.1, n_bins=32, use_shortcut=False, enc_layers=0,
@@ -184,7 +184,7 @@ class ModelConfig:
             different = [k for k, v in asdict(self).items() if type(v) is not type(allowed[k]) or v != allowed[k]]
             if (different or self.pwm not in ("block", "factored") or type(self.column_chunks) is not int
                     or self.column_chunks < 1 or len(self.tasks) > 1):
-                raise ConfigError(f"04 §2：NEXT 仅接受预登记的六层单任务因果监督对照，差异 {different}")
+                raise ConfigError(f"04 §2：NEXT 仅接受预登记的六层单任务因果骨干，差异 {different}")
         if (self.pwm not in ("off", "block", "factored", "local")
                 or self.pwm_grouping not in ("single", "semantic", "balanced")
                 or type(self.pwm_state) is not bool or type(self.pwm_causal) is not bool
@@ -425,6 +425,10 @@ class TrainConfig:
     val_fraction: float = 0.25
     #: 预训练读多少遍特征。0 表示不预训练。
     pretrain_epochs: int = 0
+    #: 04 §2：同窗两阶段实验。冻结期按微调轮次计，解冻后才可使用历史辅助损失。
+    pretrain_lr: float = 3e-4
+    freeze_epochs: int = 0
+    history_aux: float = 0.0
     #: `--init` 按哪些组继承（见 `PARAM_GROUPS`）。空表示全继承除 `norm` 以外的组。
     init_groups: tuple[str, ...] = ()
     #: 登记过的消融名，只进报告，不改代码路径。
@@ -435,6 +439,13 @@ class TrainConfig:
     forecast_target: str = "log_change"
 
     def __post_init__(self) -> None:
+        if (type(self.pretrain_epochs) is not int or self.pretrain_epochs < 0
+                or type(self.freeze_epochs) is not int or self.freeze_epochs < 0
+                or type(self.pretrain_lr) not in (float, int) or not 0 < self.pretrain_lr <= 1
+                or type(self.history_aux) not in (float, int) or not 0 <= self.history_aux <= 1):
+            raise ConfigError("03 §1、§3：预训练和冻结轮数须为非负整数，学习率与辅助权重须有效")
+        if not self.pretrain_epochs and (self.pretrain_lr != 3e-4 or self.history_aux):
+            raise ConfigError("04 §2：关闭预训练时不得配置预训练学习率或预训练辅助目标")
         # 拒绝布尔值和转成浮点数会溢出的整数，避免训练到第一次更新才出错。
         if type(self.ema_samples) is not int or not 0 <= self.ema_samples <= sys.float_info.max:
             raise ConfigError("03 §3：ema_samples 必须是浮点范围内的非负整数，0 表示关闭参数平均")
@@ -444,6 +455,11 @@ class TrainConfig:
     def to_json(self) -> dict[str, Any]:
         out = asdict(self)
         out["init_groups"] = list(self.init_groups)
+        if not self.pretrain_epochs:
+            out.pop("pretrain_lr")
+            out.pop("history_aux")
+        if not self.freeze_epochs:
+            out.pop("freeze_epochs")
         if not self.ema_samples:
             out.pop("ema_samples")  # 旧配方的报告结构保持不变。
         if self.forecast_target == "log_change":
@@ -560,9 +576,19 @@ def parse_recipe(payload: dict[str, Any], *, path: Path | None, tasks: Sequence[
             )
         train_json["init_groups"] = groups
     train = TrainConfig(**train_json)
-    if model.pwm != "off" and (train.pretrain_epochs or train.init_groups or train.aux_weight
+    staged = model.pwm_backbone in ("next_full", "next_sft_random")
+    if bool(train.pretrain_epochs) != (model.pwm_backbone == "next_full"):
+        raise ConfigError("03 §1、04 §2：预训练轮数必须且仅能在 next_full 中设为正，其他 PWM 从头训练主标签")
+    if train.freeze_epochs and not staged:
+        raise ConfigError("03 §1：只允许 NEXT 微调阶段冻结骨干")
+    if staged and (type(train.epochs) is not int or not 0 <= train.freeze_epochs < train.epochs
+                   or type(train.batch_size) is not int or train.batch_size < 1 or train.joint or train.ema_samples
+                   or type(train.lr) not in (float, int) or not 0 < train.lr <= 1
+                   or type(train.weight_decay) not in (float, int) or not 0 <= train.weight_decay <= 1):
+        raise ConfigError("01 §8、03 §3：NEXT 微调仅支持单窗、合法配方和至少一轮解冻，不支持参数平均")
+    if model.pwm != "off" and (train.init_groups or train.aux_weight
                                or train.forecast_weight or train.forecast_target != "log_change"):
-        raise ConfigError("03 §1、04 §2：PWM 首阶段仅允许从头训练主标签")
+        raise ConfigError("03 §1、04 §2：PWM 禁止外部继承或额外标签，仅允许登记的同窗历史目标")
 
     if tasks and model.tasks[:len(tasks)] != tuple(tasks):
         raise ConfigError("03 §1：任务头顺序与命令行主任务不一致")

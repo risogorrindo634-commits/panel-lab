@@ -2,7 +2,7 @@
   "schema": 1,
   "version": "1.6",
   "task": "drop_50",
-  "reviewed": "2026-12-21T03:18:45Z",
+  "reviewed": "2026-12-21T03:58:33Z",
   "experiments": [
     {
       "design": "boundary",
@@ -37,15 +37,15 @@
   ],
   "engineering": [
     {
-      "work": "next_supervised",
-      "state": "checking",
-      "needs": "device_probe",
+      "work": "next_pretrain",
+      "state": "implementing",
+      "needs": "two_stage_usage",
       "since": "2026-12-21T01:57:22Z"
     },
     {
-      "work": "next_pretrain",
-      "state": "blocked",
-      "needs": "two_stage_usage",
+      "work": "next_supervised",
+      "state": "checking",
+      "needs": "device_probe",
       "since": "2026-12-21T01:57:22Z"
     },
     {
