@@ -1611,3 +1611,32 @@ p.tree-line span,.tree-wait{font:14px/1.65 var(--sans);color:var(--soft)}
  .bm-metric strong{font-size:19px;letter-spacing:-.05em}
  .bm-bar .bm-tabs a,.bm-metric small,.mast nav a{font-size:12px}
 }
+
+/* 04 §2。提案与论文可单独展开，原始分数留在文献区。 */
+.bm-portfolio{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:14px 0 24px}
+.bm-portfolio details{margin:0;padding:11px 16px;border:1px solid var(--fine);border-radius:12px;background:var(--paper);min-width:0}
+.bm-portfolio details[open]{grid-column:1/-1}
+.bm-portfolio summary{cursor:pointer;color:var(--ink);font-size:14px}
+.bm-portfolio summary::marker{color:var(--copper)}
+.bm-portfolio summary:focus-visible{outline:2px solid var(--rust);outline-offset:4px}
+.bm-portfolio summary span{float:right;color:var(--soft);font-size:12px;line-height:25px}
+.bm-portfolio p{font-size:14px;line-height:1.75;color:var(--soft);margin:8px 0;overflow-wrap:anywhere}
+.bm-portfolio ul,.bm-papers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));padding:0;gap:14px;align-items:start;margin:15px 0}
+.bm-ideas li{padding:15px;list-style:none;border:1px solid var(--fine);border-radius:10px;min-width:0}
+.bm-ideas small{overflow-wrap:anywhere;font-size:12px;color:var(--soft)}
+.bm-ideas li p{margin:6px 0 0}
+.bm-ideas b{font-weight:560;color:var(--ink)}
+.bm-ideas .bm-why{font-size:13px;border-top:1px solid var(--fine);margin-top:12px;padding-top:10px}
+.bm-role{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}
+.bm-role span{font-size:12px;color:var(--rust);background:var(--warm);padding:3px 8px;border-radius:24px}
+.bm-papers caption{text-align:left;font-weight:550}
+.bm-papers :is(th,td){padding:9px 3px;text-align:right}
+.bm-papers th:first-child{text-align:left}
+@media(max-width:770px){
+ .bm-portfolio{grid-template-columns:minmax(0,1fr);gap:7px}
+ .bm-portfolio details{padding:10px 12px}
+}
+@media(max-width:400px){
+ .bm-portfolio summary span{display:none}
+ .bm-papers :is(th,td){font-size:12px}
+}
