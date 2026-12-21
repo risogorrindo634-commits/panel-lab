@@ -249,11 +249,34 @@
       "task": "drop_50",
       "design": "projection",
       "primary": "pwm_projection_local",
-      "audit": null,
+      "audit": "fb4b7f081c76651caef50df63fdf1462ea1d50a29519214d1972253af02f6fcb",
       "diagnostic_until": 0,
       "memory": {
         "visible": 15,
         "retrieval": "b07b0b410697b67a37db63df48f1b55181dadce8988009ca017272e4095f9f0d",
+        "use": []
+      }
+    },
+    {
+      "key": "y9p",
+      "prep": 0,
+      "version": "1.6",
+      "release": "9d1554c453227e38ea0793b83a168bc50806c21f",
+      "study": "2fe19fbdf8c8297303b63cd1b5b5b4a4ac4aa8697d8fca17388c64e15bfd8562",
+      "proposal": "f91e356f609b007c9bbd523674260311a35f742db469adea79f18cd0c28208d5",
+      "pools": [
+        8,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "weekalign",
+      "primary": "pwm_align_same",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "visible": 15,
+        "retrieval": "4323b22b6ed46de75d3479143e73eefe8ed4889f29934b82be04283c02416f14",
         "use": []
       }
     }
@@ -557,6 +580,100 @@
           "ZG",
           "ML",
           "MG"
+        ]
+      ]
+    },
+    {
+      "key": "weekalign",
+      "primary": "pwm_align_same",
+      "design": [
+        [
+          "joint_E",
+          "E",
+          "主力单网"
+        ],
+        [
+          "joint_J",
+          "J",
+          "工作对照"
+        ],
+        [
+          "pwm_align_same",
+          "PS",
+          "最近四周每天查询此前八周同一位置"
+        ],
+        [
+          "pwm_volume_total",
+          "AV",
+          "仅四周总量"
+        ],
+        [
+          "pwm_align_shift",
+          "PX",
+          "历史日位逐周错开"
+        ],
+        [
+          "pwm_align_all",
+          "PA",
+          "可见此前八周全部出席日"
+        ],
+        [
+          "pwm_align_binary_same",
+          "BS",
+          "同一日位，仅保留活跃与周龄"
+        ],
+        [
+          "pwm_align_binary_shift",
+          "BX",
+          "逐周错位，仅保留活跃与周龄"
+        ]
+      ],
+      "contrasts": [
+        [
+          "PS",
+          "PX"
+        ],
+        [
+          "BS",
+          "BX"
+        ],
+        [
+          "PS",
+          "BS"
+        ],
+        [
+          "PX",
+          "BX"
+        ],
+        [
+          "PS",
+          "PA"
+        ],
+        [
+          "PA",
+          "AV"
+        ],
+        [
+          "PX",
+          "AV"
+        ],
+        [
+          "PS",
+          "AV"
+        ],
+        [
+          "PS",
+          "J"
+        ],
+        [
+          "PS",
+          "E"
+        ],
+        [
+          "PS",
+          "PX",
+          "BS",
+          "BX"
         ]
       ]
     }
