@@ -7,7 +7,7 @@ import time
 
 from tools import research_pages as pages
 
-CATALOG = "50680a484b7e46fe576f4ee9986357b4a163980c730d489a98225b75a4bd4fee"
+CATALOG = "4599dceb7f1b62a81d39c8bdb9332351291fd26ba3e3c8ae1e6b88fed52ebf83"
 # 01 §9、03 §4.2。只绑定发生问题的任务图，保留原试验与消耗。新图不能继承旧结论。
 EXCLUSIONS = {"36673b38b8234dabac6c4954f80bf7d7f584ad9ae8873be545b007de5766ccec": "cutoff_and_device"}
 BAD = "系统观测缺少证据或超出登记范围"
@@ -134,7 +134,12 @@ def catalog(source):
         pages.exact(spec, "key prep version release study proposal pools interval task design primary audit diagnostic_until memory"
                     + (" same_window_as" if "same_window_as" in spec else "")
                     + (" time_check_of" if "time_check_of" in spec else "")
-                    + (" exclusion" if "exclusion" in spec else ""))
+                    + (" exclusion" if "exclusion" in spec else "")
+                    + (" after_failure" if "after_failure" in spec else ""))
+        if "after_failure" in spec:
+            # 03 §4.2。原执行服务完成核账后才在下批登记公开摘要。技术失败没有研究成绩。
+            _sha(spec["after_failure"])
+            _check(index > 0 and spec["version"] == "1.9" and specs[index - 1]["audit"] is None)
         note = spec["memory"]
         if note is not None:
             pages.exact(note, "visible retrieval use")
@@ -319,6 +324,21 @@ def audit(rows, *, capacity=False, excluded=False):
     return pages.digest(pages.encode(payload).rstrip())
 
 
+def failed_transition(previous, successor):
+    """03 §4.2、07 §5.4。绑定已核账的失败批次和下一批。只核对发布摘录，不替代签名。"""
+    _check(previous["stop"] and not previous["verified"] and previous["study"] != successor
+           and not previous["predictions"] and not previous["queries"]
+           and any(row["state"] == "failed" for row in previous["rows"]))
+    rows = []
+    for row in previous["rows"]:
+        # 未派发项保留空值，不能补记成零成本的完成项。拒绝仍有在途任务的中间快照。
+        _check(row["state"] in ("failed", "settled", "queued"))
+        cost = None if row["state"] == "queued" else struct.pack(">d", row["card_hours"]).hex()
+        rows.append([row["arm"], row["seed"], row["state"], row.get("exit_code"), cost])
+    payload = ["closed-failure-v1", previous["study"], successor, previous["date"], rows]
+    return pages.digest(pages.encode(payload).rstrip())
+
+
 def _telemetry(data):
     return [data["at"], data["preparations"],
             [[b["progress"]["study"], b["pools"], b["phases"]] for b in data["batches"]]]
@@ -375,7 +395,12 @@ def validate(data, definitions, plans, history, *, incoming=False):
         base, = candidates
         run = batch["progress"]
         # 配方顺序可复用，参数量、步数和回执不能跨窗口借用。整批成绩另绑定已核验的摘录摘要。
-        _check(previous[-1]["verified"])
+        parent = previous[-1]
+        if "after_failure" in spec:
+            _check(index > 0 and spec["version"] == "1.9" and definitions["studies"][index - 1]["audit"] is None
+                   and spec["after_failure"] == failed_transition(parent, spec["study"]))
+        else:
+            _check(parent["verified"])
         capacity = _capacity(definitions, index)
         excluded = spec["study"] in EXCLUSIONS
         _check(spec.get("exclusion") == EXCLUSIONS.get(spec["study"]))
@@ -386,7 +411,8 @@ def validate(data, definitions, plans, history, *, incoming=False):
         prep = data["preparations"][spec["prep"]]
         _check(prep and prep[2] == "done" and prep[1] <= end <= data["at"])
         if run["verified"]:
-            old = {r["receipt"] for p in previous for r in p["rows"]}
+            # 中止批次没有完整效果回传。跨过它仍须核对更早的所有回执。
+            old = {r["receipt"] for p in previous if p["verified"] for r in p["rows"]}
             _check(not any(row["receipt"] in old for row in run["rows"]))
             _check(spec["audit"] == audit(run["rows"], capacity=capacity, excluded=excluded))
         _array(batch["pools"], len(spec["pools"]))

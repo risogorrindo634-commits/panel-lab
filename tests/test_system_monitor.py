@@ -388,6 +388,85 @@ def test_previous_snapshot_allows_only_a_valid_preparation_prefix():
         monitor.previous_snapshot(data, defs, plans, history)
 
 
+def _after_failure():
+    data, defs, plans, history = _case()
+    first, = data["batches"]
+    second = copy.deepcopy(first)
+    origin = dict(defs["studies"][0], audit=None)
+    parent = first["progress"]
+    parent["stop"] = True
+    for row in parent["rows"][:15]:
+        row.update(state="settled", card_hours=0.375, exit_code=0)
+    parent["rows"][15].update(state="failed", card_hours=0.125, exit_code=137)
+    new = dict(origin, key="next", prep=2, version="1.9", study=pages.digest(b"new"),
+               proposal=pages.digest(b"another"), diagnostic_until=0, memory=None)
+    new["after_failure"] = monitor.failed_transition(parent, new["study"])
+    defs["studies"] = [origin, new]
+    second["progress"].update(study=new["study"], date="2026-12-20T14:00:00Z")
+    second["pools"] = [[], []]
+    data["preparations"][2] = list(data["preparations"][0])
+    data["batches"].append(second)
+    data["digest"] = monitor.checksum(data)
+    return data, defs, plans, history
+
+
+def test_settled_failure_can_precede_an_independent_study():
+    data, defs, plans, history = _after_failure()
+    first, last = data["batches"]
+    assert monitor.validate(data, defs, plans, history)
+    # 旧版本的截点没有新批，仍可作为“仅追加”的校验起点。
+    old = copy.deepcopy(data)
+    old["batches"].pop()
+    old["digest"] = monitor.checksum(old)
+    monitor.previous_snapshot(old, defs, plans, history)
+    monitor.check_progress(old, data)
+    assert not first["progress"]["verified"] and first["progress"]["stop"]
+    run = last["progress"]
+    run["verified"] = True
+    for i, row in enumerate(run["rows"]):
+        row.update(state="settled", card_hours=0.2, exit_code=0, expected_steps=30,
+                   parameters=100, peak_bytes=2000, val_auc=0.71, val_ap=0.41, receipt=pages.digest(bytes(i)))
+    spec = defs["studies"][-1]
+    spec["audit"] = monitor.audit(run["rows"])
+    assert monitor.validate(data, defs, plans, history)
+    run["rows"][0]["receipt"] = history[0]["rows"][0]["receipt"]
+    spec["audit"] = monitor.audit(run["rows"])
+    with pytest.raises(ValueError):
+        monitor.validate(data, defs, plans, history)
+
+
+@pytest.mark.parametrize("error", ["missing", "cost", "exit", "active", "reserved", "still_open",
+                                   "no_failure", "wrong_target", "legacy", "completed", "private"])
+def test_reject_unaccounted_or_reassigned_failure(error):
+    data, defs, plans, history = _after_failure()
+    parent, child = (b["progress"] for b in data["batches"])
+    new = defs["studies"][1]
+    if error == "missing":
+        del new["after_failure"]
+    elif error == "cost":
+        parent["rows"][0]["card_hours"] += 1e-10
+    elif error == "exit":
+        parent["rows"][15]["exit_code"] = 1
+    elif error in ("active", "reserved"):
+        parent["rows"][-1]["state"] = "started" if error == "active" else "reserved"
+    elif error == "still_open":
+        parent.update(stop=False)
+        parent["rows"][15].update(state="settled", exit_code=0)
+    elif error == "no_failure":
+        parent["rows"][15].update(state="settled", exit_code=0)
+    elif error == "wrong_target":
+        child["study"] = new["study"] = pages.digest(b"wrong")
+    elif error == "legacy":
+        new["version"] = "1.8"
+    elif error == "completed":
+        defs["studies"][0]["audit"] = "1"*64
+    else:
+        parent["rows"][0]["host"] = "private"
+    data["digest"] = monitor.checksum(data)
+    with pytest.raises(ValueError):
+        monitor.validate(data, defs, plans, history)
+
+
 def test_two_window_batches_need_distinct_receipts_and_completed_prefix():
     """04 §4、07 §5.4。同配方和种子可重复，不跨窗口借用回执、成绩或步数。"""
     data, defs, plans, history = _case()

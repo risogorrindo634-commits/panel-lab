@@ -32,3 +32,11 @@ test('断线时只展示历史状态，失败优先提示核账',()=>{
  assert.equal(view(batch(['queued'],{stop:true})).stage,'failed')
  assert.equal(view(batch(['settled'],{verified:true}),800).stage,'verified')
 })
+test('主候选在途数只取自己的种子，停止时不能把未发任务说成排队',()=>{
+ const render=Function('windowPlan','a',read('system.js')+'\n'+read('process.js')+'\nreturn primaryProgress')(
+   ()=>({design:[['next','NX','主候选']]}),(_,text)=>text)
+ const rows=[{arm:'baseline',state:'started'},{arm:'next',state:'started'},{arm:'next',state:'queued'}]
+ assert.match(render({primary:'next'},{rows}),/主候选 NX .*已启动 1 项 · 排队 1 项/)
+ assert.match(render({primary:'next'},{rows,stop:true}),/未派发 1 项/)
+ assert.equal(render({primary:'other'},{rows}),'')
+})

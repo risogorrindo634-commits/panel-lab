@@ -16,7 +16,7 @@ from tools import research_pages as pages
 from tools import research_memory, system_monitor, window_recall
 
 
-INDEX = "a3ae364dc2fce297e143b143638949db7af8e50309a1661428be5f7ae2874e12"
+INDEX = "3c5eb89eed70e1b1a9f15ffb76e9b3dd3b5e30e6fbc928668af6c602ae1bd8bd"
 LABELS = {
     "weekpair": ("target", "factorial"),
     "rhythm": ("trajectory", "factorial"),
