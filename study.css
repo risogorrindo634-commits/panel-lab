@@ -1452,6 +1452,8 @@ p.tree-line span,.tree-wait{font:14px/1.65 var(--sans);color:var(--soft)}
 .work-stats small{display:flex;flex-wrap:wrap;gap:0 12px}
 .work-stats small span{font-size:inherit}
 .work-primary span{text-wrap:balance}
+.work-starts{display:flex;flex-wrap:wrap;gap:2px 16px;align-items:baseline;margin-top:8px;font-size:14px;line-height:1.65}
+.work-starts span{display:block;overflow-wrap:anywhere}
 .work-action{padding:12px 15px;margin-top:18px;border-radius:9px;background:var(--shade);font-size:14px;line-height:1.65}
 .work-list{list-style:none;padding:0 24px;margin:0}
 .work-list li{display:grid;grid-template-columns:auto 1fr auto;gap:10px 22px;align-items:baseline;padding:20px 0}
