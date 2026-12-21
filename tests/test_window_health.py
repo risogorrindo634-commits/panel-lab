@@ -106,6 +106,12 @@ def test_original_version_is_bound_and_never_retrofitted(monkeypatch):
     assert len({old["one"][0], new[0], current[0]}) == 3
     assert len({old["one"][1], new[1], current[1]}) == 3
     catalog["studies"][0]["version"] = "1.9"
+    latest = health.bind(ROOT, catalog, "one", scope)
+    for index in (0, 1):
+        assert len({entry[index] for entry in (old["one"], new, current, latest)}) == 4
+    with pytest.raises(ValueError, match="绑定"):
+        health.checked(SOURCE, catalog)
+    catalog["studies"][0]["version"] = "99.0"
     with pytest.raises(ValueError, match="版本"):
         health.bind(ROOT, catalog, "one", scope)
 
