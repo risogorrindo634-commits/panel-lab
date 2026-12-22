@@ -86,7 +86,185 @@ function sound(){
 function facts(rows){
  return `<div class="stats">${rows.map(([n,title,url])=>`<a href="#${publicPath(url)}"><strong>${n}</strong><span>${safe(title)}</span></a>`).join('')}</div>`
 }
+// 07 §5.4。首页的数字全部取自本次核对过的快照。缺哪部分证据就写缺，不沿用旧数字。
+let homeRound=null
+const milli=v=>(v<0?'−':'+')+Math.abs(v*1000).toFixed(2)
+const fourth=v=>(v<0?'−':'+')+Math.abs(v).toFixed(4)
+const mean3=xs=>xs.reduce((a,b)=>a+b,0)/xs.length
+// 主图的纵轴范围固定，超出的点画在边缘并在图下说明。
+const HOME_TOP=.0030,HOME_BOTTOM=-.0055
+const homeY=v=>num(300*(HOME_TOP-Math.max(HOME_BOTTOM,Math.min(HOME_TOP,v)))/(HOME_TOP-HOME_BOTTOM),2)
+const roundE=r=>r.arms?.find(x=>x.arm==='joint_E')
+// 04 §4。各轮 E 的逐种子差值都一致时才算同一条基线。不一致或缺失时各轮只与本轮的 E 配对比较。
+function homeBaseline(rounds){
+ const es=rounds.filter(r=>r.arms).map(roundE)
+ if(!es.length||es.some(e=>!e))return null
+ return es.every(e=>e.delta.every((v,i)=>Math.abs(v-es[0].delta[i])<=1e-9))?es[0]:null
+}
+// 04 §4。每轮固定用登记时的主候选，不按结果挑。
+function homeRounds(){
+ return primaryRounds().map(([key,title,tag,primary,run],i)=>{
+   if(!run)return null
+   const design=i===0?bridgeDesign:i===1?groupingDesign:followups[i-2].design
+   const arms=design.map(([arm,text])=>{
+     const delta=treeDifferences(run,arm)
+     return delta&&{arm,tag:arm===primary?tag:({joint_E:'E',joint_J:'J'})[arm]||text.split(' · ')[0],delta,gain:mean3(delta)}
+   })
+   return {key,number:i+2,name:title.split(' · ')[1],tag,primary,arms:arms.every(Boolean)?arms:null}
+ }).filter(Boolean)
+}
+function homeRoundPanel(r){
+ if(!r.arms)return '<h3>第 '+r.number+' 轮 · '+safe(r.name)+'</h3><p class="tree-wait">本轮尚未配齐强树留出证据，不显示差值。</p>'+a('pwm/'+r.key,'本轮记录 →')
+ const main=r.arms.find(x=>x.arm===r.primary)
+ const rows=[...r.arms].sort((x,y)=>y.gain-x.gain).map(x=>[
+   '<b class="'+(x.arm===r.primary?'hm-main':x.arm==='joint_E'?'hm-e':'')+'">'+safe(x.tag)+'</b>',
+   ...x.delta.map(milli),'<b>'+milli(x.gain)+'</b>'])
+ return '<h3>第 '+r.number+' 轮 · '+safe(r.name)+'</h3><p>主候选 '+safe(main.tag)+' 在 3 个种子中有 '+
+   main.delta.filter(v=>v>0).length+' 个高于强树。</p>'+
+   table(['配置',...seeds.map(s=>'种子 '+s),'平均'],rows,'hm-table')+
+   sub('单位 10⁻³ AUC，按平均值排序。')+a('pwm/'+r.key,'假设、AP 与完整记录 →')
+}
+function homeChart(rounds){
+ let clipped=false
+ const shared=homeBaseline(rounds), own=!shared&&rounds.some(r=>roundE(r))
+ const width=100/rounds.length
+ const line=(y,cls)=>'<path class="'+cls+'" d="M0 '+y+'H100"/>'
+ const columns=rounds.map((r,i)=>{
+   const x=(i+.5)*width
+   let marks=''
+   if(r.arms){
+     marks=r.arms.filter(m=>m.arm!==r.primary&&!m.arm.startsWith('joint_'))
+       .map(m=>'<path class="hm-rest" d="M'+num(x-width*.22,2)+' '+homeY(m.gain)+'h'+num(width*.44,2)+'"/>').join('')
+     if(own&&roundE(r))marks+='<path class="hm-eline" d="M'+num(x-width*.4,2)+' '+homeY(roundE(r).gain)+'h'+num(width*.8,2)+'"/>'
+     r.arms.find(m=>m.arm===r.primary).delta.forEach((v,j)=>{
+       if(v>HOME_TOP||v<HOME_BOTTOM)clipped=true
+       marks+='<path class="hm-dot" d="M'+num(x+(j-1)*width*.2,2)+' '+homeY(v)+'h0.001"/>'
+     })
+   }
+   return '<rect class="hm-col'+(r.number===homeRound?' on':'')+'" data-col="'+r.number+'" x="'+num(i*width,3)+'" y="0" width="'+num(width,3)+'" height="300"/>'+marks
+ }).join('')
+ const ticks=rounds.map(r=>'<button type="button" data-home-round="'+r.number+'" aria-pressed="'+(r.number===homeRound)+
+   '" aria-label="第 '+r.number+' 轮 '+safe(r.name)+'"><b>'+r.number+'</b><span>'+safe(r.tag)+'</span></button>').join('')
+ return '<div class="hm-legend"><span><i class="hm-key-dot"></i>主候选，每点一个种子</span><span><i class="hm-key-rest"></i>同轮消融的均值</span>'+
+   (shared?'<span><i class="hm-key-e"></i>主力单网 E 均值 '+fourth(shared.gain)+'</span>':
+     own?'<span><i class="hm-key-e"></i>各轮自己的 E 均值（基线不一致）</span>':'')+'</div>'+
+   '<div class="hm-plot"><div class="hm-axis" aria-hidden="true"><span class="hm-y1">+.002</span><span class="hm-y2">0</span><span class="hm-y3">−.002</span><span class="hm-y4">−.004</span></div>'+
+   '<svg viewBox="0 0 100 300" preserveAspectRatio="none" role="img" aria-label="各轮主候选相对强树的 AUC 差">'+columns+
+   line(homeY(.002),'hm-grid')+line(homeY(0),'hm-zero')+line(homeY(-.002),'hm-grid')+line(homeY(-.004),'hm-grid')+
+   (shared?line(homeY(shared.gain),'hm-eline'):'')+'</svg></div><div class="hm-ticks">'+ticks+'</div>'+
+   sub('横轴为轮次和主候选代号。按这张图的比例，+0.200 的目标线远在图的上方。'+(clipped?'超出刻度的点画在边缘。':''))
+}
+function homeExperiments(rounds){
+ if(!rounds.length||!rounds.some(r=>r.arms))return '<section class="paper hm-card"><h2>状态模型逐轮结果</h2><p class="tree-wait">本次快照缺少已配对强树的整批回传，不画图。</p></section>'
+ if(!rounds.some(r=>r.number===homeRound))homeRound=rounds.at(-1).number
+ const gain=r=>r.arms?.find(x=>x.arm===r.primary).gain
+ const full=rounds.filter(r=>r.arms), compared=full.filter(r=>roundE(r)), shared=homeBaseline(rounds)
+ const passed=compared.filter(r=>gain(r)>=roundE(r).gain).length, peer=shared?'主力单网 E':'同轮的主力单网 E'
+ const title=full.length+' 轮状态模型的主候选，'+(!compared.length?'缺少同轮 E，未作比较':
+   passed?passed+' 轮均值追上'+peer:'没有一个追上'+peer)
+ return '<section class="paper hm-card" aria-label="状态模型逐轮结果"><div class="eyebrow">EXPERIMENTS / R'+String(rounds[0].number).padStart(2,'0')+'–R'+String(rounds.at(-1).number).padStart(2,'0')+'</div>'+
+   '<h2>'+title+'</h2>'+sub('相对强树的 ΔAUC，第 19 周训练内留出，同种子配对。'+(shared?'':'各轮的 E 不一致或缺失，只与本轮的 E 比较。')+
+     (compared.length&&compared.length<full.length?(full.length-compared.length)+' 轮缺 E，未计入。':'')+'点选一轮查看全部配置。')+
+   '<div class="hm-split"><div class="hm-main-col">'+homeChart(rounds)+'</div><div class="hm-side" id="home-round" aria-live="polite">'+
+   homeRoundPanel(rounds.find(r=>r.number===homeRound))+'</div></div></section>'
+}
+function homeCross(){
+ const rows=statusInfo?.evidence??[]
+ const seen=new Map()
+ for(const r of rows){
+   const moe=r.factor==='moe'
+   seen.set(r.week+(moe?'moe':'tree'),[(moe?'单网 J，无专家路由':'强树')+'<small>第 '+r.week+' 周</small>',
+     signed(r.mean_d_auc),signed(r.mean_d_ap),safe(r.verdict)])
+ }
+ const body=[...seen.entries()].sort((x,y)=>x[0].localeCompare(y[0],'en')).sort((x,y)=>(x[0].endsWith('moe')?1:0)-(y[0].endsWith('moe')?1:0)).map(x=>x[1])
+ const tied=rows.length&&rows.every(r=>r.direction==='持平')
+ return '<div><div class="eyebrow">EVALUATION / W23 · W27</div><h2>'+(tied?'跨期判定：两期都与对照持平':'跨期判定')+'</h2>'+
+   (body.length?table(['主力单网 E 对','ΔAUC','ΔAP','判定'],body):'<p class="tree-wait">尚无已核验的跨期判定。</p>')+
+   sub('三个种子平均。两种强树选中同一配方时合并为一行。')+a('round','逐期判定与执行记录 →')+'</div>'+
+   '<div><div class="eyebrow">PROTOCOL</div><h2>评测口径</h2><dl class="hm-dl">'+
+   [['数据','Yambda 5B'],['训练','截至第 11、13、15、17、19 周的五个窗口'],['强树','LightGBM，选参后固定配方'],['种子','17、29、43，同种子配对'],['达标','每个判定期和独立锁定期，对两种强树的平均 ΔAUC 都严格大于 0.200']]
+     .map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+
+   '</dl>'+a('method','口径与证据全文 →')+'</div>'
+}
+// 04 §4。只列整批核验完成、未停发、未排除的批次，配对取预登记的比较。
+function homePretraining(){
+ const items=(monitorData?.batches??[]).map((_,i)=>sysItem(systemCatalog.studies[i].key))
+   .filter(x=>x&&x.spec.design==='next_full'&&x.run.verified&&!x.run.stop&&!x.spec.exclusion).slice(-2)
+ if(!items.length)return '<p class="tree-wait">尚无整批核验的预训练对照。</p>'
+ const pairs=[['NI','NR','迁移预训练权重，对随机初始化'],['NX','NI','微调时保留辅助目标'],['NX','NR','完整方案，对随机初始化'],['NX','E','完整方案，对主力单网']]
+ const cells=items.map(item=>{
+   const design=windowPlan(item.spec).design
+   const values=(label,field)=>{
+     const arm=design.find(d=>d[1]===label)?.[0]
+     const rows=item.run.rows.filter(r=>r.arm===arm)
+     return rows.length===seeds.length?rows.map(r=>r[field]):null
+   }
+   return pairs.map(([left,right])=>{
+     const diffs=['val_auc','val_ap'].map(field=>{
+       const x=values(left,field),y=values(right,field)
+       return x&&y&&x.map((v,i)=>v-y[i])
+     })
+     if(!diffs[0]||!diffs[1])return '缺'
+     const all=diffs.flat()
+     return fourth(mean3(diffs[0]))+(all.every(v=>v>0)||all.every(v=>v<0)?' *':'')
+   })
+ })
+ const rows=pairs.map(([l,r,text],i)=>[l+' − '+r+'<small>'+text+'</small>',...cells.map(c=>c[i])])
+ return table(['配对与检验内容',...items.map(x=>safe(windowTitle(x.spec).replace(/^Yambda 5B · | · next_full$/g,''))+' ΔAUC')],rows)+
+   sub('* 三个种子的 AUC 和 AP 方向全部一致。训练内留出。')+a('pwm/window-study/'+items.at(-1).spec.key,'全部配对与资源用量 →')
+}
+function homeCurrent(){
+ const item=sysItem()
+ if(!item)return '<div class="eyebrow">NOW</div><h2>当前实验</h2><p class="tree-wait">当前版本未收录执行快照。</p>'+a('process','任务计划 →')
+ const {spec,run,q}=item, mechanism=windowMechanism(spec)
+ // 07 §5.4。状态与研究路线页共用 windowOutcome，排队、执行、停发和过期在两处同一口径。
+ const [,label,why]=windowOutcome(item)
+ const state='<b class="hm-main">'+safe(label)+'</b>'+(run.stop?'，原因待核对':run.verified?'。'+safe(why):'')
+ const counts=run.rows.length+' 项中成功 '+q.settled+'，失败 '+q.failed+'，执行中 '+q.started+'，已预留 '+q.reserved+'，'+(run.stop?'未派发 ':'排队 ')+q.queued
+ return '<div class="eyebrow">NOW</div><h2>当前实验：'+safe(windowTitle(spec))+'</h2><p>'+safe(windowQuestion(spec))+'</p><dl class="hm-dl">'+
+   [['对照条件',safe(mechanism?.controls??'见实验设计')],['状态',state],['进度',counts],['快照',routeClock(run)+' 北京时间']]
+     .map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+
+   '</dl>'+a('process/decisions/window-study/'+spec.key,'实验设计 →')
+}
+// 04 §4。对已配齐强树依据的全部轮次取状态模型配置的最高均值。这是事后挑出的最高值，只作差距说明。
+function homeBestState(){
+ const all=homeRounds().flatMap(r=>r.arms??[]).filter(x=>!x.arm.startsWith('joint_'))
+ return all.length?Math.max(...all.map(x=>x.gain)):null
+}
+function homeStats(){
+ const tree=(statusInfo?.evidence??[]).filter(r=>r.factor!=='moe')
+ const best=tree.length?tree.reduce((x,y)=>y.mean_d_auc>x.mean_d_auc?y:x):null
+ const rounds=homeRounds(), shared=homeBaseline(rounds), latest=rounds.filter(r=>roundE(r)).at(-1)
+ const e=shared??(latest&&roundE(latest))
+ const state=homeBestState()
+ return [['+0.200','目标 ΔAUC，对强树'],
+   [best?fourth(best.mean_d_auc):'—',best?'跨期最好一期，第 '+best.week+' 周':'尚无跨期判定'],
+   [e?fourth(e.gain):'—',shared||!e?'主力单网 E，训练内留出':'第 '+latest.number+' 轮的 E，各轮基线不一致'],
+   [state===null?'—':fourth(state),state===null?'状态模型尚未配齐':'各轮状态模型配置中最高']]
+   .map(([n,t],i)=>'<div><dt>'+t+'</dt><dd'+(i===1?' class="hm-main"':'')+'>'+n+'</dd></div>').join('')
+}
 function home(){
+ const best=homeBestState()
+ const top=best===null?null:fourth(best)
+ const problem=(title,body,url,link)=>'<article><h3>'+title+'</h3><p>'+body+'</p>'+a(url,link)+'</article>'
+ const line=trainingTreeTally()?treeMean(treeSource.scores):null
+ return '<section class="hero"><div class="lede"><div class="eyebrow"><i></i> YAMBDA 5B / 用户行为预测</div>'+
+   '<h1>用户会减少收听吗<span>？</span></h1>'+
+   '<p>从过去的收听行为预测未来四周合格播放次数是否下降过半。我们在检验纯神经网络能否在每个时期都领先强树对照 <b>超过 0.200 AUC</b>。</p></div>'+sound()+'</section>'+
+   '<dl class="hm-stats">'+homeStats()+'</dl>'+
+   homeExperiments(homeRounds())+
+   '<section class="hm-two">'+homeCross()+'</section>'+
+   '<section class="hm-two hm-rule"><div><div class="eyebrow">PRETRAINING</div><h2>预训练迁移的配对结果</h2>'+homePretraining()+'</div><div id="home-current">'+homeCurrent()+'</div></section>'+
+   '<section class="hm-open"><h2>还没有答案的问题</h2><div>'+
+   problem(line===null?'只靠历史行为，能领先 0.200 AUC 吗？':'只靠历史行为，AUC 能到 '+num(line+.200,3)+' 吗？',
+     line===null?'任务本身的可预测上限还没有论证。':'训练内强树约为 '+num(line,3)+'，须再领先 0.200。任务本身的可预测上限还没有论证。','routes/predictability','必要条件与反例 →')+
+   problem(homeRounds().some(r=>roundE(r)&&r.arms.find(x=>x.arm===r.primary).gain>=roundE(r).gain)?
+     '状态模型与 E 的差距有多稳定？':'状态模型比 E 差在哪里？',top?'各轮状态模型配置里，事后挑出的最高平均 ΔAUC 为 '+top+'。':'强树配对证据尚未配齐。','pwm/agenda','假设与停止条件 →')+
+   problem('共享头下该放几个任务？','单网路线的下一步，按原计划先做这组比较。','process/decisions/round','路由规则 →')+
+   '</div></section>'+
+   '<div class="links hm-more">'+a('routes','研究路线')+a('process/decisions','决策回放')+a('models','配置索引')+a('home/list','研究全景与早期单网探索')+'</div>'
+}
+function exploreHome(){
  const trials=Object.values(R), ok=trials.filter(r=>!r.exit).length
  return `<section class="hero"><div class="lede">
  <div class="eyebrow"><i></i> RSI / 用户行为预测</div>
@@ -4932,7 +5110,7 @@ function render(initial=false){
  else if(route==='run'&&Object.hasOwn(R,k)){title=k;content=record(R[k].arm,k)}
  else if(route==='models'){title='配置索引';failedOnly=k==='failed';lookup='';content=modelIndex()}
  else if(route==='method'){title='口径与证据';content=method()}
- else {if(q)selected=k;content=home()}
+ else {if(q)selected=k;content=k?exploreHome():home()}
  if(currentPath&&currentPath!==here)scrollPositions.set(currentPath,scrollY)
  const same=currentPath&&currentPath.split('/')[0]==='home'&&route==='home'&&q
  currentPath=here
@@ -4978,6 +5156,13 @@ function interactions(){
    const btn=event.target.closest('button')
    if(!btn)return
    const oldFocus=btn.matches(':focus-visible')
+   if(btn.dataset.homeRound){
+     homeRound=Number(btn.dataset.homeRound)
+     main.querySelectorAll('[data-home-round]').forEach(b=>b.setAttribute('aria-pressed',String(b===btn)))
+     main.querySelectorAll('[data-col]').forEach(c=>c.classList.toggle('on',c.dataset.col===btn.dataset.homeRound))
+     $('home-round').innerHTML=homeRoundPanel(homeRounds().find(r=>r.number===homeRound))
+     return
+   }
    if(btn.hasAttribute('data-back-fork')){
      const chosen=$('research-map').querySelector('[data-fork][aria-pressed=true]')
      chosen?.focus({preventScroll:true})
@@ -5102,7 +5287,7 @@ function dataStamp(){
    footer.textContent=tag+'可预测性诊断 · 训练内推算与旧记录分开展示'
    return
  }
- if(document.querySelector('.route-summary')||currentPath==='routes'){
+ if(currentPath==='home'||document.querySelector('.route-summary')||currentPath==='routes'){
    footer.textContent=tag+'各路线按各自的证据时间更新'
    return
  }
@@ -5161,10 +5346,10 @@ async function refresh(manual=false){
    reviewMatches=checkedReview
    if(start)render(true)
    else if(changed&&(currentPath==='process'||currentPath.startsWith('benchmark')||currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
-     /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||(telemetryChanged&&currentPath==='home')||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
+     /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||currentPath==='home'||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
-     const active=document.activeElement?.id
+     const active=document.activeElement?.id, roundFocus=document.activeElement?.dataset.homeRound
      // 进度轮询不应覆盖负责人正在整理的本地笔记。切换页面后不持久化。
      const draft=$('rh-brief')
      render(true)
@@ -5175,7 +5360,15 @@ async function refresh(manual=false){
      }
      $('paper').querySelectorAll('details').forEach((d,i)=>{d.open=!!opened[i]})
      if(active)$(active)?.focus({preventScroll:true})
+     if(roundFocus)document.querySelector('[data-home-round="'+roundFocus+'"]')?.focus({preventScroll:true})
      window.scrollTo(0,scroll)
+   }
+   // 07 §5.4。数据没变时快照也会过期，首页的当前实验要跟着改口。
+   const current=$('home-current')
+   if(current&&!start){
+     const fresh=document.createElement('div')
+     fresh.innerHTML=homeCurrent()
+     if(fresh.innerHTML!==current.innerHTML)current.innerHTML=fresh.innerHTML
    }
    // 只更新概览中的进度片段，保留当前问题、键盘焦点与滚动位置。
    const summary=document.querySelector('.route-summary')

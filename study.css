@@ -1049,6 +1049,52 @@ p.tree-line span,.tree-wait{font:14px/1.65 var(--sans);color:var(--soft)}
  .fork-tabs button{min-height:38px}
 }
 
+/* 首页。页面的内容安全策略不允许行内样式，版式全部在这里。 */
+.hm-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));margin:0 0 30px;border-top:1px solid var(--fine)}
+.hm-stats>div{display:flex;flex-direction:column-reverse;justify-content:flex-end;gap:6px;padding:20px 12px 4px 0}
+.hm-stats dt{color:var(--soft);font-size:14px}
+.hm-stats dd{margin:0;font:400 34px/1.1 var(--serif);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.hm-stats dd.hm-main,.hm-main{color:var(--rust)}
+.hm-e{color:var(--fern)}
+.hm-card>h2{margin:8px 0 4px}
+.hm-split{display:flex;flex-wrap:wrap;gap:30px 40px;align-items:flex-start;margin-top:16px}
+.hm-main-col{flex:999 1 560px;min-width:0}.hm-side{flex:1 1 320px;min-width:0}
+.hm-side h3{margin:0 0 6px}
+.hm-legend{display:flex;flex-wrap:wrap;gap:4px 22px;font-size:13px;margin-bottom:12px}
+.hm-legend i{display:inline-block;margin-right:7px;vertical-align:middle}
+.hm-key-dot{width:9px;height:9px;border-radius:50%;background:var(--rust)}
+.hm-key-rest{width:12px;height:2px;background:var(--quiet)}
+.hm-key-e{width:18px;height:2px;background:var(--fern)}
+.hm-plot{position:relative;padding-left:46px}
+.hm-plot svg{display:block;width:100%;height:340px;overflow:visible}
+.hm-plot path{fill:none;vector-effect:non-scaling-stroke}
+.hm-grid{stroke:var(--fine);stroke-width:1}.hm-zero{stroke:var(--ink);stroke-width:1.5}
+.hm-eline{stroke:var(--fern);stroke-width:2}.hm-rest{stroke:var(--quiet);stroke-width:2}
+.hm-dot{stroke:var(--rust);stroke-width:8;stroke-linecap:round}
+.hm-col{fill:transparent}.hm-col.on{fill:var(--warm)}
+.hm-axis span{position:absolute;left:0;transform:translateY(-50%);font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}
+.hm-y1{top:11.76%}.hm-y2{top:35.29%}.hm-y3{top:58.82%}.hm-y4{top:82.35%}
+.hm-ticks{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);padding-left:46px}
+.hm-ticks button{display:block;min-height:48px;padding:6px 0;border:0;background:transparent;color:var(--soft);font-size:12px;line-height:1.4;cursor:pointer}
+.hm-ticks button b,.hm-ticks button span{display:block}
+.hm-ticks button span{font-size:11px}
+.hm-ticks button[aria-pressed=true]{background:var(--warm);color:var(--rust)}
+.hm-two{display:flex;flex-wrap:wrap;gap:36px 56px;margin:44px 0}
+.hm-two>div:first-child{flex:1.4 1 440px;min-width:0}.hm-two>div:last-child{flex:1 1 320px;min-width:0}
+.hm-rule{border-top:1px solid var(--fine);padding-top:40px}
+.hm-two h2{margin:8px 0 14px}
+.hm-two small{display:block;font-size:12px;font-weight:400;color:var(--soft)}
+.hm-dl{margin:0 0 8px;border-top:1.5px solid var(--ink)}
+.hm-dl>div{display:flex;gap:16px;padding:10px 0;border-bottom:1px solid var(--fine)}
+.hm-dl dt{flex:0 0 72px;color:var(--soft)}.hm-dl dd{margin:0;min-width:0}
+.hm-open{background:var(--shade);border-radius:14px;padding:clamp(22px,3vw,36px);margin-bottom:30px}
+.hm-open>div{display:flex;flex-wrap:wrap;gap:28px 40px;margin-top:22px}
+.hm-open article{flex:1 1 260px;min-width:0;border-top:1.5px solid var(--ink);padding-top:14px}
+.hm-open h3{margin:0 0 8px}.hm-open p{color:var(--soft);margin:0 0 8px}
+.hm-more{margin-bottom:24px}
+@media(max-width:680px){.hm-ticks button span{display:none}.hm-ticks,.hm-plot{padding-left:36px}.hm-plot svg{height:260px}.hm-stats dd{font-size:28px}}
+@media(max-width:680px){.hm-two table{min-width:0;width:100%;font-size:12.5px}.hm-two th,.hm-two td{padding:8px 4px;white-space:normal}}
+
 /* 07 §5.4　研究评测只复用看板的纸色、墨色与字号体系。 */
 .rh-short,.rh-heading,.rh-controls,.rh-links,.rh-legend,.rh-source li>span,.rh-choices{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .rh-short{justify-content:space-between;color:var(--ink);font-size:14px;padding:15px 20px;background:var(--paper);border:1px solid var(--fine);border-radius:13px;margin:15px 0 22px}
