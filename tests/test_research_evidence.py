@@ -1,0 +1,301 @@
+"""04 §4。用混合反馈、不同安装和决策来源检验实际选题。"""
+import argparse
+from copy import deepcopy
+
+import pytest
+
+from rsi import decisions, inquiry, program, research, schema
+from tools import research_agent as agent
+from test_research_learning import current, observed
+from test_research_agent import ROOT
+from test_research_replication import observation
+
+
+def args_at(tmp_path):
+    return argparse.Namespace(memory=tmp_path/"memory", drive=True, choose=None, limit=8,
+                              reference=None, strategy="adaptive", discover=True, scale_by=None, tolerance=0.,
+                              knowledge_sha256=agent.knowledge_hash(ROOT/"doc/research"))
+
+
+def replay(args, history, code=ROOT):
+    closed = [dict(closing={},study=schema.digest(r["study"]),provenance=r["provenance"],
+                   evidence=r["evidence"],accepted=None) for r in history]
+    chain = dict(budget_id="synthetic", closed=closed)
+    return agent.recommend(args,code,history[-1]["study"],history,[],ROOT/"doc/research",chain)
+
+
+def test_installed_never_replaces_research_choice(tmp_path):
+    doc = current()
+    first = observed(doc,True)
+    second = observed(schema.read(ROOT/"recipes/research_next_tokenizer_lr3e-4.json")["study"],False)
+    for record in (first, second):
+        record["provenance"]["source"] = "b"*64
+    result, choice = replay(args_at(tmp_path),[first,second])
+    top = result["candidates"][0]
+    assert choice == top["study_sha256"]
+    assert not result["usable"] and top["attempts"] == 0
+    assert top["changes"] == ["model.backbone"] and top["recipe"]["finetune"]["lr"] == .0003
+    assert top["recipe"]["model"]["tokenizer"] == "piecewise"
+    assert first["evidence"] in str(top["precedents"])
+    assert second["evidence"] in str(top["precedents"])
+    other = deepcopy(first)
+    other["provenance"]["inputs"] = "a"*64
+    assert not inquiry.precedents(second,[other])
+
+
+def test_initialization_reverses_question(tmp_path):
+    def sample(random):
+        def fill(row):
+            metric = {"candidate":.75,"ablation":.65,"random":random,"untrained":.6}[row["arm"].split("-")[0]]
+            row.update(val_auc=metric,val_ap=metric)
+        return observation(current(), configure=fill)
+    won, lost = sample(.6), sample(.86)
+    assert won["primary"] == lost["primary"]
+    yes, key = replay(args_at(tmp_path),[won])
+    no, other = replay(args_at(tmp_path),[lost])
+    assert key != other
+    assert yes["candidates"][0]["factor"] == "model.tokenizer"
+    assert no["candidates"][0]["factor"].startswith("pretrain.")
+    assert no["candidates"][0]["diagnosis"]["reason"] == "initialization_loss"
+
+
+def test_stop_dominates_positive_effect():
+    doc = current()
+    doc["feedback"]["rule"]["success"] = "stop"
+    doc = research.register(doc,doc["variants"])
+    record = observed(doc,True)
+    assert record["primary"]["supported"] and record["primary"]["action"] == "stop"
+    cell, = program.progress([research.compile_plan(ROOT,doc)],[record])
+    assert not cell["ready"]
+
+
+def test_three_manual_returns_are_not_autonomous(tmp_path):
+    """开发返回可以执行，但三次自动取回人工题不得累计自主证据。仅模拟签收索引。"""
+    from rsi import cycle, development
+    from test_research_station import install
+    code = install(tmp_path)
+    args = args_at(tmp_path)
+    args.out = tmp_path/"audit"
+    state, _ = cycle.restore(None,None,[],None)
+    history, closed, ack, doc = [], [], None, current()
+    chain = dict(budget_id="synthetic",closed=closed)
+    for n in range(4):
+        record = observed(doc,True)
+        history.append(record)
+        closed.append(dict(closing={},study=schema.digest(doc),provenance=record["provenance"],
+                           evidence=record["evidence"],accepted=ack))
+        if n == 3:
+            break
+        result, auto = replay(args, history, code)
+        manual = deepcopy(args)
+        manual.choose = next(c["study_sha256"] for c in result["candidates"]
+                             if not c["installed"] and c["study_sha256"] != auto)
+        offer = tmp_path/f"offer{n}"
+        result, choice = replay(manual,history,code)
+        assert not result["selection"]["policy"]["automatic"] and manual.choose == choice
+        cycle.finish(result,state,args.memory,offer,choice,code=code)
+        state, _ = cycle.restore(args.memory,None,[],None)
+        study = schema.read(offer/"next/study.json")
+        ticket = schema.read(offer/"development.json")
+        development.build(code,ticket,study,code/"recipes")
+        result, chosen = replay(args,history,code)
+        trace = result["selection"]
+        assert chosen == manual.choose and not trace["policy"]["automatic"]
+        assert trace["origin"] == ticket["body"]["origin"] and trace["origin"]["kind"] == "manual"
+        cycle.finish(result,state,args.memory,tmp_path/f"drive{n}",chosen,code=code)
+        state, _ = cycle.restore(args.memory,None,[],None)
+        doc = study
+        ack = dict(request=dict(decision=schema.digest(trace)),workload=result["candidates"][0]["workload"])
+    with pytest.raises(schema.Blocked,match="自主决策"):
+        agent.audit_decisions(args,code,chain,ROOT/"doc/research",state,history)
+    report = schema.read(args.out/"station.json")
+    assert not report["verified"] and report["autonomous"] == 0 and len(report["research"]) == 3
+
+
+def test_projection_is_offline_only(tmp_path):
+    from tools import research_replay
+    event = observation(current(), raw_event=True)
+    from rsi import experience
+    record = experience.analyze(event)
+    packet = event["packet"]
+    assert research_replay.recover(record,packet) == record
+    with pytest.raises(schema.Blocked):
+        research_replay.recover(record,dict(packet,card_hours=0))
+    with pytest.raises(schema.Blocked):
+        research_replay.recover(dict(record,primary={}),packet)
+
+
+@pytest.mark.parametrize("mode", ["program","scaling","developer"])
+def test_program_delivery_and_worker(tmp_path, monkeypatch, mode):
+    """合成站点在已授权同窗上串起分级、开发事件、采纳与真实请求构造。"""
+    import io
+    import sys
+    import shutil
+    from types import SimpleNamespace
+    from rsi import handoff, station, experience, levels
+    from experiments.algorithms import worker
+    from test_research_station import install
+    from test_research_agent import STUDY
+    code = install(tmp_path)
+    dev = install(tmp_path/"dev")
+    knowledge = ROOT/"doc/research"
+    archive = tmp_path/"archive"
+    parent = current()
+    event = observation(parent,raw_event=True)
+    schema.save(archive/"start/round-1.json",event)
+    record = experience.analyze(event)
+    assert record["primary"]["action"] == "explore"
+    last = dict(accepted=None,study=schema.digest(parent),provenance=record["provenance"],
+                evidence=record["evidence"],closing={"closed":True}, budget_id="synthetic")
+    chain = dict(budget_id="synthetic",closed=[last],status="closed")
+    monkeypatch.setattr(station,"scan",lambda *a,**kw:chain)
+    monkeypatch.setattr(agent,"__file__",str(code/"tools/research_agent.py"))
+    monkeypatch.setattr(handoff,"_immutable",lambda p:None)
+    monkeypatch.setattr(handoff,"_external",lambda *a:dict(test_only=False))
+    boxes = tmp_path/"boxes"
+    outputs = tmp_path/"events"
+    args = ["--listen","--drive","--archive",archive,"--memory",tmp_path/"memory",
+            "--knowledge",knowledge,"--knowledge-sha256",agent.knowledge_hash(knowledge),
+            "--code",code,"--trust",tmp_path/"trust","--outbox",boxes,"--out",outputs,
+            "--series","synthetic","--study",ROOT/"doc/algorithms/multiscale-study.json"]
+    if mode == "developer":
+        # 模拟已穷尽合法候选。开发侧以已有实现的另一种算法验证开放问题的编译和回接。
+        args = args[:-2]
+        monkeypatch.setattr(agent.strategies,"propose",lambda *a,**kw:[])
+    elif mode == "program":
+        path = ROOT/"doc/algorithms/levels.json"
+        stages = levels.register(schema.read(path)["levels"])
+        checks = tmp_path/"checks"
+        report,_ = program.advance(code,STUDY,stages,[],checks)
+        args.extend(["--program","--levels",path,"--checks",checks])
+        for entry in stages["levels"][:2]:
+            row = entry["plan"]
+            data = dict(plan_sha256=entry["sha256"],trials=row["trials"],epochs=row["epochs"],
+                        checks=dict.fromkeys(entry["required"],True),seconds=4,pending=0,failures=0)
+            schema.save(checks/(row["level"]+".json"),dict(design=report["design"],receipt=data))
+    else:
+        args.extend(["--scaling",ROOT/"doc/algorithms/scaling.json"])
+    def pulse(name):
+        key = schema.digest(name)
+        line = schema.canonical(dict(event=name,id=key))+b"\n"
+        monkeypatch.setattr(sys,"stdin",SimpleNamespace(buffer=io.BytesIO(line*2)))
+        agent.main(list(map(str,args)))
+        return outputs/key
+    initial = pulse("feedback")
+    offer = schema.read(initial/"handoff.json")
+    assert not (initial/"request.json").exists()
+    ticket, = boxes.iterdir()
+    kind = "developer" if mode == "developer" else "program"
+    assert schema.read(ticket)["body"]["origin"]["kind"] == kind
+    if mode == "developer":
+        assert offer["status"] == "needs_hypothesis" and not offer["recipient"]
+        target = research.register(dict(STUDY,level=parent["level"],seeds=parent["seeds"]))
+        assert target["recipe"]["algorithm"] != parent["recipe"]["algorithm"]
+    else:
+        assert offer["delivery"] == "await_adoption" and len(schema.read(initial/"program.json")["pending"]) == 1
+        target = schema.read(ticket)["body"]["proposal"]
+    adapter = tmp_path/"adapter"
+    adapter.write_text(f"#!{sys.executable}\nimport json,sys\njson.load(sys.stdin)\nprint(json.dumps({target!r}))\n")
+    adapter.chmod(0o700)
+    work = tmp_path/"work"
+    key = worker.consume(boxes,work,adapter,dev)
+    assert worker.consume(boxes,work,adapter,dev) is None
+    assert schema.read(work/key/"ready.json")["recipient"] == schema.digest(target)
+    for file in (work/key/"recipes").glob("*.json"):
+        shutil.copyfile(file,code/"recipes"/file.name)
+    live = pulse("installed")
+    req = schema.read(live/"request.json")
+    trace = schema.read(live/"handoff.json")["selection"]
+    assert not trace["policy"]["automatic"] and trace["origin"]["kind"] == kind
+    assert req["decision"] == schema.digest(trace) and req["recipient"] == schema.digest(target)
+    assert len(list((tmp_path/"memory").glob("*.json"))) == 2
+    if mode == "developer":
+        # 继续用合成归档回传该算法的实测形状，证明下一题采用新证据。
+        monkeypatch.undo()
+        new = observed(target,True)
+        result, key = replay(args_at(tmp_path),[record,new],code)
+        assert key and result["selection"]["parent"] == new["evidence"]
+        assert result["candidates"][0]["parent_study"] == schema.digest(target)
+    tampered = schema.read(ticket)
+    tampered["body"]["origin"]["kind"] = "automatic"
+    schema.save(ticket,tampered,replace=True)
+    with pytest.raises(schema.Blocked,match="身份"):
+        worker.consume(boxes,work,adapter,dev)
+
+
+def test_mechanism_diagnosis_does_not_rewrite_primary():
+    record = observed(current(),True)
+    original = deepcopy(record["primary"])
+    main = record["findings"][0]
+    main["behavior_pairs"] = [dict(one_step_error_reduction=-.1) for _ in record["study"]["seeds"]]
+    assert inquiry.diagnosis(record)["reason"] == "probe_conflict"
+    main["behavior_pairs"] = []
+    record["interactions"][0]["val_auc"]["interaction"]["direction"] = "negative"
+    assert inquiry.diagnosis(record)["reason"] == "negative_interaction"
+    assert original == record["primary"]
+
+
+def test_event_is_not_a_request(tmp_path,monkeypatch):
+    import io
+    import sys
+    from types import SimpleNamespace
+    for invalid in [dict(event="installed",id="../file"),
+                    dict(event="feedback",id="a"*64,recipient="b"*64)]:
+        monkeypatch.setattr(sys,"stdin",SimpleNamespace(buffer=io.BytesIO(schema.canonical(invalid))))
+        with pytest.raises(schema.Blocked):
+            agent.listen([],tmp_path)
+
+
+def test_program_scope_and_stops(tmp_path,monkeypatch):
+    from rsi import handoff,levels
+    from test_research_agent import STUDY
+    stages = levels.register(schema.read(ROOT/"doc/algorithms/levels.json")["levels"])
+    checks = tmp_path/"checks"
+    monkeypatch.setattr(handoff,"_immutable",lambda p:None)
+    for stop in (True,False):
+        template = deepcopy(STUDY)
+        if stop:
+            rule = dict(decisions.rule(template),success="stop",target=None)
+            template = research.register(dict(template,feedback=dict(template["feedback"],rule=rule)))
+        status,_ = program.advance(ROOT,template,stages,[],None)
+        for entry in stages["levels"][:2]:
+            row = entry["plan"]
+            receipt = dict(plan_sha256=entry["sha256"],trials=row["trials"],epochs=row["epochs"],
+                           checks=dict.fromkeys(entry["required"],True),seconds=4,pending=0,failures=0)
+            schema.save(checks/(row["level"]+".json"),dict(design=status["design"],receipt=receipt),replace=True)
+        _,plans = program.advance(ROOT,template,stages,[],checks)
+        records = [observed(plans[0]["frozen"]["study"],True)]
+        status,plans = program.advance(ROOT,template,stages,records,checks)
+        if stop:
+            assert status["level"] == "L2" and status["status"] == "stop" and not plans
+            continue
+        records.append(observed(plans[0]["frozen"]["study"],True))
+        args = argparse.Namespace(program=True,out=tmp_path/"handover",checks=checks,
+                                  levels=ROOT/"doc/algorithms/levels.json")
+        status,plans = program.run(ROOT,template,records,[],args,station=True)
+        assert status["status"] == "await_scope" and not plans
+        external = [observed(schema.read(p)["study"],True) for p in (args.out/"scopes").glob("research_*.json")]
+        assert len(external) == 4
+        with pytest.raises(schema.Blocked,match="冻结设计"):
+            program.advance(ROOT,template,stages,records,checks,[records[0]])
+        status,plans = program.advance(ROOT,template,stages,records,checks,external)
+        assert status["status"] == "await_independent" and not plans
+        with pytest.raises(schema.Blocked,match="清账"):
+            program.verified_replica(tmp_path, "synthetic",template["data"])
+
+
+def test_upgrading_does_not_restart_automatic_retest():
+    from rsi import strategies
+
+    def mixed(doc):
+        def fill(row):
+            score = {"ablation":.65, "candidate":.75, "random":.83, "untrained":.6}[row["arm"].split("-")[0]]
+            row.update(val_auc=score, val_ap=.62 if score == .83 else score)
+        return observation(doc, configure=fill)
+
+    first = mixed(current())
+    first["provenance"]["source"] = "b"*64
+    retry = strategies.replicate(ROOT,first,[first],inquiry.agenda([first]))
+    after = mixed(retry["proposal"])
+    assert strategies.replicate(ROOT,after,[after],inquiry.agenda([after]))
+    assert strategies.replicate(ROOT,after,[first,after],inquiry.agenda([first,after])) is None

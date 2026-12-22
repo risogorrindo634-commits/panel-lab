@@ -1,6 +1,6 @@
 {
   "schema": "panel-research-v2",
-  "source": "b3dbadf581f9e889f3533441a328ed0fb8ac29062a9b19687f8a093da9206198",
+  "source": "604f45ff5542af26dfc13fffda95440e249e9a36f6bbd70490a9087ad2a798e8",
   "study": {
     "ablation": {
       "pretrain": {
@@ -81,7 +81,7 @@
         "predictor": "default"
       },
       "model": {
-        "backbone": "block",
+        "backbone": "factored",
         "column_chunks": 2,
         "mode": "matched",
         "tokenizer": "threshold"
@@ -100,7 +100,7 @@
       }
     },
     "registration": {
-      "design": "c4724d040a59e817854b433e884cc8fc5e9bd41edb8e3f05c1553a1192b0a980",
+      "design": "5e0f644dc4cf8716c773b11c136554a5589cbd2a245d01b1f5593dba79905de4",
       "plan": {
         "anchors": [
           11
@@ -140,8 +140,8 @@
         0.0001
       ],
       "model.backbone": [
-        "block",
-        "factored"
+        "factored",
+        "block"
       ],
       "model.tokenizer": [
         "threshold",
@@ -172,5 +172,5 @@
     },
     "variants": []
   },
-  "study_sha256": "bf9b234849dbfa9d89787542809bf64eaad244a83ab3f012526e4106c13abf3d"
+  "study_sha256": "ea3575a06444c4afd341a5492c36ec61cadebb1c1741791d2ed0031a01956049"
 }

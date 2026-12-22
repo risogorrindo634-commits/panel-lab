@@ -126,7 +126,7 @@ def journal(cases, events):
     return dict(cases=list(index.values()), trace=trace, excluded=sorted(excluded), registrable=False)
 
 
-def discover(code, study, tried):
+def discover(code, study, tried, *, diagnostic=False):
     """只从受检版本取未登记轴。按字段声明邻域提议，由真实解析器验证组件兼容性。"""
     source = guard.code_digest(code)
     catalog = decode(guard._capture(guard.argv("tools.algorithms"), code))
@@ -136,7 +136,10 @@ def discover(code, study, tried):
         for e in catalog["algorithms"]
         if (e["name"], e["version"]) == (base["algorithm"]["name"], base["algorithm"]["version"])
     ]
-    for axis in entry["constraints"]["search_axes"]:
+    axes = entry["constraints"]["search_axes"]
+    if diagnostic:
+        axes = sorted(axes, key=lambda k: not k.startswith("pretrain."))
+    for axis in axes:
         if axis in study["search"] or axis in tried:
             continue
         section, field = axis.split(".")
@@ -164,7 +167,7 @@ def discover(code, study, tried):
     require(source == guard.code_digest(code), "00 §5：能力探索期间代码漂移")
 
 
-def extend(code, study, tried, limit=2, history=()):
+def extend(code, study, tried, limit=2, history=(), *, diagnostic=False):
     """扩充当前搜索邻域。保持既有对照，保留笛卡尔积预算。"""
     from math import prod
 
@@ -192,7 +195,7 @@ def extend(code, study, tried, limit=2, history=()):
         enlarged = dict(axes, **{axis: options + [new]})
         if prod(map(len, enlarged.values())) <= 4096:
             axes = enlarged
-    for key, values in discover(code, study, tried):
+    for key, values in discover(code, study, tried, diagnostic=diagnostic):
         if len(axes) - len(study["search"]) >= limit or prod(map(len, axes.values())) * len(values) > 4096:
             break
         axes[key] = values
@@ -201,3 +204,56 @@ def extend(code, study, tried, limit=2, history=()):
         draft = research.register(draft, study["variants"])
     research.compile_plan(code, draft)
     return draft
+
+
+def precedents(parent, history):
+    """04 §4。保留同输入、同任务及同人群的旧条件，仅作复验线索，不估计跨版收益。"""
+    doc = parent["study"]
+    rule = decisions.rule(doc)
+    rows = []
+    for record in history:
+        old, proof = record["study"], record["provenance"]
+        if (not proof or not parent["provenance"] or not record["tier"]["consider_next"]
+                or record["missing"] or record["unmatched"]
+                or old["data"] != doc["data"] or old["recipe"]["algorithm"] != doc["recipe"]["algorithm"]
+                or old["feedback"]["metric"] != doc["feedback"]["metric"]
+                or any(decisions.rule(old)[k] != rule[k] for k in ("tasks","aggregation","noninferior"))
+                or any(proof[k] != parent["provenance"][k] for k in ("inputs","evidence","env"))
+                or cohort(record) != cohort(parent)):
+            continue
+        factor = old["factor"]
+        section, field = factor.split(".")
+        accepted = record["primary"]["supported"]
+        if not accepted and record["primary"]["action"] != "pivot":
+            continue
+        # 平局说明已经探索，不足以否定该取值。
+        checks = record["primary"]["checks"]
+        negative = any(not c["noninferior"] or record["primary"]["directions"][t] in ("negative","mixed")
+                       for t,c in checks.items())
+        rows.append(dict(evidence=record["evidence"], source=proof["source"], factor=factor,
+                         value=old["recipe"][section][field], keep=accepted if accepted or negative else None,
+                         voting=False))
+    return rows
+
+
+def diagnosis(record):
+    """04 §4。主比较与初始化分开。只用同一配对内的变化，不把原始目标损失混排。"""
+    if not record or record["primary"]["action"] != "explore":
+        return None
+    tasks = record["primary"]["rule"]["tasks"]
+    metric = record["primary"]["metric"]
+    rows = [f for f in record["findings"] if f["task"] in tasks and f["attributable"]]
+    init = [f for f in rows if f["factor"] == "initialization" and f["comparison"][0].startswith("candidate-")]
+    main = [f for f in rows if f["factor"] == record["study"]["factor"]]
+    weak = [f["task"] for f in init if f[metric]["direction"] == "negative"]
+    # 留出诊断只比较观测坐标一致的逐种子误差差值；空探针不作反证。
+    conflict = [f["task"] for f in main if len(f["behavior_pairs"]) == len(record["study"]["seeds"])
+                and all(p["one_step_error_reduction"] < 0 for p in f["behavior_pairs"])]
+    interaction = [r["task"] for r in record.get("interactions",[]) if r["task"] in tasks
+                   and r[metric]["interaction"]["direction"] == "negative"]
+    if not (weak or conflict or interaction):
+        return None
+    reason = "initialization_loss" if weak else "probe_conflict" if conflict else "negative_interaction"
+    return dict(evidence=record["evidence"], reason=reason, initialization_loss=weak,
+                probe_conflict=conflict, negative_interaction=interaction,
+                question="固定下游配方，改变预训练目标，复核相对随机初始化的差值及留出行为误差")
