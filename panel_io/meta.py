@@ -330,6 +330,16 @@ class PanelMeta:
             projected = (not receipt.is_symlink() and type(proof) is dict
                          and proof.get("role") == "train"
                          and proof.get("validated") == f"{data.get('dataset')}/{data.get('anchor')}")
+        # 01§8：单独识别训练内迁移投影。旧 1.6 训练清单仍不能用作推理。
+        if allow_view and data.get("contract_version") == "1.9" and receipt.is_file():
+            from panel_io import taste
+            if data.get("dataset") == taste.YAMBDA_LARGE and data.get("anchor") == taste.TRANSFER:
+                if receipt.is_symlink():
+                    raise MetaError("01§4：迁移视图回执含链接")
+                proof = json.loads(receipt.read_bytes())
+                meta = cls.from_json(data, projected=True)
+                taste.check_development(meta, proof["role"])
+                return meta
         return cls.from_json(data, projected=projected)
 
 

@@ -23,9 +23,17 @@ DEVELOPMENT = {
 }
 
 
+TRANSFER = "T11"
+TRANSFER_TASKS = ("drop_50", "drop_75", "drop_days_50")
+
+
+def is_transfer(meta):
+    return meta.contract_version == "1.9" and meta.dataset == YAMBDA_LARGE and meta.anchor == TRANSFER
+
+
 def is_development_layout(meta):
     """不能靠删除最后一组的分组名跳过坐标校验。"""
-    return (meta.contract_version in ("1.1", "1.6") and meta.dataset == YAMBDA_LARGE
+    return is_transfer(meta) or (meta.contract_version in ("1.1", "1.6") and meta.dataset == YAMBDA_LARGE
             and (len(meta.columns) == WIDTH or any(c.group == GROUP for c in meta.columns)))
 
 
@@ -38,12 +46,20 @@ def check_development(meta, role):
         if (role != "train" or meta.anchor != f"W{e}" or e < END or e + 4 > min(DEVELOPMENT["inference"])):
             raise ValueError("01§8：新训练窗越过冻结坐标或原问题的判定时点")
         aliases = (meta.anchor,)
+    transfer = is_transfer(meta)
+    if transfer:
+        if (role not in ("train", "inference") or e != END or len(meta.tasks) != 1
+                or not set(meta.tasks) <= set(TRANSFER_TASKS)):
+            raise ValueError("01§8：迁移任务、角色或训练时点未登记")
+        aliases = (TRANSFER,)
     if (not aliases or meta.anchor not in (*aliases, f"W{e}") or meta.dataset != YAMBDA_LARGE
-            or meta.contract_version not in ("1.1", "1.6") or meta.schema_version != "panel-2"
+            or (not transfer and meta.contract_version not in ("1.1", "1.6")) or meta.schema_version != "panel-2"
             or meta.feature_start != e - 11 or meta.n_periods != 12 or meta.period_unit != "week"
-            or meta.static or len(meta.columns) != WIDTH or set(meta.tasks) != {"drop_50"}):
+            or meta.static or len(meta.columns) != WIDTH or (not transfer and set(meta.tasks) != {"drop_50"})):
         raise ValueError("01§3、§5、02§5：首轮开发视图的角色、时间窗、版本或列布局不符")
-    task = meta.tasks["drop_50"]
+    task = next(iter(meta.tasks.values()))
+    if transfer and (task.available_at != 15 or task.eval_users is not None):
+        raise ValueError("01§8：只接受训练内四周结果及隔离视图")
     if (task.label_start != e + 1 or task.label_end != e + 4 or task.available_at < task.label_end
             or (role == "train" and task.available_at > min(DEVELOPMENT["inference"]))):
         raise ValueError("01§2.1、§9：首轮四周目标或监督可用期不符")
@@ -67,7 +83,7 @@ def check_digest(value):
 
 def check_frozen(meta):
     """列名相同但方向不同的两套向量不能在多窗训练、推理或独立对照间替换。"""
-    if meta.contract_version == "1.6":
+    if meta.contract_version == "1.6" or is_transfer(meta):
         return check_development(meta, "train")
     if meta.contract_version == "1.1":
         # 指纹只核对结构与坐标。实际挂载还要用请求的角色核对，不能用末周替代授权。

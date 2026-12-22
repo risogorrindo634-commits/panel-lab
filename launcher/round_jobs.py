@@ -67,6 +67,9 @@ def _check_inputs(paths, rows, truth, *, scope=training_scope.LEGACY):
 
 
 def request(ctx, job):
+    if getattr(ctx, "training_only", False) and isinstance(getattr(ctx, "training_scope", None), dict) and "transfer" in ctx.training_scope:
+        from launcher import transfer_jobs
+        return transfer_jobs.request(ctx, job)
     paths = ctx.paths
     train = job["role"] == "train"
     directory = paths["state"]

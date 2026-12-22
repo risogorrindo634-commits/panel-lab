@@ -12,6 +12,7 @@ from launcher import core
 LEGACY = "pwm-yambda-v1"
 PUBLIC = "pwm-public-v1"
 MANIFEST = "m9-public-training-v1"
+TRANSFER = "next-yambda-holdout-v1"
 LEGACY_ENDS = (11, 13, 15, 17, 19)
 
 
@@ -31,6 +32,10 @@ def public(scope):
     if scope == LEGACY:
         return False
     required = {"route", "dataset", "task", "train_ends", "evidence_sha256"}
+    if type(scope) is dict and "transfer" in scope:
+        _check(scope["transfer"] == TRANSFER and scope.get("train_ends") == [11]
+               and scope.get("dataset") == "yambda_5b", "未知迁移范围")
+        required.add("transfer")
     _check(type(scope) is dict and set(scope) in (required, required | {"inputs_sha256"})
         and ("inputs_sha256" not in scope or (type(scope["inputs_sha256"]) is str
              and re.fullmatch("[0-9a-f]{64}", scope["inputs_sha256"])))
@@ -52,6 +57,13 @@ def anchors(scope):
 
 def from_evidence(evidence):
     """只在独立的训练清单内解析。缺少开发覆盖资料不能触发格式降级。"""
+    if type(evidence) is dict and "transfer" in evidence:
+        base = dict(evidence)
+        mode = base.pop("transfer")
+        scope = dict(from_evidence(base), transfer=mode, evidence_sha256=core.record_digest(evidence))
+        _check(public(scope) and base["available_at"] == {"11": 15} and base["history_weeks"] == 12,
+               "迁移仅允许十二周首窗与已揭晓的四周监督")
+        return scope
     _check(type(evidence) is dict and set(evidence) == {
         "schema_version", "dataset", "task", "data_version", "source_sha256", "population_sha256",
         "history_weeks", "complete_weeks", "training_cutoff", "available_at", "negatives_observable",

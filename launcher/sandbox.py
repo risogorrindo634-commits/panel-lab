@@ -53,7 +53,11 @@ class Sandbox:
             for name in ("davinci" + slot, "davinci_manager", "devmm_svm", "hisi_hdc"):
                 node = str(Path(self.site["dev"]) / name)
                 args.extend(["--dev-bind", node, node])
-        for path in [*self.site["runtime"], root, *req.panels, req.recipe, req.model]:
+        # 03§1.1：只给经启动器核验的训练父链挂载初始化目录，推理仍只见本路模型。
+        init = getattr(req, "init", None)
+        if init is not None and (req.role != "train" or req.model is not None):
+            raise LaunchError("03§1.1：初始化仅适用于训练")
+        for path in [*self.site["runtime"], root, *req.panels, req.recipe, req.model, init]:
             if path is not None:
                 args.extend(["--ro-bind", str(path), str(path)])
         return [*args, "--bind", str(req.out), str(req.out), "--chdir", str(req.out), "--", *cmd]

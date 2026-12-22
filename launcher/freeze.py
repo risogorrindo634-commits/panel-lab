@@ -57,6 +57,9 @@ def _build(source, root, names, *, training_only=False):
             declared = read(plain(source["export"] / "catalog.json"))
             require(names == training_scope.validate_rows(scope, declared),
                     "01§8：冻结名称与实际训练范围不符")
+            if "transfer" in scope:
+                from launcher import transfer_jobs
+                return transfer_jobs.freeze(source["export"], root, declared, manifest_data)
             dataset = scope["dataset"]
             schedule = [("train", end, ()) for end in scope["train_ends"]]
         else:

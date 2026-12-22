@@ -22,12 +22,12 @@ def _charge(ctx, job, reservation, reply, settled, row):
             and settled and digest(settled) == digest(reply["log"]) == row["receipt"]
             and core.valid_signature(settled, core.read_key(ctx.key)), "03§4.2：缺少同一派发的签名结算")
     recipe = ctx.paths["state"] / "recipes" / (key + ".json")
-    require(settled["role"] == job["role"] == "train" and job["backend"] == "npu"
-            and settled["devices"] == 1 and settled["question_id"] == key
-            and settled["seed"] == job["seed"] and settled["task"] == ctx.training_scope["task"]
-            and file_hash(recipe) == settled["recipe_sha256"] and digest(read(recipe)) == job["recipe_sha256"]
-            and type(settled["exit_code"]) is int and type(row["exit_code"]) is int
-            and settled["exit_code"] == row["exit_code"], "03§4.2：训练身份、配方或退出状态不符")
+    if isinstance(ctx.training_scope, dict) and "transfer" in ctx.training_scope:
+        from launcher import transfer_jobs
+        transfer_jobs.verify(ctx, job, row, success=False)
+        require(settled["exit_code"] == row["exit_code"], "03§4：迁移退出码不一致")
+    else:
+        _training(ctx, job, settled, recipe, key, row)
     cost = number(row["cost"])
     seconds = number(reservation["seconds"], integer=True, minimum=1)
     require(0 < cost == number(settled["card_hours"]) <= reservation["reserve"] == (seconds + 1) / 3600
@@ -35,6 +35,16 @@ def _charge(ctx, job, reservation, reply, settled, row):
             and abs(number(settled["wall_seconds"]) - cost * 3600) <= .003,
             "03§4.2：设备数量、预留或耗时与结算不符")
     return cost
+
+
+def _training(ctx, job, settled, recipe, key, row):
+    from rsi.schema import digest, file_hash, read, require
+    require(settled["role"] == job["role"] == "train" and job["backend"] == "npu"
+            and settled["devices"] == 1 and settled["question_id"] == key
+            and settled["seed"] == job["seed"] and settled["task"] == ctx.training_scope["task"]
+            and file_hash(recipe) == settled["recipe_sha256"] and digest(read(recipe)) == job["recipe_sha256"]
+            and type(settled["exit_code"]) is int and type(row["exit_code"]) is int
+            and settled["exit_code"] == row["exit_code"], "03§4.2：训练身份、配方或退出状态不符")
 
 
 def _balance(ctx, book):
@@ -50,6 +60,8 @@ def _balance(ctx, book):
             and not any(p for base in (state, ctx.paths["inbox"]) for p in base.glob("round-*.json")),
             "03§4.2：仅允许训练内失败、无在途、无评测且未出结论的设备批次")
     pwm_training.check_book(ctx, book)
+    if "transfer" in book["proposal"]["goal"]:
+        ctx.pair = book["proposal"]["pair"]
     graph = book["graph"]
     registration = "register-" + graph["graph_sha256"]
     require(dispatch._message(ctx, registration) == dict(graph=graph, proposal=book["proposal"], budget=b)
@@ -58,7 +70,7 @@ def _balance(ctx, book):
     jobs = {j["fingerprint"]: j for j in graph["jobs"]}
     used, done, declined = book["used"], book["done"], book.get("declined", [])
     require(len(set(declined)) == len(declined) and set(declined) <= set(used)
-            and number(book["trials"], integer=True) == b["prior_trials"] + len(done)
+            and number(book["trials"], integer=True) == b["prior_trials"] + pwm_training.trial_count(book, set(done))
             and any(item["exit_code"] != 0 for item in done.values()), "03§4.2：撤销、失败或累计尝试不符")
     charges = {}
     # 正常竞争可能留下未胜出的启动意图。只清点原子链接成功的最终决定。

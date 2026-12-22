@@ -141,6 +141,14 @@ def continues(previous, current):
 
 def plan_family(plan):
     """按原登记核对任务、方法和对照。每批的实际数据与时点仍由目标、清单和任务图分别锁定。"""
+    if "transfer" in plan["goal"]:
+        from launcher import transfer_jobs
+        from panel_io import integrity
+        scope = {k: plan["goal"][k] for k in ("dataset", "route", "inputs_sha256", "task", "train_ends",
+                                             "evidence_sha256", "transfer")}
+        expected = transfer_jobs.proposal(integrity.repo_root(), scope)
+        _check(core.canonical(expected) == core.canonical(plan), "迁移研究身份或配方不符")
+        return expected["classes"]["parent_family"]
     goal, pair = plan["goal"], plan["pair"]
     # 00 §4、§5.3。研究身份仍由同一目标及 E、J 决定，工作量另按完整配方和代码复算。
     staged = history_training.profiles(plan)
@@ -191,7 +199,9 @@ def workload(plan):
 def job_hours(plan, seconds):
     """既有任务图格式保留本批最坏预留值，只用于核验计划，不是累计上限。"""
     _check(type(seconds) is int and 0 < seconds <= 7200, "周模型单次用时越界")
-    return len(plan["pair"]) * len(plan["goal"]["seeds"]) * (seconds+1) / 3600
+    nodes = len(plan["pair"]) * len(plan["goal"]["seeds"])
+    # 迁移验收每个任务另有一次独立推理，按同样时限预留，不计为训练。
+    return nodes * (2 if "transfer" in plan["goal"] else 1) * (seconds+1) / 3600
 
 
 def discover():
@@ -228,6 +238,8 @@ def release_pin(commit, release, catalog, plan, seconds):
     goal = plan["goal"]
     if goal["route"] == training_scope.PUBLIC:
         scope = {k: goal[k] for k in ("route", "task", "dataset", "evidence_sha256", "train_ends", "inputs_sha256")}
+        if "transfer" in goal:
+            scope["transfer"] = goal["transfer"]
         training_scope.validate_rows(scope, catalog)
         selected = catalog
     else:
