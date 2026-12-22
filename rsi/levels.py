@@ -68,12 +68,14 @@ def match(rows, axis, tolerance=0.):
                     or any(left.get(k) is None or left[k] != right.get(k) for k in keys)):
                 continue
             # 复用者只比较本路增量，另列共享来源。禁止把上游总成本计入接收方。
-            if axis != "parameters" and left["phase"] != right["phase"]:
+            shared = left.get("pretrain_job") and left["pretrain_job"] == right.get("pretrain_job")
+            measure = "finetune_updates" if axis == "updates" and shared else axis
+            if measure in ("updates", "card_hours") and left["phase"] != right["phase"]:
                 continue
-            x, y = number(left[axis]), number(right[axis])
+            x, y = number(left[measure]), number(right[measure])
             if x and y and isclose(x, y, rel_tol=tolerance):
                 pairs.append(dict(left=left["arm"], right=right["arm"], seed=left["seed"],
-                                  task=left["task"], axis=axis, values=[x,y]))
+                                  task=left["task"], axis=axis, measure=measure, values=[x,y]))
     return pairs
 
 
@@ -86,6 +88,54 @@ def scaling(history, axis, tolerance=0.):
             scope = digest([study["data"], row["task"], row["seed"], row["device"]])
             groups.setdefault(scope, []).append(dict(row, arm=record["evidence"]+"/"+row["arm"]))
     return [pair for rows in groups.values() for pair in match(rows, axis, tolerance)]
+
+
+def replication(program, plans, history):
+    """05 §3。L4 绑定各自独立编译的 L3 图。只查覆盖，不能签发、跨域接续或定案。"""
+    from rsi.research import design
+    entry, = [r for r in program["levels"] if r["plan"]["level"] == "L4"]
+    row = entry["plan"]
+    expected = {(dataset, anchor) for dataset in row["dataset"] for anchor in row["anchors"]}
+    require(digest(row) == entry["sha256"] and len(plans) == len(expected),
+            "05 §3：跨域预登记或子计划数量不符")
+    children, coverage = [], []
+    total = 0
+    reference = None
+    for plan in plans:
+        frozen = plan["frozen"]
+        doc, source = frozen["study"], frozen["source"]
+        design(doc)
+        data, limits = doc["data"], doc["resources"]
+        require(doc["level"] == "L3" and len(data["anchors"]) == 1
+                and data["tasks"] == row["tasks"] and doc["seeds"] == row["seeds"]
+                and doc["recipe"]["finetune"]["epochs"] == row["epochs"]
+                and limits["seconds"] <= row["seconds"] and digest(doc) == frozen["study_sha256"],
+                "05 §3：子计划级别、任务、轮次、种子或预算不符")
+        cell = data["dataset"], data["anchors"][0]
+        require(cell in expected, "05 §3：复验窗口未登记或重复")
+        expected.remove(cell)
+        mechanism = digest([source, doc["recipe"], doc["factor"], doc["ablation"], doc["feedback"]["metric"],
+                            doc.get("variants"), doc.get("matching")])
+        if reference is None:
+            reference = mechanism
+        require(mechanism == reference, "05 §3：复验实现、主比较或配方不一致")
+        total += limits["trials"]
+        children.append(dict(dataset=cell[0], anchor=cell[1], frozen=digest(frozen),
+                             study=digest(doc), resources=limits))
+        # 不能把多个输入来源拼成一次复验，也不从覆盖率推断迁移成功。
+        receipts = [r for r in history if digest(r["study"]) == digest(doc) and r["provenance"]
+                    and r["provenance"]["source"] == source]
+        require(len(receipts) <= 1, "05 §3：同一子计划有多份回执，须先核对来源")
+        record = receipts[0] if receipts else None
+        coverage.append(dict(dataset=cell[0], anchor=cell[1],
+                             evidence=record["evidence"] if record else None,
+                             provenance=record["provenance"] if record else None,
+                             complete=bool(record and record["tier"] and record["tier"]["consider_next"])))
+    require(not expected and total == row["trials"], "03 §4、05 §3：跨域任务或训练总预算不符")
+    children.sort(key=lambda c: (c["dataset"], c["anchor"]))
+    return dict(entry=entry, children=children, design=digest([entry["sha256"], children]),
+                coverage=coverage, complete=all(c["complete"] for c in coverage),
+                registrable=False, execution_authorized=False, promoted=False)
 
 
 def bind(program, study):

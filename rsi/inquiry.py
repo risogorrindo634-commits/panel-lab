@@ -11,7 +11,9 @@ def working(study, history):
     """只在同一批种子、同一人群和同范围内按最弱任务均值选择开发对照。"""
     candidates = defaultdict(list)
     for record in history:
-        if not record["tier"]["consider_next"] or record["study"]["seeds"] != study["seeds"]:
+        if (not record["tier"]["consider_next"] or record["study"]["seeds"] != study["seeds"]
+                or not record["primary"]["supported"]
+                or record["primary"]["metric"] != study["feedback"]["metric"]):
             continue
         if any(
             f["val_auc"]["direction"] != "positive" or f["val_ap"]["direction"] != "positive"
@@ -75,6 +77,8 @@ def agenda(history):
 def journal(cases, events):
     """逐条回放研究者的解释。旧记录不可被覆盖，复验必须引用另一份同机制回执。"""
     index = {c["key"]: dict(c) for c in cases}
+    # 缺陷属于原始回执。待复验和复核完成只改变线索状态，不能恢复旧回执。
+    excluded = set()
     trace = []
     for event in events:
         fields(event, "case previous action evidence explanation")
@@ -94,10 +98,13 @@ def journal(cases, events):
             "retest": ("reviewed", "defect"),
         }
         require(action in transitions.get(item["state"], ()), "04 §4：研究处置状态不符或越权定案")
+        if action == "defect":
+            excluded.add(item["evidence"])
         if action == "reviewed":
             require(
                 any(
                     r["evidence"] != item["evidence"]
+                    and r["evidence"] not in excluded
                     and r["evidence"] == event["evidence"]
                     and r["task"] == item["task"]
                     and r["factor"] == item["factor"]
@@ -113,7 +120,7 @@ def journal(cases, events):
             require(event["evidence"] == item["evidence"], "04 §4：处置与来源不符")
         item.update(state=action, explanation=event["explanation"])
         trace.append(dict(event=event, sha256=digest(event)))
-    return dict(cases=list(index.values()), trace=trace, registrable=False)
+    return dict(cases=list(index.values()), trace=trace, excluded=sorted(excluded), registrable=False)
 
 
 def discover(code, study, tried):

@@ -266,3 +266,22 @@ def test_routine_recipe_does_not_grant_permissions(tmp_path):
         save(path, bad, replace=True)
         with pytest.raises(Blocked):
             transfer_jobs._recipe(tmp_path)
+
+
+def test_last_epoch_precision(tmp_path):
+    """04 §4。非六位小数在迁移报告中必须无损，普通周窗仍用原格式。"""
+    from model.loop import EpochMetrics
+    from panel_io.meta import PanelMeta
+    from train import _epoch_rows
+
+    ctx, _ = prepare(tmp_path)
+    meta = PanelMeta.load(ctx.paths["views"] / "W11/drop_50/train", allow_view=True)
+    first = EpochMetrics(1, 1., 1., 8, val_auc=1 / 3, val_ap=2 / 7)
+    last = EpochMetrics(2, 1., 1., 8, val_auc=2 / 3, val_ap=0.5821428571428571)
+    standard = [first.to_json(), last.to_json()]
+    assert standard[-1]["val_ap"] != last.val_ap
+    values = _epoch_rows([first, last], meta)
+    assert values == [standard[0], dict(standard[-1], val_auc=last.val_auc, val_ap=last.val_ap)]
+    ordinary = SimpleNamespace(contract_version=meta.contract_version, dataset=meta.dataset, anchor="weekly")
+    assert _epoch_rows([first, last], ordinary) == standard
+    assert _epoch_rows([EpochMetrics(1, 1., 1., 8)], meta)[0]["val_ap"] is None
