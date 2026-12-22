@@ -51,8 +51,10 @@ def design(doc):
             levels.match([],doc["matching"]["axis"],doc["matching"]["tolerance"])
         require(digest(doc["registration"]) == digest(registration(doc)), "04 §4：登记后研究条件或配方变化")
     seconds = number(resources["seconds"], minimum=1, integer=True)
+    # 03 §4：每条训练链同一时刻至多有一个就绪节点，执行端再按设备授权取小。
+    require(number(resources["cards"], integer=True, minimum=1) <= (n if current else 1),
+            "03 §4：v1 仅限单卡，v2 并发上限不能超过训练链数")
     require(seconds <= 7200 and number(resources["trials"], integer=True) == n
-            and number(resources["cards"], integer=True) == 1
             and number(resources["card_hours"]) >= 2*n*(seconds+1)/3600,
             "03 §4：未覆盖全部训练、推理与匹配对照的最坏预留")
     base = doc["recipe"]
@@ -100,7 +102,7 @@ def registration(doc):
     return dict(plan=row, sha256=digest(row), design=digest({k:v for k,v in doc.items() if k != "registration"}))
 
 
-def register(doc, variants=()):
+def register(doc, variants=(), *, cards=None):
     """派生待预检的 v2 研究草案。重新列出所需预算，不修改原件、审批或已登记图。"""
     from copy import deepcopy
     from math import ceil
@@ -111,6 +113,8 @@ def register(doc, variants=()):
                 "03 §4：同源微调缺独立分段卡时，请按微调步数匹配")
     count = trial_count(draft)
     limits = draft["resources"]
+    if cards is not None:
+        limits["cards"] = cards
     limits.update(trials=count, card_hours=ceil(2*count*(limits["seconds"]+1)/3600))
     draft["registration"] = registration(draft)
     design(draft)
@@ -216,16 +220,18 @@ def main():
     for key in ("code", "plan", "out"):
         parser.add_argument("--"+key, type=Path, required=True)
     parser.add_argument("--register", action="store_true", help="以当前计划生成新的 v2 草案")
+    parser.add_argument("--cards", type=int, help="新登记的 v2 图最大并发卡数，省略时保留原值")
     parser.add_argument("--variants", type=Path)
     parser.add_argument("--match", choices=("parameters","updates","card_hours"))
     parser.add_argument("--tolerance", type=float, default=0.)
     args = parser.parse_args()
+    require(args.cards is None or args.register, "04 §4：改变并发上限须显式重新登记")
     doc = read(args.plan)
     if args.register:
         variants = read(args.variants)["variants"] if args.variants else doc.get("variants", [])
         if args.match:
             doc = dict(doc, matching=dict(axis=args.match,tolerance=args.tolerance))
-        doc = register(doc, variants)
+        doc = register(doc, variants, cards=args.cards)
     require(not ((args.variants or args.match) and not args.register) and (not args.tolerance or args.match),
             "04 §4：新接收任务和规模约束须显式重新登记")
     plan = compile_plan(args.code.resolve(), doc)

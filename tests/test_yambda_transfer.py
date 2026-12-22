@@ -134,7 +134,10 @@ def export(tmp_path, request, monkeypatch):
     if getattr(request, "param", False):
         from launcher import research_plan
         from rsi import research
-        frozen = research.compile_plan(ROOT, read(ROOT/"doc/algorithms/multiscale-study.json"))["frozen"]
+        study = read(ROOT/"doc/algorithms/multiscale-study.json")
+        if type(request.param) is int:
+            study = research.register(study, cards=request.param)
+        frozen = research.compile_plan(ROOT, study)["frozen"]
         monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
         monkeypatch.setattr(research_plan, "measurements", lambda *args: {})
     else:
@@ -147,7 +150,8 @@ def export(tmp_path, request, monkeypatch):
                            options=dict(code=ROOT, round_id="handoff", max_card_hours=12))
 
 
-@pytest.mark.parametrize("export,fail", [(False, False), (False, True), (True, False), (True, True)], indirect=["export"])
+@pytest.mark.parametrize("export,fail", [(False, False), (False, True), (True, False), (True, True),
+                                          (2, False), (9, False)], indirect=["export"])
 def test_metering(nodes, tmp_path, monkeypatch, fail, export):
     cpu = nodes[0]
     prior = _record()
@@ -173,7 +177,12 @@ def test_metering(nodes, tmp_path, monkeypatch, fail, export):
     with campaign.ledger(cpu, single=True) as (book, commit):
         commit()
         total = len(cpu.tune["jobs"])
-        for count in ([1]*total if total == 18 else (1, 3, 2)):
+        cap = book["proposal"]["goal"].get("resources", {}).get("cards", 16)
+        waves = []
+        while len(cpu.logs) < total:
+            ready = sum(job["fingerprint"] not in cpu.logs and
+                        (not job["model"] or job["model"] in cpu.logs) for job in cpu.tune["jobs"])
+            count = min(cap, ready, len(nodes)-1)
             for node in nodes:
                 node.ticket = dispatch._ready(node)
             dispatch._tick(cpu, book, commit)
@@ -183,10 +192,17 @@ def test_metering(nodes, tmp_path, monkeypatch, fail, export):
                 if grant:
                     dispatch._execute(node, node.ticket, grant)
                     sent += 1
-            assert sent == count
+            assert sent == count > 0
+            waves.append(sent)
             if fail:
                 break
         dispatch._tick(cpu, book, commit)
+        if not fail:
+            if total == 6:
+                assert waves == [1, 3, 2]
+            else:
+                # 两个独立预训练源和三个随机初始化对照先发，接收方等来源结算。
+                assert waves[0] == min(cap, 5) and sum(waves) == 18
         assert book["trials"] == batch["budget"]["prior_trials"] + (1 if fail else total//2)
         assert not book["pending"] and not book["queries"]
         assert book["hours"] == pytest.approx(batch["budget"]["prior_card_hours"] + (.01 if fail else total*.01))
