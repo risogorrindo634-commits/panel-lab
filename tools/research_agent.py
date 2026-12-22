@@ -14,10 +14,15 @@ def context(code, study, history, reference=None, events=()):
     previous = library[-1]
     goal = research_records._proposal(code, previous["key"])["goal"]
     scope = study["data"]
-    eligible = strategies.comparable(code,study,history,reference)
-    cases = inquiry.journal(inquiry.agenda(eligible),events)
-    invalid = {c["evidence"] for c in cases["cases"] if c["state"] == "defect"}
-    valid = [r for r in eligible if r["evidence"] not in invalid]
+    # 处置先于范围选择。跨窗复核不改变同窗统计、预算、候选生成的资格。
+    cases = inquiry.journal(inquiry.agenda(history), events)
+    clean = [r for r in history if r["evidence"] not in cases["excluded"]]
+    valid = strategies.comparable(code, study, clean, reference)
+    source = guard.code_digest(code)
+    windows = [r for r in clean if r.get("provenance") and r["provenance"]["source"] == source
+               and r["study"]["recipe"]["algorithm"] == study["recipe"]["algorithm"]
+               and experience.window_scope(r["study"]["data"]) == experience.window_scope(scope)
+               and (r["study"]["data"] != scope or r in valid)]
     best = inquiry.working(study,valid)
     tried = sorted({r["study"]["factor"] for r in valid if r["study"]["data"] == scope
                     and r["study"]["recipe"]["algorithm"] == study["recipe"]["algorithm"]})
@@ -50,7 +55,7 @@ def context(code, study, history, reference=None, events=()):
                 counterexamples=[r["key"] for r in local if r["outcome"] == "exclude"],
                 explored=tried, unexplored=sorted(set(study["search"])-set(tried)),
                 matched={k:levels.scaling(valid, k) for k in ("parameters", "updates", "card_hours")},
-                feedback=history, windows=experience.across_windows(valid),
+                feedback=history, windows=experience.across_windows(windows),
                 capabilities=native_windows.discover(code), execution_authorized=False, registrable=False)
 
 
@@ -73,16 +78,20 @@ def main():
     parser.add_argument("--scale-by", choices=("parameters","updates","card_hours"))
     parser.add_argument("--tolerance", type=float, default=0.)
     parser.add_argument("--levels", type=Path)
+    parser.add_argument("--replica", type=Path, action="append", default=[],
+                        help="05 §3：与主研究共同绑定 L4 的单窗 L3 子计划，可重复指定")
     parser.add_argument("--strategy", choices=strategies.STRATEGIES, default="adaptive")
     parser.add_argument("--limit", type=int, default=8)
     args = parser.parse_args()
+    require(not args.replica or args.levels, "05 §3：跨域复验需要完整分级预登记")
     code, doc = guard.SOURCE, read(args.study)
     history = [experience.load(folder) for folder in args.feedback]
     events = read(args.journal)["events"] if args.journal else []
     result = context(code,doc,history,args.reference,events)
     result["plan"] = research.compile_plan(code, doc)
     valid = [r for r in history if r["evidence"] in result["usable"]]
-    active = [c["factor"] for c in result["journal"]["cases"] if c["state"] in ("open","retest")
+    active = [c["factor"] for c in result["journal"]["cases"] if c["evidence"] in result["usable"]
+              and c["state"] in ("open","retest")
               and c["result"] in ("retain","disputed","counterexample")]
     space = inquiry.extend(code,doc,result["explored"], history=valid) if args.discover else doc
     require(args.scale_by or args.tolerance == 0, "04 §4：须登记匹配尺度")
@@ -97,7 +106,12 @@ def main():
         result["analysis"] = note(read(args.note), history)
     if args.levels:
         result["preregistration"] = levels.register(read(args.levels)["levels"])
-        result["bound"] = levels.bind(result["preregistration"],doc)
+        if args.replica:
+            plans = [result["plan"]] + [research.compile_plan(code, read(path)) for path in args.replica]
+            clean = [r for r in history if r["evidence"] not in result["journal"]["excluded"]]
+            result["bound"] = levels.replication(result["preregistration"], plans, clean)
+        else:
+            result["bound"] = levels.bind(result["preregistration"], doc)
     save(args.out/"context.json", result)
 
 

@@ -105,6 +105,10 @@ def register(doc, variants=()):
     from copy import deepcopy
     from math import ceil
     draft = deepcopy(dict(doc, schema=V2, variants=list(variants),matching=doc.get("matching")))
+    # 03 §4。首任务的签名卡时含预训练，不能用自报微调秒数拆账。旧冻结图仍可复算。
+    if draft["factor"].startswith("finetune.") and isinstance(draft["matching"], dict):
+        require(draft["matching"].get("axis") != "card_hours",
+                "03 §4：同源微调缺独立分段卡时，请按微调步数匹配")
     count = trial_count(draft)
     limits = draft["resources"]
     limits.update(trials=count, card_hours=ceil(2*count*(limits["seconds"]+1)/3600))
