@@ -79,6 +79,7 @@ def test_first_session_needs_only_the_workspace(lab):
     # 仓库里已采纳的研究可能早已交给执行端，空记忆不能推断它没有提交。
     assert brief["state"] == "adopted" and brief["rounds"] == 0
     assert read(lab.root/"study.json") == read(ROOT/"recipes"/"next_transfer.json")["study"]
+    assert "--archive" in brief["command"] and not brief["warnings"]
     assert lab.follow(brief)["status"] == "await_feedback"
     again = lab.session()
     assert again["rounds"] == 1 and "--study" not in again["command"] and "--archive" not in again["command"]
@@ -98,7 +99,8 @@ def test_generated_candidate_is_not_waiting_for_results(lab, tmp_path):
 
     frozen = read(lab.root/"rounds"/"0002"/"next"/"next_transfer.json")
     # 写进当前冻结件或按研究摘要预装，都只说明进了代码树。
-    for number, name in enumerate(("next_transfer.json", f"research_{first['recipient']}.json")):
+    names = ("next_transfer.json", research.recipe_name(frozen), research.recipe_name(frozen, distinct=True))
+    for number, name in enumerate(names):
         code = site(tmp_path/str(number))
         save(code/"recipes"/name, frozen, replace=True)
         adopted = lab.session(code)
@@ -138,6 +140,65 @@ def test_service_receipts_show_running_and_stopped_batches(lab):
     # 修正后重新采纳，旧批的中止不再盖住新一次的状态。
     lab.record("adopted")
     assert lab.session()["state"] == "generated"
+
+
+def test_stop_after_adoption_is_not_masked(lab, tmp_path):
+    opening(lab)
+    candidate = lab.session()["study"]["sha256"]
+    # 采纳后提交，会话中断，没来得及记 submitted。服务签收后又中止。
+    lab.record("adopted")
+    batch = lab.archive/"2"
+    save(batch/"research-accepted.json", dict(study=candidate))
+    save(batch/"research-stopped.json", dict(reason="合成中止"))
+    assert lab.session()["state"] == "failed"
+    # 回传读不到时写下的采纳，分不清与中止的先后，只能提示核实。
+    lab.archive.rename(tmp_path/"away")
+    lab.record("adopted")
+    (tmp_path/"away").rename(lab.archive)
+    assert lab.session()["state"] == "unknown"
+    lab.record("developing")
+    assert lab.session()["state"] == "unknown"
+
+
+def test_station_order_is_not_overridden_by_a_returned_file(lab):
+    opening(lab)
+    study = read(lab.root/"rounds"/"0002"/"next"/"study.json")
+    batch = lab.archive/"2"
+    save(batch/"research-accepted.json", dict(study=digest(study)))
+    save(batch/"round-1.json", observation(study, raw_event=True))
+    # 站点批次有回传而没清账时仍未结清。
+    brief = lab.session()
+    row, = [r for r in brief["batches"] if r["path"] == str(batch)]
+    assert brief["state"] == "completed" and row["await_closing"]
+    assert any("清账" in w for w in brief["warnings"])
+    # 中止件优先于回传件，与站点账本的次序一致。
+    save(batch/"research-stopped.json", dict(reason="合成中止"))
+    brief = lab.session()
+    row, = [r for r in brief["batches"] if r["path"] == str(batch)]
+    assert brief["state"] == "failed" and row["state"] == "stopped" and row["returned"]
+    assert any("中止" in w for w in brief["warnings"])
+
+
+def test_station_closing_without_return_fails_closed(lab):
+    opening(lab)
+    batch = lab.archive/"2"
+    save(batch/"research-accepted.json", dict(study=lab.session()["study"]["sha256"]))
+    save(batch/("closing-"+"0"*64+".json"), dict(closed=True))
+    brief = lab.session()
+    assert brief["state"] == "evidence_unverifiable" and "command" not in brief
+
+
+@pytest.mark.parametrize("fault", ["missing", "writable", "projection"])
+def test_first_configured_archive_is_verified(lab, monkeypatch, fault):
+    # 记忆里还没有任何归档，工作区登记的根目录也须先经恢复流程核验。
+    if fault == "missing":
+        lab.archive.rmdir()
+    elif fault == "writable":
+        monkeypatch.undo()
+    else:
+        save(lab.archive/"1"/"feedback.json", {})
+    brief = workspace.brief(lab.root, ROOT)
+    assert brief["state"] == "evidence_unverifiable" and "command" not in brief
 
 
 def test_new_proposal_does_not_hide_a_submitted_study(lab):
@@ -206,7 +267,8 @@ def test_exhausted_space_then_unfinished_development(lab, tmp_path, monkeypatch)
     assert resumed["code"]["changed_since_last_round"] and resumed["warnings"]
 
 
-def test_remembered_reference_is_rechecked(lab):
+def two_inputs(lab):
+    """同一研究在两组输入版本上各有一份回执。"""
     study = research.register(DURATION, DURATION["variants"], cards=2)
     lab.session()
     save(lab.root/"study.json", study, replace=True)
@@ -218,6 +280,11 @@ def test_remembered_reference_is_rechecked(lab):
         save(lab.archive/str(n)/"round-1.json", event)
     # 两组输入版本并存而未指定对照时，实验并不是还没回来。
     assert lab.follow(lab.session())["status"] == "receipt_not_comparable"
+    return study, evidence
+
+
+def test_remembered_reference_is_rechecked(lab):
+    study, evidence = two_inputs(lab)
     stuck = lab.session()
     assert stuck["state"] == "not_comparable" and "--reference" not in stuck["command"]
     assert any("指定 --reference" in n for n in stuck["command_notes"])
@@ -232,12 +299,51 @@ def test_remembered_reference_is_rechecked(lab):
     assert inherited[inherited.index("--reference")+1] == evidence[0]
 
 
+@pytest.mark.parametrize("arguments", [
+    ["--reference="+"0"*64],
+    ["--reference", "1"*64, "--reference="+"0"*64],
+])
+def test_equals_form_is_rechecked_too(lab, arguments):
+    two_inputs(lab)
+    lab.record("analyzing", arguments=arguments)
+    brief = lab.session()
+    assert not any("0"*64 in part or "1"*64 in part for part in brief["command"])
+    assert any("指定 --reference" in n for n in brief["command_notes"])
+
+
+def test_resubmission_is_not_hidden_by_an_old_receipt(lab):
+    two_inputs(lab)
+    assert lab.session()["state"] == "not_comparable"
+    batch = lab.archive/"9"
+    lab.record("submitted", batch=batch)
+    brief = lab.session()
+    assert brief["state"] == "submitted" and [b["batch"] for b in brief["in_flight"]] == [str(batch)]
+    # 之后的采纳记录盖不住还没结束的批次。
+    lab.record("adopted")
+    assert lab.session()["state"] == "submitted"
+    lab.record("failed")
+    brief = lab.session()
+    assert brief["state"] == "not_comparable" and not brief["in_flight"]
+    # 查明失败后接着开发，状态不再停在旧结论上。
+    lab.record("developing")
+    assert lab.session()["state"] == "developing"
+
+
+def test_stale_draft_is_reported(lab):
+    lab.session()
+    save(lab.root/"study.json", dict(read(lab.root/"study.json"), seeds=[99]), replace=True)
+    brief = lab.session()
+    assert "--study" in brief["command"] and any("study.json" in w for w in brief["warnings"])
+    assert read(lab.root/"study.json")["seeds"] == [99]
+
+
 @pytest.mark.parametrize("change, match", [
     (dict(stage="completed"), "独立回传件"),
     (dict(intent=" "), "研究意图"),
     (dict(arguments=["--out", "x"]), "研究参数"),
     (dict(arguments=["--arch=x"]), "研究参数"),
     (dict(arguments=["local"]), "研究参数"),
+    (dict(stage="submitted"), "--batch"),
 ])
 def test_progress_cannot_claim_results_or_redirect_output(lab, change, match):
     options = dict(stage="analyzing", intent="意图", next_action="下一步")

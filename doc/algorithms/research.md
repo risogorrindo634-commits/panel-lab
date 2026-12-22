@@ -14,7 +14,7 @@ runs/research/          固定位置，被 git 忽略
   memory/               研究轮次的追加记忆页
   progress/             交接记录页，只说明做到哪一步
   rounds/NNNN/          各轮输出 context.json、handoff.json 和 next/
-  study.json            尚无记忆时的首题草案
+  study.json            尚无记忆时的首题草案。与当前题目不一致时简报给出警告
 ```
 
 站点部署的宿主按[站点指南](station.md)运行，使用它自己的研究索引。工作区的 `memory/` 是研究智能体的索引，两者不要共用。
@@ -44,20 +44,20 @@ python3 -m rsi.workspace runs/research --archive "$inbox"
 | `empty` | 没有记忆，也没有采纳的研究 | 从研究计划和公开结果提出首题 |
 | `developing` | 有未完成的开发 | 按 `checkpoint` 与未提交改动续做 |
 | `generated` | 候选已生成，未采纳、未提交 | 复核后决定是否采纳。没有实验可等 |
-| `adopted` | 已写进代码树（当前冻结件或预装配方），没有提交记录 | 向执行端核实，确认未提交后才提交 |
-| `submitted` | 记为已提交或服务已签收，没有回传件 | 核实在跑、失败还是未受理，期间做不依赖结果的分析或开发 |
-| `unknown` | 有归属不明的未结批次 | 先查清归属 |
+| `adopted` | 已写进代码树（当前冻结件或已安装配方，按完整研究摘要查找），没有提交记录 | 向执行端核实，确认未提交后才提交 |
+| `submitted` | 本题有记为已提交或服务已签收、尚无结果的批次 | 核实在跑、失败还是未受理，期间做不依赖结果的分析或开发 |
+| `unknown` | 有归属不明的未结批次，或中止与采纳记录的先后说不清 | 先向执行端查清 |
 | `completed` | 回传件已到、未分析 | 运行 `command` |
 | `analyzed` | 本题回执已分析 | 按 `decision` 继续 |
 | `needs_hypothesis` | 搜索空间耗尽 | 分析停滞和反例，提新假设 |
 | `stop`、`hold` | 预登记停止，或证据不全 | 换题，或补证 |
 | `not_comparable` | 有本题回执，但版本、输入或对照组不可比 | 指定 `--reference`，或回到生成版本复核 |
-| `failed`、`abandoned` | 本题无结果或已放弃 | 查明原因后重新登记，或选下一题 |
+| `failed`、`abandoned` | 本题无结果、被服务中止或已放弃 | 查明原因后重新登记，或选下一题 |
 | `basis_defective` | 当前题的回执有缺陷，由它提出的候选随之撤下 | 放弃原候选，复验当前题 |
 
-`completed` 只来自回传件。站点流程的 `research-accepted.json` 可以证明已受理，`research-stopped.json` 或空清账件可以证明本批结束而无结果。其余流程里，仅有清账件而没有 `round-1.json` 时，已记为提交的本题判为 `failed`。研究侧看不到执行端进程，"在跑"只能向执行端核实。
+`completed` 只来自回传件。批次判定次序与站点账本一致：`research-stopped.json` 优先于回传件，被中止批次的回执不算完成，也不作工作对照。站点批次有回传而没有清账时仍列在 `batches` 中并标 `await_closing`。简报只读研究归属和判定次序，签收、清账与回传的内容对账仍由 `research_agent --series` 执行。其余流程里，仅有清账件而没有 `round-1.json` 时，已记为提交的批次判为 `failed`。研究侧看不到执行端进程，"在跑"只能向执行端核实。
 
-`in_flight` 列出当前题目之外、已提交或已签收而尚无结果的研究。新一轮提案换了候选，旧提交仍在这里，核实前不提交新训练。
+`in_flight` 按批次列出记过提交或服务已签收、尚无结果的研究。历史回执、后来的采纳记录和新一轮提案都盖不住它，要等回传到达，或记 `failed`、`abandoned`。服务已签收的批次不因自报失败而移除。列表非空时，核实前不提交新训练。
 
 `handoff.json` 的 `status` 中，`receipt_not_comparable` 表示回执存在但不计票，`basis_defective` 表示本题回执全部标了缺陷。
 
@@ -73,8 +73,8 @@ python3 -m rsi.workspace runs/research --archive "$inbox"
 | 时机 | `--stage` | 附加 |
 | --- | --- | --- |
 | 开始实现或改动算法，以及会话中断风险高时 | `developing` | 在 `--next` 写未完成项 |
-| 研究写进 `recipes/next_transfer.json` | `adopted` | |
-| 交给执行端后立即记 | `submitted` | `--batch` 指向该批投递目录 |
+| 研究写进 `recipes/next_transfer.json` | `adopted` | 记录时回传目录应可读，用来区分它与服务中止的先后 |
+| 交给执行端后立即记 | `submitted` | `--batch` 指向该批投递目录，必填 |
 | 执行端确认失败；决定不再做 | `failed`、`abandoned` | `--batch` |
 | 分析中途，选定工作对照或搜索参数 | `analyzing` | `--keep` 带给下一会话 |
 
@@ -88,7 +88,7 @@ python3 -m rsi.workspace runs/research --stage analyzing \
   --keep=--reference --keep="$evidence" --intent "用指定输入版本作对照" --next "运行研究轮次"
 ```
 
-交接参数取本题最近一次带 `--keep` 的记录。记住的 `--reference` 每次恢复都重新核验：回执仍在、未标缺陷、交付代码未变、同数据范围、同算法，否则丢弃。没有记录而同范围有多组输入版本时，从记忆页最近一次计票的回执继承；继承不到就在 `command_notes` 里提示指定。
+交接参数取本题最近一次带 `--keep` 的记录。记住的 `--reference` 每次恢复都重新核验：回执仍在、未标缺陷、所在批次未被中止、交付代码未变、同数据范围、同算法，否则丢弃。`--keep=--reference=<摘要>` 与分开写法一样处理。没有记录而同范围有多组输入版本时，从记忆页最近一次计票的回执继承；继承不到就在 `command_notes` 里提示指定。
 
 ### 开放式算法创新
 
