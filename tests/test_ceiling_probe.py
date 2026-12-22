@@ -1,6 +1,11 @@
-"""零训练上界探针与新任务准入闸门的反例（04 §4、06 §1#1、01 §8 规则 2）。"""
+"""零训练信息探针的反例（04 §4、01 §8 规则 2）。
+
+探针只测信息源的预测力，不是闸门、不是理论上界、不计入阶段性目标：
+本文件最后三节就是这三条的反例。
+"""
 
 import ast
+import inspect
 import json
 from pathlib import Path
 import subprocess
@@ -16,7 +21,7 @@ from panel_io.hashing import keep_fraction
 from panel_io.reader import UserFilter
 from panel_io.repertoire import EXTRA
 from panel_io.tables import canonical_user_digest
-from rsi import ceiling, priors, schema
+from rsi import ceiling, cli, plan, priors, propose, schema
 from tools import ceiling_probe
 
 from tests.test_m9_round import POLICY, _call, checkout  # noqa: F401
@@ -49,9 +54,13 @@ def _panel(*, n=600, seed=0, ratios=True, weekly=True):
             panel.labels[name] = _column(eligible, 16 * future < k * history)
             names.append((name, base["label_end"]))
     if weekly:
+        # 与生产一致：partial_07_k 和 ratio_k 用同一个 1/16 网格，只把分子换成首周计数
+        # （adapters/ordinal.py 的 16*f < k*h、tests/test_first_week_risk.py 的首周列）。
+        # 换成别的倍数会破坏 model/repertoire_layout.check_week_order 依赖的嵌套关系
+        # （F7 ≤ F28，所以 ratio_k 为真时同一个 k 的首周列必为真），探针测到的就不是生产里的那个量。
         for k in range(1, 9):
             name = f"partial_07_{k:02}"
-            panel.labels[name] = _column(eligible, 64 * first_week < k * history)
+            panel.labels[name] = _column(eligible, 16 * first_week < k * history)
             names.append((name, base["label_start"]))
     for name, end in names:
         task = json.loads(json.dumps(base))
@@ -103,8 +112,8 @@ def _report(panel, tmp_path, source="ratio", auc=0.62):
 def test_probe_reports_bound_baseline_and_headroom(tmp_path):
     report = _report(_panel(), tmp_path)
     assert report["status"] == "probed"
-    assert report["upper_bound"]["auc"] > 0.95 and report["baseline"]["auc"] == 0.62
-    assert report["headroom_auc"] == pytest.approx(report["upper_bound"]["auc"] - 0.62)
+    assert report["source_auc"]["auc"] > 0.95 and report["baseline"]["auc"] == 0.62
+    assert report["headroom_auc"] == pytest.approx(report["source_auc"]["auc"] - 0.62)
     assert report["noise_floor"] == priors.NOISE_FLOOR and report["exceeds_noise_floor"] is True
     assert report["registrable"] is False and report["probe_as_score"] is True
     assert {r["reads"] for r in report["data_usage"]} == {
@@ -118,9 +127,9 @@ def test_same_window_source_is_flagged_as_uninformative(tmp_path):
     full = _report(panel, tmp_path, source="ratio")
     partial = _report(panel, tmp_path, source="partial_07")
     assert full["source_covers_label_window"] is True and ceiling.SAME_WINDOW in full["warnings"]
-    assert full["upper_bound"]["auc"] > 0.98
+    assert full["source_auc"]["auc"] > 0.98
     assert partial["source_covers_label_window"] is False and ceiling.SAME_WINDOW not in partial["warnings"]
-    assert 0.5 < partial["upper_bound"]["auc"] < full["upper_bound"]["auc"]
+    assert 0.5 < partial["source_auc"]["auc"] < full["source_auc"]["auc"]
 
 
 def test_without_baseline_nothing_is_claimed():
@@ -144,7 +153,7 @@ def test_missing_ordinal_columns_is_reported_not_faked():
     ledger, meta = _ledger(_panel(ratios=False, weekly=False))
     report = ceiling.probe(ledger, meta, task=MAIN, source="ratio")
     assert report["status"] == "unsupported" and ceiling.UNSUPPORTED in report["reason"]
-    assert "upper_bound" not in report and ledger.to_json() == []
+    assert "source_auc" not in report and ledger.to_json() == []
 
 
 # ------------------------------------------------- 红线：只读 train 内的留出
@@ -222,14 +231,26 @@ def test_report_that_claims_registrable_is_refused(tmp_path):
     report = _report(_panel(), tmp_path)
     for change in ({"registrable": True}, {"probe_as_score": False}, {"registrable": None}):
         bad = {**report, **change}
-        with pytest.raises(schema.Blocked, match="registrable=false"):
-            ceiling.validate_report(bad)
-        with pytest.raises(schema.Blocked):
-            ceiling.admit("new_task", bad, ["synth/A00"])
+        for call in (ceiling.validate_report, ceiling.readout, lambda r: ceiling.comparable(r, report)):
+            with pytest.raises(schema.Blocked, match="registrable=false"):
+                call(bad)
 
 
 TRAINING_PATHS = ("train.py", "predict.py", "model", "gbdt")
 PROBE_MODULES = {"rsi.ceiling", "tools.ceiling_probe"}
+
+
+def _imported(source: str) -> list[str]:
+    """源文件里出现的模块名。含字符串常量，动态导入也算。"""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            found += [f"{node.module or ''}.{a.name}" for a in node.names] + [node.module or ""]
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            found.append(node.value)
+    return found
 
 
 def _probe_imports(source: str) -> list[str]:
@@ -283,7 +304,11 @@ def test_tool_writes_only_a_ceiling_artifact_and_never_trains(tmp_path):
     done = subprocess.run(argv, cwd=REPO, capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, done.stderr
     summary = json.loads(done.stdout)
-    assert summary["exceeds_noise_floor"] is True and summary["registrable"] is False
+    assert summary["headroom_auc"] > 0.3 and summary["registrable"] is False
+    # 命令行打印的就是 readout：三个限定标志必须在里面，别让人只看见一个大数。
+    assert summary["counts_toward_goals"] is False and summary["prediction_time_available"] is False
+    assert summary["diagnostic_only"] is True and "同留出人群" in summary["scope"]
+    assert ceiling.NOT_A_BOUND in done.stderr and ceiling.FUTURE in done.stderr
     assert ceiling.SAME_WINDOW in done.stderr
     assert [p.name for p in out.iterdir()] == ["ceiling-drop_50-ratio.json"]
     assert not list(tmp_path.rglob("*.safetensors"))
@@ -303,53 +328,88 @@ def test_tool_refuses_to_mix_with_other_files(tmp_path):
         ceiling_probe._output(tmp_path.resolve() / "panel" / "out", tmp_path.resolve() / "panel", MAIN, "ratio")
 
 
-# ------------------------------------------------- 闸门
+# ------------------------------------------------- 没有闸门：探针不拦任何研究
 
 
-def _probed(bound, baseline, **change):
-    report = dict(schema_version=ceiling.SCHEMA, status="probed", registrable=False, probe_as_score=True,
-                  task="new_task", panel="synth/A00", upper_bound=dict(auc=bound),
-                  baseline=None if baseline is None else dict(auc=baseline))
-    report.update(change)
-    return report
+def test_probe_has_no_admission_entry_point():
+    """方案一：取消强制准入。探针模块不再提供任何准入函数，排队路径也不再引用它。"""
+    assert not hasattr(ceiling, "admit") and not hasattr(ceiling, "ESTABLISHED_TASKS")
+    assert not hasattr(propose, "admit")
+    assert "probe" not in inspect.signature(plan.prepare).parameters
+    assert "ceiling" not in {n.split(".")[0] for f in (REPO / "rsi" / "propose.py",
+                                                      REPO / "rsi" / "plan.py", REPO / "rsi" / "cli.py")
+                             for n in _imported(f.read_text(encoding="utf-8"))}
+    assert "--probe" not in cli.parser().format_help()
 
 
-def test_established_tasks_are_not_gated():
-    for task in ceiling.ESTABLISHED_TASKS:
-        ceiling.admit(task, None, ["synth/A00"])
-
-
-@pytest.mark.parametrize("report,reason", [
-    (None, "没有零训练上界探针报告"),
-    (_probed(0.80, 0.80 - priors.NOISE_FLOOR), "不超过噪声地板"),
-    (_probed(0.70, 0.75), "不超过噪声地板"),
-    (_probed(0.9, None), "缺同批强树基线"),
-    (_probed(0.9, 0.6, status="unsupported", reason=ceiling.UNSUPPORTED), ceiling.UNSUPPORTED),
-    (_probed(0.9, 0.6, task="other"), "别的任务"),
-    (_probed(0.9, 0.6, panel="yambda_5b/A00"), "别的数据集"),
-])
-def test_new_task_is_refused_with_the_failing_condition(report, reason):
-    with pytest.raises(schema.Blocked, match=reason) as exc:
-        ceiling.admit("new_task", report, ["synth/A00"])
-    assert exc.value.code == "POLICY_BLOCKED"
-
-
-def test_new_task_with_room_above_the_floor_is_admitted():
-    ceiling.admit("new_task", _probed(0.80, 0.80 - priors.NOISE_FLOOR - 0.001), ["synth/A00"])
-
-
-def test_queue_entry_refuses_a_new_task_without_probe(checkout, capsys, monkeypatch, tmp_path):
-    """真实排队路径：churn 一旦被当作新任务，没有探针报告就排不进队列。"""
+def test_queue_entry_accepts_a_task_without_any_probe(checkout, capsys):
+    """真实排队路径：一份探针报告都没有，研究照常排队。这是取消闸门后最该守住的一条。"""
     pytest.importorskip("torch")
-    monkeypatch.setattr(ceiling, "ESTABLISHED_TASKS", ())
     records = checkout.parent / "records"
-    refused = _call(capsys, checkout, "round", "--dry-run", expected=2)
-    assert refused["code"] == "POLICY_BLOCKED"
+    planned = _call(capsys, checkout, "round", "--dry-run")
+    assert planned["status"] == "planned"
     rows = [json.loads(x) for x in (records / "events.jsonl").read_bytes().splitlines()]
-    assert not [r for r in rows if r["event"] == "plan"] and rows[-1]["event"] == "rejected"
-
-    report = tmp_path.resolve() / "ceiling-churn-ratio.json"
-    schema.save(report, _probed(0.9, 0.6, task="churn"))
-    accepted = _call(capsys, checkout, "round", "--dry-run", "--probe", str(report))
-    assert accepted["status"] == "planned"
+    assert [r["event"] for r in rows if r["event"] in ("plan", "rejected")] == ["plan"]
     assert schema.read(POLICY)["task"] == "churn"
+
+
+def test_unsupported_or_baseline_free_probe_blocks_nothing(tmp_path):
+    """缺细档列、缺强树基线都只是报告里的一行，不影响任何排队、提案或训练。"""
+    ledger, meta = _ledger(_panel(ratios=False, weekly=False))
+    bare = ceiling.probe(ledger, meta, task=MAIN, source="ratio")
+    assert bare["status"] == "unsupported" and ceiling.readout(bare)["source_auc"] is None
+    ledger, meta = _ledger(_panel())
+    no_tree = ceiling.probe(ledger, meta, task=MAIN, source="ratio")
+    row = ceiling.readout(no_tree)
+    assert row["baseline_auc"] is None and row["headroom_auc"] is None
+    assert any("不能和任何基线相减" in w for w in row["warnings"])
+
+
+def test_probe_never_counts_toward_goals(tmp_path):
+    """方案三：达成情况只认真实实验读数。探针报告自己就写明不计入。"""
+    report = _report(_panel(), tmp_path)
+    assert report["counts_toward_goals"] is False
+    assert ceiling.readout(report)["counts_toward_goals"] is False
+    assert ceiling.NOT_A_BOUND in report["warnings"]
+    assert "goals" not in report
+
+
+# ------------------------------------------------- 适用范围与未来信息
+
+
+def test_report_states_dataset_window_task_population_and_baseline(tmp_path):
+    panel = _panel()
+    report = _report(panel, tmp_path)
+    digest, n_val = _holdout(panel)
+    scope = report["scope"]
+    assert scope["dataset"] == "synth" and scope["task"] == MAIN and scope["source"] == "ratio"
+    assert scope["population"]["sha256"] == digest and scope["population"]["n_users"] == n_val
+    assert set(scope["window"]) == {"label_start", "label_end", "available_at"}
+    assert set(scope["source_windows"]) == set(report["columns"])
+    assert scope["baseline"]["seeds"] == [17] and scope["baseline"]["estimator"] == "lightgbm"
+
+
+@pytest.mark.parametrize("change", [
+    dict(task="other"), dict(panel="synth/A09"), dict(dataset="yambda_5b"),
+    dict(window=dict(label_start=9, label_end=12, available_at=12)),
+    dict(population=dict(purpose="val_split", n_users=1, sha256="0" * 64, note="换了人群")),
+    dict(baseline=None),
+])
+def test_reports_from_another_range_are_not_comparable(tmp_path, change):
+    """跨窗口、跨人群、跨基线的两份报告不能相减，comparable 必须说不。"""
+    report = _report(_panel(), tmp_path)
+    assert ceiling.comparable(report, report) is True
+    other = {**report, "scope": {**report["scope"], **change}}
+    assert ceiling.comparable(report, other) is False
+
+
+def test_future_information_sources_are_never_model_inputs(tmp_path):
+    """首周列不覆盖整个标签窗口，但它就在标签窗口里，预测时拿不到。两个标志分开记。"""
+    panel = _panel()
+    full = _report(panel, tmp_path, source="ratio")
+    partial = _report(panel, tmp_path, source="partial_07")
+    for report in (full, partial):
+        assert report["future_information"] is True
+        assert report["prediction_time_available"] is False
+        assert ceiling.FUTURE in report["warnings"]
+    assert partial["source_covers_label_window"] is False

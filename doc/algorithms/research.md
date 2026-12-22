@@ -271,9 +271,10 @@ python3 -m tools.research_agent --study "$study" --feedback "$inbox" \
 
 1. 核对 `feedback[].evidence`、配对种子、人群和费用。逐任务读 `findings` 的符号、均值、最差差值、离散度及 behavior_pairs。优先复核跨种子反向、跨窗波动及输入差异。没有独立重复时，离散度为零不能证明稳定。
 2. 查看 `retain_for_retest`。即使整网不及随机对照，去掉某组件后两项指标均变差，也应保留该组件复验线索。排查额外监督、计算量、数据变化或实现缺陷。换基线后重新做匹配消融。
-3. 用 `--note` 传入仅含 evidence、hypothesis、confounders、defects、next_test 五个非空字符串的 JSON。第一项须等于已核对的反馈摘要。归档 `context.json` 的 analysis 及摘要，状态只为 open。正式结论走原有独立复核和负责人验收，研究工具不自动定案。
-4. 选择 grid、random、local、adaptive 或 mutation。grid 枚举登记组合，random 对组合确定性打乱，local 只选单因素，mutation 组合两项变化。adaptive 优先结构和目标，轮换因素，再依据覆盖次数、同取值配对改善、波动和费用加权探索。排序不使用测试标签或原始训练损失。组合提案保留另一个因素作匹配消融，不能把二者共同收益归到一项上。
-5. 新搜索器实现 `policy(rows, rng)`，用 `strategies.propose(..., policies={"my_policy": policy}, strategy="my_policy")` 返回待选顺序。调用者仍须预检和冻结。组合超过 4096 时拆分问题。去重按完整配置，改变种子复验须另行登记。
+3. 看 `goals`（只读，不参与判定）。逐任务给三个维度的 ΔAUC：`random_init` 对同配置随机初始化、`transformer` 对预登记对照、`tree` 对同输入强树；再给当前达到的层级、离重点目标（G2，ΔAUC ≥ 0.004）的差距和下一步建议。强树那一维不在回传里，由分析方按同留出人群的树训练读数填入，没有就按未知处理，不据此排优先级。层级表、三档证据强度（初步观察 / 稳定复验 / 正式判定）和「低于目标仍保留组合」的口径见 [M9-START](../../M9-START.md#分层科研目标)。阶段性目标不改变正式评测、晋级和最终验收，也不是逐级晋级流程；达标一次只是初步观察，优先安排多种子、跨周期和必要的跨任务复验。
+4. 用 `--note` 传入仅含 evidence、hypothesis、confounders、defects、next_test 五个非空字符串的 JSON。第一项须等于已核对的反馈摘要。归档 `context.json` 的 analysis 及摘要，状态只为 open。正式结论走原有独立复核和负责人验收，研究工具不自动定案。
+5. 选择 grid、random、local、adaptive 或 mutation。grid 枚举登记组合，random 对组合确定性打乱，local 只选单因素，mutation 组合两项变化。adaptive 优先结构和目标，轮换因素，再依据覆盖次数、同取值配对改善、波动和费用加权探索。排序不使用测试标签或原始训练损失。组合提案保留另一个因素作匹配消融，不能把二者共同收益归到一项上。
+6. 新搜索器实现 `policy(rows, rng)`，用 `strategies.propose(..., policies={"my_policy": policy}, strategy="my_policy")` 返回待选顺序。调用者仍须预检和冻结。组合超过 4096 时拆分问题。去重按完整配置，改变种子复验须另行登记。
 
 ## 算法开发模板
 

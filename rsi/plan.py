@@ -9,7 +9,7 @@ from rsi import native, priors, progress, pwm
 from rsi.dag_ledger import Journal, plan_hash
 from rsi.guard import SOURCE, argv, code_digest, development, panel_spec
 from rsi.policy import SEEDS
-from rsi.propose import admit, admit_effect, baseline, candidate, propose
+from rsi.propose import admit_effect, baseline, candidate, propose
 from rsi.schema import TARGET_CONTRACT_SET, canonical, digest, fields, file_hash, identifier, number, plain, read, recipe, require, save, words
 
 
@@ -97,10 +97,10 @@ def fingerprint(runtime, policy, train, evaluation, chosen, control, *, init_sha
                    "devices": 1, "delivered_source_sha256": runtime.source_sha256, "env_id": runtime.environment})
 
 
-def prepare(runtime, policy, journal, *, card=None, chosen=None, route="default", probe=None,
+def prepare(runtime, policy, journal, *, card=None, chosen=None, route="default",
             expected_effect=None, mde=None) -> dict:
-    # 04 §4、06 §1#1：所有排队路径（含显式卡片）都先过任务准入和提案准入，拒绝时不碰账本。
-    admit(policy, probe=probe)
+    # 04 §4：只有提案级准入（检不检得出），所有排队路径（含显式卡片）都要过，拒绝时不碰账本。
+    # 任务级没有准入：零训练信息探针只作诊断，缺报告照常排队（rsi/ceiling.py）。
     admission = admit_effect(policy, expected_effect=expected_effect, report=mde)
     rows = journal.snapshot()
     journal.ready(rows)

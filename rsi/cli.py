@@ -32,7 +32,6 @@ def parser() -> argparse.ArgumentParser:
             cmd.add_argument("--steps", type=int, choices=(1, 2), default=1, help="受监督的合成演练步数")
             cmd.add_argument("--dry-run", action="store_true", help="只验证金丝雀和冻结计划，不训练实验臂")
         if key in ("plan", "round"):
-            cmd.add_argument("--probe", type=Path, help="新任务须附 tools.ceiling_probe 的探针报告")
             cmd.add_argument("--expected-effect", type=float, help="预登记的预期 AUC 增益，与 --mde 同时给出")
             cmd.add_argument("--mde", type=Path, help="tools.power 的 MDE 报告")
         if key == "plan":
@@ -104,10 +103,11 @@ def _step(runtime, journal, frozen, approval):
 
 
 def _admission(args):
-    """04 §4：两道准入的材料只从显式参数读，没给就按没有处理。"""
-    probe, mde = (getattr(args, key, None) for key in ("probe", "mde"))
-    return dict(probe=read(plain(probe)) if probe else None, mde=read(plain(mde)) if mde else None,
+    """04 §4：提案级准入的材料只从显式参数读，没给就按没有处理。"""
+    mde = getattr(args, "mde", None)
+    return dict(mde=read(plain(mde)) if mde else None,
                 expected_effect=getattr(args, "expected_effect", None))
+
 
 
 def _roots(args, policy_path, settings):

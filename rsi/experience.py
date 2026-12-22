@@ -3,7 +3,7 @@ from collections import defaultdict
 from math import fsum
 from statistics import fmean, pstdev
 
-from rsi import decisions, handoff, levels, memory, overlay, research
+from rsi import decisions, goals, handoff, levels, memory, overlay, research
 from rsi.recorded import bounded, valid_hash
 from rsi.schema import digest, fields, number, plain, require
 
@@ -220,6 +220,9 @@ def observations(doc, packet, proof, pair, nodes):
                 unmatched=unmatched,
                 tier=tier,
                 findings=findings, interactions=interactions(doc, table, findings),
+                # 04 §4：只报告相对随机初始化和相对预登记对照的收益与阶段性目标进展，不参与任何判定。
+                # 强树那一维不在回传里，由分析方按同口径另行提供（rsi/goals.py）。
+                goals=goals.from_findings(findings, factor=doc["factor"], tasks=doc["data"]["tasks"]),
                 retain_for_retest=keep, hours=packet["card_hours"],
                 confounders=["初始化和额外计算同时变化", "训练内留出不证明时间外迁移"],
                 next_test=("缺少完整归因证据，暂停推进" if primary["action"] == "hold"
