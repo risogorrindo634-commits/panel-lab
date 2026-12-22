@@ -188,6 +188,11 @@ def workload(plan):
                     node.body.pop(0)
         code[path.relative_to(root).as_posix()] = hashlib.sha256(ast.dump(tree).encode()).hexdigest()
     configs = [core.record_digest({k: v for k, v in r.items() if k != "name"}) for r in plan["pair"].values()]
+    if "nodes" in plan["classes"]:
+        # 同任务的下游配方可以一致，但必须由不同的已冻结上游提供快照。
+        nodes = plan["classes"]["nodes"]
+        configs = [core.record_digest([node["task"], plan["pair"][name], plan["pair"].get(node["parent"])])
+                   for name, node in nodes.items()]
     _check(len(set(configs)) == len(configs), "同批存在仅名称不同的重复配方")
     identity = [code, sorted(configs), sorted(plan["goal"]["seeds"])]
     if plan["goal"]["route"] == training_scope.PUBLIC:
@@ -200,6 +205,10 @@ def job_hours(plan, seconds):
     """既有任务图格式保留本批最坏预留值，只用于核验计划，不是累计上限。"""
     _check(type(seconds) is int and 0 < seconds <= 7200, "周模型单次用时越界")
     nodes = len(plan["pair"]) * len(plan["goal"]["seeds"])
+    if "resources" in plan["goal"]:
+        limits = plan["goal"]["resources"]
+        _check(seconds <= limits["seconds"] and nodes == limits["trials"]
+               and 2*nodes*(seconds+1)/3600 <= limits["card_hours"], "任务图超过登记预算")
     # 迁移验收每个任务另有一次独立推理，按同样时限预留，不计为训练。
     return nodes * (2 if "transfer" in plan["goal"] else 1) * (seconds+1) / 3600
 

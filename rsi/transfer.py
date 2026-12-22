@@ -33,7 +33,8 @@ def downstream(directory, targets, *, code=guard.SOURCE):
         task = identifier(target["task"])
         require(isinstance(target["finetune"], dict) and "initialization" not in target["finetune"],
                 "03 §5.1：接收方不能替换初始化来源")
-        recipe = dict(algorithm=dict(name="next", version=1), model=parent["effective"]["model"],
+        algorithm = parent["effective"]["algorithm"]
+        recipe = dict(algorithm=algorithm, model=parent["effective"]["model"],
                       checkpoint=dict(source_sha256=source, source_task=record["task"], recipient=task),
                       finetune=dict(target["finetune"], initialization="checkpoint"))
         effective, = resolve(code, task, [recipe])

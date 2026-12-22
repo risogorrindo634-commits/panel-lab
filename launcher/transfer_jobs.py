@@ -98,6 +98,8 @@ def _inspect(views):
 def _recipe(code):
     """00§5.2：研究选择在普通配方里。受保护端不能从配方取得路径、权限或计量策略。"""
     recipe = read(code / "recipes" / "next_transfer.json")
+    if "schema" in recipe:
+        return recipe
     fields(recipe, "hypothesis stop seed model pretrain finetune")
     require(all(type(recipe[k]) is str and recipe[k].strip() for k in ("hypothesis", "stop"))
             and number(recipe["seed"], integer=True) < 2**32, "04§4：缺少假设、停止条件或种子")
@@ -120,6 +122,13 @@ def proposal(code, scope, budget=None):
             and "inputs_sha256" in scope, "00§5.3：缺少冻结的迁移范围")
     original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k != "transfer"})
     recipe = _recipe(code)
+    if "schema" in recipe:
+        from launcher import research_plan
+        plan = research_plan.bind(code, scope, recipe, device_pool.plan_family(original), TASKS)
+        if budget is not None:
+            require(device_pool.active(budget) and budget["goal_sha256"] == digest(plan["goal"])
+                    and budget["classes_sha256"] == digest(plan["classes"]), "00 §4：配对研究登记不符")
+        return plan
     ft = recipe["finetune"]
     common = dict(algorithm=dict(name="next", version=1), model=recipe["model"])
     pair = {TASKS[0]: dict(common, pretrain=dict(recipe["pretrain"], enabled=True),
@@ -143,6 +152,17 @@ def build(code, round_id, hours, views, catalog, scope):
             "01§10：迁移视图摘要或预留不符")
     plan = proposal(code, scope)
     context = digest([round_id, hours, catalog, plan])
+    if "nodes" in plan["classes"]:
+        from launcher import research_plan
+        jobs = research_plan.jobs(plan, context, hashes, TASKS)
+    else:
+        jobs = _legacy_jobs(plan, context, hashes)
+    graph = dict(round_id=round_id, max_card_hours=hours, proposal_sha256=context,
+                 study_sha256=digest([context, jobs]), matrix_sha256=None, jobs=jobs, comparisons=[])
+    return dict(graph, graph_sha256=digest(graph))
+
+
+def _legacy_jobs(plan, context, hashes):
     jobs = []
     parent = None
     for i, task in enumerate(TASKS):
@@ -153,9 +173,7 @@ def build(code, round_id, hours, views, catalog, scope):
                        model=jobs[-1]["fingerprint"] if j else parent, view_sha256=hashes[2*i+j])
             jobs.append(dict(job, fingerprint=digest([context, job])))
         parent = jobs[0]["fingerprint"]
-    graph = dict(round_id=round_id, max_card_hours=hours, proposal_sha256=context,
-                 study_sha256=digest([context, jobs]), matrix_sha256=None, jobs=jobs, comparisons=[])
-    return dict(graph, graph_sha256=digest(graph))
+    return jobs
 
 
 def _registry(ctx, key):
@@ -187,7 +205,7 @@ def request(ctx, job, *, create=True):
             and any(canonical(job) == canonical(j) for j in ctx.tune["jobs"])
             and ctx.pair == proposal(ctx.paths["code"], ctx.training_scope, ctx.budget)["pair"],
             "00§5.3：迁移节点不在已核准图内")
-    task, key = job["arm"], job["fingerprint"]
+    task, key = job["task_order"][0], job["fingerprint"]
     train = job["role"] == "train"
     view = plain(ctx.paths["views"] / "W11" / task / ("train" if train else "inference"))
     require(view_digest(view) == job["view_sha256"], "01§10：迁移视图摘要不符")
@@ -198,7 +216,7 @@ def request(ctx, job, *, create=True):
         parent, log = _parent(ctx, job["model"], registry, create=create)
         require(log["task"] == (TASKS[0] if train else task), "03§1.1：上游任务不符")
     if train:
-        frozen = ctx.pair[task]
+        frozen = ctx.pair[job["arm"]]
         require(digest(frozen) == job["recipe_sha256"], "03§5：迁移配方与登记不符")
         if parent:
             frozen = dict(frozen, checkpoint=dict(frozen["checkpoint"],
@@ -220,7 +238,8 @@ def verify(ctx, job, row, *, success=True):
     role = "train" if req.role == "train" else "inference"
     parent = req.init or req.model
     source = file_hash(parent / core.ACCESS_LOG) if parent else None
-    transfer_flow._verify(req.out, log, dict(role=req.role, task=req.task, seed=req.seed, source_sha256=source),
+    transfer_flow._verify(req.out, log, dict(role=req.role, task=req.task, seed=req.seed, source_sha256=source,
+                            random_init=req.role == "train" and ctx.pair[job["arm"]]["finetune"]["initialization"] == "random"),
                           req.recipe, core.load_log(parent) if parent else None)
     require(log["env_id"] == ctx.record["env_id"] and log["integrity"] == "verified"
             and log["question_id"] == req.question_id and log["devices"] == 1
@@ -261,7 +280,8 @@ def publish(ctx, book):
     graph, done = book["graph"], book["done"]
     registered = dict(graph=graph, proposal=book["proposal"], budget=ctx.budget)
     name = "register-" + graph["graph_sha256"]
-    require(not book["pending"] and len(done) == len(graph["jobs"]) == 6 and not graph["comparisons"]
+    trials = len(book["proposal"]["pair"]) * len(book["proposal"]["goal"]["seeds"])
+    require(not book["pending"] and len(done) == len(graph["jobs"]) == 2*trials and not graph["comparisons"]
             and dispatch._message(ctx, name) == registered
             and digest(read(ctx.paths["state"] / (name + ".json"))) == book["registration"],
             "03§4：迁移登记或结算不完整")
@@ -275,10 +295,10 @@ def publish(ctx, book):
     require(abs(math.fsum(r["hours"] for r in rows) - book["round_hours"]) < 1e-8
             and abs(book["hours"] - ctx.budget["prior_card_hours"] - book["round_hours"]) < 1e-8,
             "03§4：训练及推理费用未全部入账")
-    packet = dict(graph=graph["graph_sha256"], rows=rows, trials=3, predictions=3, queries=0,
+    packet = dict(graph=graph["graph_sha256"], rows=rows, trials=trials, predictions=trials, queries=0,
                   card_hours=book["round_hours"], promoted=False, registrable=False)
     item = dict(graph=graph["graph_sha256"], proposal=book["proposal"], feedback=digest(packet),
-                own_trials=3, own_hours=book["round_hours"], trials=book["trials"],
+                own_trials=trials, own_hours=book["round_hours"], trials=book["trials"],
                 hours=book["hours"], queries=book["queries"])
     round_service._publish(ctx, "round-1", dict(packet=packet, summary=item,
                            budget_id=ctx.budget["budget_id"], promoted=False))

@@ -297,6 +297,25 @@ def main(argv: list[str] | None = None) -> int:
         first_week=recipe.model.first_week != "off",
     )
     train_reader = AnchorBatches(readers, args.seed) if recipe.train.joint else readers[0]
+    # 01 §8。少样本指监督更新所用标签量。拟合和预训练仍用完整训练人群，
+    # 留出不变。使用独立附加盐，避免来源已经按 ladder 抽样导致再次抽样失效。
+    fraction = getattr(settings.finetune, "label_fraction", 1.)
+    subset = None
+    if fraction < 1:
+        if len(readers) != 1 or auxiliary or recipe.train.stream_order != "default":
+            raise TrainError("04 §4：少样本只支持单窗主任务")
+        ladder = UserFilter(fraction=fraction, extra_salt="sft-v1")
+        eligible = frozenset(u for u in unique_users if ladder.keep(u))
+        train_reader = ledger.open_labels(
+            primary, task=args.task, use="finetune", split="train", seed=args.seed, shuffle=True,
+            user_filter=UserFilter(eligible=eligible, fraction=recipe.train.val_fraction,
+                                   purpose="val_split", complement=True),
+            batch_size=recipe.train.batch_size, column_chunks=recipe.model.column_chunks)
+        if not train_reader.n_users or not train_reader.selected_users <= unique_users:
+            raise TrainError("01 §8：少样本训练人群为空或越界")
+        subset = dict(fraction=fraction, users=train_reader.n_users, salt="sft-v1",
+                      sha256=canonical_user_digest(train_reader.selected_users))
+        subset["population"] = training_population([train_reader])
     # 01 §8–9、03 §1。同窗同人，仅复用已登记训练窗的可见历史；从不外接预训练语料。
     # 不把带标签的批次去掉标签后充当预训练流。预训练单独登记 features 及截止期。
     history_reader = None
@@ -380,6 +399,8 @@ def main(argv: list[str] | None = None) -> int:
                 **flow.pretrain_description(),
                 epochs=flow.pretrain(model, history_reader, device),
             )
+            if flow.spec.behavior_probe and val_reader.n_users:
+                pretraining["holdout"] = flow.probe(model, val_reader, device)
             # 快照在任何监督更新之前落盘，随本次训练产物一起封存签名。
             if checkpoint and checkpoint.export:
                 from model.backbone_checkpoint import export
@@ -444,6 +465,7 @@ def main(argv: list[str] | None = None) -> int:
         "anchors": summaries,
         "train_users": len(unique_users),
         "training_population": population,
+        **({"supervised_subset": subset} if subset else {}),
         "training_order": [r.stream_order for r in readers],
         "pipeline": config_payload["pipeline"],
         "recipe": recipe.to_json(),

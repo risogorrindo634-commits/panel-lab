@@ -54,11 +54,12 @@ def historical_forward(model, batch, *, pretrain, objective="distribution"):
 class HistoryTotals:
     """分子按批还原，轮末按各自分母聚合。计数保留整数，最后一批补位不占分母。"""
 
-    def __init__(self):
+    def __init__(self, names=("V1", "V2", "C")):
+        self.names = names
         self.rows = []
 
     def add(self, terms):
-        names = ("V1", "V2", "C")
+        names = self.names
         self.rows.append((torch.stack([terms[k][0].detach() for k in names]),
                           torch.stack([terms[k][1] for k in names])))
 
@@ -72,7 +73,7 @@ class HistoryTotals:
         values = (loss * mass).sum(dim=0) / counts.clamp_min(1)
         if not torch.isfinite(values).all():
             raise TrainError("03 §3：NEXT 历史目标出现非有限损失")
-        names = ("V1", "V2", "C")
+        names = self.names
         v1, v2, c = values.tolist()
         return dict(steps=len(self.rows), counts=dict(zip(names, counts.tolist(), strict=True)),
                     losses=dict(zip(names, (v1, v2, c), strict=True)), loss=v1 + 0.5*v2 + 0.5*c)

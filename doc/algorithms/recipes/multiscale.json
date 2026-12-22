@@ -1,0 +1,6 @@
+{
+  "algorithm": {"name":"multiscale","version":1},
+  "model":{"column_chunks":2,"backbone":"factored","tokenizer":"sqrt"},
+  "pretrain":{"enabled":true,"epochs":1,"horizon":4,"lr":0.0003,"batch_size":16},
+  "finetune":{"initialization":"pretrained","epochs":2,"freeze_epochs":1,"batch_size":16,"lr":0.0001}
+}

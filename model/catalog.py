@@ -97,14 +97,26 @@ def next_optimizer(model, ctx):
 
 
 def registry():
-    base = AlgorithmSpec("baseline", 1, Baseline)
+    from model.multiscale import multiscale
+    base = AlgorithmSpec("baseline", 1, Baseline, routes=(("native-baseline", "baseline"),
+                                                        ("native-combined", "combined")))
     nxt = AlgorithmSpec("next", 1, Next, tuple(Stage), factory=build_next, fit=fit_next,
-                        optimizer=next_optimizer, pretrain_report=summary,
+                        optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
+                        periods=(1, 64), fitted=("edges", "bin_count"), checkpoint_family="numeric-state-v1",
+                        routes=(("native", "next"), ("native-matched", "matched")), matched_rate=True,
+                        search_axes=("model.tokenizer", "model.backbone", "pretrain.objective", "finetune.lr"),
                         pretrain_step=history, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,
-        replace(base, name="focal_loss", objective="focal"),
-        replace(nxt, name="next_huber", history="huber"),
-        replace(base, name="last_pool", pooling="last"),
-        replace(base, name="pwm_window", config_schema=Window),
+        replace(base, name="focal_loss", objective="focal", routes=(("native-focal", "focal_loss"),)),
+        replace(nxt, name="next_huber", history="huber", matched_rate=False, routes=(("native-huber", "next_huber"),)),
+        replace(base, name="last_pool", pooling="last", routes=(("native-last", "last_pool"),)),
+        replace(base, name="pwm_window", config_schema=Window, joint=True, routes=(),
+                fixed_finetune=(("initialization", "random"), ("objective", "bce"), ("optimizer", "adamw"),
+                                ("freeze_epochs", 0), ("body_lr_scale", 1.), ("history_aux", 0.)),
+                window_axes=(("pwm_query_groups", "pwm_query", ("groups", "off", "mean")),
+                             ("pwm_analog_follow", "pwm_analog", ("follow", "off", "rotated",
+                                                                  "binary", "binary_rotated", "uniform")),
+                             ("pwm_wait_empirical", "pwm_volume", ("wait_empirical", "total", "wait_geometric")))),
+        multiscale(nxt),
     ))

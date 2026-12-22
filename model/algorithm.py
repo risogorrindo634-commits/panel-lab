@@ -89,6 +89,27 @@ class AlgorithmSpec:
     pooling: str = "default"
     panel_parts: Callable | None = None
     pretrain_report: Callable | None = None
+    behavior_probe: Callable | None = None
+    validate: Callable | None = None
+    inputs: str = "periodic"
+    periods: tuple[int, int | None] = (1, None)
+    fitted: tuple[str, ...] = ("norm",)
+    checkpoint_family: str = ""
+    joint: bool = False
+    routes: tuple[tuple[str, str], ...] = ()
+    window_axes: tuple = ()
+    matched_rate: bool = False
+    fixed_finetune: tuple = ()
+    search_axes: tuple = ()
+
+    def initializations(self):
+        if self.history != "distribution":
+            return ("pretrained",)
+        if self.checkpoint_family:
+            return ("random", "pretrained", "checkpoint")
+        if self.joint:
+            return ("random",)
+        return ("random", "upstream") + (("pretrained",) if Stage.PRETRAIN in self.stages else ())
 
 
 class AlgorithmRegistry:
@@ -103,9 +124,11 @@ class AlgorithmRegistry:
                 raise ConfigError("03 §5：算法阶段为空、重复或未登记")
             if spec.panel_parts is not None and (spec.factory is not None or spec.inference_factory is not None):
                 raise ConfigError("03 §5：默认模型部件不能同时指定独立整网工厂")
+            if spec.checkpoint_family and (Stage.PRETRAIN not in spec.stages or spec.transfer is None):
+                raise ConfigError("00 §5.3：共享主干须提供预训练与阶段传递")
             for key in ("factory", "inference_factory", "transform", "fit", "pretrain_step", "finetune_step",
                         "prediction_step", "optimizer", "scheduler", "update", "loss", "totals", "transfer",
-                        "freeze", "panel_parts", "pretrain_report"):
+                        "freeze", "panel_parts", "pretrain_report", "validate", "behavior_probe"):
                 hook = getattr(spec, key)
                 if hook is not None and not callable(hook):
                     raise ConfigError(f"03 §5：算法组件 {key} 必须是可调用对象")
