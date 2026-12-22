@@ -1,6 +1,6 @@
 {
   "schema": "panel-research-v2",
-  "source": "0df90b40923539ad939c6ceeb5a953b61f234e52c7cb6853a7f53891a040736d",
+  "source": "12292da6f3ce55122263e99fceddcc8b6892e1383a12fd9ffee2e4b303beb8b7",
   "study": {
     "ablation": {
       "model": {
@@ -70,7 +70,7 @@
         "freeze_epochs": 1,
         "history_aux": 0.0,
         "initialization": "pretrained",
-        "lr": 0.0003,
+        "lr": 0.0001,
         "objective": "bce",
         "optimizer": "adamw",
         "scheduler": "constant",
@@ -100,7 +100,7 @@
       }
     },
     "registration": {
-      "design": "4cedac65ccd7f4f0499b97456d8c903ecf976e4f2ffd0c06ced5883da56de00d",
+      "design": "912f7a3e038da2cc3bf9d435e74c0ccf58fb16f00c2dabb49b99b5b4a66208c8",
       "plan": {
         "anchors": [
           11
@@ -136,8 +136,8 @@
     "schema": "panel-research-v2",
     "search": {
       "finetune.lr": [
-        0.0003,
-        0.0001
+        0.0001,
+        0.0003
       ],
       "model.backbone": [
         "block",
@@ -164,5 +164,5 @@
     },
     "variants": []
   },
-  "study_sha256": "4d6f2ad4e26e87f41a8186218face5967d2efa0f306187d19df2f485c282e7a6"
+  "study_sha256": "a3b50fcea873c98327beddd42f168e1ac82f80f3ac1878e53d71ecc128fc50b6"
 }

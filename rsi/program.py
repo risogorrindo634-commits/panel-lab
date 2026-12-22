@@ -130,6 +130,5 @@ def run(code, doc, history, events, args):
         report = dict(status="await_research" if pending else "measured", cells=cells,
                       execution_authorized=False,registrable=False,promoted=False)
     for p in pending:
-        name = "research_"+p["frozen"]["study_sha256"]+".json"
-        save(args.out/name,p["frozen"])
+        research.save_recipe(code, args.out, p["frozen"])
     save(args.out/"program.json",report)

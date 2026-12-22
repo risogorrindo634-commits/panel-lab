@@ -91,6 +91,7 @@ def precheck(code, result, chain):
             pair, nodes = research.design(item["study"])
             known.add(workload(dict(pair=pair, nodes=nodes), inputs, item["study"]["seeds"]))
     eligible = []
+    installed = research.installed_recipes(code)
     for candidate in result["candidates"]:
         study = candidate["proposal"]
         pair, nodes = research.design(study)
@@ -100,10 +101,7 @@ def precheck(code, result, chain):
             continue
         known.add(key)
         candidate["workload"] = key
-        installed = code/"recipes"/("research_"+candidate["study_sha256"]+".json")
-        if not installed.exists():
-            installed = code/"recipes"/"next_transfer.json"
-        candidate["installed"] = read(installed) == dict(schema=study["schema"], study=study,
+        candidate["installed"] = installed.get(candidate["study_sha256"]) == dict(schema=study["schema"], study=study,
             source=result["plan"]["frozen"]["source"], study_sha256=candidate["study_sha256"])
         eligible.append(candidate)
     result["candidates"] = eligible
@@ -152,7 +150,7 @@ def prepare(code, study, rounds, out):
         study = rows[0]["proposal"]
         axes.add(study["factor"])
         frozen = research.compile_plan(code, study)["frozen"]
-        save(out/("research_"+frozen["study_sha256"]+".json"), frozen)
+        research.save_recipe(code, out, frozen)
         print(i+1, study["factor"], frozen["study_sha256"])
 
 

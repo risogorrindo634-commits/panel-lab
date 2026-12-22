@@ -285,3 +285,40 @@ def test_installed_choices_diverge_over_three_rounds(tmp_path):
             designs.append(schema.digest(research.design(doc)[0]))
         paths.append(designs)
     assert len(set(paths[0] + paths[1])) == 6
+
+
+def test_recipe_names_and_collisions(tmp_path):
+    """00 §5.3。同名新题不覆盖旧题，执行端只接受全摘要。"""
+    from launcher import research_link
+    folder = tmp_path/"recipes"
+    schema.save(folder/"next_transfer.json", schema.read(ROOT/"recipes/next_transfer.json"))
+    name = "research_next_tokenizer_lr1e-4.json"
+    first = schema.read(ROOT/"recipes"/name)
+    assert research.recipe_name(first) == name
+    research.save_recipe(tmp_path, folder, first)
+    other = deepcopy(first)
+    other["study"]["question"]["hypothesis"] += "（独立复验）"
+    other["study_sha256"] = schema.digest(other["study"])
+    research.save_recipe(tmp_path, folder, other)
+    assert len(list(folder.glob("research_*.json"))) == 2
+    for frozen in (first, other):
+        assert research_link.select(tmp_path, frozen["study_sha256"]) == frozen
+    with pytest.raises(schema.Blocked):
+        research_link.select(tmp_path, other["study_sha256"][:10])
+    schema.save(folder/name, dict(first, study=other["study"]), replace=True)
+    with pytest.raises(schema.Blocked):
+        research_link.select(tmp_path, first["study_sha256"])
+
+
+def test_duplicate_or_misnamed_recipe_is_rejected(tmp_path):
+    folder = tmp_path/"recipes"
+    schema.save(folder/"next_transfer.json", schema.read(ROOT/"recipes/next_transfer.json"))
+    row = schema.read(ROOT/"recipes/research_next_objective_lr3e-4.json")
+    short = folder/research.recipe_name(row)
+    schema.save(short, row)
+    schema.save(folder/research.recipe_name(row, distinct=True), row)
+    with pytest.raises(schema.Blocked, match="重复安装"):
+        research.installed_recipes(tmp_path)
+    short.rename(folder/"research_next_backbone_lr3e-4.json")
+    with pytest.raises(schema.Blocked, match="名称"):
+        research.installed_recipes(tmp_path)

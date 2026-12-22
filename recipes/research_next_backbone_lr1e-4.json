@@ -1,10 +1,10 @@
 {
   "schema": "panel-research-v2",
-  "source": "0df90b40923539ad939c6ceeb5a953b61f234e52c7cb6853a7f53891a040736d",
+  "source": "12292da6f3ce55122263e99fceddcc8b6892e1383a12fd9ffee2e4b303beb8b7",
   "study": {
     "ablation": {
-      "pretrain": {
-        "objective": "distribution"
+      "model": {
+        "backbone": "block"
       }
     },
     "baseline": "random",
@@ -27,7 +27,7 @@
       ],
       "unit": "week"
     },
-    "factor": "pretrain.objective",
+    "factor": "model.backbone",
     "feedback": {
       "follow_up": "保留本次配对证据并在合法空间检验其他机制",
       "metric": "val_auc",
@@ -54,7 +54,7 @@
     "question": {
       "counterexample": "匹配消融后 val_auc 未改善，或复验方向相反",
       "direction": "increase",
-      "hypothesis": "其余条件匹配时，pretrain.objective 从 distribution 改为 huber 可改善 val_auc",
+      "hypothesis": "其余条件匹配时，model.backbone 从 block 改为 factored 可改善 val_auc",
       "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
     },
     "recipe": {
@@ -81,7 +81,7 @@
         "predictor": "default"
       },
       "model": {
-        "backbone": "block",
+        "backbone": "factored",
         "column_chunks": 2,
         "mode": "matched",
         "tokenizer": "piecewise"
@@ -93,14 +93,14 @@
         "epochs": 5,
         "lr": 0.0003,
         "mask_ratio": 0.15,
-        "objective": "huber",
+        "objective": "distribution",
         "optimizer": "adamw",
         "scheduler": "constant",
         "weight_decay": 0.0001
       }
     },
     "registration": {
-      "design": "1f5a7b65c8d2b76765daea4514cf3d0c65829fec417de27a78c8bd2925950fc2",
+      "design": "cad20d2b553e91f6a1be12bae100d4ee99a1b4e41706beb7d6d395a9db220f02",
       "plan": {
         "anchors": [
           11
@@ -123,15 +123,15 @@
           "drop_75",
           "drop_days_50"
         ],
-        "trials": 27
+        "trials": 36
       },
-      "sha256": "1c054ed76eb1294bcee9df201f747d15096645a278a9d205b5f8b76f7af80799"
+      "sha256": "05d3754d6597473068bf3f950ae767d60192243d70b5c6b9842e0e496e422f68"
     },
     "resources": {
-      "card_hours": 109,
+      "card_hours": 145,
       "cards": 16,
       "seconds": 7200,
-      "trials": 27
+      "trials": 36
     },
     "schema": "panel-research-v2",
     "search": {
@@ -140,8 +140,8 @@
         0.0003
       ],
       "model.backbone": [
-        "block",
-        "factored"
+        "factored",
+        "block"
       ],
       "model.tokenizer": [
         "piecewise",
@@ -152,8 +152,8 @@
         2
       ],
       "pretrain.objective": [
-        "huber",
-        "distribution"
+        "distribution",
+        "huber"
       ]
     },
     "seeds": [
@@ -172,5 +172,5 @@
     },
     "variants": []
   },
-  "study_sha256": "8979ce065c5cbee2291097d6d5f575f5df0dfb23d62e75a306e64d89b70e8948"
+  "study_sha256": "49c51431206823f8bb0a0a324cc7c358f49b372f1a5147d1600fbcbcd42b524b"
 }

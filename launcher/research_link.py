@@ -8,14 +8,11 @@ from pathlib import Path
 
 def select(code, key):
     from rsi.recorded import valid_hash
-    from rsi.schema import read, require
+    from rsi.schema import require
     from rsi import research
 
-    path = code/"recipes"/("research_"+valid_hash(key)+".json")
-    if not path.exists():
-        path = code/"recipes"/"next_transfer.json"
-    frozen = read(path)
-    require(frozen.get("schema") == research.V2 and frozen.get("study_sha256") == key,
+    frozen = research.installed_recipes(code).get(valid_hash(key))
+    require(frozen and frozen.get("schema") == research.V2 and frozen.get("study_sha256") == key,
             "00 §5.3：研究摘要不在当前已安装的 v2 配方中")
     # 交付源码、登记条件和实际配方由原 research_plan.bind 再次核验。
     return frozen

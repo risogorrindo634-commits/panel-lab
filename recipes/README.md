@@ -21,6 +21,20 @@
 | `smoke.json` | 自检用，合成面板上跑通 `train` / `predict`；M4 起按真模型调过学习率和轮数 |
 | `wide700.json` | 700 列宽面板的冒烟配方，`tools.ascend_check` 用（M4 第三条验收）。卡上把 `batch_size` 调到真实值再量一遍 |
 
+## NEXT 研究配方
+
+起始研究用 [next_transfer.json](next_transfer.json) 比较微调学习率。后续配方按算法、研究因素和微调学习率命名。下表每格链接到一份完整的匹配消融计划。
+
+| 研究因素 | 学习率 0.0001 | 学习率 0.0003 |
+| --- | --- | --- |
+| 数值编码 | [tokenizer · lr1e-4](research_next_tokenizer_lr1e-4.json) | [tokenizer · lr3e-4](research_next_tokenizer_lr3e-4.json) |
+| 主干结构 | [backbone · lr1e-4](research_next_backbone_lr1e-4.json) | [backbone · lr3e-4](research_next_backbone_lr3e-4.json) |
+| 预训练目标 | [objective · lr1e-4](research_next_objective_lr1e-4.json) | [objective · lr3e-4](research_next_objective_lr3e-4.json) |
+
+例如 `research_next_backbone_lr1e-4.json` 研究 NEXT 主干结构，微调学习率为 0.0001。不同窗口、种子或规模导致重名时，生成器才在末尾追加研究摘要前 10 位。签收仍核对完整研究摘要与实现版本。历史复算使用原安装包。升级时应从研究计划重新编译，不能在运行目录重命名。
+
+## M4 训练参数
+
 两个 M4 新增的字段值得单独说一句：
 
 - **`column_chunks`** 是列轴分几块。1 就是方案 风险 2 要的那个不分块对照——两条路数学上

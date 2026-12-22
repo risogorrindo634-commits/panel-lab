@@ -132,7 +132,7 @@ def finish(result, state, memory, out, choice=None, *, code=guard.SOURCE):
         if "station" in result:
             record["delivery"] = "await_acceptance" if selected["installed"] else "await_adoption"
             record["workload"] = selected["workload"]
-            save(out/"next"/("research_"+record["recipient"]+".json"), plan["frozen"])
+            research.save_recipe(code, out/"next", plan["frozen"])
         save(out/"next"/"study.json", selected["proposal"])
         save(out/"next"/"next_transfer.json", plan["frozen"])
         save(out/"next"/"matrix.json", plan)

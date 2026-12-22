@@ -48,14 +48,14 @@ def build(code, ticket, study, out):
     link = body["link"]
     result = dict(schema="research-return-v1", link=link, ticket=ticket["sha256"],
                   source=frozen["source"], recipient=frozen["study_sha256"], execution_authorized=False)
-    save(out/("research_"+result["recipient"]+".json"),frozen)
-    save(out/("resume_"+link["evidence"]+".json"),result)
+    research.save_recipe(code, out, frozen)
+    save(out/("resume_"+link["evidence"][:12]+".json"),result)
 
 
 def recover(code, chain, events, knowledge, record, issued):
     """只消费当前父回传对应的已安装返回件，旧账、旧处置、不同输入或未采纳配方都不可接续。"""
     key = record["evidence"]
-    path = code/"recipes"/("resume_"+key+".json")
+    path = code/"recipes"/("resume_"+key[:12]+".json")
     if not path.exists():
         return None
     result = read(path)
@@ -65,7 +65,8 @@ def recover(code, chain, events, knowledge, record, issued):
     recipient = valid_hash(result["recipient"])
     require(result["schema"] == "research-return-v1" and result["execution_authorized"] is False
             and result["link"] == identity(chain,events,knowledge), "04 §4：交接已过期或处置变化")
-    frozen = read(code/"recipes"/("research_"+recipient+".json"))
+    frozen = research.installed_recipes(code).get(recipient)
+    require(frozen, "00 §5.3：开发返回对应的研究未安装")
     study = frozen["study"]
     action = record["primary"]["action"]
     require(issued[result["ticket"]] in (None,recipient), "04 §4：开发返回替换指定研究")
