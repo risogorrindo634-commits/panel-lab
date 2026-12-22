@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from rsi import ceiling, overlay, priors
+from rsi import ceiling, overlay, power, priors
 from rsi.schema import digest, require
 
 
@@ -33,6 +33,11 @@ def candidate(reference: dict, factor: str) -> dict:
 def admit(policy: dict, *, probe=None) -> None:
     """04 §4：排队入口的准入检查。任务级问题（还有没有可学信息）先于任何提案级问题。"""
     ceiling.admit(policy["task"], probe, policy["train_panels"])
+
+
+def admit_effect(policy: dict, *, expected_effect=None, report=None) -> dict | None:
+    """04 §4：提案级准入。与任务级的 admit 分开：那一道问任务还有没有信息，这一道问提案检不检得出。"""
+    return power.admit(policy, expected_effect=expected_effect, report=report)
 
 
 def propose(policy: dict, reference: dict, history: list[dict], *, parent=None) -> tuple[dict, dict]:

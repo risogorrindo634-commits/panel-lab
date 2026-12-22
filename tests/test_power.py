@@ -1,0 +1,348 @@
+"""W4：最小可检测效应与提案准入（04 §4、06 §1#1）。"""
+import ast
+from copy import deepcopy
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from rsi import experience, guard, handoff, power, research, schema
+from tools import power as tool
+from test_m9_round import _call, checkout  # noqa: F401  checkout 是夹具
+from test_research_protocol import ROOT, STUDY
+
+SIGMA = 0.0004  # 单个种子的噪声标准差，量级取自公开的逐种子读数
+
+
+def records(*, groups=12, device="cpu", panel="synth/A01", task="churn", sigma=SIGMA, seed=0, tag="c"):
+    rng = np.random.default_rng(seed)
+    return [dict(device=device, panel=panel, task=task, config=f"{tag}{g}", seed=s,
+                 auc=0.7 + 0.001 * g + sigma * rng.standard_normal(),
+                 ap=0.4 + 0.001 * g + 2 * sigma * rng.standard_normal(),
+                 receipt=f"{tag}-{device}-{panel}-{task}-{g}-{s}")
+            for g in range(groups) for s in (17, 29, 43)]
+
+
+def report(**kwargs):
+    rule, seeds = kwargs.pop("rule", "all_seeds"), kwargs.pop("seeds", 3)
+    return power.estimate(records(**kwargs), seeds=seeds, rule=rule)
+
+
+def policy(**change):
+    base = dict(scope="synthetic", backend="cpu", task="churn", seeds=[17, 29, 43],
+                judge_anchors=["synth/A01", "synth/A02"])
+    return dict(base, **change)
+
+
+# —— 最重要的一条反例：MDE 不得流进判定 ——
+
+def _imports_power(source: str) -> bool:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            # 相对导入在 rsi/ 里同样指向 rsi.power。
+            module = ("rsi" + ("." + node.module if node.module else "")) if node.level else node.module or ""
+            names = [module] + [f"{module}.{a.name}" for a in node.names]
+        else:
+            continue
+        if any(n == "rsi.power" or n.startswith("rsi.power.") for n in names):
+            return True
+    return False
+
+
+def test_judgement_never_reads_mde():
+    """04 §4：准入只能挡提案，不能放宽或收紧判定。"""
+    files = [*sorted((ROOT / "evaluator").rglob("*.py")), ROOT / "rsi/decisions.py", ROOT / "rsi/levels.py",
+             ROOT / "rsi/judge.py"]
+    assert len(files) > 5
+    assert not [str(p) for p in files if _imports_power(p.read_text(encoding="utf-8"))]
+
+
+@pytest.mark.parametrize("line", ["import rsi.power", "from rsi import power", "from rsi.power import admissible",
+                                  "from . import power", "from .power import admit",
+                                  "def f():\n    from rsi import levels, power"])
+def test_scan_catches_an_inserted_import(line):
+    source = (ROOT / "rsi/decisions.py").read_text(encoding="utf-8")
+    assert not _imports_power(source)
+    assert _imports_power(source + "\n" + line + "\n")
+
+
+# —— 零效应样本 ——
+
+def _null(**kwargs):
+    return power.null_sample(power.groups(records(**kwargs)), "auc")
+
+
+def test_null_sample_is_symmetric_and_counts_pairs():
+    null, pairs = _null(groups=4)
+    assert pairs == 12 and null.size == 24 and abs(float(null.mean())) < 1e-15
+
+
+def test_too_few_pairs_give_no_number():
+    with pytest.raises(schema.Blocked, match="证据不足以估计 MDE"):
+        _null(groups=3)
+    with pytest.raises(schema.Blocked, match="证据不足以估计 MDE"):
+        power.estimate(records(groups=3), seeds=3)
+
+
+def test_repeated_copies_do_not_add_evidence():
+    """同一回执、或逐字节相同的重跑，不能把样本数撑大。"""
+    once = records(groups=3)
+    copies = [dict(r, config="again-" + r["config"], receipt="again-" + r["receipt"]) for r in once]
+    assert len(power.groups(once + once + copies)) == 3
+    with pytest.raises(schema.Blocked, match="证据不足以估计 MDE"):
+        power.estimate(once + copies, seeds=3)
+
+
+def test_identical_seeds_are_not_noise():
+    with pytest.raises(schema.Blocked, match="全是 0"):
+        _null(sigma=0.0)
+
+
+@pytest.mark.parametrize("other,match", [(dict(panel="synth/A02"), "跨期波动"), (dict(device="npu"), "跨设备"),
+                                         (dict(task="drop_50"), "不同任务")])
+def test_mixed_distributions_are_refused(other, match):
+    mixed = power.groups(records(groups=6)) + power.groups(records(groups=6, tag="d", seed=1, **other))
+    with pytest.raises(schema.Blocked, match=match):
+        power.null_sample(mixed, "auc")
+
+
+def test_report_keeps_devices_and_anchors_apart():
+    result = power.estimate(records() + records(device="npu", tag="n", seed=1)
+                            + records(panel="synth/A02", tag="a", seed=2), seeds=3)
+    assert [(e["device"], e["panel"]) for e in result["entries"]] == [
+        ("cpu", "synth/A01"), ("cpu", "synth/A02"), ("npu", "synth/A01")]
+    assert all(e["metrics"]["auc"]["pairs"] == 36 for e in result["entries"])
+
+
+def test_unresolved_domain_is_left_out():
+    """01 §9：时间边界没核清的数据域不当零效应样本。"""
+    result = power.estimate(records() + records(panel="vk_lsvd/W20", tag="v"), seeds=3)
+    assert result["excluded"] == ["cpu/vk_lsvd/W20/churn"] and len(result["entries"]) == 1
+    with pytest.raises(schema.Blocked, match="时间边界"):
+        _null(panel="vk_lsvd/W20")
+
+
+# —— MDE ——
+
+@pytest.mark.parametrize("rule,at_zero", [("all_seeds", 0.125), ("mean", 0.5)])
+def test_power_at_the_reported_mde(rule, at_zero):
+    null, _ = _null(groups=40)
+    bound = power.minimum_detectable(null, 3, rule)
+    assert power.support_probability(null, bound, 3, rule) >= 0.8
+    assert power.support_probability(null, 0.9 * bound, 3, rule) < 0.8
+    assert power.support_probability(null, 0.0, 3, rule) == pytest.approx(at_zero, abs=0.02)
+
+
+def test_magnitude_from_seed_noise():
+    """σ_seed = 0.0004 时，全同向规则的 MDE 应在千分之零点几到千分之四之间。"""
+    bound = report(groups=40)["entries"][0]["metrics"]["auc"]["mde"]
+    assert 0.0004 < bound < 0.004
+    assert bound == pytest.approx(1.46 * 2 ** 0.5 * SIGMA, rel=0.3)
+
+
+def test_more_seeds_raise_the_all_seeds_mde_and_lower_the_mean_mde():
+    null, _ = _null(groups=40)
+    all_seeds = [power.minimum_detectable(null, n, "all_seeds") for n in (3, 5, 9)]
+    mean = [power.minimum_detectable(null, n, "mean") for n in (3, 5, 9)]
+    assert all_seeds == sorted(all_seeds) and mean == sorted(mean, reverse=True)
+
+
+def test_direction_matches_the_research_rule():
+    """向量化的判定须与 rsi.experience.effects 的同向结论一致。"""
+    for sample in np.random.default_rng(3).standard_normal((200, 3)):
+        row = experience.effects(sample.tolist())
+        assert (row["direction"] == "positive") == bool(power._statistic(sample, "all_seeds") > 0)
+        assert (row["mean"] > 0) == bool(power._statistic(sample, "mean") > 0)
+
+
+def test_selection_over_parallel_configs():
+    null, _ = _null(groups=40)
+    one, many = (power.selection_bias(null, 3, n, "all_seeds") for n in (1, 50))
+    assert one["p_any_supported"] == pytest.approx(0.125, abs=0.03) and many["p_any_supported"] > 0.99
+    assert many["expected_max_mean_delta"] > one["expected_max_mean_delta"] + SIGMA
+
+
+@pytest.mark.parametrize("seeds", [1, 2])
+def test_fewer_than_three_seeds(seeds):
+    with pytest.raises(schema.Blocked, match="02 §6.1"):
+        power.estimate(records(), seeds=seeds)
+
+
+# —— 准入 ——
+
+def _bound(**kwargs):
+    return report(groups=40, sigma=0.0009, **kwargs)["entries"][0]["metrics"]["auc"]["mde"]
+
+
+def test_small_effect_waits_for_enough_seeds():
+    """0.0005 的预期效应在 3 个种子下检不出；均值聚合加够种子后检得出。"""
+    assert not power.admissible(0.0005, _bound(rule="mean", seeds=3))
+    assert power.admissible(0.0005, _bound(rule="mean", seeds=12))
+    # 全同向规则下加种子救不了它：要过的关更多。
+    assert not power.admissible(0.0005, _bound()) and not power.admissible(0.0005, _bound(seeds=12))
+
+
+def test_queue_refuses_an_undetectable_effect():
+    evidence = report(groups=40)
+    with pytest.raises(schema.Blocked, match="04 §4、06 §1#1.*不可判定"):
+        power.admit(policy(), expected_effect=0.0005, report=evidence)
+    record = power.admit(policy(), expected_effect=0.01, report=evidence)
+    assert record["mde"] == evidence["entries"][0]["metrics"]["auc"]["mde"]
+    assert record["mde_sha256"] == schema.digest(evidence) and record["expected_effect"] == 0.01
+
+
+def test_strictest_anchor_wins():
+    quiet, loud = records(groups=40), records(groups=40, panel="synth/A02", tag="l", sigma=4 * SIGMA)
+    evidence = power.estimate(quiet + loud, seeds=3)
+    assert power.admit(policy(), expected_effect=0.01, report=evidence)["mde"] == max(
+        e["metrics"]["auc"]["mde"] for e in evidence["entries"])
+
+
+def test_synthetic_drill_may_omit_both():
+    assert power.admit(policy()) is None
+
+
+@pytest.mark.parametrize("change", [dict(scope="development"), dict(backend="npu")])
+def test_real_proposals_must_bring_both(change):
+    with pytest.raises(schema.Blocked, match="须同时给出"):
+        power.admit(policy(**change))
+
+
+@pytest.mark.parametrize("given", [dict(expected_effect=0.01), dict(report={})])
+def test_half_an_admission_is_refused(given):
+    with pytest.raises(schema.Blocked, match="须同时给出"):
+        power.admit(policy(), **given)
+
+
+@pytest.mark.parametrize("evidence,match", [
+    (dict(rule="mean"), "all_seeds"), (dict(seeds=5), "种子数"),
+    (dict(device="npu"), "证据不足以估计 MDE"), (dict(task="drop_50"), "证据不足以估计 MDE"),
+    (dict(panel="other/A01"), "证据不足以估计 MDE")])
+def test_report_must_match_the_proposal(evidence, match):
+    with pytest.raises(schema.Blocked, match=match):
+        power.admit(policy(), expected_effect=0.01, report=report(**evidence))
+
+
+def test_edited_report_is_refused():
+    evidence = report()
+    for change in (dict(target_power=0.5), dict(min_pairs=1), dict(registrable=True)):
+        with pytest.raises(schema.Blocked):
+            power.admit(policy(), expected_effect=0.01, report=dict(evidence, **change))
+    edited = deepcopy(evidence)
+    edited["entries"][0]["metrics"]["auc"]["mde"] = 0.0
+    with pytest.raises(schema.Blocked, match="正数"):
+        power.admit(policy(), expected_effect=0.01, report=edited)
+
+
+def test_gate_on_the_real_queue_path(tmp_path, capsys, checkout):
+    """经 rsi.cli 的排队入口：检不出的提案不入账本，检得出的把预期效应冻结进计划。"""
+    path = tmp_path / "mde.json"
+    schema.save(path, report(groups=40))
+    work, ledger = checkout.parent / "work", checkout.parent / "records"
+    refused = _call(capsys, checkout, "round", "--dry-run", "--mde", str(path), "--expected-effect", "0.0001",
+                    expected=2)
+    assert refused["code"] == "POLICY_BLOCKED" and not list(work.glob("cards/*.json"))
+    result = _call(capsys, checkout, "round", "--dry-run", "--mde", str(path), "--expected-effect", "0.01")
+    assert result["status"] == "planned" and result["launched_trials"] == 0
+    rows = [json.loads(line) for line in next(ledger.rglob("*.jsonl")).read_text().splitlines()]
+    (frozen,) = [r for r in rows if r["event"] == "plan"]
+    assert frozen["manifest"]["admission"]["expected_effect"] == 0.01
+
+
+# —— 命令行：只认服务投递的完整回传 ——
+
+def delivered(tag, noise_seed):
+    study = deepcopy(STUDY)
+    study["seeds"] = [17, 29, 43]
+    study["resources"] = dict(study["resources"], trials=27, card_hours=110)
+    pair, nodes = research.design(study)
+    goal = dict(study_sha256=schema.digest(study), inputs_sha256="2" * 64, evidence_sha256="7" * 64)
+    rng, rows = np.random.default_rng(noise_seed), []
+    for name, item in nodes.items():
+        for seed in study["seeds"]:
+            job = schema.digest([tag, name, seed])
+            pre = pair[name]["pretrain"]["enabled"]
+            value = 0.6 + SIGMA * rng.standard_normal()
+            rows.append(dict(
+                parent=schema.digest([tag, item["parent"], seed]) if item["parent"] else None,
+                epochs=pair[name]["finetune"]["epochs"], training="1" * 64,
+                signals=dict(required=["V1"], counts={"V1": 8}, missing=[]) if pre else None,
+                pretrain_seconds=1 if pre else 0, finetune_seconds=2, job=job, arm=name, role="train", hours=.1,
+                seed=seed, task=item["task"], receipt=schema.digest([job]), validation="0" * 64,
+                population="1" * 64, behavior=dict(counts=dict(V1=8), losses=dict(V1=.4)) if pre else None,
+                anchor=11, val_auc=value, val_ap=value, parameters=1024, slots=3, users=8, steps=int(pre),
+                supervised_steps=2, device=None, peak_bytes=1024, seconds=24))
+            rows.append(dict(job=schema.digest([tag, name, seed, "p"]), arm=name, role="predict", hours=.1,
+                             parent=job, receipt=schema.digest([job, "p"]), task=item["task"]))
+    count = 27
+    provenance = dict(source=guard.code_digest(ROOT), env="synthetic", inputs="2" * 64, evidence="7" * 64,
+                      registration=schema.digest(research.registration(study)))
+    body = dict(**goal, provenance=provenance, rows=rows, graph="3" * 64, trials=count, predictions=count,
+                queries=0, promoted=False, registrable=False, card_hours=.2 * count)
+    proposal = dict(pair=pair, goal=goal, classes=dict(nodes=nodes, study=study))
+    return dict(packet=body, summary=dict(proposal=proposal, feedback=schema.digest(body), graph=body["graph"],
+                own_hours=.2 * count, own_trials=count), budget_id="synthetic", promoted=False)
+
+
+def _inbox(tmp_path, name, event):
+    schema.save(tmp_path / name / "round-1.json", event)
+    return tmp_path / name
+
+
+def _run(tmp_path, *returns, out="work/mde.json"):
+    return tool.main(["--code", str(ROOT), "--returns", *map(str, returns), "--out", str(tmp_path / out)])
+
+
+def test_tool_from_delivered_returns(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(handoff, "_immutable", lambda path: None)
+    first, second = _inbox(tmp_path, "r1", delivered("a", 1)), _inbox(tmp_path, "r2", delivered("b", 2))
+    assert _run(tmp_path, first, second / "round-1.json") == 0
+    result = schema.read(tmp_path / "work/mde.json")
+    power.validate(result)
+    assert [(e["device"], e["panel"], e["task"]) for e in result["entries"]] == [
+        ("cpu", "yambda_5b/11", task) for task in ("drop_50", "drop_75", "drop_days_50")]
+    assert all(e["metrics"]["auc"]["pairs"] == 18 for e in result["entries"])
+
+
+def test_tool_refuses_a_single_small_return(tmp_path, monkeypatch, capsys):
+    """一批只有 9 对，重复传同一批也不算数。"""
+    monkeypatch.setattr(handoff, "_immutable", lambda path: None)
+    only = _inbox(tmp_path, "r1", delivered("a", 1))
+    assert _run(tmp_path, only, only) == 2
+    assert "证据不足以估计 MDE" in capsys.readouterr().err
+    assert not (tmp_path / "work/mde.json").exists()
+
+
+def test_tool_refuses_projection_and_tampering(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(handoff, "_immutable", lambda path: None)
+    event = delivered("a", 1)
+    schema.save(tmp_path / "projection/feedback.json", event["packet"])
+    assert _run(tmp_path, tmp_path / "projection") == 2
+    assert "round-1.json" in capsys.readouterr().err
+    event["packet"]["rows"][0]["val_auc"] = 0.9
+    assert _run(tmp_path, _inbox(tmp_path, "edited", event)) == 2
+    assert "04 §4" in capsys.readouterr().err
+
+
+def test_tool_needs_independent_delivery(tmp_path, capsys):
+    """接收端自己写的文件不算回传。"""
+    assert _run(tmp_path, _inbox(tmp_path, "own", delivered("a", 1))) == 2
+    assert "只读投递" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("out", ["r1/mde.json", "r1/nested/mde.json"])
+def test_tool_does_not_write_into_returns(tmp_path, monkeypatch, out, capsys):
+    monkeypatch.setattr(handoff, "_immutable", lambda path: None)
+    assert _run(tmp_path, _inbox(tmp_path, "r1", delivered("a", 1)), out=out) == 2
+    assert not (tmp_path / out).exists()
+
+
+def test_tool_does_not_write_into_the_code_tree(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(handoff, "_immutable", lambda path: None)
+    first, second = _inbox(tmp_path, "r1", delivered("a", 1)), _inbox(tmp_path, "r2", delivered("b", 2))
+    target = ROOT / "doc/mde-should-not-exist.json"
+    assert tool.main(["--code", str(ROOT), "--returns", str(first), str(second), "--out", str(target)]) == 2
+    assert not target.exists() and "可写白名单" in capsys.readouterr().err

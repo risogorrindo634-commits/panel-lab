@@ -33,6 +33,8 @@ def parser() -> argparse.ArgumentParser:
             cmd.add_argument("--dry-run", action="store_true", help="只验证金丝雀和冻结计划，不训练实验臂")
         if key in ("plan", "round"):
             cmd.add_argument("--probe", type=Path, help="新任务须附 tools.ceiling_probe 的探针报告")
+            cmd.add_argument("--expected-effect", type=float, help="预登记的预期 AUC 增益，与 --mde 同时给出")
+            cmd.add_argument("--mde", type=Path, help="tools.power 的 MDE 报告")
         if key == "plan":
             cmd.add_argument("--card", type=Path, help="显式候选实验卡，与 --recipe 同时提供")
             cmd.add_argument("--recipe", type=Path)
@@ -101,10 +103,11 @@ def _step(runtime, journal, frozen, approval):
     return receipt
 
 
-def _probe(args):
-    """04 §4：探针报告只从显式参数读，没给就按没有处理。"""
-    path = getattr(args, "probe", None)
-    return read(plain(path)) if path else None
+def _admission(args):
+    """04 §4：两道准入的材料只从显式参数读，没给就按没有处理。"""
+    probe, mde = (getattr(args, key, None) for key in ("probe", "mde"))
+    return dict(probe=read(plain(probe)) if probe else None, mde=read(plain(mde)) if mde else None,
+                expected_effect=getattr(args, "expected_effect", None))
 
 
 def _roots(args, policy_path, settings):
@@ -181,9 +184,9 @@ def _dispatch(args, runtime, journal):
         card = read(plain(args.card)) if args.card else None
         chosen = read(plain(args.recipe)) if args.recipe else None
         return _frozen(plan.prepare(runtime, settings, journal, card=card, chosen=chosen, route=args.route,
-                                    probe=_probe(args)))
+                                    **_admission(args)))
     if command == "round" and args.dry_run:
-        frozen = plan.prepare(runtime, settings, journal, route=args.route, probe=_probe(args))
+        frozen = plan.prepare(runtime, settings, journal, route=args.route, **_admission(args))
         journal.log("dry_run", **_frozen(frozen), launched=False)
         return {**_frozen(frozen), "status": "planned", "launched_trials": 0}
     if command == "run":
@@ -194,7 +197,7 @@ def _dispatch(args, runtime, journal):
                 "03§4.2：合成自动演练不得申请 NPU", "POLICY_BLOCKED")
         for _ in range(args.steps):
             item = plan.prepare(runtime, settings, journal, route=getattr(args, "route", "default"),
-                                probe=_probe(args))
+                                **_admission(args))
             _step(runtime, journal, item, item["plan_sha256"])
     rows = journal.snapshot()
     return {"identity": runtime.identity(), "status": "done", "registrable": False,
