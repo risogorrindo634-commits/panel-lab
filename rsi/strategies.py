@@ -344,7 +344,8 @@ def replicate(code, record, history, cases):
     if not requested and not disputed:
         return None
     basis = {c["basis"] for c in requested or disputed}
-    if any(c["basis"] in basis and c["evidence"] != record["evidence"] for c in cases):
+    # 中止批次不算已经复验过。
+    if any(c["basis"] in basis and c["evidence"] != record["evidence"] and not c.get("halted") for c in cases):
         return None
     # 旧版不能投票，但同一输入已经补过一组独立种子时，升级不能重启自动复验。
     if not requested and record["provenance"]:
