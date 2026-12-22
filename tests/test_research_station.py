@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from launcher import campaign, core, device_pool, dispatch, pwm_training, research_link, research_plan
-from launcher import round_jobs, training_scope, transfer_jobs
+from launcher import intake, round_jobs, service, training_scope, transfer_jobs
 from rsi import guard, handoff, inquiry, research, schema, station, strategies
 from rsi.schema import digest, read, save
 from tools import research_agent
@@ -15,7 +15,7 @@ from tools.mandate import apply
 from test_research_agent import ROOT, STUDY
 from test_research_cycle import DURATION
 from test_research_replication import observation
-from test_yambda_transfer import case, export, nodes, pool, worker, _bind_devices, _record
+from test_yambda_transfer import case, export, nodes, pool, worker, _bind_devices
 
 
 def install(tmp_path):
@@ -76,9 +76,9 @@ def simulate(monkeypatch):
 
 def run_batch(cpu, nodes, record, ledger, code, folder, graph):
     _bind_devices(nodes, record, ledger)
-    inbox, state = folder, folder.parent.parent/("state-"+folder.name)
+    inbox, state = folder, folder.parent.parent/("state-"+folder.name)/"joint"
     inbox.mkdir(parents=True)
-    state.mkdir()
+    state.mkdir(parents=True)
     cpu.paths.update(inbox=inbox, state=state, code=code)
     cpu.permit["study_sha256"] = graph["study_sha256"]
     for node in nodes:
@@ -112,12 +112,14 @@ def run_batch(cpu, nodes, record, ledger, code, folder, graph):
 
 
 @pytest.mark.parametrize("export",[2],indirect=True)
-def test_budget_series(tmp_path, monkeypatch, nodes):
+def test_budget_series(tmp_path, monkeypatch, nodes, export):
     """一批引导和三次宿主重启，每次重建登记、派发、结算，禁止把草案当回传。"""
     code = install(tmp_path)
     simulate(monkeypatch)
     monkeypatch.setattr(research_agent,"__file__",str(code/"tools/research_agent.py"))
     monkeypatch.setattr(core.integrity, "repo_root", lambda: code)
+    monkeypatch.setattr(service,"load_planner",lambda site:None)
+    monkeypatch.setattr(device_pool,"installed",lambda *a:None)
     cpu = nodes[0]
     archive, ledger, memory = tmp_path/"archive", tmp_path/"joint", tmp_path/"memory"
     ledger.mkdir()
@@ -148,18 +150,28 @@ def test_budget_series(tmp_path, monkeypatch, nodes):
             with pytest.raises(core.LaunchError):
                 training_scope.public(dict(current,continuation=dict(request,code="other")))
         plan = pwm_training.proposal(code,scope=current)
-        record = _record(closing,tag="test"+str(n))
-        b,t = record["budget"], record["template"]
-        b.update(goal_sha256=digest(plan["goal"]),classes_sha256=digest(plan["classes"]),
-                 family_sha256=device_pool.plan_family(plan),workload_sha256=device_pool.workload(plan))
-        t.update(training_only=current, catalog_sha256=digest(catalog), protected_version=str(19+n),
-                 protected_sha256=digest(n), max_card_hours=device_pool.job_hours(plan,t["site"]["seconds"]))
-        for w in record["workers"]:
-            w["acceptance_sha256"] = campaign.station_hash(t,w)
-        campaign.limits(record)
+        release = dict(version="synthetic",env_id="b"*64,protected_version=str(19+min(n,1)),
+                       protected_sha256=digest(min(n,1)),test_only=False)
+        monkeypatch.setattr(handoff,"_external",lambda *args:dict(release))
+        paths = dict(code=str(code),planner=str(guard.SOURCE),trust=str(tmp_path/"trust"),
+                     state=str(tmp_path/("state-"+str(n))/"joint"),inbox=str(archive/str(n)),work=str(tmp_path/("work"+str(n))))
+        config = dict(commit="1"*40,source=export.source,paths=paths,planner_sha256="5"*64,key_sha256="4"*64,
+                      series_id="joint",closing=closing,evidence=str(tmp_path/"qa"),
+                      template=dict(training_only=training_scope.PUBLIC,round_id="study"+str(n),memory_bytes=2**36,
+                                    site=dict(seconds=120,runtime=[],bwrap="",bwrap_sha256="a"*64,dev="",proc="",env={})))
+        if request:
+            config["previous_inbox"] = str(previous)
+        spec = device_pool.assemble(config,[dict(host=h,slots=list(range(8))) for h in ("a","b")],request=request)
+        delivery = tmp_path/("frozen"+str(n))
+        delivery.mkdir()
+        record = intake._draft(spec,delivery)
+        device_pool.verify_delivery(spec,record,delivery,read(delivery/"freeze.json"))
+        t = record["template"]
+        assert record["budget"]["workload_sha256"] == device_pool.workload(plan)
         apply(ledger,record,closing=closing)
         graph = pwm_training.build(code=code,round_id="study"+str(n),max_card_hours=t["max_card_hours"],
                                    evidence=data,views=cpu.paths["views"],catalog=catalog,continuation=request)
+        assert graph["study_sha256"] == t["study_sha256"]
         previous = archive/str(n)
         closing = run_batch(cpu,nodes,record,ledger,code,previous,graph)
         if n == 3:
