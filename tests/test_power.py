@@ -30,6 +30,17 @@ def report(**kwargs):
     return power.estimate(records(**kwargs), seeds=seeds, rule=rule)
 
 
+def covering(**kwargs):
+    """覆盖提案全部判定期（synth/A01 与 synth/A02）的 MDE 报告。
+
+    `report()` 只造 A01 那一期，对两个判定期的提案就是覆盖不全，整体可判定性按未知处理。
+    要验「低于/高于 MDE」本身时得用这一份，否则验的是覆盖不全那条路径。
+    """
+    rule, seeds = kwargs.pop("rule", "all_seeds"), kwargs.pop("seeds", 3)
+    rows = records(**kwargs) + records(panel="synth/A02", tag="b", **kwargs)
+    return power.estimate(rows, seeds=seeds, rule=rule)
+
+
 def policy(**change):
     base = dict(scope="synthetic", backend="cpu", task="churn", seeds=[17, 29, 43],
                 judge_anchors=["synth/A01", "synth/A02"])
@@ -188,14 +199,14 @@ def test_small_effect_needs_more_seeds_only_under_the_mean_rule():
 
 def test_undetectable_effect_is_recorded_not_refused():
     """核心反例：低于 MDE 只记一条说明，照常返回记录，不抛错、不拦排队。"""
-    evidence = report(groups=40)
+    evidence = covering(groups=40)
     low = power.assess(policy(), expected_effect=0.0005, report=evidence)
     assert low["detectable"] is False and low["advisory"] is True
     assert low["expected_effect"] == 0.0005 and low["mde"] > 0.0005
     assert any("检测概率" in n and "不拦排队" in n for n in low["notes"])
     record = power.assess(policy(), expected_effect=0.01, report=evidence)
     assert record["detectable"] is True and record["notes"] == []
-    assert record["mde"] == evidence["entries"][0]["metrics"]["auc"]["mde"]
+    assert record["mde"] == max(e["metrics"]["auc"]["mde"] for e in evidence["entries"])
     assert record["mde_sha256"] == schema.digest(evidence) and record["expected_effect"] == 0.01
 
 
@@ -263,15 +274,16 @@ def test_edited_report_is_still_refused():
 def test_the_real_queue_path_never_refuses(tmp_path, capsys, checkout):
     """经 rsi.cli 的排队入口：检不出的提案照样入账本，预期效应和 MDE 一起冻结进计划。"""
     path = tmp_path / "mde.json"
-    schema.save(path, report(groups=40))
+    schema.save(path, covering(groups=40))
     ledger = checkout.parent / "records"
     low = _call(capsys, checkout, "round", "--dry-run", "--mde", str(path), "--expected-effect", "0.0001")
     assert low["status"] == "planned"
     rows = [json.loads(line) for line in next(ledger.rglob("*.jsonl")).read_text().splitlines()]
     (frozen,) = [r for r in rows if r["event"] == "plan"]
-    assert frozen["manifest"]["power"]["expected_effect"] == 0.0001
-    assert frozen["manifest"]["power"]["detectable"] is False
-    assert any("判不出方向" in n for n in frozen["manifest"]["power"]["notes"])
+    power_note = frozen["manifest"]["power"]
+    assert power_note["expected_effect"] == 0.0001 and power_note["detectable"] is False
+    assert power_note["partial_coverage"] is False and power_note["missing_windows"] == []
+    assert any("检测概率" in n for n in power_note["notes"])
 
 
 def test_queue_without_any_prereg_material(tmp_path, capsys, checkout):
@@ -383,7 +395,7 @@ def test_tool_does_not_write_into_the_code_tree(tmp_path, monkeypatch, capsys):
 
 def test_below_mde_states_the_detection_probability_only():
     """修复三：低于 MDE 只说预估检测概率低于目标水平，不说判不出来，也不限制证据等级。"""
-    low = power.assess(policy(), expected_effect=0.0005, report=report(groups=40))
+    low = power.assess(policy(), expected_effect=0.0005, report=covering(groups=40))
     notes = " ".join(low["notes"])
     assert f"检测概率 {power.TARGET_POWER}" in notes
     assert "这不表示本次实验判不出方向" in notes and "不降低真实结果的证据等级" in notes
@@ -403,13 +415,13 @@ def test_power_never_imports_the_goal_tiers():
 
 def test_mde_prefers_the_applicable_window():
     """修复四：适用窗口和其他窗口同时成列时，只取适用窗口那一列。"""
-    here = records(groups=40, panel="synth/A01")
+    here = records(groups=40, panel="synth/A01") + records(groups=40, panel="synth/A02", tag="b")
     old = records(groups=40, panel="synth/A09", tag="o", sigma=4 * SIGMA)
     evidence = power.estimate(here + old, seeds=3)
     result = power.assess(policy(), expected_effect=0.01, report=evidence)
-    applicable = [e for e in evidence["entries"] if e["panel"] == "synth/A01"]
+    applicable = [e for e in evidence["entries"] if e["panel"] in ("synth/A01", "synth/A02")]
     assert result["mde"] == max(e["metrics"]["auc"]["mde"] for e in applicable)
-    assert result["history_windows"] == ["synth/A09"]
+    assert result["history_windows"] == ["synth/A09"] and result["partial_coverage"] is False
     assert any("仅作历史参考" in n for n in result["notes"])
     # 噪声更大的历史窗口没有被当成更严的上界顶替掉。
     assert result["mde"] < max(e["metrics"]["auc"]["mde"] for e in evidence["entries"])
@@ -429,3 +441,57 @@ def test_excluded_batches_do_not_enter_the_noise_estimate():
     analysis = dict(evidence="9" * 64, scale=[], study=dict(data=dict(dataset="synth")))
     assert power.runs(analysis, excluded=["9" * 64]) == []
     assert power.runs(dict(analysis, scale=[]), excluded=[]) == []
+
+
+# —— 多周期覆盖不全 ——
+
+def test_partial_period_coverage_keeps_the_mde_but_not_the_verdict():
+    """覆盖不全：已覆盖周期的 MDE 留作参考，整体 detectable 为 null，并注明缺哪几期。"""
+    one = report(groups=40)            # 只有 synth/A01
+    result = power.assess(policy(), expected_effect=0.0001, report=one)
+    assert result["mde"] == one["entries"][0]["metrics"]["auc"]["mde"] > 0
+    assert result["detectable"] is None and result["partial_coverage"] is True
+    assert result["covered_windows"] == ["synth/A01"] and result["missing_windows"] == ["synth/A02"]
+    assert result["windows"] == ["synth/A01", "synth/A02"]
+    note = " ".join(result["notes"])
+    assert "只覆盖判定期" in note and "synth/A02" in note and "仅作参考" in note
+    assert "不拦排队" in note
+    # 覆盖不全时不下「低于 MDE」的结论，也不下「高于」的。
+    assert "检测概率" not in note
+
+
+def test_full_period_coverage_takes_the_strictest_period():
+    """全覆盖：仍取各周期里最大（最严）的那个 MDE，detectable 照常给结论。"""
+    quiet = records(groups=40, panel="synth/A01")
+    loud = records(groups=40, panel="synth/A02", tag="b", sigma=4 * SIGMA)
+    evidence = power.estimate(quiet + loud, seeds=3)
+    result = power.assess(policy(), expected_effect=0.01, report=evidence)
+    assert result["partial_coverage"] is False and result["missing_windows"] == []
+    assert result["covered_windows"] == ["synth/A01", "synth/A02"]
+    assert result["mde"] == max(e["metrics"]["auc"]["mde"] for e in evidence["entries"])
+    # 最严的那一期来自噪声更大的 A02：没有被安静那期的小 MDE 顶替。
+    noisy = next(e for e in evidence["entries"] if e["panel"] == "synth/A02")
+    assert result["mde"] == noisy["metrics"]["auc"]["mde"] and result["detectable"] is True
+
+
+@pytest.mark.parametrize("anchors", [["synth/A01"], ["synth/A01", "synth/A02"]])
+def test_coverage_is_judged_against_this_proposal_s_anchors(anchors):
+    """覆盖不覆盖只看本提案的 judge_anchors：同一份报告换提案就换结论。"""
+    result = power.assess(policy(judge_anchors=anchors), expected_effect=0.01, report=report(groups=40))
+    assert result["partial_coverage"] is (len(anchors) > 1)
+    assert (result["detectable"] is None) is (len(anchors) > 1)
+
+
+def test_partial_coverage_still_queues(tmp_path, capsys, checkout):
+    """覆盖不全照样排队：只在冻结记录里写清楚，不拦任何提案。"""
+    path = tmp_path / "mde.json"
+    schema.save(path, report(groups=40))
+    result = _call(capsys, checkout, "round", "--dry-run", "--mde", str(path),
+                   "--expected-effect", "0.01")
+    assert result["status"] == "planned"
+    rows = [json.loads(line) for line in
+            next((checkout.parent / "records").rglob("*.jsonl")).read_text().splitlines()]
+    (frozen,) = [r for r in rows if r["event"] == "plan"]
+    assert frozen["manifest"]["power"]["partial_coverage"] is True
+    assert frozen["manifest"]["power"]["detectable"] is None
+    assert frozen["manifest"]["power"]["missing_windows"] == ["synth/A02"]

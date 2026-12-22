@@ -99,7 +99,12 @@ python3 -m tools.power --code . --returns <回传目录> --seeds 3 --rule all_se
 
 取数按实际数据域、任务、设备和**适用时间窗口**（本提案的判定锚点）四项匹配。同数据域但别的窗口
 只作历史参考，列在 `history_windows` 里，不当本提案的 MDE；四项里任何一项取不到适用分列时
-`mde` 给 `null` 并写明原因，不拿别的分列顶替。中止的批次整份不进噪声分布
+`mde` 给 `null` 并写明原因，不拿别的分列顶替。
+
+判定期不止一个时要**全覆盖**才给结论：全覆盖取各期里最大（最严）的那个 MDE；只覆盖一部分时
+`mde` 仍给已覆盖周期的最大值**作参考**，但整体 `detectable` 给 `null`，`covered_windows` /
+`missing_windows` 列明覆盖和缺的周期（`partial_coverage=true`）。覆盖不全照样排队，只是记录里
+写清楚还缺哪几期。中止的批次整份不进噪声分布
 （`rsi.station.phase`），已判缺陷的回执用 `--exclude` 传摘要排除。评测判定与晋级门槛一概不变。
 
 ## 研究产出与记忆有效性的六个数

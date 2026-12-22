@@ -13,6 +13,9 @@
    不含这道门槛。
 4. all_seeds（每个种子都为正）下，种子越多 MDE 越高：要过的关更多了。加种子换来的是更低的误判率，
    不是更小的可检测效应。mean（种子均值为正）下加种子才会压低 MDE。
+5. 判定期不止一个时要全覆盖才给结论。全覆盖取各期里最大（最严）的那个 MDE；只覆盖一部分时那个数
+   只作参考，整体 `detectable` 给 `null` 并注明缺哪几期——缺的那期噪声多大还不知道，
+   拿覆盖到的几期替它说话就是把未知当成已知。
 
 两两相减不利用同号种子配对可能带来的相关，偏保守。
 
@@ -201,30 +204,44 @@ def detectable(expected_effect: float, mde: float) -> bool:
     return float(expected_effect) >= float(mde)
 
 
-def bound(policy: dict, report: dict) -> tuple[float | None, str | None, list[str]]:
+def bound(policy: dict, report: dict) -> dict:
     """取本提案适用的那个 MDE。取不到就给 None 和原因，不外推、不拿别的分列顶替。
 
     按实际数据域、任务、设备和**适用时间窗口**四项匹配：窗口就是本提案的判定锚点
     （`policy["judge_anchors"]`，02 §5）。同数据域但别的窗口只作历史参考——那些窗口的种子噪声
-    不一定是这几期的噪声，拿来当本提案的 MDE 等于偷换对照期。第三个返回值是那些历史窗口。
+    不一定是这几期的噪声，拿来当本提案的 MDE 等于偷换对照期。
+
+    判定期不止一个时要全覆盖才算数：
+
+    - 全覆盖：取各周期中最大（最严）的那个 MDE。
+    - 只覆盖一部分：`mde` 仍给已覆盖周期的最大值**作参考**，同时 `partial` 为真、`missing`
+      列出缺的周期。调用方据此把整体 `detectable` 压成 `null`——缺的那一期噪声多大还不知道，
+      补齐之前说不出整体可判定性。
+    - 一个判定期都没覆盖：`mde` 给 None 和原因。
     """
+    empty = dict(mde=None, covered=[], missing=sorted(set(policy["judge_anchors"])), history=[],
+                 partial=False)
     if report["seeds"] != len(policy["seeds"]):
-        return None, (f"MDE 报告按 {report['seeds']} 个种子估计，本提案 {len(policy['seeds'])} 个种子，"
-                      "两者不可比，这里不填 MDE"), []
+        return dict(empty, reason=f"MDE 报告按 {report['seeds']} 个种子估计，"
+                                  f"本提案 {len(policy['seeds'])} 个种子，两者不可比，这里不填 MDE")
     domain = policy["judge_anchors"][0].split("/")[0]
     matched = [e for e in report["entries"] if e["metrics"] is not None and e["task"] == policy["task"]
                and e["device"] == policy["backend"] and e["panel"].split("/")[0] == domain]
     if not matched:
-        return None, (f"{INSUFFICIENT}：报告里没有数据域 {domain}、任务 {policy['task']}、"
-                      f"设备 {policy['backend']} 的分列"), []
+        return dict(empty, reason=f"{INSUFFICIENT}：报告里没有数据域 {domain}、任务 {policy['task']}、"
+                                  f"设备 {policy['backend']} 的分列")
     windows = set(policy["judge_anchors"])
     applicable = [e for e in matched if e["panel"] in windows]
     history = sorted({e["panel"] for e in matched if e["panel"] not in windows})
+    covered = sorted({e["panel"] for e in applicable})
+    lacking = sorted(windows - set(covered))
     if not applicable:
-        return None, (f"{INSUFFICIENT}：报告里没有适用窗口 {sorted(windows)} 的分列，"
-                      f"只有 {history} 这些其他窗口，仅作历史参考，不当本提案的 MDE"), history
-    # 多个适用锚点各自成列时取最严的一个。
-    return max(e["metrics"]["auc"]["mde"] for e in applicable), None, history
+        return dict(empty, history=history,
+                    reason=f"{INSUFFICIENT}：报告里没有适用窗口 {sorted(windows)} 的分列，"
+                           f"只有 {history} 这些其他窗口，仅作历史参考，不当本提案的 MDE")
+    # 多个适用锚点各自成列时取最严的一个；只覆盖一部分时这个数只作参考。
+    return dict(mde=max(e["metrics"]["auc"]["mde"] for e in applicable), covered=covered,
+                missing=lacking, history=history, partial=bool(lacking), reason=None)
 
 
 def assess(policy: dict, *, expected_effect=None, report=None) -> dict | None:
@@ -238,14 +255,21 @@ def assess(policy: dict, *, expected_effect=None, report=None) -> dict | None:
         return None
     notes = []
     limit = None
-    history = []
+    history, covered, lacking, partial = [], [], sorted(set(policy["judge_anchors"])), False
     if report is not None:
         validate(report)
-        limit, missing, history = bound(policy, report)
-        if missing:
-            notes.append(missing)
+        found = bound(policy, report)
+        limit, history = found["mde"], found["history"]
+        covered, lacking, partial = found["covered"], found["missing"], found["partial"]
+        if found["reason"]:
+            notes.append(found["reason"])
         elif history:
             notes.append(f"报告里另有 {history} 这些窗口的分列，与本提案的判定期不同，仅作历史参考")
+        if partial:
+            # 02 §5：判定要每个判定期都成立。缺一期就说不出整体可判定性，这里的数只作参考。
+            notes.append(f"MDE 报告只覆盖判定期 {covered}，还缺 {lacking}：这个 MDE 只是已覆盖"
+                         f"周期里最严的那个，仅作参考；整体可判定性按未知处理（detectable 为 null），"
+                         "补齐缺的周期后再比。本项只报告，不拦排队")
         if report["rule"] != "all_seeds":
             # 冻结的问题按评测器的方向结论判定，逐种子都要成立；均值规则下的 MDE 比它低。
             notes.append(f"MDE 用 {report['rule']} 规则估计，而冻结问题按逐种子同向判定（02 §6.1），"
@@ -254,6 +278,9 @@ def assess(policy: dict, *, expected_effect=None, report=None) -> dict | None:
         notes.append("未登记预期效应，只记下当前 MDE")
     elif limit is None:
         notes.append("没有可比的 MDE，判不判得出方向属未知，不据此排优先级")
+    elif partial:
+        # 覆盖不全时不下结论；上面那条说明已经写清楚缺哪几期。
+        pass
     elif not detectable(expected_effect, limit):
         # 低于 MDE 只说「按这份经验分布估出来的检测概率不到 0.8」。实验照样可能判出方向，
         # 真实结果的证据等级由 evaluator/ 和 rsi/levels.py 定，不受这一项影响。
@@ -266,7 +293,9 @@ def assess(policy: dict, *, expected_effect=None, report=None) -> dict | None:
                 mde_sha256=None if report is None else digest(report),
                 seeds=None if report is None else report["seeds"],
                 rule=None if report is None else report["rule"],
-                detectable=None if expected_effect is None or limit is None
+                detectable=None if expected_effect is None or limit is None or partial
                 else detectable(expected_effect, limit),
                 windows=None if report is None else sorted(set(policy["judge_anchors"])),
-                history_windows=history, notes=notes, advisory=True)
+                covered_windows=None if report is None else covered,
+                missing_windows=None if report is None else lacking,
+                partial_coverage=partial, history_windows=history, notes=notes, advisory=True)
