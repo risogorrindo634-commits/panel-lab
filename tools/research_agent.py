@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 
-from rsi import experience, guard, inquiry, levels, memory, native_windows, priors, research, strategies
+from rsi import cycle, experience, guard, inquiry, levels, memory, native_windows, priors, research, strategies
 from rsi.schema import digest, fields, read, require, save
 from tools import research_benchmark, research_memory, research_records
 
@@ -55,6 +55,8 @@ def context(code, study, history, reference=None, events=()):
                 counterexamples=[r["key"] for r in local if r["outcome"] == "exclude"],
                 explored=tried, unexplored=sorted(set(study["search"])-set(tried)),
                 matched={k:levels.scaling(valid, k) for k in ("parameters", "updates", "card_hours")},
+                transfer_hints=cycle.recall(study, history, {r["evidence"] for r in valid},
+                                            cases["excluded"], source),
                 feedback=history, windows=experience.across_windows(windows),
                 capabilities=native_windows.discover(code), execution_authorized=False, registrable=False)
 
@@ -68,9 +70,12 @@ def note(value, history):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--study", type=Path, required=True)
+    parser.add_argument("--study", type=Path, help="首次必填，后续默认恢复上轮选定的研究")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--feedback", type=Path, action="append", default=[])
+    parser.add_argument("--memory", type=Path, help="研究宿主追加索引目录，重启时继续指定同一目录")
+    parser.add_argument("--archive", type=Path, help="服务只读回传根目录，每个子目录一轮")
+    parser.add_argument("--choose", help="按本轮候选研究摘要选择下一题草案")
     parser.add_argument("--note", type=Path)
     parser.add_argument("--journal", type=Path)
     parser.add_argument("--reference", help="选定本版同范围的回执摘要")
@@ -84,10 +89,12 @@ def main():
     parser.add_argument("--limit", type=int, default=8)
     args = parser.parse_args()
     require(not args.replica or args.levels, "05 §3：跨域复验需要完整分级预登记")
-    code, doc = guard.SOURCE, read(args.study)
-    history = [experience.load(folder) for folder in args.feedback]
-    events = read(args.journal)["events"] if args.journal else []
-    result = context(code,doc,history,args.reference,events)
+    code = guard.SOURCE
+    state, history = cycle.restore(args.memory, args.archive, args.feedback, args.journal)
+    doc = read(args.study) if args.study else state.get("pending")
+    require(isinstance(doc, dict), "04 §4：首次运行须指定研究计划")
+    cycle.separate(state, args.memory, args.out)
+    result = context(code, doc, history, args.reference, state["events"])
     result["plan"] = research.compile_plan(code, doc)
     valid = [r for r in history if r["evidence"] in result["usable"]]
     active = [c["factor"] for c in result["journal"]["cases"] if c["evidence"] in result["usable"]
@@ -98,10 +105,17 @@ def main():
     if args.scale_by:
         result["pilots"] = levels.budget_design(doc,args.scale_by,valid,args.tolerance)
         space = dict(space,matching=dict(axis=args.scale_by,tolerance=args.tolerance))
-    result["search"] = space["search"]
     result["rejected"] = []
-    result["candidates"] = strategies.propose(code,space,valid,strategy=args.strategy, limit=args.limit,
-                                              priorities=active,rejected=result["rejected"])
+
+    def propose(space):
+        return strategies.propose(code, space, valid, strategy=args.strategy, limit=args.limit,
+                                  priorities=active, rejected=result["rejected"], parent=doc)
+
+    candidates = propose(space)
+    if not candidates and not args.discover and strategies.disposition(doc, valid) in ("pivot", "explore"):
+        space = inquiry.extend(code, space, result["explored"], history=valid)
+        candidates = propose(space)
+    result.update(search=space["search"], candidates=candidates)
     if args.note:
         result["analysis"] = note(read(args.note), history)
     if args.levels:
@@ -112,7 +126,7 @@ def main():
             result["bound"] = levels.replication(result["preregistration"], plans, clean)
         else:
             result["bound"] = levels.bind(result["preregistration"], doc)
-    save(args.out/"context.json", result)
+    cycle.finish(result, state, args.memory, args.out, args.choose)
 
 
 if __name__ == "__main__":

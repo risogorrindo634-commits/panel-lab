@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 
-from rsi import guard, levels, native, overlay
+from rsi import decisions, guard, levels, native, overlay
 from rsi.schema import canonical, decode, digest, fields, identifier, number, read, require, save
 
 VERSION = "panel-research-v1"
@@ -18,8 +18,9 @@ def design(doc):
     require(doc["schema"] in (VERSION, V2) and doc["stages"] == STAGES and doc["baseline"] == "random",
             "03 §5.1：研究版本、阶段依赖或初始化对照错误")
     fields(doc["question"], "hypothesis direction counterexample stop")
-    fields(doc["feedback"], "metric follow_up reject")
-    require(all(type(v) is str and v.strip() for block in ("question", "feedback") for v in doc[block].values())
+    structured = current and isinstance(doc["feedback"], dict) and "rule" in doc["feedback"]
+    fields(doc["feedback"], "metric follow_up reject" + (" rule" if structured else ""))
+    require(all(type(v) is str and v.strip() for block in ("question", "feedback") for k, v in doc[block].items() if k != "rule")
             and doc["feedback"]["metric"] in ("val_auc", "val_ap")
             and doc["question"]["direction"] == "increase", "04 §4：未登记完整假设、反例或反馈")
     data = doc["data"]
@@ -82,6 +83,7 @@ def design(doc):
         require(field in base[section] and digest(base[section][field]) == digest(values[0])
                 and (key != factor or digest(other[section][field]) in set(map(digest, values))),
                 "04 §4：基线或消融未在空间登记")
+    decisions.validate(doc)
     return expand(doc, base, other)
 
 
@@ -215,9 +217,34 @@ def search_recipes(doc):
     return axes
 
 
+def receive(code, folder):
+    """04 §4。接收待采纳草案时重编全部节点。宿主摘要只用于查错，不作为签发凭据。"""
+    hand = read(folder/"handoff.json")
+    require(hand["schema"] == "research-handoff-v1" and hand["status"] == "proposed"
+            and hand["execution_authorized"] is hand["registrable"] is hand["promoted"] is False,
+            "04 §4：没有可接收的待采纳研究")
+    context = read(folder/"context.json")
+    study = read(folder/"next"/"study.json")
+    require(hand == context["continuation"] and hand["evidence"] in context["usable"]
+            and hand["parent"] == digest(context["plan"]["frozen"]["study"])
+            and hand["recipient"] == digest(study)
+            and any(c["proposal"] == study and c["parent_study"] == hand["parent"] for c in context["candidates"]),
+            "04 §4：交接研究与原候选或来源不一致")
+    plan = compile_plan(code, study)
+    require(hand["source"] == plan["frozen"]["source"]
+            and hand["frozen_sha256"] == digest(plan["frozen"])
+            and digest(read(folder/"next"/"next_transfer.json")) == hand["frozen_sha256"]
+            and digest(read(folder/"next"/"matrix.json")) == digest(plan),
+            "00 §5.3：交接实现或任务矩阵已改变，请在目标版本重新登记")
+    return plan
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("code", "plan", "out"):
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--plan", type=Path)
+    source.add_argument("--handoff", type=Path, help="复算科研宿主交接目录，仅接受当前版本原件")
+    for key in ("code", "out"):
         parser.add_argument("--"+key, type=Path, required=True)
     parser.add_argument("--register", action="store_true", help="以当前计划生成新的 v2 草案")
     parser.add_argument("--cards", type=int, help="新登记的 v2 图最大并发卡数，省略时保留原值")
@@ -226,7 +253,9 @@ def main():
     parser.add_argument("--tolerance", type=float, default=0.)
     args = parser.parse_args()
     require(args.cards is None or args.register, "04 §4：改变并发上限须显式重新登记")
-    doc = read(args.plan)
+    require(not (args.handoff and args.register), "04 §4：重新登记须显式提供新问题")
+    plan = receive(args.code.resolve(), args.handoff) if args.handoff else None
+    doc = plan["frozen"]["study"] if plan else read(args.plan)
     if args.register:
         variants = read(args.variants)["variants"] if args.variants else doc.get("variants", [])
         if args.match:
@@ -234,7 +263,7 @@ def main():
         doc = register(doc, variants, cards=args.cards)
     require(not ((args.variants or args.match) and not args.register) and (not args.tolerance or args.match),
             "04 §4：新接收任务和规模约束须显式重新登记")
-    plan = compile_plan(args.code.resolve(), doc)
+    plan = plan or compile_plan(args.code.resolve(), doc)
     save(args.out/"study.json",doc)
     save(args.out/"next_transfer.json", plan["frozen"])
     save(args.out/"matrix.json", plan)
