@@ -42,6 +42,27 @@ python3 -m rsi.cli round --dry-run --probe <独立目录>/ceiling-<任务>-parti
 
 `--baseline` 按方案和种子重复给出，留出人群、任务和面板须与探针一致。`--source` 有两种：`ratio` 是四周细档 `ratio_*`，与 `drop_50` 同一个观察窗口，上界几乎等于看答案，报告会记 `source_covers_label_window=true`；`partial_07` 只看首周，是标签窗口的真前缀。面板没有对应细档列时报告“该域暂不支持细档探针”，这样的报告过不了闸门。产物 `registrable=false`，不进基准页或研究记忆。
 
+## 提案前的最小可检测效应
+
+从已核验回传估计当前种子数下分得出的最小差值。回传目录里须是完整的 `round-1.json`。
+
+```bash
+python3 -m tools.power --code . --returns <回传目录> --seeds 3 --rule all_seeds --out <工作目录>/mde.json
+```
+
+`python3 -m rsi.cli plan`（或 `round`）加 `--mde <工作目录>/mde.json --expected-effect <预期差值>` 后，预期低于 MDE 的提案在冻结前被拒。
+这是提案准入，不改变评测判定。两项都不给时行为与原来相同。
+
+## 新会话接续研究状态
+
+```bash
+python3 -m tools.research_state --code . --memory <处置链目录> --publication <公开快照.json> --archive <归档根目录> --record <重启记录目录> --out <工作目录>/state.json
+```
+
+缺页、跳号、摘要不符，或公开快照最新一批不在处置链里时退出码为 2，报错写明位置。只读，不写回处置链，不调用执行端。
+现在的公开页只载五窗研究批次，不含 NEXT 处置链的回传，后者不要带 `--publication`。
+处置链只丢了最后几页时链本身仍然自洽，这条命令发现不了。
+
 ## 自动使用空闲设备
 
 项目已经接入的机器由[部署服务](doc/operations/M9-SERVICE.md#自动使用空闲设备)自动发现卡位、验空和调度。对话中给出机器或说明限制即可。研究者无需审批设备、发布版本、填写累计卡时、训练次数、轮数、并发数或有效期。训练步数和单次安全上限保持原值。
