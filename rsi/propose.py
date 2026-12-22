@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from rsi import priors, overlay
+from rsi import overlay, priors
 from rsi.schema import digest, require
 
 

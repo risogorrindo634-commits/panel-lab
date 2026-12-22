@@ -98,6 +98,7 @@ def fingerprint(runtime, policy, train, evaluation, chosen, control, *, init_sha
 
 
 def prepare(runtime, policy, journal, *, card=None, chosen=None, route="default") -> dict:
+    # 04 §4：排队没有任务级准入。零训练信息探针只作诊断，缺报告照常排队（rsi/ceiling.py）。
     rows = journal.snapshot()
     journal.ready(rows)
     journal.capacity(rows)
