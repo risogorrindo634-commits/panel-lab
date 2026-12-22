@@ -4,6 +4,8 @@ python3 -m tools.research_state --code . --memory <处置链目录> --publicatio
     --archive <归档根目录> --ledger <账本目录> --out <工作目录>/state.json
 
 缺页、断链、摘要不符或快照与处置链指向不同批次时退出码为 2，报错写明位置。只写 --out，不调用执行端。
+新会话接续先看工作区简报（`python3 -m rsi.workspace runs/research`，AGENTS.md 第九节）；
+本命令做对账，分工见 rsi/state.py 的模块说明。
 加 --record <记录目录> 时，每次重启无论成败都追加一条记录，供核对阶段一退出条件（三次真实重启）。
 """
 from __future__ import annotations

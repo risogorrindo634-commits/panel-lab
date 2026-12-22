@@ -53,7 +53,11 @@ python3 -m tools.power --code . --returns <回传目录> --seeds 3 --rule all_se
 `python3 -m rsi.cli plan`（或 `round`）加 `--mde <工作目录>/mde.json --expected-effect <预期差值>` 后，预期低于 MDE 的提案在冻结前被拒。
 这是提案准入，不改变评测判定。两项都不给时行为与原来相同。
 
-## 新会话接续研究状态
+## 核对研究状态（接续先看工作区简报）
+
+新会话接续按 [AGENTS.md 第九节](AGENTS.md)先跑 `python3 -m rsi.workspace runs/research`，
+那份简报回答「上个会话做到哪一步」。下面这条命令做的是另一件事——**对账**：
+链、公开快照和开发账本三者对不对得上，不符就停。
 
 ```bash
 python3 -m tools.research_state --code . --memory <处置链目录> --publication <公开快照.json> --archive <归档根目录> --record <重启记录目录> --out <工作目录>/state.json
