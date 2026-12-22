@@ -12,7 +12,7 @@ from test_research_agent import ROOT, STUDY, packet
 from test_research_replication import observation
 from test_research_revision import refresh
 
-DURATION = schema.read(ROOT/"recipes/next_transfer.json")["study"]
+DURATION = schema.read(ROOT/"tests/fixtures/next/duration.json")
 
 
 def test_three_rounds(tmp_path):

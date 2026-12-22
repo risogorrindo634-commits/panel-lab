@@ -5,9 +5,9 @@
     "schema": "panel-research-v2",
     "level": "L3",
     "question": {
-      "hypothesis": "固定十轮微调和同一留出人群，五轮预训练相对两轮提升 drop_50 的三种子平均 AUC，另两任务检验迁移。",
+      "hypothesis": "固定同一五轮预训练快照，十轮微调学习率从万分之一调到万分之三能提升三个任务的 AUC。",
       "direction": "increase",
-      "counterexample": "主任务平均差非正，或种子间方向不一致，均不支持直接增加到七轮。",
+      "counterexample": "任一任务任一种子 AUC 未提高或任一任务平均 AP 下降即不支持普遍收益。随机初始化有相同趋势时不归因于预训练。",
       "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
     },
     "data": {
@@ -30,15 +30,15 @@
       "split": "train"
     },
     "seeds": [
-      17,
-      29,
-      43
+      101,
+      113,
+      127
     ],
     "resources": {
       "seconds": 7200,
-      "trials": 33,
-      "card_hours": 133,
-      "cards": 1
+      "trials": 36,
+      "card_hours": 145,
+      "cards": 16
     },
     "stages": {
       "pretrain": [],
@@ -75,7 +75,7 @@
       "finetune": {
         "epochs": 10,
         "batch_size": 32,
-        "lr": 0.0001,
+        "lr": 0.0003,
         "weight_decay": 0.0001,
         "dropout": 0.1,
         "optimizer": "adamw",
@@ -92,51 +92,41 @@
       }
     },
     "baseline": "random",
-    "factor": "pretrain.epochs",
+    "factor": "finetune.lr",
     "ablation": {
-      "pretrain": {
-        "epochs": 2
+      "finetune": {
+        "lr": 0.0001
       }
     },
     "search": {
-      "pretrain.epochs": [
-        5,
-        2,
-        7
-      ],
       "finetune.lr": [
-        0.0001,
-        0.0003
+        0.0003,
+        0.0001
       ]
     },
     "feedback": {
       "metric": "val_auc",
-      "follow_up": "主任务三个配对种子均提升且平均 AP 不降，再独立登记七轮对五轮。",
-      "reject": "否则停止加长，核对同学习率随机初始化对照及微调学习率敏感性。",
+      "follow_up": "复核同学习率随机初始化，另行登记跨窗验证。",
+      "reject": "保留反例，停止沿学习率扩大搜索。",
       "rule": {
         "schema": "paired-v1",
         "tasks": [
-          "drop_50"
+          "drop_50",
+          "drop_75",
+          "drop_days_50"
         ],
         "aggregation": "all_seeds",
         "noninferior": "val_ap",
-        "success": "advance",
+        "success": "explore",
         "failure": "pivot",
-        "target": 7
+        "target": null
       }
     },
     "matching": {
-      "axis": "parameters",
+      "axis": "updates",
       "tolerance": 0.0
     },
-    "variants": [
-      {
-        "task": "drop_50",
-        "finetune": {
-          "lr": 0.0003
-        }
-      }
-    ],
+    "variants": [],
     "registration": {
       "plan": {
         "level": "L3",
@@ -153,18 +143,18 @@
           11
         ],
         "seeds": [
-          17,
-          29,
-          43
+          101,
+          113,
+          127
         ],
         "epochs": 10,
         "seconds": 7200,
-        "trials": 33,
+        "trials": 36,
         "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
       },
-      "sha256": "df5eacd8232bb17440340c1a211110a94ba9f60d89904ee7a87f3b36e12674f6",
-      "design": "70dc2a90050096127e9cee20d4f10d638a49d5ccbcc375760920b8656880dd10"
+      "sha256": "05d3754d6597473068bf3f950ae767d60192243d70b5c6b9842e0e496e422f68",
+      "design": "3a99ef57e6d2fbd63859588c4107dbfbfec9e9f0c122afee9702408b356d5435"
     }
   },
-  "study_sha256": "cd79cd878ce8542d530d43de5aee0aa658622357f6599ef352cc30709cd28cd3"
+  "study_sha256": "77578e5728503e236ec1c5b26790c101b0cdd239691a8e6c916c237beae22744"
 }
