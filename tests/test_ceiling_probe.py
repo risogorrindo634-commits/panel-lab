@@ -103,7 +103,7 @@ def _tree(folder, data, *, auc=0.62, seed=17, recipe="a" * 64, **change):
 def _report(panel, tmp_path, source="ratio", auc=0.62):
     ledger, meta = _ledger(panel)
     baseline = _tree(tmp_path / f"tree-{source}-{auc}", panel, auc=auc)
-    return ceiling.probe(ledger, meta, task=MAIN, source=source, baselines=[baseline])
+    return ceiling_probe.probe(ledger, meta, task=MAIN, source=source, baselines=[baseline])
 
 
 # ------------------------------------------------- 验收：三项输出与产物隔离
@@ -134,7 +134,7 @@ def test_same_window_source_is_flagged_as_uninformative(tmp_path):
 
 def test_without_baseline_nothing_is_claimed():
     ledger, meta = _ledger(_panel())
-    report = ceiling.probe(ledger, meta, task=MAIN, source="ratio")
+    report = ceiling_probe.probe(ledger, meta, task=MAIN, source="ratio")
     assert report["baseline"] is None and report["headroom_auc"] is None
     assert report["exceeds_noise_floor"] is None
 
@@ -145,13 +145,13 @@ def test_best_recipe_mean_is_the_baseline(tmp_path):
                for r, values in (("a", (0.60, 0.62)), ("b", (0.70, 0.72)))
                for s, a in zip((17, 29), values)]
     ledger, meta = _ledger(panel)
-    report = ceiling.probe(ledger, meta, task=MAIN, source="ratio", baselines=folders)
+    report = ceiling_probe.probe(ledger, meta, task=MAIN, source="ratio", baselines=folders)
     assert report["baseline"]["auc"] == pytest.approx(0.71) and report["baseline"]["recipes"] == 2
 
 
 def test_missing_ordinal_columns_is_reported_not_faked():
     ledger, meta = _ledger(_panel(ratios=False, weekly=False))
-    report = ceiling.probe(ledger, meta, task=MAIN, source="ratio")
+    report = ceiling_probe.probe(ledger, meta, task=MAIN, source="ratio")
     assert report["status"] == "unsupported" and ceiling.UNSUPPORTED in report["reason"]
     assert "source_auc" not in report and ledger.to_json() == []
 
@@ -171,7 +171,7 @@ def test_probe_reads_only_train_labels_through_the_ledger(monkeypatch):
 
     monkeypatch.setattr(ledger, "open_labels", forced)
     with pytest.raises(LedgerError, match="01 §8 规则 2"):
-        ceiling.probe(ledger, meta, task=MAIN, source="ratio")
+        ceiling_probe.probe(ledger, meta, task=MAIN, source="ratio")
     assert seen == [("finetune", "train")] and ledger.to_json() == []
 
 
@@ -189,7 +189,7 @@ def test_scoring_is_limited_to_the_in_train_holdout(tmp_path):
 def test_fraction_covering_all_train_is_refused(fraction):
     ledger, meta = _ledger(_panel())
     with pytest.raises(schema.Blocked, match="训练内留出"):
-        ceiling.probe(ledger, meta, task=MAIN, source="ratio", fraction=fraction)
+        ceiling_probe.probe(ledger, meta, task=MAIN, source="ratio", fraction=fraction)
     assert ledger.to_json() == []
 
 
@@ -197,7 +197,7 @@ def test_scoring_the_whole_train_set_is_refused():
     panel = _panel()
     everyone = panel.labels[panel.labels["split"] == "train"]["user_id"].tolist()
     with pytest.raises(schema.Blocked, match="超出了训练内留出"):
-        ceiling.require_holdout(everyone, 0.25)
+        ceiling_probe.require_holdout(everyone, 0.25)
 
 
 @pytest.mark.parametrize("change", [
@@ -210,7 +210,7 @@ def test_incomparable_baseline_is_refused(tmp_path, change):
     folder = _tree(tmp_path / "tree", panel, **change)
     ledger, meta = _ledger(panel)
     with pytest.raises(schema.Blocked):
-        ceiling.probe(ledger, meta, task=MAIN, source="ratio", baselines=[folder])
+        ceiling_probe.probe(ledger, meta, task=MAIN, source="ratio", baselines=[folder])
 
 
 def test_duplicate_or_uneven_seeds_are_refused(tmp_path):
@@ -221,7 +221,7 @@ def test_duplicate_or_uneven_seeds_are_refused(tmp_path):
     ledger, meta = _ledger(panel)
     for folders in ([one, again], [one, other]):
         with pytest.raises(schema.Blocked, match="02 §6.1"):
-            ceiling.probe(ledger, meta, task=MAIN, source="ratio", baselines=folders)
+            ceiling_probe.probe(ledger, meta, task=MAIN, source="ratio", baselines=folders)
 
 
 # ------------------------------------------------- 产物隔离
@@ -356,10 +356,10 @@ def test_queue_entry_accepts_a_task_without_any_probe(checkout, capsys):
 def test_unsupported_or_baseline_free_probe_blocks_nothing(tmp_path):
     """缺细档列、缺强树基线都只是报告里的一行，不影响任何排队、提案或训练。"""
     ledger, meta = _ledger(_panel(ratios=False, weekly=False))
-    bare = ceiling.probe(ledger, meta, task=MAIN, source="ratio")
+    bare = ceiling_probe.probe(ledger, meta, task=MAIN, source="ratio")
     assert bare["status"] == "unsupported" and ceiling.readout(bare)["source_auc"] is None
     ledger, meta = _ledger(_panel())
-    no_tree = ceiling.probe(ledger, meta, task=MAIN, source="ratio")
+    no_tree = ceiling_probe.probe(ledger, meta, task=MAIN, source="ratio")
     row = ceiling.readout(no_tree)
     assert row["baseline_auc"] is None and row["headroom_auc"] is None
     assert any("不能和任何基线相减" in w for w in row["warnings"])
@@ -413,3 +413,7 @@ def test_future_information_sources_are_never_model_inputs(tmp_path):
         assert report["prediction_time_available"] is False
         assert ceiling.FUTURE in report["warnings"]
     assert partial["source_covers_label_window"] is False
+
+
+def test_ratio_probe_matches_panel_tasks():
+    assert ceiling.SOURCES["ratio"] == tuple(f"ratio_{k:02}" for k in EXTRA)

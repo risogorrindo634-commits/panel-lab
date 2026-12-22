@@ -152,6 +152,8 @@ def discover(code, study, tried, *, diagnostic=False):
         info = entry["parameters"][section][field]
         old = base[section][field]
         options = list(info["choices"])
+        if diagnostic and axis == "pretrain.objective" and "change" in options:
+            options.sort(key=lambda value: value != "change")
         if not options and info["type"] in ("int", "float"):
             options = [old / 2, old * 2, old + 1]
             if info["type"] == "int":
@@ -244,13 +246,26 @@ def precedents(parent, history):
 
 def diagnosis(record):
     """04 §4。主比较与初始化分开。只用同一配对内的变化，不把原始目标损失混排。"""
-    if not record or record["primary"]["action"] != "explore":
+    if not record or record["primary"]["action"] not in ("explore", "pivot"):
         return None
     tasks = record["primary"]["rule"]["tasks"]
     metric = record["primary"]["metric"]
     rows = [f for f in record["findings"] if f["task"] in tasks and f["attributable"]]
     init = [f for f in rows if f["factor"] == "initialization" and f["comparison"][0].startswith("candidate-")]
     main = [f for f in rows if f["factor"] == record["study"]["factor"]]
+    if record["primary"]["action"] == "pivot":
+        # 04 §4。微调学习率的反例不能代替预训练表征的证据。两档各自匹配随机初始化，
+        # 所有任务均值都落后才提出诊断；不把同源任务当成独立显著性证据。
+        if record["study"]["factor"] != "finetune.lr" or record["missing"] or record["unmatched"]:
+            return None
+        for factor in ("initialization", "control_initialization"):
+            paired = [f for f in rows if f["factor"] == factor]
+            if (sorted(f["task"] for f in paired) != sorted(tasks)
+                    or not all(f[metric]["mean"] < 0 for f in paired)):
+                return None
+        return dict(evidence=record["evidence"], reason="matched_transfer_gap", initialization_loss=list(tasks),
+                    probe_conflict=[], negative_interaction=[],
+                    question="两档学习率均有匹配初始化差距，固定微调条件检验行为变化目标")
     weak = [f["task"] for f in init if f[metric]["direction"] == "negative"]
     # 留出诊断只比较观测坐标一致的逐种子误差差值；空探针不作反证。
     conflict = [f["task"] for f in main if len(f["behavior_pairs"]) == len(record["study"]["seeds"])

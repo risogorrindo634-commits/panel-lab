@@ -9,9 +9,99 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
+
+from evaluator.verdict import MIN_SEEDS, T_FLOOR
 from rsi import experience, guard, handoff, power, station
-from rsi.schema import plain, require, save
+from rsi.schema import Blocked, plain, require, save
 from tools.env_policy import WRITABLE_DIRS
+
+
+def null_sample(selected: list[dict], metric: str) -> tuple[np.ndarray, int]:
+    """零效应样本。返回正负对称的 Δ 和无序配对数。混进别的锚点、任务或设备直接抛错。"""
+    require(metric in power.METRICS, "04 §4：未知指标")
+    require(selected, power.INSUFFICIENT + "：没有任何回传读数")
+    for key, why in (("device", "跨设备差异不是种子噪声（跨设备基线差与要检出的效应同阶）"),
+                     ("panel", "跨期波动不能当种子噪声（06 §1#1）"),
+                     ("task", "不同任务的噪声不能混为一个分布")):
+        require(len({g[key] for g in selected}) == 1, "04 §4：零效应样本混入了多个 " + key + "：" + why)
+    domain = selected[0]["panel"].split("/")[0].lower()
+    require(not domain.startswith(power.UNRESOLVED_DOMAINS),
+            "01 §9：该数据域的时间边界尚未核清，不能用作零效应样本", "POLICY_BLOCKED")
+    deltas = []
+    for g in selected:
+        values = g[metric]
+        deltas += [values[i] - values[j] for i in range(len(values)) for j in range(i + 1, len(values))]
+    require(len(deltas) >= power.MIN_PAIRS,
+            f"{power.INSUFFICIENT}：同配置不同种子只有 {len(deltas)} 对，下限 {power.MIN_PAIRS} 对")
+    require(any(d != 0 for d in deltas),
+            power.INSUFFICIENT + "：零效应样本全是 0，多半是同一次运行的复制（03 §3）")
+    half = np.asarray(deltas, dtype=np.float64)
+    return np.concatenate([half, -half]), len(deltas)
+
+
+def _draw(null, shape, seed):
+    return null[np.random.default_rng(seed).integers(0, null.size, shape)]
+
+
+def _statistic(sample, rule):
+    """支持 ⇔ 统计量加 δ 大于 0。all_seeds 看最小的种子，mean 看均值。"""
+    require(rule in power.RULES, "04 §4：未知决策规则")
+    return sample.min(axis=-1) if rule == "all_seeds" else sample.mean(axis=-1)
+
+
+def support_probability(null, delta: float, seeds: int, rule: str, *, draws: int = power.DRAWS) -> float:
+    """真实效应为 δ 时判为支持的概率。同一组抽样用于所有 δ，因此对 δ 单调。"""
+    return float(np.mean(_statistic(_draw(null, (draws, seeds), 0), rule) + delta > 0))
+
+
+def minimum_detectable(null, seeds: int, rule: str, *, target: float = power.TARGET_POWER, draws: int = power.DRAWS) -> float:
+    """使判为支持的概率达到 target 的最小 δ。统计量固定后它就是一个分位数，不用迭代二分。"""
+    need = np.sort(-_statistic(_draw(null, (draws, seeds), 0), rule))
+    value = float(need[int(np.ceil(target * draws)) - 1])
+    return max(value, 0.0) + 1e-12
+
+
+def selection_bias(null, seeds: int, configs: int, rule: str, *, draws: int = power.SELECTION_DRAWS) -> dict:
+    """configs 个零效应配置里挑最好的一个，能凭空得到多大的均值，又有多大机会至少一个被判支持。"""
+    sample = _draw(null, (draws, configs, seeds), 1)
+    return dict(configs=configs, expected_max_mean_delta=float(sample.mean(axis=2).max(axis=1).mean()),
+                p_any_supported=float(np.mean((_statistic(sample, rule) > 0).any(axis=1))))
+
+
+def estimate(records: list[dict], *, seeds: int, rule: str = "all_seeds", configs: int | None = None) -> dict:
+    """按（设备类别、锚点、任务）分列 MDE。分列之间的零效应样本互不合并。"""
+    require(rule in power.RULES, "04 §4：未知决策规则")
+    require(type(seeds) is int and seeds >= MIN_SEEDS, f"02 §6.1：判定至少需要 {MIN_SEEDS} 个种子")
+    require(configs is None or type(configs) is int and configs >= 1, "04 §4：并行配置数须为正整数")
+    partitions, excluded = {}, []
+    for g in power.groups(records):
+        key = (g["device"], g["panel"], g["task"])
+        if g["panel"].split("/")[0].lower().startswith(power.UNRESOLVED_DOMAINS):
+            excluded.append("/".join(key))
+        else:
+            partitions.setdefault(key, []).append(g)
+    entries = []
+    for (device, panel, task), selected in sorted(partitions.items()):
+        entry = dict(device=device, panel=panel, task=task, groups=len(selected), metrics=None, reason=None)
+        try:
+            metrics = {}
+            for metric in power.METRICS:
+                null, pairs = null_sample(selected, metric)
+                metrics[metric] = dict(
+                    pairs=pairs, sd=float(null.std()), mde=minimum_detectable(null, seeds, rule),
+                    p_support_at_zero=support_probability(null, 0.0, seeds, rule),
+                    selection=selection_bias(null, seeds, configs or len(selected), rule))
+            entry["metrics"] = metrics
+        except Blocked as exc:
+            entry["reason"] = str(exc)
+        entries.append(entry)
+    require(any(e["metrics"] for e in entries),
+            power.INSUFFICIENT + "：没有任何一组（设备、锚点、任务）的样本够用；"
+            + "；".join(sorted({e["reason"] for e in entries if e["reason"]})), "POLICY_BLOCKED")
+    return dict(schema=power.SCHEMA, rule=rule, seeds=seeds, target_power=power.TARGET_POWER, min_pairs=power.MIN_PAIRS,
+                draws=power.DRAWS, verdict_floor=T_FLOOR, entries=entries, excluded=sorted(set(excluded)),
+                registrable=False)
 
 
 def packets(paths):
@@ -58,7 +148,7 @@ def main(argv=None):
         out = output(args.code, args.out, args.returns)
         records = [r for event in packets(args.returns)
                    for r in power.runs(experience.analyze(event), excluded=args.exclude)]
-        report = power.estimate(records, seeds=args.seeds, rule=args.rule, configs=args.parallel)
+        report = estimate(records, seeds=args.seeds, rule=args.rule, configs=args.parallel)
         save(out, report)
     except (OSError, KeyError, TypeError, ValueError, RuntimeError) as exc:
         print(f"MDE 估计失败：{exc}", file=sys.stderr)

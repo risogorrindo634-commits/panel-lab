@@ -27,7 +27,7 @@ def records(*, groups=12, device="cpu", panel="synth/A01", task="churn", sigma=S
 
 def report(**kwargs):
     rule, seeds = kwargs.pop("rule", "all_seeds"), kwargs.pop("seeds", 3)
-    return power.estimate(records(**kwargs), seeds=seeds, rule=rule)
+    return tool.estimate(records(**kwargs), seeds=seeds, rule=rule)
 
 
 def covering(**kwargs):
@@ -38,7 +38,7 @@ def covering(**kwargs):
     """
     rule, seeds = kwargs.pop("rule", "all_seeds"), kwargs.pop("seeds", 3)
     rows = records(**kwargs) + records(panel="synth/A02", tag="b", **kwargs)
-    return power.estimate(rows, seeds=seeds, rule=rule)
+    return tool.estimate(rows, seeds=seeds, rule=rule)
 
 
 def policy(**change):
@@ -84,7 +84,7 @@ def test_scan_catches_an_inserted_import(line):
 # —— 零效应样本 ——
 
 def _null(**kwargs):
-    return power.null_sample(power.groups(records(**kwargs)), "auc")
+    return tool.null_sample(power.groups(records(**kwargs)), "auc")
 
 
 def test_null_sample_is_symmetric_and_counts_pairs():
@@ -96,7 +96,7 @@ def test_too_few_pairs_give_no_number():
     with pytest.raises(schema.Blocked, match="证据不足以估计 MDE"):
         _null(groups=3)
     with pytest.raises(schema.Blocked, match="证据不足以估计 MDE"):
-        power.estimate(records(groups=3), seeds=3)
+        tool.estimate(records(groups=3), seeds=3)
 
 
 def test_repeated_copies_do_not_add_evidence():
@@ -105,7 +105,7 @@ def test_repeated_copies_do_not_add_evidence():
     copies = [dict(r, config="again-" + r["config"], receipt="again-" + r["receipt"]) for r in once]
     assert len(power.groups(once + once + copies)) == 3
     with pytest.raises(schema.Blocked, match="证据不足以估计 MDE"):
-        power.estimate(once + copies, seeds=3)
+        tool.estimate(once + copies, seeds=3)
 
 
 def test_identical_seeds_are_not_noise():
@@ -118,11 +118,11 @@ def test_identical_seeds_are_not_noise():
 def test_mixed_distributions_are_refused(other, match):
     mixed = power.groups(records(groups=6)) + power.groups(records(groups=6, tag="d", seed=1, **other))
     with pytest.raises(schema.Blocked, match=match):
-        power.null_sample(mixed, "auc")
+        tool.null_sample(mixed, "auc")
 
 
 def test_report_keeps_devices_and_anchors_apart():
-    result = power.estimate(records() + records(device="npu", tag="n", seed=1)
+    result = tool.estimate(records() + records(device="npu", tag="n", seed=1)
                             + records(panel="synth/A02", tag="a", seed=2), seeds=3)
     assert [(e["device"], e["panel"]) for e in result["entries"]] == [
         ("cpu", "synth/A01"), ("cpu", "synth/A02"), ("npu", "synth/A01")]
@@ -131,7 +131,7 @@ def test_report_keeps_devices_and_anchors_apart():
 
 def test_unresolved_domain_is_left_out():
     """01 §9：时间边界没核清的数据域不当零效应样本。"""
-    result = power.estimate(records() + records(panel="vk_lsvd/W20", tag="v"), seeds=3)
+    result = tool.estimate(records() + records(panel="vk_lsvd/W20", tag="v"), seeds=3)
     assert result["excluded"] == ["cpu/vk_lsvd/W20/churn"] and len(result["entries"]) == 1
     with pytest.raises(schema.Blocked, match="时间边界"):
         _null(panel="vk_lsvd/W20")
@@ -142,10 +142,10 @@ def test_unresolved_domain_is_left_out():
 @pytest.mark.parametrize("rule,at_zero", [("all_seeds", 0.125), ("mean", 0.5)])
 def test_power_at_the_reported_mde(rule, at_zero):
     null, _ = _null(groups=40)
-    bound = power.minimum_detectable(null, 3, rule)
-    assert power.support_probability(null, bound, 3, rule) >= 0.8
-    assert power.support_probability(null, 0.9 * bound, 3, rule) < 0.8
-    assert power.support_probability(null, 0.0, 3, rule) == pytest.approx(at_zero, abs=0.02)
+    bound = tool.minimum_detectable(null, 3, rule)
+    assert tool.support_probability(null, bound, 3, rule) >= 0.8
+    assert tool.support_probability(null, 0.9 * bound, 3, rule) < 0.8
+    assert tool.support_probability(null, 0.0, 3, rule) == pytest.approx(at_zero, abs=0.02)
 
 
 def test_magnitude_from_seed_noise():
@@ -157,8 +157,8 @@ def test_magnitude_from_seed_noise():
 
 def test_more_seeds_raise_the_all_seeds_mde_and_lower_the_mean_mde():
     null, _ = _null(groups=40)
-    all_seeds = [power.minimum_detectable(null, n, "all_seeds") for n in (3, 5, 9)]
-    mean = [power.minimum_detectable(null, n, "mean") for n in (3, 5, 9)]
+    all_seeds = [tool.minimum_detectable(null, n, "all_seeds") for n in (3, 5, 9)]
+    mean = [tool.minimum_detectable(null, n, "mean") for n in (3, 5, 9)]
     assert all_seeds == sorted(all_seeds) and mean == sorted(mean, reverse=True)
 
 
@@ -166,13 +166,13 @@ def test_direction_matches_the_research_rule():
     """向量化的判定须与 rsi.experience.effects 的同向结论一致。"""
     for sample in np.random.default_rng(3).standard_normal((200, 3)):
         row = experience.effects(sample.tolist())
-        assert (row["direction"] == "positive") == bool(power._statistic(sample, "all_seeds") > 0)
-        assert (row["mean"] > 0) == bool(power._statistic(sample, "mean") > 0)
+        assert (row["direction"] == "positive") == bool(tool._statistic(sample, "all_seeds") > 0)
+        assert (row["mean"] > 0) == bool(tool._statistic(sample, "mean") > 0)
 
 
 def test_selection_over_parallel_configs():
     null, _ = _null(groups=40)
-    one, many = (power.selection_bias(null, 3, n, "all_seeds") for n in (1, 50))
+    one, many = (tool.selection_bias(null, 3, n, "all_seeds") for n in (1, 50))
     assert one["p_any_supported"] == pytest.approx(0.125, abs=0.03) and many["p_any_supported"] > 0.99
     assert many["expected_max_mean_delta"] > one["expected_max_mean_delta"] + SIGMA
 
@@ -180,7 +180,7 @@ def test_selection_over_parallel_configs():
 @pytest.mark.parametrize("seeds", [1, 2])
 def test_fewer_than_three_seeds(seeds):
     with pytest.raises(schema.Blocked, match="02 §6.1"):
-        power.estimate(records(), seeds=seeds)
+        tool.estimate(records(), seeds=seeds)
 
 
 # —— 只报告：记录，不挡任何提案 ——
@@ -212,7 +212,7 @@ def test_undetectable_effect_is_recorded_not_refused():
 
 def test_strictest_anchor_wins():
     quiet, loud = records(groups=40), records(groups=40, panel="synth/A02", tag="l", sigma=4 * SIGMA)
-    evidence = power.estimate(quiet + loud, seeds=3)
+    evidence = tool.estimate(quiet + loud, seeds=3)
     assert power.assess(policy(), expected_effect=0.01, report=evidence)["mde"] == max(
         e["metrics"]["auc"]["mde"] for e in evidence["entries"])
 
@@ -417,7 +417,7 @@ def test_mde_prefers_the_applicable_window():
     """修复四：适用窗口和其他窗口同时成列时，只取适用窗口那一列。"""
     here = records(groups=40, panel="synth/A01") + records(groups=40, panel="synth/A02", tag="b")
     old = records(groups=40, panel="synth/A09", tag="o", sigma=4 * SIGMA)
-    evidence = power.estimate(here + old, seeds=3)
+    evidence = tool.estimate(here + old, seeds=3)
     result = power.assess(policy(), expected_effect=0.01, report=evidence)
     applicable = [e for e in evidence["entries"] if e["panel"] in ("synth/A01", "synth/A02")]
     assert result["mde"] == max(e["metrics"]["auc"]["mde"] for e in applicable)
@@ -464,7 +464,7 @@ def test_full_period_coverage_takes_the_strictest_period():
     """全覆盖：仍取各周期里最大（最严）的那个 MDE，detectable 照常给结论。"""
     quiet = records(groups=40, panel="synth/A01")
     loud = records(groups=40, panel="synth/A02", tag="b", sigma=4 * SIGMA)
-    evidence = power.estimate(quiet + loud, seeds=3)
+    evidence = tool.estimate(quiet + loud, seeds=3)
     result = power.assess(policy(), expected_effect=0.01, report=evidence)
     assert result["partial_coverage"] is False and result["missing_windows"] == []
     assert result["covered_windows"] == ["synth/A01", "synth/A02"]
@@ -495,3 +495,9 @@ def test_partial_coverage_still_queues(tmp_path, capsys, checkout):
     assert frozen["manifest"]["power"]["partial_coverage"] is True
     assert frozen["manifest"]["power"]["detectable"] is None
     assert frozen["manifest"]["power"]["missing_windows"] == ["synth/A02"]
+
+
+def test_design_references_match_evaluator():
+    from evaluator import verdict
+
+    assert power.MIN_SEEDS == verdict.MIN_SEEDS
