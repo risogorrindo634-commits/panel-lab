@@ -2,7 +2,7 @@
 from dataclasses import replace
 
 from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
-from model.algorithm_config import Baseline, Next, Window
+from model.algorithm_config import Baseline, Next, NextPretrain, Window
 
 
 def build_next(ctx, layout, cfg):
@@ -81,6 +81,11 @@ def history_totals():
 
 
 def summary(cfg):
+    if cfg.objective == "change":
+        from model.next_history import CHANGE_WEIGHT
+        return dict(objective=cfg.objective, mask_probability=cfg.mask_ratio, sigma=.75,
+                    direction="rank_bin_brier", direction_weight=CHANGE_WEIGHT,
+                    weights={"V1": 1., "V2": .5, "C": .5})
     return dict(mask_probability=cfg.mask_ratio, weights={"V1": 1., "V2": .5, "C": .5},
                 **({"sigma": .75} if cfg.objective == "distribution" else {"objective": cfg.objective}))
 
@@ -107,7 +112,7 @@ def registry():
     from model.multiscale import multiscale
     base = AlgorithmSpec("baseline", 1, Baseline, routes=(("native-baseline", "baseline"),
                                                         ("native-combined", "combined")))
-    nxt = AlgorithmSpec("next", 1, Next, tuple(Stage), factory=build_next, fit=fit_next,
+    nxt = AlgorithmSpec("next", 1, Next, tuple(Stage), pretrain_schema=NextPretrain, factory=build_next, fit=fit_next,
                         optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
                         staged_layouts=("next_full", "next_sft_random"),
                         signal_keys=lambda cfg: ("V1","V2","C"),

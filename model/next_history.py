@@ -69,6 +69,39 @@ def cell_loss(logits, u, count):
     return -(hl_gauss(u, count) * log_prob.masked_fill(~live, 0.0)).sum(-1)
 
 
+CHANGE_WEIGHT = 0.5
+
+
+def change_score(logits, source, target, count):
+    """04 §2。把未来分布按当期所在箱合并为下降、持平、上升，计算三分类 Brier 损失。
+
+    只有历史分位秩参与分箱。顶端坐标等于箱数，归入最后一个真箱。
+    同箱内变动由原分布损失处理。这里不增加模型参数，不改变读出或留出探针。
+    """
+    log_prob, live = _log_probs(logits, count)
+    p = log_prob.exp().masked_fill(~live, 0.)
+    last = count.float() - 1
+    a = torch.minimum(source.detach().float().floor(), last)
+    b = torch.minimum(target.detach().float().floor(), last)
+    k = torch.arange(K, device=p.device, dtype=torch.float32)
+    down = p.masked_fill(k >= a[..., None], 0.).sum(-1)
+    flat = p.masked_fill(k != a[..., None], 0.).sum(-1)
+    up = p.masked_fill(k <= a[..., None], 0.).sum(-1)
+    return ((down - (b < a).float()).square() + (flat - (b == a).float()).square()
+            + (up - (b > a).float()).square())
+
+
+def change_term(logits, source, target, allowed, masked_source, bins):
+    """01 §8–9。无效端点和人为遮住的起点不给方向监督。目标被遮住仍有真值。"""
+    base, n = _term(logits, target, allowed, bins, "distribution")
+    active = allowed & (bins > 1)
+    if masked_source is not None:
+        active = active & ~masked_source
+    direction = change_score(logits, source, target, bins).masked_fill(~active, 0.)
+    # 与绝对分布共享分母，防止少数可用列的相对权重随缺席或遮蔽率上升。
+    return base + CHANGE_WEIGHT * direction.sum() / n.clamp_min(1), n
+
+
 def _term(logits, coord, eligible, bins, objective):
     if objective == "huber":
         # 05 §2。对齐每列真实箱数，在相同观察位置回归归一化秩。
@@ -105,8 +138,14 @@ class HistoryHeads(nn.Module):
         for h in (1, 2):
             if states.shape[1] > h:
                 allowed = (valid[:, :-h] & valid[:, h:])[..., None]
-                terms[f"V{h}"] = _term(self.value(states, h), u[:, h:], allowed, bins, objective)
+                logits = self.value(states, h)
+                if objective == "change":
+                    start_mask = None if masked is None else masked[:, :-h]
+                    terms[f"V{h}"] = change_term(logits, u[:, :-h], u[:, h:], allowed, start_mask, bins)
+                else:
+                    terms[f"V{h}"] = _term(logits, u[:, h:], allowed, bins, objective)
         if masked is not None:
-            terms["C"] = _term(self.cell(hidden), u, masked, bins, objective)
+            cell = "distribution" if objective == "change" else objective
+            terms["C"] = _term(self.cell(hidden), u, masked, bins, cell)
         total = terms["V1"][0] + 0.5*terms["V2"][0] + 0.5*terms["C"][0]
         return total, terms
