@@ -42,11 +42,11 @@
 ## 复核入口
 
 ```bash
-python3 -m doc.pwm.pilot --recipes recipes --rhythm
-python3 -m doc.pwm.pilot --recipes recipes --weekpair
+python3 -m experiments.pwm.pilot --recipes recipes --rhythm
+python3 -m experiments.pwm.pilot --recipes recipes --weekpair
 python3 -m pytest tests/test_pwm_rhythm.py tests/test_pwm_weekpair.py tests/test_m9_device_pool.py tests/test_research_memory.py
-python3 -m doc.pwm.bridge_probe --recipes recipes --arm pwm_local_scaled --rhythm
-python3 -m doc.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --rhythm
+python3 -m experiments.pwm.bridge_probe --recipes recipes --arm pwm_local_scaled --rhythm
+python3 -m experiments.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --rhythm
 ```
 
 前两条只复算结构。单卡反例使用人工张量，仅在已验收的独占设备执行。实际训练范围、设备、签发、账本和旧批次结转均由[独立服务](../operations/M9-SERVICE.md)决定。最后一条只复核完整训练内回传并生成建议。预算、查询、发布和晋级不受该建议控制。

@@ -4,7 +4,7 @@ import json
 import pytest
 import torch
 
-from doc.pwm import next_state_probe as probe
+from experiments.pwm import next_state_probe as probe
 from model import catalog
 from model.next_attention import QueryReadout, last_valid
 

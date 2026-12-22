@@ -11,7 +11,7 @@ python3 -m tools.algorithms
 python3 -m tools.algorithms --task primary --recipe doc/algorithms/recipes/next.json
 python3 -m tools.algorithms --task primary --recipe doc/algorithms/recipes/next.json \
   --overlay doc/algorithms/recipes/overlays/objective.json --out tmp/huber
-python3 -m doc.algorithms.matrix --task primary --recipe doc/algorithms/recipes/next.json \
+python3 -m experiments.algorithms.matrix --task primary --recipe doc/algorithms/recipes/next.json \
   --out tmp/matrix --smoke
 ```
 

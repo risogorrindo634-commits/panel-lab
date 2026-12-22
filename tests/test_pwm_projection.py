@@ -6,9 +6,9 @@ import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：逐列投影的反例需要张量运算")
 
-from doc.pwm import pilot
-from doc.pwm.bridge_probe import _batch, _check, probe
-from doc.pwm.bridge_review import review
+from experiments.pwm import pilot
+from experiments.pwm.bridge_probe import _batch, _check, probe
+from experiments.pwm.bridge_review import review
 from launcher import device_pool, pwm_training
 from model.config import ConfigError, ModelConfig, parse_recipe
 from model.errors import ModelError
@@ -177,7 +177,7 @@ def test_dense_scope_recall_does_not_turn_transfer_into_a_previous_retest():
 
 
 def test_projection_requires_signed_locality_and_alignment_but_cannot_confirm_the_tree():
-    from doc.pwm.bridge_review import _paired, _projection_decision
+    from experiments.pwm.bridge_review import _paired, _projection_decision
 
     plan = plans.proposal(ROOT)
     rows = {}

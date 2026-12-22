@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 
 torch = pytest.importorskip("torch")
-from doc.pwm.bridge_probe import _batch
-from doc.pwm.next_config import Panel, Task
-from doc.pwm.next_full import Core
-from doc.pwm.next_losses import auxiliary
+from experiments.pwm.bridge_probe import _batch
+from experiments.pwm.next_config import Panel, Task
+from experiments.pwm.next_full import Core
+from experiments.pwm.next_losses import auxiliary
 from launcher import core
 from model.columns import ColumnPlan
 from model.config import ConfigError, parse_recipe
@@ -218,8 +218,8 @@ def test_no_unregistered_auxiliary_label_mount(tmp_path):
 
 
 def test_wide_history_and_auxiliary_probe_without_updates():
-    from doc.pwm.next_transfer_probe import history_step
-    from doc.pwm.pilot import _geometry
+    from experiments.pwm.next_transfer_probe import history_step
+    from experiments.pwm.pilot import _geometry
 
     _, layout = _geometry()
     cfg = parse_recipe(_recipe(), path=None, tasks=("drop_50",))

@@ -2,7 +2,7 @@
 import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：人工张量核对依赖 PyTorch")
-from doc.pwm import next_path_probe as probe
+from experiments.pwm import next_path_probe as probe
 
 
 def test_paired_path_measurements_use_matching_parameters_and_observations():

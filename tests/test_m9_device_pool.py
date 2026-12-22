@@ -260,7 +260,7 @@ def grouping_round(monkeypatch):
 @pytest.mark.parametrize("online", [12, 16])
 def test_grouping_follows_bridge_with_its_own_evidence(grouping_round, nodes, tmp_path, online):
     """合成回执走真实派发、结算和回看。旧图只可结转，改名、夹入旧回执与重复登记都失败。"""
-    from doc.pwm.bridge_review import review
+    from experiments.pwm.bridge_review import review
 
     root = tmp_path.resolve()/"pool"/"joint"
     root.mkdir(parents=True)
@@ -537,7 +537,7 @@ def followup_round(request, monkeypatch):
 @pytest.mark.parametrize("online", [12, 16])
 def test_followup_has_new_plan_and_inherits_costs(followup_round, nodes, tmp_path, online):
     """03 §4.2：合成回执走同一结转记录，整批配对，新批次不重开旧图。"""
-    from doc.pwm.bridge_review import review
+    from experiments.pwm.bridge_review import review
 
     root = tmp_path.resolve()/"pool"/"joint"
     root.mkdir(parents=True)

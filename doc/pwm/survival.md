@@ -44,11 +44,11 @@ a 为零时两种比例都为一。若 m 为一且 a 大于零，WG 的比例为
 ## 复核
 
 ```bash
-python3 -m doc.pwm.pilot --recipes recipes --survival
-python3 -m doc.pwm.pilot --recipes recipes --query
+python3 -m experiments.pwm.pilot --recipes recipes --survival
+python3 -m experiments.pwm.pilot --recipes recipes --query
 python3 -m pytest tests/test_pwm_survival.py tests/test_pwm_cadence.py tests/test_m9_device_pool.py
-python3 -m doc.pwm.bridge_probe --recipes recipes --arm pwm_wait_empirical --survival
-python3 -m doc.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --survival
+python3 -m experiments.pwm.bridge_probe --recipes recipes --arm pwm_wait_empirical --survival
+python3 -m experiments.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --survival
 ```
 
 前三项复核提案与人工反例。设备探针只用人工张量，不更新模型。回看只接收已核验的配对反馈及相同冻结范围。此文只登记设计，不表示真实训练已经开始。

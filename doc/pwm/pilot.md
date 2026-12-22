@@ -6,7 +6,7 @@
 
 PWM 是 Panel World Model 的研究代号。已有实现只用已知的历史行为预测主标签。把未来行为分布作为学习目标仍是独立提案。本页没有授权、签发或执行能力。
 
-[回到研究路线](README.md) · [合成反例](round-01.md) · [复算输入和参数量](pilot.py) · [昇腾算子与显存检查](ascend.md) · [线上实验记录](https://risogorrindo634-commits.github.io/panel-lab/#pwm/yambda)
+[回到研究路线](README.md) · [合成反例](round-01.md) · [复算输入和参数量](../../experiments/pwm/pilot.py) · [昇腾算子与显存检查](ascend.md) · [线上实验记录](https://risogorrindo634-commits.github.io/panel-lab/#pwm/yambda)
 
 ## 为什么先做小试
 
@@ -64,7 +64,7 @@ PWM 是 Panel World Model 的研究代号。已有实现只用已知的历史行
 在仓库根目录运行下列命令。程序只读两个公开对照配方，使用适配器声明的列元数据构造 CPU 模型。不会读取面板、训练、预测、请求评测、生成执行授权，或写出配方文件。
 
 ```bash
-python3 -B -m doc.pwm.pilot --initial --recipes "$PWD/recipes"
+python3 -B -m experiments.pwm.pilot --initial --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_pilot.py
 ```
 

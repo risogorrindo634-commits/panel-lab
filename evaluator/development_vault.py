@@ -7,7 +7,7 @@ import re
 
 import pandas as pd
 
-from launcher import core
+from panel_io import receipts
 from panel_io.meta import PanelMeta
 from panel_io.views import verify_view, view_digest
 from panel_io.tables import FrameSource, ParquetSource
@@ -53,12 +53,12 @@ def _snapshot(panel, vault, task, expected, view, view_sha256, roster_sha256):
     _check(isinstance(view, Path) and all(p.is_dir() and not p.is_symlink() for p in (panel, vault, view))
            and panel.name == vault.name == view.name and not (panel / "receipt.json").exists()
            and not (panel / "test_labels.parquet").exists())
-    files = core.tree_digests(panel)
-    held_files = core.tree_digests(vault)
+    files = receipts.tree_digests(panel)
+    held_files = receipts.tree_digests(vault)
     _check(set(held_files) == {"test_labels.parquet"} and "labels.parquet" in files
            and (vault / "test_labels.parquet").stat().st_size > 0
            and (panel / "labels.parquet").stat().st_size > 0
-           and hashlib.sha256(core.canonical(dict(panel=files, vault=held_files))).hexdigest() == expected)
+           and hashlib.sha256(receipts.canonical(dict(panel=files, vault=held_files))).hexdigest() == expected)
     raw = json.loads((panel / "meta.json").read_bytes())
     meta = PanelMeta.from_json(raw)
     _check(meta.contract_version == "1.1" and meta.schema_version == "panel-2"
@@ -72,7 +72,7 @@ def _snapshot(panel, vault, task, expected, view, view_sha256, roster_sha256):
     _check(verify_view(view, meta.panel_id, "inference") and view_digest(view) == view_sha256)
     visible = json.loads((view / "receipt.json").read_bytes())["files"]
     projected = json.loads((view / "meta.json").read_bytes())
-    _check(core.canonical(_projection(raw)) == core.canonical(projected))
+    _check(receipts.canonical(_projection(raw)) == receipts.canonical(projected))
     # 完整面板恰好多一份训练标签。双向核对分片集合，额外分片也要拒绝。
     _check(set(files) == set(visible) | {"labels.parquet"}
            and all(files[k] == v for k, v in visible.items() if k != "meta.json"))

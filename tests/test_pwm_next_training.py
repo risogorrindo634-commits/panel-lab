@@ -11,12 +11,12 @@ from safetensors import safe_open
 from safetensors.torch import save_file
 import torch
 
-from doc.pwm.next_attention import RMSNorm
-from doc.pwm.next_config import Event, Options, Task
-from doc.pwm.next_full import Core, NextFull
-from doc.pwm.next_io import load, save
-from doc.pwm.next_losses import supervision
-from doc.pwm.next_smoke import PANEL, Schedule, optimizer, sample, smoke
+from experiments.pwm.next_attention import RMSNorm
+from experiments.pwm.next_config import Event, Options, Task
+from experiments.pwm.next_full import Core, NextFull
+from experiments.pwm.next_io import load, save
+from experiments.pwm.next_losses import supervision
+from experiments.pwm.next_smoke import PANEL, Schedule, optimizer, sample, smoke
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -268,7 +268,7 @@ def test_smoke_acceptance(tmp_path):
 
 
 def test_control_costs_and_shared_initialization(tmp_path, example):
-    from doc.pwm.next_controls import CONTROLS
+    from experiments.pwm.next_controls import CONTROLS
 
     assert [name for name, *_ in CONTROLS] == ["full", "no_aux", "random", "last", "mean", "single", "no_mask", "factored"]
     config = {k: c for k, _, _, c, _ in CONTROLS}

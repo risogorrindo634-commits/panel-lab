@@ -45,14 +45,14 @@
 
 ## 可复核入口
 
-[分窗路径](../../model/pwm.py) · [配方与实验谱系](../../rsi/pwm_pilot.py) · [反例](../../tests/test_pwm_windows.py) · [回传校验](bridge_review.py)
+[分窗路径](../../model/pwm.py) · [配方与实验谱系](../../rsi/pwm_pilot.py) · [反例](../../tests/test_pwm_windows.py) · [回传校验](../../experiments/pwm/bridge_review.py)
 
 问题摘要为 `4aead9172ded9b7791759bfdcb3d06ee78cba118fb8dc51fdabc1e991c30a7b6`。实验类别和配方摘要为 `0bfd34d0b5100cd550c1712c4ccc9824595cc9f28ce8422b3d55304e41179f86`。以下入口只用于提案、合成反例与事后整理已验签的回传。它们不启动真实训练。
 
 ```bash
-python3 -B -m doc.pwm.pilot --windows --recipes "$PWD/recipes"
+python3 -B -m experiments.pwm.pilot --windows --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_windows.py tests/test_m9_device_pool.py tests/test_m9_intake.py
-python3 -B -m doc.pwm.bridge_review --windows --code "$PWD" --feedback "$INBOX/round-1.json"
+python3 -B -m experiments.pwm.bridge_review --windows --code "$PWD" --feedback "$INBOX/round-1.json"
 ```
 
 在已独占、隔离并通过环境与显存验收的单张昇腾卡上，可用人工张量检查每一项新增算子。该检查不读取业务数据。
@@ -60,7 +60,7 @@ python3 -B -m doc.pwm.bridge_review --windows --code "$PWD" --feedback "$INBOX/r
 ```bash
 for arm in pwm_delta4 pwm_level4 pwm_relative4 pwm_delta1 pwm_level1
 do
-    python3 -B -m doc.pwm.bridge_probe --windows --arm "$arm" --recipes "$PWD/recipes"
+    python3 -B -m experiments.pwm.bridge_probe --windows --arm "$arm" --recipes "$PWD/recipes"
 done
 ```
 

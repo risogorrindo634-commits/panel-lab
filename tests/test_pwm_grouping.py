@@ -5,7 +5,7 @@ import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：构造分组对照需要模型依赖")
 
-from doc.pwm import pilot
+from experiments.pwm import pilot
 from launcher import device_pool
 from model.net import load_weights, save_model
 from model.errors import ModelError
@@ -95,7 +95,7 @@ def test_equal_shape_does_not_authorize_different_grouping(tmp_path):
 
 def test_grouping_deltas_follow_matched_seed_and_reject_cross_week_attribution():
     """04 §4：交叉的正负差不能排序后再配对，也不能把分组实验解读为历史访问。"""
-    from doc.pwm.bridge_review import _paired
+    from experiments.pwm.bridge_review import _paired
 
     plan = pwm_pilot.grouping_proposal(RECIPES)
     seeds = plan["goal"]["seeds"]
@@ -113,7 +113,7 @@ def test_grouping_deltas_follow_matched_seed_and_reject_cross_week_attribution()
 
 
 def test_probe_rejects_previous_arms_and_cpu_substitution(monkeypatch):
-    from doc.pwm import bridge_probe
+    from experiments.pwm import bridge_probe
 
     monkeypatch.setattr(bridge_probe, "resolve_device", lambda n: torch.device("cpu"))
     for arm in ("pwm_bridge_mean", "joint_J", "other"):

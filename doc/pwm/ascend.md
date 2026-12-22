@@ -2,7 +2,7 @@
 
 ## 任务查询和回访间隔
 
-2026-12-21 UTC，在已安装的 [781204a](https://github.com/risogorrindo634-commits/panel-lab/commit/781204a8a3250159085d12b321ef8f286130f33a) 上独占单卡。每条路径均用 [同一探针](bridge_probe.py) 的 512 行人工输入，不挂业务数据，没有标签、优化器更新或测试查询。每臂各测一次，先核对单块与八块重算，再用单块预热四次、测量十二次。反向计时包含前向及反传。推理吞吐只覆盖驻留在设备上的模型前向。峰值为探针报告的张量分配，不能代替训练时显存或上线验收。
+2026-12-21 UTC，在已安装的 [781204a](https://github.com/risogorrindo634-commits/panel-lab/commit/781204a8a3250159085d12b321ef8f286130f33a) 上独占单卡。每条路径均用 [同一探针](../../experiments/pwm/bridge_probe.py) 的 512 行人工输入，不挂业务数据，没有标签、优化器更新或测试查询。每臂各测一次，先核对单块与八块重算，再用单块预热四次、测量十二次。反向计时包含前向及反传。推理吞吐只覆盖驻留在设备上的模型前向。峰值为探针报告的张量分配，不能代替训练时显存或上线验收。
 
 | 读出 | 参数 | 最大输出差 | 最大梯度差 | 前向与反向中位毫秒 | 前向行数 / 秒 | 峰值 GiB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -17,8 +17,8 @@
 复核时将 `--arm` 依次换成表中对应的配置。AV、QG 和 QM 用 `--query`，WE 和 WG 用 `--survival`。
 
 ```bash
-python3 -m doc.pwm.bridge_probe --recipes recipes --query --arm pwm_query_groups
-python3 -m doc.pwm.bridge_probe --recipes recipes --survival --arm pwm_wait_empirical
+python3 -m experiments.pwm.bridge_probe --recipes recipes --query --arm pwm_query_groups
+python3 -m experiments.pwm.bridge_probe --recipes recipes --survival --arm pwm_wait_empirical
 ```
 
 ## 早期监督原型

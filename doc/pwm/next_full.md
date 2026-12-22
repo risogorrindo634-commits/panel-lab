@@ -2,7 +2,7 @@
 
 **问题是历史多步目标能否改善下游二分类的时间外泛化。** 这条分支归入 PWM，保留独立的实验编号、对照、成本和证据。NEXT-01 只验收张量实现和 CPU 合成流程，不参与真实窗口排名、研究产出统计或正式判定。2026 年 12 月 20 日完成第一轮合成验收。
 
-[默认配置](next_full.json) · [模型接口](next_full.py) · [可运行样例](next_smoke.py) · [匹配对照](next_controls.py) · [张量测试](../../tests/test_pwm_next_layout.py) · [训练测试](../../tests/test_pwm_next_training.py)
+[默认配置](next_full.json) · [模型接口](../../experiments/pwm/next_full.py) · [可运行样例](../../experiments/pwm/next_smoke.py) · [匹配对照](../../experiments/pwm/next_controls.py) · [张量测试](../../tests/test_pwm_next_layout.py) · [训练测试](../../tests/test_pwm_next_training.py)
 
 ## 实现与边界
 
@@ -23,9 +23,9 @@
 
 ```bash
 python3 -B -m pytest -o addopts= -q --require-full-suite tests/test_pwm_next_*.py tests/test_pwm_factored_state.py
-python3 -B -m doc.pwm.next_attention_probe --repeats 3
-python3 -B -m doc.pwm.next_smoke --config doc/pwm/next_full.json --out tmp/next-01
-python3 -B -m doc.pwm.next_controls --config doc/pwm/next_full.json --out tmp/next-01-controls
+python3 -B -m experiments.pwm.next_attention_probe --repeats 3
+python3 -B -m experiments.pwm.next_smoke --config doc/pwm/next_full.json --out tmp/next-01
+python3 -B -m experiments.pwm.next_controls --config doc/pwm/next_full.json --out tmp/next-01-controls
 ```
 
 固定种子 17，先按用户分为 48 人训练和 16 人验证。生成两条相关时间轨迹的五个数值变换和两个同期二值事件。第 5 期仅产生两个任务标签，不进入观测的 4 期。全量校准训练用户，无大样本蓄水池和按文件采样。AdamW 每批 8 人，预训练两轮、学习率 0.0003，微调两轮、学习率 0.0001，先冻结一轮。微调另用固定种子 18 初始化与打乱。权重衰减 0.01，所有偏置、期距偏置和归一化缩放均为零衰减。优化器从一开始保留全部参数，避免解冻后未更新。
@@ -78,9 +78,9 @@ python3 -B -m doc.pwm.next_controls --config doc/pwm/next_full.json --out tmp/ne
 
 NEXT-01 每层为 T × S 个槽计算完整的注意力矩阵。64 期、26 槽时，单用户每层有超过两千万个分数。要检验长序列能否少算分数，同时保留每期所有字段的交互，新增一个单因素对照。默认 `arch.attention` 仍是 `joint`。设为 `factored` 后，同期 S 个槽与严格更早的有效 STATE 拼在一起做一次 softmax。保留期距偏置和物理缺口，当期 STATE 只出现一次。第 1 层本期字段只能更新本期 STATE，从第 2 层起才能影响未来周期。
 
-[分解实现](next_attention.py)直接计算每个查询的 S + T 个分数，空间量级为 O(T · S · (S + T))。后半部分通过掩码排除本期及以后。用[独立反例](../../tests/test_pwm_factored_state.py)把完整联合图的历史非状态键删掉作为参考，在关闭 dropout 后比较六层输出、输入梯度和逐参数梯度。若二者不等价、让未来影响过去、把当期状态重复计入或产生完整平方分数，均拒绝采用。
+[分解实现](../../experiments/pwm/next_attention.py)直接计算每个查询的 S + T 个分数，空间量级为 O(T · S · (S + T))。后半部分通过掩码排除本期及以后。用[独立反例](../../tests/test_pwm_factored_state.py)把完整联合图的历史非状态键删掉作为参考，在关闭 dropout 后比较六层输出、输入梯度和逐参数梯度。若二者不等价、让未来影响过去、把当期状态重复计入或产生完整平方分数，均拒绝采用。
 
-[探针](next_attention_probe.py)固定单用户、8 头、六层、同一权重与输入，CPU 单线程 fp32，预热一次后交替执行三次，记录前向中位数。分数个数按每用户每层计算，耗时覆盖整个骨干。
+[探针](../../experiments/pwm/next_attention_probe.py)固定单用户、8 头、六层、同一权重与输入，CPU 单线程 fp32，预热一次后交替执行三次，记录前向中位数。分数个数按每用户每层计算，耗时覆盖整个骨干。
 
 | 期数 × 槽数 | 联合分数 | 分解分数 | 联合毫秒 | 分解毫秒 |
 | --- | ---: | ---: | ---: | ---: |

@@ -6,9 +6,9 @@ import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：二次字段注意力需要张量运算")
 
-from doc.pwm import pilot
-from doc.pwm.bridge_probe import _batch, _check, probe
-from doc.pwm.bridge_review import review
+from experiments.pwm import pilot
+from experiments.pwm.bridge_probe import _batch, _check, probe
+from experiments.pwm.bridge_review import review
 from launcher import device_pool
 from model.config import ConfigError, ModelConfig, parse_recipe
 from model.errors import ModelError

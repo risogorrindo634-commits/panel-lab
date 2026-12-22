@@ -31,7 +31,7 @@ def arms(base, task):
 def smoke(arm):
     """05 §2。小型纯张量反向检查，避免把接口兼容误作数值可用。"""
     import torch
-    from doc.algorithms.portable import inputs
+    from experiments.algorithms.portable import inputs
     from model.algorithm import Batch, Stage
     from model.columns import ColumnPlan
     from model.config import parse_recipe

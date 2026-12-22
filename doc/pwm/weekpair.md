@@ -48,9 +48,9 @@ N 有 104,697 个参数，AV 有 111,225 个。新增一周投影增加 11,072 �
 问题摘要 `8c18ea43df86269fb87bb67e937805a4ec6d80369b230dddec1d84e3ec575d75`，类别和配方摘要 `c2529c27876130e5ec5584482e17141d76d531e5ce0b5de3a16d31c0f8744bc4`。只复算提案、人工反例和既有反馈。
 
 ```bash
-python3 -B -m doc.pwm.pilot --recipes "$PWD/recipes"
+python3 -B -m experiments.pwm.pilot --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_weekpair.py tests/test_m9_device_pool.py tests/test_m9_intake.py
-python3 -B -m doc.pwm.bridge_review --weekpair --code "$PWD" --feedback "$INBOX/round-1.json"
+python3 -B -m experiments.pwm.bridge_review --weekpair --code "$PWD" --feedback "$INBOX/round-1.json"
 ```
 
 ## 开发检查

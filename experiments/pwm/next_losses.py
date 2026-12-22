@@ -8,7 +8,7 @@ import torch
 from torch.nn import functional as F
 
 from model.next_history import MaskedCellHead, ValueHead, cell_loss, expected_rank, hl_gauss
-from doc.pwm.next_config import check
+from experiments.pwm.next_config import check
 
 
 @dataclass

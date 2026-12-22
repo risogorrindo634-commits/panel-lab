@@ -36,20 +36,20 @@ G、N 每批的单层注意力分数张量理论大小均为 11,010,048 字节�
 下面的命令分别复算提案、验证合成反例和回看已经由执行服务验签的训练内回传。它们不能启动现场任务。回看工具只对已记载的标量求差及均值。
 
 ```bash
-python3 -B -m doc.pwm.pilot --grouping --recipes "$PWD/recipes"
+python3 -B -m experiments.pwm.pilot --grouping --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_grouping.py tests/test_m9_device_pool.py tests/test_m9_intake.py
-python3 -B -m doc.pwm.bridge_review --grouping --code "$PWD" --feedback "$INBOX/round-1.json"
+python3 -B -m experiments.pwm.bridge_review --grouping --code "$PWD" --feedback "$INBOX/round-1.json"
 ```
 
 [计划入口](../../rsi/pwm_pilot.py)固定本版的唯一执行图。问题摘要为 `c757b4452b9bcb8ade339e2a61f2242fa4f194f4bedc6f4ca74fb3dd346957a9`，配方、对照和顺序的摘要为 `8244588935e0355ccb123d14e799b12333fd913f79ecc8d2e4d677ec11f7ccab`。首轮与第二轮保留原配方复算能力，旧回执不能授权本轮。
 
 
-在已隔离且空闲的单张昇腾卡上，可分开对 G、N、U 运行[人工输入检查](bridge_probe.py)。先执行环境自检与目标机显存验收。下面的检查只验证分块与梯度、因果性、时间主体历史响应和计算成本，不读业务记录，不产生训练结果。
+在已隔离且空闲的单张昇腾卡上，可分开对 G、N、U 运行[人工输入检查](../../experiments/pwm/bridge_probe.py)。先执行环境自检与目标机显存验收。下面的检查只验证分块与梯度、因果性、时间主体历史响应和计算成本，不读业务记录，不产生训练结果。
 
 ```bash
 for arm in pwm_balanced_mean pwm_mean pwm_single_mean
 do
-    python3 -B -m doc.pwm.bridge_probe --grouping --arm "$arm" --recipes "$PWD/recipes"
+    python3 -B -m experiments.pwm.bridge_probe --grouping --arm "$arm" --recipes "$PWD/recipes"
 done
 ```
 

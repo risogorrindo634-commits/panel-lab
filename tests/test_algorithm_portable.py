@@ -9,7 +9,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from doc.algorithms.portable import exercise
+from experiments.algorithms.portable import exercise
 from model.columns import ColumnPlan
 from model.config import parse_recipe
 from model.pipeline import Pipeline

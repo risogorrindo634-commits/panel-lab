@@ -11,9 +11,9 @@ from safetensors import safe_open
 from safetensors.torch import save_file
 import torch
 
-from doc.pwm.next_config import Options, Panel, check, read_json
-from doc.pwm.next_full import Core, NextFull
-from doc.pwm.next_tokens import validate_stats
+from experiments.pwm.next_config import Options, Panel, check, read_json
+from experiments.pwm.next_full import Core, NextFull
+from experiments.pwm.next_tokens import validate_stats
 
 
 def _canonical(obj):

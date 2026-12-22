@@ -5,7 +5,7 @@ import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：分段嵌入需要张量运算")
 
-from doc.pwm.bridge_probe import _check
+from experiments.pwm.bridge_probe import _check
 from model import loop
 from model.config import ConfigError, ModelConfig
 from model.errors import ModelError
@@ -121,9 +121,9 @@ def test_fixed_requires_numeric_and_skips_data_derived_edges():
 
 def test_matched_grid_proposal_and_linear_capacity_control(monkeypatch):
     from pathlib import Path
-    from doc.pwm import pilot
-    from doc.pwm.bridge_probe import probe
-    from doc.pwm.bridge_review import review
+    from experiments.pwm import pilot
+    from experiments.pwm.bridge_probe import probe
+    from experiments.pwm.bridge_review import review
     from launcher import device_pool, pwm_training
     from rsi import pwm_pilot, schema
 

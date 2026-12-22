@@ -51,11 +51,11 @@
 ## 复核
 
 ```bash
-python3 -m doc.pwm.pilot --recipes recipes --analog
-python3 -m doc.pwm.pilot --recipes recipes --boundary
+python3 -m experiments.pwm.pilot --recipes recipes --analog
+python3 -m experiments.pwm.pilot --recipes recipes --boundary
 python3 -m pytest tests/test_pwm_analog.py tests/test_m9_public_windows.py tests/test_m9_device_pool.py
-python3 -m doc.pwm.bridge_probe --recipes recipes --arm pwm_analog_follow --analog
-python3 -m doc.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --analog
+python3 -m experiments.pwm.bridge_probe --recipes recipes --arm pwm_analog_follow --analog
+python3 -m experiments.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --analog
 ```
 
 前两条只复核提案，第三条用人工样本检查时序边界、错配、分块、留出、回执和停止条件。设备探针只在独占环境使用人工张量，不进行权重更新。末条只接收已经验签的完整回传与本批冻结范围。

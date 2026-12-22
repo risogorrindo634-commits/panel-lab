@@ -42,11 +42,11 @@ J 有逐列的直接投影，AV 会先把同一组压成八维，再用共享线
 每批用一次 [6,144, 346] 与 [346, 640] 的矩阵乘法，约 13.61 亿次乘加。按 fp32，输出增量约 15 MiB，分派权重矩阵约 0.85 MiB。未展开 [512, 12, 346, 64]。估算不含反向或其他层，峰值和时延以实际设备为准。历史同规模连续九窗的 28.750332 卡时只作参考。单项两小时，最慢情景 48 卡时，失败照常计费。在任何新发布通过前不调整正在运行的任务。
 
 ```bash
-python3 -m doc.pwm.pilot --recipes recipes --projection
-python3 -m doc.pwm.pilot --recipes recipes --cadence
+python3 -m experiments.pwm.pilot --recipes recipes --projection
+python3 -m experiments.pwm.pilot --recipes recipes --cadence
 python3 -m pytest tests/test_pwm_projection.py tests/test_m9_device_pool.py -k projection
-python3 -m doc.pwm.bridge_probe --recipes recipes --arm pwm_projection_local --projection
-python3 -m doc.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --projection
+python3 -m experiments.pwm.bridge_probe --recipes recipes --arm pwm_projection_local --projection
+python3 -m experiments.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --projection
 ```
 
 前两条只构建布局检查，不授予执行权限。单卡人工反例在验收过的独占环境跑，单独激活投影以防零初始化掩盖泄漏。最后一条仅接收已核验的本轮回传和独立冻结的同一份训练范围。

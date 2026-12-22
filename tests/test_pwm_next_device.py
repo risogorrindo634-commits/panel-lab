@@ -2,7 +2,7 @@
 import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：NEXT 单卡核对需要张量接口")
-from doc.pwm import next_device_probe as testbed
+from experiments.pwm import next_device_probe as testbed
 
 
 def test_equal_weight_dense_reference_and_future_counterexample():

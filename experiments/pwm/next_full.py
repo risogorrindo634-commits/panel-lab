@@ -11,10 +11,10 @@ from dataclasses import dataclass
 import torch
 from torch import nn
 
-from doc.pwm.next_attention import Backbone, QueryReadout, TaskHead, last_valid
-from doc.pwm.next_config import Options, Panel, check
-from doc.pwm.next_losses import Loss, MaskedCellHead, ValueHead, auxiliary, supervision
-from doc.pwm.next_tokens import D, FieldTokenizer
+from experiments.pwm.next_attention import Backbone, QueryReadout, TaskHead, last_valid
+from experiments.pwm.next_config import Options, Panel, check
+from experiments.pwm.next_losses import Loss, MaskedCellHead, ValueHead, auxiliary, supervision
+from experiments.pwm.next_tokens import D, FieldTokenizer
 
 
 @dataclass

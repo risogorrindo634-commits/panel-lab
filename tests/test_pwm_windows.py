@@ -5,7 +5,7 @@ import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：分窗反例使用模型依赖")
 
-from doc.pwm.bridge_probe import _check
+from experiments.pwm.bridge_probe import _check
 from model.config import ConfigError, ModelConfig
 from model.errors import ModelError
 from model.net import load_weights, save_model
@@ -109,7 +109,7 @@ def test_windows_require_prior_history_and_numeric_input():
 
 def test_window_matrix_keeps_recipes_and_compares_one_change(monkeypatch):
     from pathlib import Path
-    from doc.pwm import pilot
+    from experiments.pwm import pilot
     from launcher import device_pool, pwm_training
     from rsi import pwm_pilot, schema
 
@@ -144,8 +144,8 @@ def test_window_matrix_keeps_recipes_and_compares_one_change(monkeypatch):
 
 def test_window_interaction_uses_the_same_seed():
     from pathlib import Path
-    from doc.pwm.bridge_review import _paired, review
-    from doc.pwm.bridge_probe import probe
+    from experiments.pwm.bridge_review import _paired, review
+    from experiments.pwm.bridge_probe import probe
     from rsi import pwm_pilot, schema
 
     root = Path(__file__).resolve().parents[1]

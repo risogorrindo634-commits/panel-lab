@@ -6,7 +6,7 @@ import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：状态模型使用张量运算")
 
-from doc.pwm import bridge_probe, pilot
+from experiments.pwm import bridge_probe, pilot
 from launcher import pwm_training
 from model.config import ConfigError, ModelConfig
 from model.errors import ModelError
@@ -150,7 +150,7 @@ def test_signed_matrix_and_previous_recipes(monkeypatch):
 
 
 def test_cross_week_difference_uses_the_matching_seed_and_direction():
-    from doc.pwm.bridge_review import _paired
+    from experiments.pwm.bridge_review import _paired
 
     def scores(a, b):
         return dict(val_auc=a, val_ap=b)

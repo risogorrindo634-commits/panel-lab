@@ -22,8 +22,8 @@
 
 ```bash
 python3 -m pytest tests/test_next_state_gradient.py
-python3 -m doc.pwm.next_state_probe --device cpu --repeats 2
-python3 -m doc.pwm.next_state_probe --device npu --repeats 36
+python3 -m experiments.pwm.next_state_probe --device cpu --repeats 2
+python3 -m experiments.pwm.next_state_probe --device npu --repeats 36
 ```
 
 最后一条仅在已验收的独占单卡隔离开发环境执行。探针不读业务数据，不运行优化器，不签发或登记。每张卡六种情况的前向与反向不符次数都须为零。找不到独占卡时拒绝用 CPU 替代。另做相同种子的完整网络反向与训练、保存、推理检查。代码合入不替代昇腾发布和真实执行验收。

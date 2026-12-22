@@ -36,7 +36,7 @@ def _readers(path, *, mode="global", numeric=False):
 def test_split_probe_matches_staged_bytes(tmp_path, mode, numeric):
     """03 §4.1。在合成面板上和未修改的真实暂存器逐字节比较，特征以外不进探针。"""
     from io import BytesIO
-    from doc.pwm.split_probe import _scatter
+    from experiments.pwm.split_probe import _scatter
 
     if numeric:
         path = tmp_path / "numeric"
@@ -701,7 +701,7 @@ def test_staging_keeps_all_windows_but_limits_workers(tmp_path, monkeypatch, n, 
 
 def test_stage_probe_replays_order_and_removes_files(tmp_path):
     """03 §1、§3：人工测量没有面板入口，统一按窗顺序校验暂存字节。"""
-    from doc.pwm.stage_probe import measure
+    from experiments.pwm.stage_probe import measure
 
     def run(workers, seed=17, width=96):
         return measure(tmp_path, windows=9, rows=40, width=width, workers=workers, seed=seed)
@@ -719,7 +719,7 @@ def test_stage_probe_replays_order_and_removes_files(tmp_path):
 @pytest.mark.parametrize("rows,width", [(1, 16), (65, 45), (137, 1024), (4096, 16)])
 def test_synthetic_block_writes_match_original_bytes(tmp_path, rows, width):
     """03 §3。部分尾块、单行、最大行数均需复原乱序参考，且并发不改读序。"""
-    from doc.pwm.stage_probe import measure
+    from experiments.pwm.stage_probe import measure
 
     def run(n, workers=2):
         return measure(tmp_path, windows=3, rows=rows, width=width, workers=workers, block_rows=n)
@@ -739,7 +739,7 @@ def test_synthetic_block_writes_match_original_bytes(tmp_path, rows, width):
 def test_synthetic_block_cli_rejects_unpaired_or_mixed_workers(tmp_path, monkeypatch, capsys):
     import json
     import sys
-    from doc.pwm import stage_probe
+    from experiments.pwm import stage_probe
 
     base = ["stage_probe", "--out", str(tmp_path), "--windows", "2", "--rows", "17", "--width", "16"]
     for workers, blocks in [(["1"], ["2"]), (["1", "2"], ["1", "2"]), (["1"], ["1"] * 13),
@@ -757,7 +757,7 @@ def test_synthetic_block_cli_rejects_unpaired_or_mixed_workers(tmp_path, monkeyp
 
 def test_synthetic_probe_keeps_original_format_and_rejects_mismatch(tmp_path, monkeypatch):
     import sys
-    from doc.pwm import stage_probe
+    from experiments.pwm import stage_probe
 
     actual = stage_probe.measure
     result = actual(tmp_path, windows=1, rows=1, width=16, workers=1)

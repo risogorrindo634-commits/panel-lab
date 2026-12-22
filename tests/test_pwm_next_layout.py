@@ -6,12 +6,12 @@ import math
 import pytest
 import torch
 
-from doc.pwm.next_attention import INNER, RMSNorm, block_mask, last_valid, masked_softmax
-from doc.pwm.next_config import Event, Options, Panel, Task, groups_for
-from doc.pwm.next_full import Core, NextFull
-from doc.pwm.next_losses import distribution_loss, expected_rank, hl_gauss
-from doc.pwm.next_smoke import PANEL
-from doc.pwm.next_tokens import FieldTokenizer, ramps
+from experiments.pwm.next_attention import INNER, RMSNorm, block_mask, last_valid, masked_softmax
+from experiments.pwm.next_config import Event, Options, Panel, Task, groups_for
+from experiments.pwm.next_full import Core, NextFull
+from experiments.pwm.next_losses import distribution_loss, expected_rank, hl_gauss
+from experiments.pwm.next_smoke import PANEL
+from experiments.pwm.next_tokens import FieldTokenizer, ramps
 
 
 @pytest.fixture(autouse=True, scope="module")

@@ -10,8 +10,8 @@ from time import perf_counter
 
 import torch
 
-from doc.pwm.next_attention import Backbone, D, HEADS, block_mask
-from doc.pwm.next_config import check
+from experiments.pwm.next_attention import Backbone, D, HEADS, block_mask
+from experiments.pwm.next_config import check
 from model.loop import resolve_device
 
 

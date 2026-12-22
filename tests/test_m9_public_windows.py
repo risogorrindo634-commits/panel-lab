@@ -422,7 +422,7 @@ def test_public_batch_reaches_paired_feedback(nodes, tmp_path, capsys):
     assert closed["state"] == "closed" and not closed["training_authorized"]
     delivery = dispatch._message(cpu, "round-1")
     assert delivery == schema.read(cpu.paths["inbox"]/"round-1.json")
-    from doc.pwm.bridge_review import review
+    from experiments.pwm.bridge_review import review
     outcome = review(ROOT, [delivery], training_scope=cpu.training_scope, refine=True)
     assert outcome["trials"] == total and not outcome["registrable"] and not outcome["promoted"]
     with pytest.raises(schema.Blocked):

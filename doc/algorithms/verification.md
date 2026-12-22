@@ -10,8 +10,8 @@
 
 ```bash
 mkdir -p tmp
-OMP_NUM_THREADS=1 python3 -m doc.algorithms.replay > tmp/replay.json
-python3 -m doc.algorithms.compare doc/algorithms/before.json tmp/replay.json
+OMP_NUM_THREADS=1 python3 -m experiments.algorithms.replay > tmp/replay.json
+python3 -m experiments.algorithms.compare doc/algorithms/before.json tmp/replay.json
 ```
 
 CPU 单线程，合成面板 107 人、7 个数值列，数据种子 13，训练种子 17，监督阶段批量 16、两轮，训练 51 人、验证 20 人。用原有面板视图、启动器及独立推理进程，逐次验签。每臂另外沿原入口提取初始化、拟合后状态、遍历批次及输入层输出摘要。训练报告保留用户集合与读取顺序指纹、数据使用、参数量、逐轮损失、验证指标和原有阶段记录。核对最终权重的排序键与张量字节，以及完整预测 CSV 字节。
@@ -41,9 +41,9 @@ CPU 单线程，合成面板 107 人、7 个数值列，数据种子 13，训练
 | F | 新增 4 份，修改核心 0 份 | portable.py、next.json、golden.json 和隔离测试，复用 7 个核心模块 |
 
 ```bash
-OMP_NUM_THREADS=1 python3 -m doc.algorithms.verify_examples > tmp/examples.jsonl
+OMP_NUM_THREADS=1 python3 -m experiments.algorithms.verify_examples > tmp/examples.jsonl
 diff doc/algorithms/examples.jsonl tmp/examples.jsonl
-OMP_NUM_THREADS=1 python3 -m doc.algorithms.matrix --recipe doc/algorithms/recipes/next.json \
+OMP_NUM_THREADS=1 python3 -m experiments.algorithms.matrix --recipe doc/algorithms/recipes/next.json \
   --task primary --out tmp/matrix --smoke
 python3 -m pytest tests/test_algorithm_pipeline.py tests/test_algorithm_portable.py
 ```

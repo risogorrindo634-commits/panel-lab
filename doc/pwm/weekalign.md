@@ -37,11 +37,11 @@
 ## 复核入口
 
 ```bash
-python3 -m doc.pwm.pilot --recipes recipes --weekalign
-python3 -m doc.pwm.pilot --recipes recipes --projection
+python3 -m experiments.pwm.pilot --recipes recipes --weekalign
+python3 -m experiments.pwm.pilot --recipes recipes --projection
 python3 -m pytest tests/test_pwm_weekalign.py tests/test_m9_public_windows.py tests/test_m9_device_pool.py
-python3 -m doc.pwm.bridge_probe --recipes recipes --arm pwm_align_same --weekalign
-python3 -m doc.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --weekalign
+python3 -m experiments.pwm.bridge_probe --recipes recipes --arm pwm_align_same --weekalign
+python3 -m experiments.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --weekalign
 ```
 
 前两条只建模并打印各自提案。第三条用人工输入检查分组、错位、因果前缀、设备预算结转与反馈。第四条仅在获准的独占卡执行，不进行参数更新。最后一条只读取签回汇总，不能自行发起真实训练。

@@ -119,7 +119,7 @@ sample="$work/test/test_multiscale_experiment0"
 )
 ```
 
-另有 [portable.py](portable.py) 的 `--multiscale` 模式，使用 factored、sqrt 和三期视野。测试只复制纯张量模块，隔离运行预训练更新、冻结、解冻、恢复和推理，逐项对照 Pipeline。原 NEXT 模式保持可用。
+另有 [portable.py](../../experiments/algorithms/portable.py) 的 `--multiscale` 模式，使用 factored、sqrt 和三期视野。测试只复制纯张量模块，隔离运行预训练更新、冻结、解冻、恢复和推理，逐项对照 Pipeline。原 NEXT 模式保持可用。
 
 下表摘自 [CPU 合成实验](../../tests/test_multiscale_run.py) 的 train_report.json，面板种子 13，训练种子 17，训练内留出仅 13 人。数字只供检查复现实验，不用于模型选择或正式判定。
 
