@@ -18,7 +18,7 @@ def _plan(code, spec):
     task, seed = identifier(spec["task"]), number(spec["seed"], integer=True)
     source = guard.code_digest(code)
     recipe = spec["export"]
-    require(recipe.get("algorithm") == dict(name="next", version=1)
+    require(isinstance(recipe.get("algorithm"), dict)
             and recipe.get("checkpoint") == dict(export=True) and recipe["checkpoint"]["export"] is True,
             "00 §5.3：上游必须导出同窗 NEXT 主干")
     parent, = native.resolve(code, task, [recipe], source=source)
@@ -88,7 +88,7 @@ def _verify(folder, log, request, recipe_file, parent):
         report = read(folder / "train_report.json")
         artifact_check.check_usage(report)
         require(report["task"] == request["task"] and report["seed"] == request["seed"]
-                and bool(report.get("pretraining")) is (parent is None),
+                and bool(report.get("pretraining")) is (parent is None and not request.get("random_init", False)),
                 "01 §8、03 §5：训练阶段或任务不符")
         if parent:
             checkpoint = report["pipeline"]["transfer"]

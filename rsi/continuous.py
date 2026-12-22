@@ -31,7 +31,9 @@ def _search(history, best):
 
     def priority(axis):
         trials = observations.get(axis[:2], [])
-        return (len(trials), *max(trials, default=(0, 0)))
+        # 升序排列。相同次数下取最佳改善，改善相同取该次较小的实际成本。
+        gain, saving = max(trials, default=(0, 0))
+        return len(trials), -gain, -saving
 
     # 如果专家路由在某一期削弱了主臂，先检验时间层，保持两臂的路由差异不变。
     if best["moe_floor"] <= 0:

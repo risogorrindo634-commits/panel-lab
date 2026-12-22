@@ -78,6 +78,7 @@ def inherit(model, directory: Path, flow, view, anchor, validation, seed):
             or any(signed.get(k) != _sha(directory / k) for k in (FILE, CONFIG_FILE, TRAIN_REPORT_FILE))
             or not checkpoint or checkpoint.get("sha256") != signed.get(FILE)
             or not parent.settings.checkpoint or not parent.settings.checkpoint.export
+            or parent.settings.spec.checkpoint_family != flow.settings.spec.checkpoint_family
             or parent.settings.model != flow.settings.model or not parent.settings.pretrain
             or report.get("init") or report.get("unsafe_read")
             or report.get("ledger", {}).get("unsafe_read") != []

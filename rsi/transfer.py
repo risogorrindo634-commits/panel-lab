@@ -25,6 +25,12 @@ def exported(directory):
 
 def downstream(directory, targets, *, code=guard.SOURCE):
     record, parent, source = exported(directory)
+    from rsi.schema import decode
+    identity = parent["effective"]["algorithm"]
+    catalog = decode(guard._capture(guard.argv("tools.algorithms"), code))
+    entry, = [a for a in catalog["algorithms"] if (a["name"], a["version"]) ==
+              (identity["name"], identity["version"])]
+    recipient = entry["constraints"]["checkpoint"]["recipient_algorithm"]
     plans = {}
     require(isinstance(targets, dict) and targets, "04 §4：接收方不能为空")
     for name, target in targets.items():
@@ -33,7 +39,8 @@ def downstream(directory, targets, *, code=guard.SOURCE):
         task = identifier(target["task"])
         require(isinstance(target["finetune"], dict) and "initialization" not in target["finetune"],
                 "03 §5.1：接收方不能替换初始化来源")
-        recipe = dict(algorithm=dict(name="next", version=1), model=parent["effective"]["model"],
+        algorithm = dict(identity, name=recipient)
+        recipe = dict(algorithm=algorithm, model=parent["effective"]["model"],
                       checkpoint=dict(source_sha256=source, source_task=record["task"], recipient=task),
                       finetune=dict(target["finetune"], initialization="checkpoint"))
         effective, = resolve(code, task, [recipe])

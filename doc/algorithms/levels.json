@@ -1,0 +1,138 @@
+{
+  "levels": [
+    {
+      "level": "L0",
+      "scope": "synthetic",
+      "dataset": [
+        "synthetic"
+      ],
+      "tasks": [
+        "drop_50"
+      ],
+      "anchors": [
+        11
+      ],
+      "seeds": [
+        17
+      ],
+      "epochs": 2,
+      "seconds": 7200,
+      "trials": 1,
+      "stop": "固定轮数后核对全部回执，失败或缺证停止推进"
+    },
+    {
+      "level": "L1",
+      "scope": "pilot",
+      "dataset": [
+        "synthetic"
+      ],
+      "tasks": [
+        "drop_50"
+      ],
+      "anchors": [
+        11
+      ],
+      "seeds": [
+        17
+      ],
+      "epochs": 2,
+      "seconds": 7200,
+      "trials": 3,
+      "stop": "固定轮数后核对全部回执，失败或缺证停止推进"
+    },
+    {
+      "level": "L2",
+      "scope": "train_holdout",
+      "dataset": [
+        "yambda_5b"
+      ],
+      "tasks": [
+        "drop_50",
+        "drop_75",
+        "drop_days_50"
+      ],
+      "anchors": [
+        11
+      ],
+      "seeds": [
+        17
+      ],
+      "epochs": 2,
+      "seconds": 7200,
+      "trials": 9,
+      "stop": "固定轮数后核对全部回执，失败或缺证停止推进"
+    },
+    {
+      "level": "L3",
+      "scope": "full",
+      "dataset": [
+        "yambda_5b"
+      ],
+      "tasks": [
+        "drop_50",
+        "drop_75",
+        "drop_days_50"
+      ],
+      "anchors": [
+        11
+      ],
+      "seeds": [
+        17,
+        29,
+        43
+      ],
+      "epochs": 2,
+      "seconds": 7200,
+      "trials": 27,
+      "stop": "固定轮数后核对全部回执，失败或缺证停止推进"
+    },
+    {
+      "level": "L4",
+      "scope": "replication",
+      "dataset": [
+        "yambda_5b",
+        "vk_lsvd"
+      ],
+      "tasks": [
+        "drop_50",
+        "drop_days_50"
+      ],
+      "anchors": [
+        11,
+        15
+      ],
+      "seeds": [
+        17,
+        29,
+        43
+      ],
+      "epochs": 2,
+      "seconds": 7200,
+      "trials": 72,
+      "stop": "固定轮数后核对全部回执，失败或缺证停止推进"
+    },
+    {
+      "level": "L5",
+      "scope": "independent",
+      "dataset": [
+        "yambda_5b"
+      ],
+      "tasks": [
+        "drop_50"
+      ],
+      "anchors": [
+        11,
+        15
+      ],
+      "seeds": [
+        17,
+        29,
+        43
+      ],
+      "epochs": 2,
+      "seconds": 7200,
+      "trials": 9,
+      "stop": "固定轮数后核对全部回执，失败或缺证停止推进"
+    }
+  ]
+}

@@ -198,20 +198,23 @@ def native(payload, path, tasks):
     if (enabled != (ft.initialization == "pretrained") or ft.freeze_epochs > ft.epochs
             or (ft.history_aux and (not enabled or ft.freeze_epochs == ft.epochs))):
         raise ConfigError("03 §5：初始化来源、冻结期或历史辅助不兼容")
+    if spec.validate:
+        spec.validate(model, pre, ft)
     layout = model.layout(enabled)
     staged = layout.get("pwm_backbone") in ("next_full", "next_sft_random")
-    if isinstance(model, Next) and ft.initialization == "upstream":
+    if spec.checkpoint_family and ft.initialization == "upstream":
         raise ConfigError("01 §9：NEXT 禁止外部继承")
     if ft.body_lr_scale != 1 and ft.freeze_epochs == ft.epochs:
         raise ConfigError("03 §5：全程冻结的主干不能设置差异学习率")
-    if isinstance(model, (Baseline, Window)):
+    if ft.initialization not in spec.initializations():
+        raise ConfigError("03 §5：算法不支持该初始化方式")
+    if not spec.checkpoint_family:
         layout["dropout"] = ft.dropout
     train = dict(epochs=ft.epochs, batch_size=ft.batch_size, lr=ft.lr, weight_decay=ft.weight_decay,
                  cosine_decay=ft.scheduler == "cosine", val_fraction=ft.val_fraction)
-    if isinstance(model, Window):
-        if (ft.initialization != "random" or ft.freeze_epochs or ft.history_aux or ft.body_lr_scale != 1
-                or ft.optimizer != "adamw" or ft.objective != "bce"):
-            raise ConfigError("04 §4：窗口组均值只接受配对监督配方，禁止未登记的阶段或训练因素")
+    if any(getattr(ft, key) != value for key, value in spec.fixed_finetune):
+        raise ConfigError("04 §4：窗口组均值只接受配对监督配方，禁止未登记的阶段或训练因素")
+    if spec.joint:
         train.update(joint=True, stream_order="shard")
     # 旧协议禁止全程冻结。原生冻结策略由阶段独立管理，不改变旧配方的通过范围。
     if staged:
@@ -221,7 +224,7 @@ def native(payload, path, tasks):
     checkpoint = None
     if "checkpoint" in payload:
         checkpoint = strict(Checkpoint, payload["checkpoint"])
-        if not isinstance(model, Next) or not staged or "ablation" in payload:
+        if not spec.checkpoint_family or not staged or "ablation" in payload:
             raise ConfigError("00 §5.3：快照只接受独立登记的 NEXT 同窗配方")
         if checkpoint.export:
             if not enabled or checkpoint != Checkpoint(export=True):

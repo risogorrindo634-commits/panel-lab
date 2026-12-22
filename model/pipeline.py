@@ -187,6 +187,19 @@ class Pipeline:
         opt.zero_grad(set_to_none=True)
         return rows
 
+    @torch.no_grad()
+    def probe(self, model, reader, device):
+        """04 §4：仅在历史学习结束后诊断，不更新参数、拟合状态或选择轮次。"""
+        from model.loop import iter_tensor_batches
+        ctx = self.context(Stage.PRETRAIN)
+        totals = self.spec.totals()
+        model.eval()
+        for batch in iter_tensor_batches(reader, device):
+            totals.add(self.spec.behavior_probe(model, self.features(batch, ctx), ctx))
+        summary = totals.summary()
+        return dict(counts=summary["counts"], losses={k: v if summary["counts"][k] else None
+                    for k, v in summary["losses"].items()}, users=reader.n_users)
+
     def transition(self, model):
         """同次预训练沿用对象；自定义工厂可在此显式映射主干，禁止接收业务目录。"""
         ctx = self.context(Stage.FINETUNE)

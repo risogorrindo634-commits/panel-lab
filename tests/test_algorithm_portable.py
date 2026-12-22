@@ -64,3 +64,31 @@ assert not {m.split('.')[0] for m in sys.modules} & {"panel_io","ledger","launch
     compare(outside, local, fixture)
     assert [row["changed"] for row in local["epochs"]] == [False, True]
     assert [row["count"] for row in local["epochs"]] == [2, 2]
+
+
+def test_multiscale_external(tmp_path):
+    """05 §2。外部仅复制纯算子和独立训练器。核对两段更新与恢复后的推理。"""
+    manifest = json.loads((DOC / "next.json").read_text())
+    package = tmp_path/"model"
+    package.mkdir()
+    (package/"__init__.py").touch()
+    for name in manifest["portable_modules"] + ["multiscale_core"]:
+        shutil.copy(ROOT/"model"/(name+".py"), package)
+    shutil.copy(DOC/"portable.py", tmp_path)
+    program = """import sys,os,runpy
+sys.path.insert(0,os.getcwd())
+runpy.run_module("portable",run_name="__main__")
+assert not {m.split('.')[0] for m in sys.modules} & {"panel_io","ledger","launcher","rsi","evaluator"}
+"""
+    outside = json.loads(subprocess.check_output([sys.executable, "-I", "-c", program, "--multiscale"], cwd=tmp_path))
+    raw = dict(algorithm=dict(name="multiscale", version=1), model=dict(backbone="factored", tokenizer="sqrt"),
+               pretrain=dict(enabled=True, horizon=3, **manifest["pretrain_config"]),
+               finetune=dict(initialization="pretrained", **manifest["finetune_config"]))
+    flow = Pipeline.resolve(parse_recipe(raw, path=None, tasks=("primary",)))
+    layout = ColumnPlan(numeric=("c","a","b"), groups=("x","y"), numeric_group_ids=(0,0,1), n_periods=4)
+    threads = torch.get_num_threads()
+    try:
+        local = exercise(lambda: flow.build(layout, "合成"), flow)
+    finally:
+        torch.set_num_threads(threads)
+    compare(outside, local, manifest["fixture"])

@@ -334,7 +334,10 @@ def claim(ctx, book, *, reverse=False):
         return None
     backend = getattr(ctx, "backend", None)
     occupied = sum(r["job"]["backend"] == "npu" for r in pending.values()) if backend else len(pending)
-    if ((backend != "cpu" and occupied >= b["cards"])
+    capacity = b["cards"]
+    if "resources" in book["proposal"].get("goal", {}):
+        capacity = min(capacity, book["proposal"]["goal"]["resources"]["cards"])
+    if ((backend != "cpu" and occupied >= capacity)
             or any(r["worker"] == ctx.worker for r in pending.values())):
         return None
     # 预测只依赖本模型的成功结算。旧审批仍遵循原来的整批屏障。

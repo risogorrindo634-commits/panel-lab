@@ -1,0 +1,137 @@
+# AI Agent 科研操作指南
+
+研究问题是哪些周期状态表示和自监督信号能迁移到未来的业务任务。首先寻找能推翻假设的实验。模型选择和最终验收仍遵守 [00](../../contracts/README.md)、[公开基准](../research/benchmark.md)和[部署边界](../../DEPLOY.md)。
+
+## 从可复现实验开始
+
+在仓库根目录、已安装开发依赖的环境执行。每轮使用新的规范绝对路径。下面的脚本只写临时目录，不读取业务数据，不申请执行凭据。
+
+```bash
+work=$(python3 -c 'import pathlib,tempfile; print(pathlib.Path(tempfile.mkdtemp()).resolve())')
+study=doc/algorithms/multiscale-study.json
+python3 -m tools.algorithms --task drop_50 --recipe doc/algorithms/recipes/multiscale.json
+python3 -m tools.research_agent --study "$study" --levels doc/algorithms/levels.json \
+  --strategy adaptive --out "$work/agent"
+python3 -m rsi.research --code . --plan "$study" --out "$work/plan"
+python3 -m tools.algorithm_export --study "$study" --out "$work/standalone"
+python3 -m pytest tests/test_multiscale.py tests/test_multiscale_run.py \
+  tests/test_algorithm_portable.py --basetemp "$work/test"
+python3 -m pytest tests/test_research_protocol.py tests/test_research_agent.py tests/test_yambda_transfer.py
+```
+
+读取 `agent/context.json`。先核对 `working_reference.scope` 的数据、任务、契约和窗口。当前历史工作对照是 joint_J。已有对照只为同范围实验提供起点。没有独立双树报告时 `challenge.gap` 留空，不能用开发集填补。若有报告，逐锚点逐树返回门槛减去报告差值，等于零仍未超过门槛。
+
+- `observations` 汇集历史问题、证据和正向局部对照。检查 `recall.reminders` 的范围差异、`counterexamples`、`unresolved` 和 `priors`。旧任务的支持和排除结论只在原条件下解释。
+- `explored`、`unexplored` 描述本次提供的同范围反馈所覆盖的因素。未提供回执时为空历史，不能推断整个项目未试过。
+- `candidates[].proposal` 是待改写的提议。先读 `diff` 和证据，再写新假设、预期方向、反例、终止条件和下一轮判据。沿用的样例问题不能充当新问题的科学解释。保存为新的 JSON 并重新编译。代码和研究计划经采纳后才能由独立端按现有授权核验。
+
+## 如何读一份计划
+
+[完整样例](multiscale-study.json) 使用 `panel-research-v1`。顶层拒绝未知字段，计划中没有可执行表达式、任意模块名、设备路径、数据路径、密钥和跳过检查的开关。
+
+| 登记字段 | 核验方式 |
+| --- | --- |
+| question、feedback | 写明可证伪假设、改善方向、反例、固定轮次后的停止条件和分歧处理。仅对训练内末轮 val_auc 或 val_ap 建议复验 |
+| data | 粒度、物理周期单位、锚点、历史长度、预测跨度和最早标签可用时点。样例历史 W0–W11，目标 W12–W15，W15 结束才可用监督标签 |
+| recipe、baseline、ablation | 显式列出完整生效字段。由候选派生随机初始化及单因素消融，核对配置实际差异。消融也保留预训练 |
+| search、factor | 每个轴首项是当前值。消融值必须登记在相同轴。能力声明、单轴取值和组合分别预检 |
+| stages、seeds | 预训练先于微调，推理依赖本路微调。种子不可重复。每个种子独立导出快照 |
+| resources、level | 固定轮次、单次秒数、训练次数、单卡和整批最坏卡时预留。旧限额、站点时限及独占租约同时生效 |
+
+`plan/matrix.json` 列出模板与依赖。每种子有候选、消融、随机三组，各含三个任务与对应推理。前两组分别以 drop_50 为源，drop_75 与 drop_days_50 只继承本组预训练主干，不继承监督头。每组的来源、目标任务、人群、拟合统计量、特征、时点和种子必须一致或满足既有迁移核验。实际来源摘要只在父任务成功验签后填入。按每次 7200 秒再加一秒预留，9 次训练和 9 次推理共需 36.005 卡时。样例上界为 37 卡时。超限、缺签、孤立预测、在途未结算或缺配对均不能产出完成记录。
+
+`plan/next_transfer.json` 是供采纳的冻结件，绑定交付 Python 实现摘要和研究声明摘要。需要启用时，在同一代码版本的独立分支以此文件更新 `recipes/next_transfer.json`，走原 PR、发布、安装和独立执行流程。变更任何交付实现都须重新生成。研究宿主和受保护端须配套安装。本次保留已安装配方的旧格式和旧摘要计算，不修改在途任务。不能将示例改名后直接放入运行目录。
+
+独立执行端当前只接受已登记 Yambda 5B 首窗、原 1% 训练投影及其 25% 训练内留出。标签只来自 train。推理视图只含对应留出用户特征和名单。预检能描述其他范围，但不会为它们生成执行权限。真实数据和当前站点能力不匹配时停止。
+
+## 目标和时间边界
+
+样例预测的是周期聚合状态。每列用训练人群拟合的分位坐标表达，零值可见，缺席或补位无效。数值接口没有独立的逐字段缺测位，不能给零值臆造缺失含义。事件顺序、事件间隔或新的缺失定义需要可观测输入与对应契约。不同周期单位禁止直接合并。
+
+主干允许同期交互，跨期只看历史。物理缺席期不压缩。设起点 t、视野 h，长目标是 t+1 到 t+h 的分位坐标均值。t 至 t+h 任一期无效就弃用该目标。输入遮蔽在聚合前替换字段表示，目标坐标分离梯度。联合损失为一步预测加半权重长视野和半权重遮蔽重建。h=1 移除长视野项，保留相同参数及随机遮蔽。显式 context 只屏蔽前缀，同样用于拟合。不能用验证集或测试集估计分箱。
+
+预训练结束后，训练内留出批次去标签、禁用梯度、固定遮蔽，以统一的秩回归误差记录一步、四期均值及重建的有效数和诊断值。若训练视野不同，四期项是迁移诊断。没有有效目标时留空。不同训练目标的原始损失不可跨算法排名。对照还要检查拟合坐标和可见历史，行为误差变化与下游指标配对只能提示关联。
+
+## 分级与机制归因
+
+[分级样例](levels.json) 分别登记数据、种子、轮次、预算和停止条件。`rsi.levels.register` 冻结每级摘要，`assess` 校验同摘要、实际轮次、试验数、时限、缺项及失败，只返回是否值得考虑下一级。布尔检查摘要不代替部署端的证据核验。任何阶段均不按验证结果提前结束训练。
+
+| 级别 | 结束后核对 | 当前边界 |
+| --- | --- | --- |
+| L0 | 合成因果、遮蔽、有效数、有限梯度 | CPU 单元测试和独立算子复算 |
+| L1 | 学习、同种子复现、资源峰值 | CPU 冒烟。目标机另跑昇腾验收 |
+| L2 | 低成本配对、人群和核账 | 现有迁移路线，样例只在合成数据验证 |
+| L3 | 完整预登记图、多种子、机制消融 | 可在原授权投影内重复，不会自动取得全量数据 |
+| L4 | 分别做跨期、跨任务、跨数据集复验 | 预登记和证据分析。不同窗口或域不能直接复用本快照 |
+| L5 | 独立双树评测、锁定确认 | 只沿用原有独立流程，本协议没有锁定查询权 |
+
+同窗复用使用 [transfer_flow](../../rsi/transfer_flow.py) 和[快照说明](checkpoints.md)。`strategy=full` 通过 freeze_epochs 控制解冻，body_lr_scale 控制主干学习率。`linear` 和 `adapter` 要求全程冻结，分别只训练末状态线性头或小型两层头。后者没有改动主干。label_fraction 只减少实际监督更新用户，完整训练人群仍用于拟合与预训练。账本保留实际读取以及监督子集，不能宣称全程仅接触少量标签。
+
+每个比较只解释它能识别的差异。固定微调策略、种子与监督子集后比较随机初始化。对照初始化与额外计算仍有混杂。固定初始化单独改变头、学习率或监督量，用重复导出的同一主干核验。额外监督需独立消融，本样例禁止 history_aux。研究规模时分别改变 layers、ffn_width、context、label_fraction、批大小和固定轮数。记录参数、用户数、每用户物理槽位、步数、吞吐、显存和实际卡时。`matched` 按任务、种子、数据及设备分别找等参数、等步数和等卡时配对。默认精确相等，允许在计划预先说明后用 `levels.scaling` 的相对容差，最大 10%。每个量单独匹配，卡时不能换算为 FLOPs。接收任务只记自己的增量，端到端预算须加上游且只计一次。空匹配不得报告等预算结论。
+
+## 读反馈、提出下一轮问题
+
+只读独立账号投递的目录，保留服务端签名原件。可以重复传入不同的 `--feedback`。没有来件时省略该参数。不要把自己生成的测试数据放到来件目录。
+
+```bash
+python3 -m tools.research_agent --study "$study" --feedback "$inbox" \
+  --strategy mutation --limit 6 --out "$work/followup"
+```
+
+1. 核对 `feedback[].evidence`、配对种子、人群和费用。逐任务读 `findings` 的符号、均值、最差差值、离散度及 behavior_pairs。优先复核跨种子反向、跨窗波动及输入差异。没有独立重复时，离散度为零不能证明稳定。
+2. 查看 `retain_for_retest`。即使整网不及随机对照，去掉某组件后两项指标均变差，也应保留该组件复验线索。排查额外监督、计算量、数据变化或实现缺陷。换基线后重新做匹配消融。
+3. 用 `--note` 传入仅含 evidence、hypothesis、confounders、defects、next_test 五个非空字符串的 JSON。第一项须等于已核对的反馈摘要。归档 `context.json` 的 analysis 及摘要，状态只为 open。正式结论走原有独立复核和负责人验收，研究工具不自动定案。
+4. 选择 grid、random、local、adaptive 或 mutation。grid 枚举登记组合，random 对组合确定性打乱，local 只选单因素，mutation 组合两项变化。adaptive 优先结构和目标，轮换因素，再依据覆盖次数、同取值配对改善、波动和费用加权探索。排序不使用测试标签或原始训练损失。组合提案保留另一个因素作匹配消融，不能把二者共同收益归到一项上。
+5. 新搜索器实现 `policy(rows, rng)`，用 `strategies.propose(..., policies={"my_policy": policy}, strategy="my_policy")` 返回待选顺序。调用者仍须预检和冻结。组合超过 4096 时拆分问题。去重按完整配置，改变种子复验须另行登记。
+
+## 算法开发模板
+
+从[最小配方](recipes/multiscale.json)和 [multiscale](../../model/multiscale.py) 复制一个独立模块。以下形状适合复用同一输入、主干、输出头和三项汇总的目标。在新模块实现 step、describe 和 evaluate，再把返回的声明加入 [registry](../../model/catalog.py)。新签名或新拟合统计量需要新的共享族与迁移验收。
+
+```python
+from dataclasses import replace
+from model.multiscale import multiscale
+
+def register(nxt):
+    base = multiscale(nxt)
+    return replace(base, name="my_period_objective", version=1,
+                   pretrain_step=step, pretrain_report=describe,
+                   behavior_probe=evaluate, routes=())
+```
+
+- 参数使用 dataclass 和 rule，声明输入要求、阶段、初始化、兼容条件、可搜索字段、时间边界和状态传递。变更损失项时一起替换 totals。组件仅接收匿名张量和配置，不导入 RSI 或调度器，不自行打开数据。新假设可以引入新组件，不限于当前几个选项。
+- 新增目标先写反例。篡改未来期不应改变已有隐藏状态，改动遮蔽真值不能改变输入表示，缺席导致跨缺口目标无效。验证零值、补位、梯度、有效分母、同种子重放和摘要漂移。再更换研究计划中的算法标识、完整配方及单因素反例。
+- 能力声明不授予新的训练权限。使用相同数值周期输入、已核验的两阶段训练与单级快照协议时无需添加算法专属启动器分支。新数据、新授权、不同快照语义或新的执行阶段必须分别完成适用的独立验收。
+
+## 独立迁移和实验记录
+
+`standalone/manifest.json` 列出实现摘要、依赖版本、阶段、数据语义及证据。`recipe.json` 固定完整生效配置，`study.json` 保留假设和对照。要收录消融观测，导出时传入同一计划的 `--feedback`。空 observations 表示没有可引用回执。迁移目录没有 RSI、运行密钥、数据、正式环境锁和签发权限。使用上面临时生成的合成视图验证。
+
+```bash
+sample="$work/test/test_multiscale_experiment0"
+(
+  cd "$work/standalone" || exit 1
+  python3 -EB -m train --panel "$sample/train" --recipe recipe.json \
+    --task primary --seed 17 --out "$work/trained" --quiet
+  python3 -EB -m predict --model "$work/trained" --panel "$sample/predict" \
+    --task primary --out "$work/predicted" --quiet
+  cmp "$work/predicted/result_0.csv" "$sample/primary-predict/result_0.csv"
+)
+```
+
+另有 [portable.py](portable.py) 的 `--multiscale` 模式，使用 factored、sqrt 和三期视野。测试只复制纯张量模块，隔离运行预训练更新、冻结、解冻、恢复和推理，逐项对照 Pipeline。原 NEXT 模式保持可用。
+
+下表摘自 [CPU 合成实验](../../tests/test_multiscale_run.py) 的 train_report.json，面板种子 13，训练种子 17，训练内留出仅 13 人。数字只供检查复现实验，不用于模型选择或正式判定。
+
+| 分支 | 监督用户 | 末轮留出 AUC | 末轮留出 AP |
+| --- | ---: | ---: | ---: |
+| 四期均值与单步联合 | 42 | 0.45238 | 0.55268 |
+| 同一快照同配置重放 | 42 | 0.45238 | 0.55268 |
+| 去掉四期目标 | 42 | 0.28571 | 0.41280 |
+| 匹配随机初始化 | 42 | 0.66667 | 0.72517 |
+| 冻结线性探针，半量抽样 | 24 | 0.80952 | 0.86174 |
+| 冻结小型适配头 | 42 | 0.40476 | 0.50142 |
+
+行为探针分别有 658 个一步目标、231 个连续四期均值目标、128 个遮蔽目标。联合目标在这个种子上优于单步消融，同时低于随机初始化。线性探针还改变了监督量和读出，不能据此认定少样本学习有效。下一步应在相同监督子集分别比较随机与预训练的冻结主干，并补等计算预算对照。
+
+**验收边界**。合成面板的签名图测试模拟安装和设备环境，实际执行训练及推理。派发核账测试使用模拟工作节点。未部署新的执行包，未做真实 Yambda 训练、昇腾峰值与同种子验收、跨数据集复验、正式双树评测、锁定确认或生产迁移。

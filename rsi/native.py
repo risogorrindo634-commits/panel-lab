@@ -16,9 +16,11 @@ LINEAGES = {"synth-" + key: key for key in ROUTES}
 
 
 @lru_cache(maxsize=48)
-def _resolve(code, source, task, payload):
+def _resolve(code, source, task, payload, periods=None):
     # 缓存只保存不可变字节。代码树、任务或任一输入变化都必须重新预检。
     cmd = guard.argv("tools.algorithms", "--task", task, "--resolve-json", payload.decode())
+    if periods is not None:
+        cmd = [*cmd, "--periods", str(periods)]
     proc = subprocess.run(cmd, cwd=code, capture_output=True, timeout=60)
     if proc.returncode:
         reason = decode(proc.stdout).get("reason") if proc.stdout else "目标版本缺少配置解析器"
@@ -26,7 +28,7 @@ def _resolve(code, source, task, payload):
     return proc.stdout
 
 
-def resolve(code, task, arms, *, source=None):
+def resolve(code, task, arms, *, source=None, periods=None):
     source = source or guard.code_digest(code)
     task = identifier(task)
     require(isinstance(arms, list) and arms, "03 §5.1：不能预检空候选集")
@@ -34,7 +36,7 @@ def resolve(code, task, arms, *, source=None):
     # 限制单次命令行长度。传递的只有公开配置，禁止使用面板、路径或密钥。
     for index in range(0, len(arms), 16):
         group = arms[index:index + 16]
-        data = decode(_resolve(code, source, task, canonical(group)))
+        data = decode(_resolve(code, source, task, canonical(group), periods))
         require(data.get("valid") is True and data.get("execution_authorized") is False
                 and len(data["effective"]) == len(group), "03 §5.1：缺预检结果或越权")
         for arm, effective in zip(group, data["effective"], strict=True):

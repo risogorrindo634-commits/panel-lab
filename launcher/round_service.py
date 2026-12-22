@@ -158,6 +158,9 @@ def _check_site(ctx):
         if expiry is None:
             expiry = ctx.lease_end if devices else int(time.time()) + seconds + 1
         box = Sandbox(site, devices, seconds, expiry)
+        if (not devices or backend == "npu") and "transfer" in (getattr(ctx, "training_scope", None) or {}):
+            from launcher import research_plan
+            research_plan.preflight(ctx, Sandbox(site, 0, seconds, expiry))
         box.probe(ctx.paths["code"], ctx.paths["state"], npu=ctx.npu, cann=ctx.cann)
     _alive(ctx)
 

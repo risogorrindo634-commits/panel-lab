@@ -4,14 +4,14 @@ import json
 from pathlib import Path
 
 from model.algorithm import Stage
-from model.algorithm_config import Checkpoint, Finetune, Next, Pretrain, Window, legacy, schema
+from model.algorithm_config import Checkpoint, Finetune, Pretrain, legacy, schema
 from model.catalog import registry
 from model.config import ConfigError, parse_recipe, recipe_payload, recipe_sha256
 
 
 
 def capabilities(spec):
-    nxt = spec.config_schema is Next
+    nxt = bool(spec.checkpoint_family)
     stages = dict(finetune=schema(spec.finetune_schema or Finetune), inference={"predictor": ["default"]})
     if Stage.PRETRAIN in spec.stages:
         stages["pretrain"] = schema(spec.pretrain_schema or Pretrain)
@@ -22,34 +22,24 @@ def capabilities(spec):
     if spec.objective != "bce":
         stages["finetune"]["objective"].update(default=spec.objective, choices=[spec.objective])
     mandatory = spec.history != "distribution"
+    stages["finetune"]["initialization"]["choices"] = list(spec.initializations())
     if nxt:
-        stages["finetune"]["initialization"]["choices"] = (
-            ["pretrained"] if mandatory else ["random", "pretrained", "checkpoint"])
         stages["checkpoint"] = schema(Checkpoint)
-    else:
-        stages["finetune"]["initialization"]["choices"] = ["random", "upstream"]
     model = schema(spec.config_schema)
     if spec.pooling != "default":
         model["pooling"].update(default=spec.pooling, choices=[spec.pooling])
-    routes = {"baseline": "native-baseline", "next": "native", "focal_loss": "native-focal",
-              "next_huber": "native-huber", "last_pool": "native-last"}
-    route = routes.get(spec.name)
-    # 一个算法可对应多份起始配方。声明只供发现，实际派发从受检版本重新建卡。
-    spaces = {route: spec.name} if route else {}
-    if spec.name == "next":
-        spaces["native-matched"] = "matched"
-    if spec.name == "baseline":
-        spaces["native-combined"] = "combined"
+    spaces = dict(spec.routes)
+    route = next(iter(spaces), None)
     constraints = dict(pretrained_requires_enabled=True, freeze_lte_epochs=True,
                        pretrain_mode="matched" if nxt else None, pretrain_required=mandatory,
                        single_window=True, forbidden=["external_pretrain", "test_labels"])
     if nxt:
-        if spec.name == "next":
+        if spec.matched_rate:
             # 03 §5.1。只声明配对搜索维度。实际执行仍由同版启动器独立检查每份配方。
             constraints["matched_rate"] = dict(axis="finetune.lr", source="pwm_next_joint",
                                                pairs=3, pretrain_unchanged=True)
         constraints["checkpoint"] = dict(
-            export="matched_pretrained", recipient_algorithm="next", depth=1,
+            export="matched_pretrained", recipient_algorithm=spec.recipient or spec.name, depth=1,
             groups=["mix", "body"], same=["model", "seed", "anchor", "features", "train_users",
                                          "validation_users", "fitted"],
             source_cutoff_lte_recipient=True, signed_parent_required=True,
@@ -57,33 +47,30 @@ def capabilities(spec):
         constraints["forbidden"].append("unverified_init")
     else:
         constraints["forbidden"].append("cross_task_init")
-    if spec.config_schema is Window:
+    if spec.joint:
         constraints.update(single_window=False, joint=True, stream_order="shard")
-        for key, value in dict(initialization="random", objective="bce", optimizer="adamw",
-                               freeze_epochs=0, body_lr_scale=1.).items():
-            stages["finetune"][key].update(choices=[value])
-    # 只公布登记空间，具体研究问题仍由该版本执行端独立计算。轴首项固定为预登记主候选。
-    windows = {}
-    if spec.config_schema is Window:
-        windows = dict(pwm_query_groups=["pwm_query", ["groups", "off", "mean"]],
-                       pwm_analog_follow=["pwm_analog", ["follow", "off", "rotated", "binary",
-                                                       "binary_rotated", "uniform"]],
-                       pwm_wait_empirical=["pwm_volume", ["wait_empirical", "total", "wait_geometric"]])
+    for key, value in spec.fixed_finetune:
+        stages["finetune"][key].update(choices=[value])
+    windows = {name: [field, list(values)] for name, field, values in spec.window_axes}
+    if spec.search_axes:
+        constraints["search_axes"] = list(spec.search_axes)
     return dict(name=spec.name, version=spec.version, stages=spec.stages,
-                inputs="numeric" if nxt else "periodic", required=["present", "pad_mask", "columns"],
-                periods=[1, 64] if nxt else [1, None], fitted=["edges", "bin_count"] if nxt else ["norm"],
+                inputs=spec.inputs, required=["present", "pad_mask", "columns"],
+                periods=list(spec.periods), fitted=list(spec.fitted),
                 external_states=[], independent_inference=Stage.INFERENCE in spec.stages,
                 parameters=dict(model=model, **stages),
                 constraints=constraints,
                 service=dict(native=False, spaces=spaces,
-                             registered_windows=spec.config_schema is Window, window_spaces=windows,
+                             registered_windows=spec.joint, window_spaces=windows,
                              synthetic=f"rsi.cli drill --route {route}" if route else None,
                              legacy="launcher.history_training.profiles" if nxt else "rsi.plan.validate"))
 
 
-def inspect(payload, task):
+def inspect(payload, task, periods=None):
     recipe = parse_recipe(payload, path=None, tasks=(task,))
     settings = recipe.settings or legacy(recipe.model, recipe.train)
+    if periods is not None:
+        settings.spec.check_history(settings, periods)
     effective = settings.effective()
     if settings.legacy:
         effective.update(model=recipe.model.to_json(), train=recipe.train.to_json())
@@ -94,7 +81,7 @@ def project_window(payload, task):
     """03 §5.1。按原生解析的真实配置投影至既有执行协议，核对全部模型及训练字段。"""
     recipe = parse_recipe(payload, path=None, tasks=(task,))
     settings = recipe.settings
-    if not settings or not isinstance(settings.model, Window):
+    if not settings or not settings.spec.joint:
         raise ConfigError("00 §5.3：只投影已登记的组均值窗口算法")
     return dict(effective_sha256=recipe_sha256(settings.effective()),
                 model=recipe.model.to_json(), train=recipe.train.to_json())
@@ -125,6 +112,7 @@ def preview(payload, task, overlay=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--resolve-json", help="03 §5.1：独立编排器传入的原生候选数组，仅展开配置")
+    parser.add_argument("--periods", type=int)
     parser.add_argument("--project-window", action="store_true", help="只读预检已登记的窗口算法执行字段")
     parser.add_argument("--recipe", type=Path)
     parser.add_argument("--task")
@@ -140,7 +128,7 @@ def main():
             arms = json.loads(args.resolve_json, object_pairs_hook=_unique_fields)
             if not isinstance(arms, list) or not arms or not all(isinstance(a, dict) and "algorithm" in a for a in arms):
                 raise ConfigError("03 §5.1：缺少原生算法声明")
-            result = dict(effective=[inspect(a, args.task) for a in arms], execution_authorized=False)
+            result = dict(effective=[inspect(a, args.task, args.periods) for a in arms], execution_authorized=False)
             if args.project_window:
                 result["projected"] = [project_window(a, args.task) for a in arms]
         elif args.project_window:

@@ -120,7 +120,13 @@ from test_m9_pwm_training import nodes
 
 
 @pytest.fixture
-def export(tmp_path):
+def export(tmp_path, request, monkeypatch):
+    if getattr(request, "param", False):
+        from launcher import research_plan
+        from rsi import research
+        frozen = research.compile_plan(ROOT, read(ROOT/"doc/algorithms/multiscale-study.json"))["frozen"]
+        monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
+        monkeypatch.setattr(research_plan, "measurements", lambda *args: {})
     folder = tmp_path / "frozen"
     transfer_export.project([example()], dict(candidate(15), dataset="yambda_5b"),
                             dict(name="item_context", max_period=11, sha256="1"*64), folder)
@@ -129,8 +135,8 @@ def export(tmp_path):
                            options=dict(code=ROOT, round_id="handoff", max_card_hours=12))
 
 
-@pytest.mark.parametrize("fail", [False, True])
-def test_metering(nodes, tmp_path, monkeypatch, fail):
+@pytest.mark.parametrize("export,fail", [(False, False), (False, True), (True, False), (True, True)], indirect=["export"])
+def test_metering(nodes, tmp_path, monkeypatch, fail, export):
     cpu = nodes[0]
     prior = _record()
     root = tmp_path.resolve()/"budget"/prior["budget"]["budget_id"]
@@ -154,7 +160,8 @@ def test_metering(nodes, tmp_path, monkeypatch, fail):
     monkeypatch.setattr(transfer_jobs, "verify", lambda ctx, job, row: ctx.logs[job["fingerprint"]])
     with campaign.ledger(cpu, single=True) as (book, commit):
         commit()
-        for count in (1, 3, 2):
+        total = len(cpu.tune["jobs"])
+        for count in ([1]*total if total == 18 else (1, 3, 2)):
             for node in nodes:
                 node.ticket = dispatch._ready(node)
             dispatch._tick(cpu, book, commit)
@@ -168,14 +175,14 @@ def test_metering(nodes, tmp_path, monkeypatch, fail):
             if fail:
                 break
         dispatch._tick(cpu, book, commit)
-        assert book["trials"] == batch["budget"]["prior_trials"] + (1 if fail else 3)
+        assert book["trials"] == batch["budget"]["prior_trials"] + (1 if fail else total//2)
         assert not book["pending"] and not book["queries"]
-        assert book["hours"] == pytest.approx(batch["budget"]["prior_card_hours"] + (.01 if fail else .06))
+        assert book["hours"] == pytest.approx(batch["budget"]["prior_card_hours"] + (.01 if fail else total*.01))
         assert book["stop"] == ("failed" if fail else "space_exhausted")
     if not fail:
         assert dispatch._close(cpu)["state"] == "closed"
         packet = dispatch._message(cpu, "round-1")["packet"]
-        assert packet["trials"] == packet["predictions"] == 3 and not packet["registrable"]
+        assert packet["trials"] == packet["predictions"] == total//2 and not packet["registrable"]
 
 
 def test_parent_only_attached_to_finetune(tmp_path):

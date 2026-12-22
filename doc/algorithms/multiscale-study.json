@@ -1,0 +1,141 @@
+{
+  "schema": "panel-research-v1",
+  "level": "L2",
+  "question": {
+    "hypothesis": "完整四周期平均状态能减弱单周期噪声",
+    "direction": "increase",
+    "counterexample": "与单步消融相比训练内留出效果下降",
+    "stop": "全部固定轮数结算后停止，任一执行或证据异常即停止新派发"
+  },
+  "data": {
+    "dataset": "yambda_5b",
+    "tasks": [
+      "drop_50",
+      "drop_75",
+      "drop_days_50"
+    ],
+    "unit": "week",
+    "granularity": "period",
+    "anchors": [
+      11
+    ],
+    "history": 12,
+    "span": 4,
+    "available_at": [
+      15
+    ],
+    "split": "train"
+  },
+  "seeds": [
+    17
+  ],
+  "resources": {
+    "seconds": 7200,
+    "trials": 9,
+    "card_hours": 37,
+    "cards": 1
+  },
+  "stages": {
+    "pretrain": [],
+    "finetune": [
+      "pretrain"
+    ],
+    "inference": [
+      "finetune"
+    ]
+  },
+  "recipe": {
+    "algorithm": {
+      "name": "multiscale",
+      "version": 1
+    },
+    "model": {
+      "tokenizer": "sqrt",
+      "backbone": "factored",
+      "column_chunks": 2,
+      "mode": "matched",
+      "layers": 6,
+      "ffn_width": 704,
+      "context": 0
+    },
+    "pretrain": {
+      "epochs": 1,
+      "batch_size": 16,
+      "lr": 0.0003,
+      "weight_decay": 0.0,
+      "dropout": 0.1,
+      "optimizer": "adamw",
+      "scheduler": "constant",
+      "enabled": true,
+      "objective": "distribution",
+      "mask_ratio": 0.15,
+      "horizon": 4
+    },
+    "finetune": {
+      "epochs": 2,
+      "batch_size": 16,
+      "lr": 0.0001,
+      "weight_decay": 0.0,
+      "dropout": 0.1,
+      "optimizer": "adamw",
+      "scheduler": "constant",
+      "initialization": "pretrained",
+      "objective": "bce",
+      "freeze_epochs": 1,
+      "body_lr_scale": 1.0,
+      "history_aux": 0.0,
+      "val_fraction": 0.25,
+      "strategy": "full",
+      "label_fraction": 1.0
+    },
+    "inference": {
+      "predictor": "default"
+    }
+  },
+  "baseline": "random",
+  "factor": "pretrain.horizon",
+  "ablation": {
+    "pretrain": {
+      "horizon": 1
+    }
+  },
+  "search": {
+    "pretrain.horizon": [
+      4,
+      1,
+      2,
+      3
+    ],
+    "model.backbone": [
+      "factored",
+      "block"
+    ],
+    "model.tokenizer": [
+      "sqrt",
+      "threshold",
+      "piecewise"
+    ],
+    "pretrain.objective": [
+      "distribution",
+      "huber"
+    ],
+    "finetune.lr": [
+      0.0001,
+      0.0003
+    ],
+    "model.context": [
+      0,
+      8
+    ],
+    "model.ffn_width": [704, 384],
+    "model.layers": [
+      6,
+      3
+    ]
+  },
+  "feedback": {
+    "metric": "val_auc",
+    "follow_up": "配对改善后跨种子复验，补等计算对照",
+    "reject": "方向冲突时逐任务检查离散化与视野的交互"
+  }
+}

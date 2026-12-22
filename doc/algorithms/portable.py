@@ -25,8 +25,9 @@ def inputs():
     return ExternalBatch(values, present[..., None], torch.tensor([1., 1., 1., 0.]))
 
 
-def build():
-    mixer = NumericMixer([0, 1, 0], 4, [1, 2, 0], [slice(0, 3)], "joint", True)
+def build(attention="joint", tokenizer="piecewise"):
+    mixer = NumericMixer([0, 1, 0], 4, [1, 2, 0], [slice(0, 3)], attention, True)
+    mixer.tokenizer = tokenizer
     return NextCore(mixer)
 
 
@@ -34,7 +35,7 @@ def vector(t):
     return t.detach().flatten()[:12].tolist()
 
 
-def exercise(factory=build, flow=None):
+def exercise(factory=build, flow=None, *, horizon=None):
     """相同初值、样本、阶段随机种子与更新。平台侧走实际步骤，外部侧只调用核心。"""
     torch.set_num_threads(1)
     torch.manual_seed(17)
@@ -60,7 +61,11 @@ def exercise(factory=build, flow=None):
         loss, terms = step.loss, step.terms
     else:
         opt = optimizer(model, .0003, .0001)
-        loss, terms, _ = historical_forward(model, x, pretrain=True)
+        if horizon:
+            from model.multiscale_core import objective
+            loss, terms = objective(model, x, horizon, "distribution")
+        else:
+            loss, terms, _ = historical_forward(model, x, pretrain=True)
     result.update(pretrain=loss.item(), components={k: [v.item(), n.item()] for k, (v, n) in terms.items()})
     loss.backward()
     opt.step()
@@ -104,4 +109,9 @@ def exercise(factory=build, flow=None):
 
 
 if __name__ == "__main__":
-    print(json.dumps(exercise(), allow_nan=False, indent=2))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--multiscale", action="store_true")
+    args = parser.parse_args()
+    result = exercise(lambda: build("factored", "sqrt"), horizon=3) if args.multiscale else exercise()
+    print(json.dumps(result, allow_nan=False, indent=2))
