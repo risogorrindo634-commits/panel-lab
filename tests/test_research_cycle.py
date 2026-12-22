@@ -19,7 +19,7 @@ def test_three_rounds(tmp_path):
     """在仓库外切换宿主版本，每轮独立启动进程，实际跑训练、快照、推理、验签与下一轮接收。"""
     site, archive = tmp_path/"site", tmp_path/"archive"
     site.mkdir()
-    for folder in (*guard.DELIVERED_DIRS, "rsi", "tests", "doc"):
+    for folder in (*guard.DELIVERED_DIRS, "rsi", "tests", "doc", "experiments"):
         shutil.copytree(ROOT/folder, site/folder, ignore=shutil.ignore_patterns("__pycache__", "auto"))
     for name in guard.ENTRY_MODULES:
         shutil.copy(ROOT/name, site/name)
