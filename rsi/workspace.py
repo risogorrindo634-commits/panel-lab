@@ -205,7 +205,7 @@ def open_batches(marks, runs):
     return [dict(study_sha256=key, batch=batch) for batch, key in found.items() if batch not in ended]
 
 
-def lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted):
+def lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted, review):
     """返回当前题目的执行状态。独立回传优先于自报记录，自报记录优先于代码树里的采纳情况。"""
     key = digest(study)
     status = decision.get("status")
@@ -215,6 +215,13 @@ def lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted)
     # 未结批次优先于历史回执。同一研究改代码后复跑，研究摘要不变。
     if any(b["study_sha256"] == key for b in waiting):
         return "submitted"
+    # 本题和父题可以同时到达。顶层状态必须指向当前研究，不能借父题的处置清掉待办。
+    pending = [item for item in review if item["study"] == key]
+    if pending:
+        if not any(item["same_version"] for item in pending) or (
+                decision.get("parent") == key and status == "receipt_not_comparable"):
+            return "not_comparable"
+        return "pending_review"
     if any(digest(r["study"]) == key and r["evidence"] not in excluded for r in history):
         if status in ("needs_hypothesis", "stop", "hold") and decision["parent"] == key:
             return status
@@ -258,6 +265,7 @@ ADVICE = {
     "submitted": "已记为提交，尚无回传件。向执行端核实是在跑、失败还是未受理；核实前不得重复提交或重训。",
     "unknown": "有归属或先后说不清的批次。向执行端核实它们对应哪项研究、现在是否有效，核实前不提交新训练。",
     "completed": "回传件已到、尚未分析。运行给出的研究轮次命令。",
+    "pending_review": "本题回执已读取但尚未逐件处置。按 pending_review 中对应证据的命令复核。",
     "analyzed": "本题回执已分析。按最后一次交接处置继续。",
     "needs_hypothesis": "当前搜索空间已无可用候选。分析停滞原因和反例，提出新假设，必要时实现新组件后重新登记。",
     "stop": "按预登记判据停止本题。保留负例，换问题或新机制。",
@@ -332,7 +340,7 @@ def brief(root, code):
                                question=study["question"], scope=study["data"], seeds=study["seeds"],
                                adopted=adopted,
                                proposed_from=digest(current) if digest(current) != digest(study) else None)
-        result["state"] = lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted)
+        result["state"] = lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted, review)
     else:
         result["state"] = "empty"
     if (last and last["stage"] == "developing" and result["state"] in IDLE

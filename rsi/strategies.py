@@ -143,6 +143,41 @@ def origin(parent, history):
     return None
 
 
+def conflicts(recipe, precedents):
+    """04 §4。回退和候选排序使用同一套已限定范围的提示，不把平局当失败。"""
+    result = []
+    for hint in precedents:
+        group, name = hint["factor"].split(".")
+        if hint["keep"] is not None and (recipe[group].get(name) == hint["value"]) != hint["keep"]:
+            result.append(hint["evidence"])
+    return result
+
+
+def restore_controls(base, axes, pivots, precedents, matching):
+    """04 §4。若回退点本身已被否定，只沿实测过的单因素消融恢复，不合成未经验证的基点。"""
+    steps = []
+    while True:
+        prior = set(conflicts(base, precedents))
+        options = []
+        for hint in precedents:
+            axis = hint["factor"]
+            if (hint["keep"] is not False or axis not in pivots or axis not in axes
+                    or hint.get("recipe") != digest(base) or hint["matching"] != matching
+                    or hint["control"] not in axes[axis]):
+                continue
+            group, name = axis.split(".")
+            candidate = overlay.merge(base, {group: {name: hint["control"]}})
+            remaining = set(conflicts(candidate, precedents))
+            # 必须严格消除反例，不能用另一条冲突换取表面改善，也避免循环回退。
+            if remaining < prior:
+                options.append((len(remaining), hint["evidence"], candidate, hint))
+        if not options:
+            return base, steps
+        _, evidence, base, hint = min(options, key=lambda entry: entry[:2])
+        steps.append(dict(evidence=evidence, factor=hint["factor"], before=hint["value"],
+                          control=hint["control"], voting=False))
+
+
 def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None, reference=None,
             rejected=None, priorities=(), parent=None, inherited=None, precedents=(), diagnosis=None, eligible=None):
     """同范围内的差异用于排序，跨范围只作检索。候选无论如何产生都由目标版本重解码。"""
@@ -214,6 +249,12 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
             # 反向后的最弱任务是原方向的最强任务，离散度也须随该任务切换。
             strongest = max((r[doc["feedback"]["metric"]] for r in comparisons), key=lambda m:m["mean"])
             variants[axis, b, a].append((-strongest["mean"], strongest["spread"], *sample[2:]))
+    recovery = []
+    if action == "pivot" and anchor and anchor["basis"] == "ablation":
+        base, recovery = restore_controls(base, axes, pivots, precedents, doc.get("matching"))
+        for step in recovery:
+            # 恢复的轴本轮不得继续推进。冻结时保留实际比较过的一对值，其余值留在科研邻域。
+            axes[step["factor"]] = [step["control"], step["before"]]
     seen.add(memory.fingerprint(base))
     require(prod(map(len, axes.values())) <= 4096, "03 §4：搜索笛卡尔积过大，请拆分问题")
     rows = []
@@ -266,13 +307,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                     if axis != factor and raw[section][field] == component["value"]:
                         retained.append(component)
                 # 相同条件下保留有效设定，避免重引反例。旧版实验不能增加本版试验次数。
-                conflicts = []
-                for hint in precedents:
-                    group, name = hint["factor"].split(".")
-                    if hint["keep"] is not None and (raw[group].get(name) == hint["value"]) != hint["keep"]:
-                        conflicts.append(hint["evidence"])
                 rows.append(dict(retained=retained, diagnostic_retests=leads, precedents=list(precedents),
-                                 conflicts=conflicts, diagnosis=diagnosis,
+                                 conflicts=conflicts(raw, precedents), diagnosis=diagnosis, recovery=recovery,
                                  base_evidence=anchor and anchor["source"], basis=anchor["basis"] if anchor else "parent", recipe=raw, changes=list(keys), factor=factor, attempts=n,
                                  routine=prior["priority"] == "lower", prior=prior["evidence_sha256"],
                                  review=review, gain=gain, instability=risk, hours=hours,
@@ -283,7 +319,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     if strategy == "adaptive" and action != "advance":
         # 保持同分时的单因素对照。已经明确的诊断优先于一般探索。
         def order(r):
-            diagnostic = diagnosis and diagnosis["prioritize_objective"] and r["factor"].startswith("pretrain.") and len(r["changes"]) == 1
+            diagnostic = (diagnosis and diagnosis["prioritize_objective"]
+                          and r["factor"] == "pretrain.objective" and len(r["changes"]) == 1)
             return (not diagnostic if diagnosis else False, len(r["conflicts"]),
                     any(p["factor"] in r["changes"] for p in precedents), len(r["changes"]))
         ranked.sort(key=order)

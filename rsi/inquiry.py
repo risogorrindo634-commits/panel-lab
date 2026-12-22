@@ -45,10 +45,34 @@ def working(study, history):
     return [max(group, key=lambda c: (c["score"], -c["hours"], c["source"])) for group in candidates.values()]
 
 
+def repeat_basis(record):
+    """04 §4。登记摘要仍绑定原文。复验只比较实际实验、主判据、资源和停止条件。"""
+    doc = record["study"]
+    proof = record["provenance"]
+    if not proof or not record["tier"]["consider_next"]:
+        return None
+    # 交付版本另核。不同版本只用于阻止重复消耗，不能共同估计收益。
+    controls = {k:v for k,v in doc.items() if k not in ("registration","seeds","question","feedback","search")}
+    population = sorted((x["arm"], x["training"], x["population"], x["validation"]) for x in record["scale"])
+    return digest([controls, doc["question"]["stop"], doc["feedback"]["metric"], decisions.rule(doc),
+                   [proof[k] for k in ("inputs","evidence","env")], population])
+
+
+def independent(basis, seeds, peer_basis, peer_seeds):
+    """04 §4。手工复核和自动复验都要求等量、完整且不重叠的种子组。"""
+    return bool(basis and basis == peer_basis and len(seeds) == len(peer_seeds)
+                and set(seeds).isdisjoint(peer_seeds))
+
+
 def agenda(history):
     """每条线索均保留证据及反例。整体失败也可提出只保留局部组件的对照。"""
     cases = []
     for record in history:
+        comparison_basis = repeat_basis(record)
+        study = record["study"]
+        # 兼容原复核事件的来源和同机制检查，能否计入还须核对实际预算与人群。
+        basis = digest([record["provenance"], study["data"], study["recipe"], study["ablation"],
+                        study.get("variants"), study["feedback"]["metric"], decisions.rule(study)])
         for f in record["findings"]:
             signs = (f["val_auc"]["direction"], f["val_ap"]["direction"])
             if not f["attributable"]:
@@ -66,15 +90,10 @@ def agenda(history):
                 comparison=f["comparison"],
                 result=reason,
             )
-            study = record["study"]
-            basis = digest(
-                [record["provenance"], study["data"], study["recipe"], study["ablation"], study.get("variants"),
-                 study["feedback"]["metric"], decisions.rule(study)]
-            )
             halted = {"halted": True} if record.get("halted") else {}
             cases.append(
                 dict(case, **halted, key=digest(case), next_test=test, state="open", basis=basis,
-                     seeds=study["seeds"])
+                     seeds=study["seeds"], repeat_basis=comparison_basis)
             )
     return cases
 
@@ -87,6 +106,7 @@ def journal(cases, events):
     halted = {c["evidence"] for c in cases if c.get("halted")}
     excluded = set(halted)
     trace = []
+    reviews = {}
     for event in events:
         fields(event, "case previous action evidence explanation")
         require(
@@ -108,26 +128,26 @@ def journal(cases, events):
         if action == "defect":
             excluded.add(item["evidence"])
         if action == "reviewed":
-            require(
-                any(
-                    r["evidence"] != item["evidence"]
-                    and r["evidence"] not in excluded - halted
-                    and r["evidence"] == event["evidence"]
-                    and r["task"] == item["task"]
-                    and r["factor"] == item["factor"]
-                    and r["comparison"] == item["comparison"]
-                    and r["result"] != "insufficient"
-                    and r["basis"] == item["basis"]
-                    and set(r["seeds"]) - set(item["seeds"])
-                    for r in cases
-                ),
-                "04 §4：没有同机制的独立复验",
-            )
+            # 保留旧事件的引用约束，重放时重新核验计入资格。失效记录不删除、不恢复原证据。
+            peer = next((r for r in cases if r["evidence"] == event["evidence"]
+                         and r["evidence"] != item["evidence"] and r["evidence"] not in excluded - halted
+                         and r["task"] == item["task"] and r["factor"] == item["factor"]
+                         and r["comparison"] == item["comparison"] and r["result"] != "insufficient"
+                         and r["basis"] == item["basis"] and set(r["seeds"]) - set(item["seeds"])), None)
+            require(peer is not None, "04 §4：没有同机制的独立复验")
+            if (peer["evidence"] in excluded or not independent(
+                    item["repeat_basis"], item["seeds"], peer["repeat_basis"], peer["seeds"])):
+                action = "retest"
+            else:
+                reviews[item["key"]] = peer["evidence"]
         else:
             require(event["evidence"] == item["evidence"], "04 §4：处置与来源不符")
-        # 拿中止批次做的复验不算数，线索退回待复验。记录链不改写。
-        void = action == "reviewed" and event["evidence"] in halted
-        item.update(state="retest" if void else action, explanation=event["explanation"])
+        item.update(state=action, explanation=event["explanation"])
+        if action == "defect":
+            # 缺陷可在复核之后发现。立即撤回依赖该原件的复核，允许后续追加真正独立的复验。
+            for key, evidence in reviews.items():
+                if evidence in excluded and index[key]["state"] == "reviewed":
+                    index[key]["state"] = "retest"
         trace.append(dict(event=event, sha256=digest(event)))
     return dict(cases=list(index.values()), trace=trace, excluded=sorted(excluded), registrable=False)
 
@@ -255,28 +275,19 @@ def precedents(parent, history):
                        for t,c in checks.items())
         rows.append(dict(evidence=record["evidence"], source=proof["source"], factor=factor,
                          value=old["recipe"][section][field], keep=accepted if accepted or negative else None,
-                         voting=False))
+                         recipe=digest(old["recipe"]), control=old["ablation"][section][field],
+                         matching=old.get("matching"), voting=False))
     return rows
 
 
 def independent_repeats(record, history):
     """04 §4。除种子外冻结条件一致，实际人群一致。异版仅用于避免重复消耗，不能合票。"""
-    def controls(r):
-        return {k:v for k,v in r["study"].items() if k not in ("registration", "seeds")}
-
-    def population(r):
-        return sorted((x["arm"], x["training"], x["population"], x["validation"]) for x in r["scale"])
-
-    if not record["provenance"] or not record["tier"]["consider_next"] or record.get("halted"):
+    basis = repeat_basis(record)
+    if not basis or record.get("halted"):
         return
     for other in history:
         if (other["evidence"] != record["evidence"] and not other.get("halted")
-                and other["provenance"] and other["tier"]["consider_next"]
-                and all(other["provenance"][k] == record["provenance"][k] for k in ("inputs","evidence","env"))
-                and controls(other) == controls(record)
-                and len(other["study"]["seeds"]) == len(record["study"]["seeds"])
-                and set(other["study"]["seeds"]).isdisjoint(record["study"]["seeds"])
-                and population(other) == population(record)):
+                and independent(basis, record["study"]["seeds"], repeat_basis(other), other["study"]["seeds"])):
             yield other
 
 
@@ -284,8 +295,19 @@ def initialization_review(record, history):
     """04 §4。按任务复核独立种子组的随机对照。只影响后续选题，不覆盖原题处置。"""
     if not record or record["study"]["schema"] != research.V2:
         return []
-    groups = [record] + [r for r in independent_repeats(record, history)
-                         if r["provenance"] == record["provenance"]]
+    # 只按种子与回执编号确定顺序，不用指标挑选。候选组之间也不能共享种子。
+    groups = [record]
+    used = set(record["study"]["seeds"])
+    overlaps = []
+    for peer in sorted(independent_repeats(record, history),
+                       key=lambda r: (sorted(r["study"]["seeds"]), r["evidence"])):
+        if peer["provenance"] != record["provenance"]:
+            continue
+        if not used.isdisjoint(peer["study"]["seeds"]):
+            overlaps.append(peer["evidence"])
+            continue
+        groups.append(peer)
+        used.update(peer["study"]["seeds"])
     rows = []
     for task in record["primary"]["rule"]["tasks"]:
         evidence = []
@@ -299,7 +321,7 @@ def initialization_review(record, history):
             continue
         signs = {v[k] for v in evidence for k in ("auc", "ap")}
         outcome = "retain" if signs == {"positive"} else "counterexample" if signs == {"negative"} else "disputed"
-        rows.append(dict(task=task, result=outcome, comparisons=evidence, registrable=False))
+        rows.append(dict(task=task, result=outcome, comparisons=evidence, excluded_overlap=overlaps, registrable=False))
     return rows
 
 

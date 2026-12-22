@@ -29,8 +29,12 @@ def issue(out, result, events):
     link = identity(result["station"], events, result["knowledge_sha256"])
     proposal = next((c["proposal"] for c in result.get("candidates",[])
                      if c["study_sha256"] == hand["recipient"]), None)
+    diagnosis = result.get("diagnosis")
+    if diagnosis and result.get("selected_test"):
+        # 开发端要看到最终对照和转向原因，不能照原诊断改回被禁用的因素。
+        diagnosis = dict(diagnosis, selected_test=result["selected_test"])
     body = dict(schema="research-development-v2", link=link, action=hand["decision"]["action"],
-                origin=origin(hand), proposal=proposal, diagnosis=result.get("diagnosis"),
+                origin=origin(hand), proposal=proposal, diagnosis=diagnosis,
                 precedents=result.get("precedents",[]), program=result.get("program_design"),
                 study=result["plan"]["frozen"]["study"], recipient=hand["recipient"],
                 required=["causal", "mask", "gradient", "signals", "controls", "preflight"],

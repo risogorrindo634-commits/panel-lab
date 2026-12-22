@@ -160,14 +160,45 @@ def prepare(code, study, rounds, out):
         print(i+1, study["factor"], frozen["study_sha256"])
 
 
+def selected_test(result, selected, *, manual=False):
+    """04 §4。记下实际检验的问题。诊断不是已经执行的消融，也不取代冻结主判据。"""
+    doc = selected["proposal"]
+    diagnosis = result.get("diagnosis")
+    fallback = None
+    if diagnosis and diagnosis["prioritize_objective"] and doc["factor"] != "pretrain.objective":
+        parent = result["plan"]["frozen"]["study"]
+        if manual:
+            fallback = "人工选题，另保留原诊断"
+        elif selected["basis"] == "retest":
+            fallback = "先换独立种子核对原题的初始化争议"
+        elif result.get("program_design"):
+            fallback = "遵守预登记子图和阶段依赖"
+        elif parent["factor"] == "pretrain.objective" and selected["action"] == "pivot":
+            fallback = "本轮目标已被否定，须转向其他因素"
+        else:
+            fallback = "按策略与约束选中其他比较，目标诊断仍待检验"
+    if selected["basis"] == "retest":
+        interpretation = "原配方和主判据固定，按任务复核新种子组与原组相对随机初始化的方向。"
+    elif doc["factor"].startswith(("model.", "finetune.")):
+        interpretation = "分别报告预训练与随机臂相对各自消融的差值。两者同时改善不能单独归功于预训练。"
+    else:
+        interpretation = "按冻结判据比较配对消融，另列相对随机初始化的变化和留出探针，不能用探针替代下游结果。"
+    return dict(selected=selected["study_sha256"], factor=doc["factor"], comparison=doc["ablation"],
+                interpretation=interpretation,
+                question=doc["question"]["hypothesis"], counterexample=doc["question"]["counterexample"],
+                fallback=fallback, conflicts=selected.get("conflicts",[]))
+
+
 def select(result, code, chain, settings, events, choice):
     """04 §4。安装只影响能否送审与执行，不改变选题顺序。"""
     precheck(code, result, chain)
     # 优先复验也占一个候选名额，不能因为插入复验而超过上限。
-    options = result["candidates"] = result["candidates"][:settings["limit"]]
+    limit = 1 if result.get("program_design") else settings["limit"]
+    options = result["candidates"] = result["candidates"][:limit]
     if not options:
         return choice
     top = options[0]
+    manual = choice is not None
     if settings["automatic"]:
         choice = top["study_sha256"]
     if result.get("program_design"):
@@ -175,6 +206,9 @@ def select(result, code, chain, settings, events, choice):
     if top.get("origin"):
         settings = dict(settings, automatic=settings["automatic"] and top["origin"]["kind"] == "automatic"
                         and top["reproduced"])
+    chosen = choice or top["study_sha256"]
+    selected = next((c for c in options if c["study_sha256"] == chosen),None)
+    require(selected, "04 §4：所选候选未通过本轮决策或能力核验")
     ranked = [{k:c[k] for k in ("study_sha256", "workload", "installed", "basis", "base_evidence",
               "factor", "score", "attempts", "review", "gain", "instability", "retained", "diagnostic_retests")}
               for c in options]
@@ -182,7 +216,8 @@ def select(result, code, chain, settings, events, choice):
         parent=chain["closed"][-1]["evidence"], used=sorted(result["usable"]), journal=digest(events),
         knowledge=result["knowledge_sha256"], source=result["plan"]["frozen"]["source"],
         ticket=top.get("ticket"), origin=top.get("origin"), program=result.get("program_design"), precedents=result.get("precedents",[]), diagnosis=result.get("diagnosis"),
-        chosen=choice or top["study_sha256"], rejected=digest(result["rejected"]))
+        chosen=chosen, rejected=digest(result["rejected"]), recovery=selected.get("recovery",[]),
+        test=selected_test(result,selected,manual=manual))
     return choice
 
 
@@ -348,9 +383,19 @@ def recommend(args, code, doc, history, events, knowledge, chain):
                                                 for row in trace["ranked"]])
                 adopted["reproduced"] = bool(original and result.get("selection")
                                               and science(original) == science(result["selection"]))
+                if adopted["reproduced"]:
+                    proposal = next(c for c in result["candidates"] if c["study_sha256"] == adopted["study_sha256"])
+                    adopted.update(recovery=proposal.get("recovery",[]), conflicts=proposal.get("conflicts",[]))
                 result.pop("selection",None)
                 result["candidates"] = [adopted]
                 choice = select(result, code, chain, settings, events, args.choose)
+    if result.get("selection"):
+        result["selected_test"] = result["selection"]["test"]
+    elif result["candidates"]:
+        chosen = choice or result["candidates"][0]["study_sha256"]
+        selected = next((c for c in result["candidates"] if c["study_sha256"] == chosen),None)
+        if selected:
+            result["selected_test"] = selected_test(result,selected,manual=bool(choice))
     return result, choice
 
 

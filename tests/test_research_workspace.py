@@ -476,3 +476,21 @@ def test_receipt_index_is_not_a_decision(lab):
     assert lab.follow(item)["evidence"] == item["evidence"]
     pending = lab.session()["pending_review"]
     assert len(pending)==2 and all(not r["same_version"] for r in pending)
+
+
+def test_indexed_old_offer_is_not_analyzed(lab):
+    """同一简报中的父题处置不能充当异版候选的分析结论。"""
+    def fill(row):
+        value = {"candidate":.75,"ablation":.65,"random":.62,"untrained":.59}[row["arm"].split("-")[0]]
+        row.update(val_auc=value,val_ap=value)
+    save(lab.archive/"one"/"round-1.json",observation(current(),configure=fill,raw_event=True))
+    other = read(ROOT/"recipes/research_next_tokenizer_lr3e-4.json")["study"]
+    event = observation(other,configure=fill,raw_event=True)
+    event["packet"]["provenance"]["source"] = "b"*64
+    refresh(event)
+    save(lab.archive/"two"/"round-1.json",event)
+    hand = lab.follow(lab.session())
+    brief = lab.session()
+    assert hand["recipient"] == brief["study"]["sha256"] == digest(other)
+    assert brief["pending_review"][0]["study"] == digest(other)
+    assert brief["state"] == "not_comparable"

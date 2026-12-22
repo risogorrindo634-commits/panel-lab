@@ -189,7 +189,9 @@ def run(code, doc, history, events, args, *, station=False):
             pending = []
             report["status"] = action
         else:
-            pending = local[:1]
+            # 04 §4。同一就绪阶段的本地子图先全部交给宿主按实际工作量去重。
+            # 不越过 advance 的依赖、停止条件或跨域边界。最终每次仍只交接一图。
+            pending = local
             if not pending:
                 report["status"] = "await_scope"
             for p in other:
