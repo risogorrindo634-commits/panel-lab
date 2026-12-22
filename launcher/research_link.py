@@ -26,12 +26,17 @@ def follow(site, scope, previous, request):
     from rsi import experience, handoff
     from rsi.schema import digest, fields, plain, require
 
-    fields(request, "schema budget_id closing parent evidence recipient source")
+    # 04 §4。摘要只用于事后复算，不能替代下方独立复核，不能提升权限。
+    decision = request.get("schema") == "research-request-v2"
+    fields(request, "schema budget_id closing parent evidence recipient source" + (" decision" if decision else ""))
+    if decision:
+        from rsi.recorded import valid_hash
+        valid_hash(request["decision"])
     inbox = plain(Path(previous))
     handoff._immutable(inbox)
     handoff._immutable(inbox.parent)
     closing = site["closing"]
-    require(request["schema"] == "research-request-v1" and "transfer" in scope and closing
+    require((decision or request["schema"] == "research-request-v1") and "transfer" in scope and closing
             and request["budget_id"] == site["series_id"] and request["closing"] == digest(closing)
             and closing["closed"] is True and closing["pending"] == 0
             and handoff._input(inbox, "closing-"+digest(closing)+".json") == closing,

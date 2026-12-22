@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 
-from rsi import cycle, experience, guard, inquiry, levels, memory, native_windows, priors, research, station, strategies
+from rsi import cycle, development, experience, guard, inquiry, levels, memory, native_windows, priors, research, station, strategies
 from rsi.schema import canonical, file_hash, plain, digest, fields, read, require, save
 from tools import research_benchmark, research_memory, research_records
 
@@ -117,7 +117,11 @@ def checked_request(args, code, chain, knowledge):
     frozen = plan["frozen"]
     context = read(args.submit/"context.json")
     hand = context["continuation"]
-    expected = station.request(last, frozen["study_sha256"], frozen["source"])
+    require(hand.get("selection") == context.get("selection") and hand.get("selection")
+            and hand["selection"]["chosen"] == hand["recipient"]
+            and hand["selection"]["journal"] == digest(cycle.restore(args.memory,None,[],args.journal)[0]["events"]),
+            "04 §4：选题依据或处置已变动，须重新提案")
+    expected = station.request(last, frozen["study_sha256"], frozen["source"], digest(hand["selection"]))
     require(chain == context["station"] and hand["parent"] == expected["parent"]
             and hand["evidence"] == expected["evidence"] and context["knowledge_sha256"] == knowledge_hash(knowledge)
             and any(c["study_sha256"] == hand["recipient"] and c["installed"] for c in context["candidates"])
@@ -152,6 +156,143 @@ def prepare(code, study, rounds, out):
         print(i+1, study["factor"], frozen["study_sha256"])
 
 
+def select(result, code, chain, settings, events, choice):
+    """04 §4。冻结排名和选择依据。安装状态只打破同分，不跳过更优的科研问题。"""
+    precheck(code, result, chain)
+    options = result["candidates"]
+    if not options:
+        return choice
+    top = options[0]
+    if settings["automatic"]:
+        priority = ("routine", "review", "attempts", "score")
+        ready = next((c for c in options if c["installed"]
+                      and all(c[k] == top[k] for k in priority)
+                      and bool(c["diagnostic_retests"]) == bool(top["diagnostic_retests"])
+                      and len(c["retained"]) == len(top["retained"])), None)
+        choice = (ready or top)["study_sha256"]
+    ranked = [{k:c[k] for k in ("study_sha256", "workload", "installed", "basis", "base_evidence",
+              "factor", "score", "attempts", "review", "gain", "instability", "retained", "diagnostic_retests")}
+              for c in options]
+    result["selection"] = dict(schema="research-selection-v1", policy=settings, ranked=ranked,
+        parent=chain["closed"][-1]["evidence"], used=sorted(result["usable"]), journal=digest(events),
+        knowledge=result["knowledge_sha256"], source=result["plan"]["frozen"]["source"],
+        ticket=top.get("ticket"), chosen=choice or top["study_sha256"], rejected=digest(result["rejected"]))
+    return choice
+
+
+def audit_decisions(args, code, chain, knowledge, state, history):
+    """从各批当时可见的独立回传重排，实际清账和可用科研证据分列。"""
+    closed = chain["closed"]
+    excluded = set(inquiry.journal(inquiry.agenda(history),state["events"])["excluded"])
+    pages = {}
+    if args.memory:
+        for path in args.memory.glob("*.json"):
+            body = read(path)["body"]
+            trace = body["decision"].get("selection")
+            if trace:
+                pages[digest(trace)] = (trace,body["events"])
+    reports = []
+    consecutive = 0
+    for i, child in enumerate(closed[1:], 1):
+        ack = child["accepted"]
+        key = ack["request"].get("decision")
+        reason = None
+        if excluded.intersection(r["evidence"] for r in closed[:i+1]):
+            reason = "隔离证据或其后继"
+        elif not key or key not in pages:
+            reason = "缺原选择记录或旧版请求"
+        else:
+            trace, events = pages[key]
+            policy = trace["policy"]
+            if not policy["automatic"]:
+                reason = "显式指定候选或人工提交"
+            elif events != state["events"][:len(events)] or digest(events) != trace["journal"]:
+                reason = "处置历史不一致"
+            elif trace["source"] != guard.code_digest(code) or trace["knowledge"] != args.knowledge_sha256:
+                reason = "须用当时安装及知识库复算"
+            else:
+                prefix = dict(chain, closed=closed[:i], continuations=i-1)
+                opts = argparse.Namespace(**policy, memory=args.memory, drive=True, choose=None, discover=True, reference=None,
+                                          knowledge_sha256=args.knowledge_sha256)
+                result, chosen = recommend(opts,code,history[i-1]["study"],history[:i],events,knowledge,prefix)
+                if (result.get("blocked") or digest(result.get("selection")) != key or chosen != child["study"]
+                        or not any(c["study_sha256"] == chosen and c["workload"] == ack["workload"]
+                                   and c["installed"] for c in result["candidates"])):
+                    reason = "原始回传重排、选题或工作量不符"
+        consecutive = 0 if reason else consecutive+1
+        reports.append(dict(study=child["study"], decision=key, issue=reason))
+    report = dict(chain, research=reports, autonomous=consecutive, excluded=sorted(excluded),
+                  verified=consecutive >= 3)
+    save(args.out/"station.json", report)
+    require(report["verified"], "04 §4：清账已核对，缺少连续三次可复算且未撤销的自主决策")
+
+
+def recommend(args, code, doc, history, events, knowledge, chain):
+    """04 §4。派发与事后复算调用同一提案入口，不读取后续批次。"""
+    if chain:
+        last = chain["closed"][-1]
+    result = context(code, doc, history, args.reference, events, knowledge=knowledge)
+    result["knowledge_sha256"] = knowledge_hash(knowledge)
+    inherited = None
+    if chain:
+        result["station"] = chain
+        inherited = next((r for r in history if r["evidence"] == last["evidence"]
+                          and r["provenance"]["source"] != guard.code_digest(code)), None)
+        # 04 §4。单链后继继承选题依据。撤销祖先后，先隔离其后继，不能只阻止末批。
+        if result["journal"]["excluded"]:
+            result["blocked"] = "withdrawn"
+            inherited = None
+        if inherited:
+            result["inherited"] = inherited["evidence"]
+    result["plan"] = research.compile_plan(code, doc)
+    valid = [r for r in history if r["evidence"] in result["usable"]]
+    if chain:
+        if not inherited and not result.get("blocked"):
+            require(last["evidence"] in result["usable"], "04 §4：同版存在多个来源，不能自动选择")
+        # 只对实际接收范围计票。异版仅允许沿最后一道原题判据另立假设。
+        require(all(all(r["provenance"][k] == last["provenance"][k] for k in ("inputs", "evidence"))
+                    for r in valid), "01 §8：训练来源改变")
+    active = [c["factor"] for c in result["journal"]["cases"] if c["evidence"] in result["usable"]
+              and c["state"] in ("open","retest")
+              and c["result"] in ("retain","disputed","counterexample")]
+    space = (inquiry.extend(code,doc,result["explored"], history=valid)
+             if (args.discover or args.drive) and not result.get("blocked") else doc)
+    require(args.scale_by or args.tolerance == 0, "04 §4：须登记匹配尺度")
+    if args.scale_by:
+        result["pilots"] = levels.budget_design(doc,args.scale_by,valid,args.tolerance)
+        space = dict(space,matching=dict(axis=args.scale_by,tolerance=args.tolerance))
+    result["rejected"] = []
+
+    def propose(space):
+        return strategies.propose(code, space, valid, strategy=args.strategy, limit=args.limit,
+                                  priorities=active, rejected=result["rejected"], parent=doc, inherited=inherited)
+
+    candidates = [] if result.get("blocked") else propose(space)
+    if not result.get("blocked") and not candidates and not (args.discover or args.drive) and strategies.disposition(doc, valid) in ("pivot", "explore"):
+        space = inquiry.extend(code, space, result["explored"], history=valid)
+        candidates = [] if result.get("blocked") else propose(space)
+    result.update(search=space["search"], candidates=candidates)
+
+    current = next((r for r in valid if digest(r["study"]) == digest(doc)),None)
+    if current and not result.get("blocked"):
+        retry = strategies.replicate(code, current, history, result["journal"]["cases"])
+        if retry:
+            result["candidates"].insert(0, retry)
+    choice = args.choose
+    if chain:
+        if not result.get("blocked"):
+            pages = (read(p)["body"]["decision"] for p in args.memory.glob("*.json"))
+            issued = {h["ticket"]:h["recipient"] for h in pages if h.get("ticket") and h["evidence"] == last["evidence"]}
+            adopted = development.recover(code,chain,events,args.knowledge_sha256,history[-1],issued)
+            if adopted:
+                result["candidates"] = [adopted]
+        require(result["knowledge_sha256"] == args.knowledge_sha256, "04 §4：知识库在读取期间变化")
+        settings = dict(automatic=args.drive and not args.choose, strategy=args.strategy, limit=args.limit,
+                        scale_by=args.scale_by, tolerance=args.tolerance)
+        choice = select(result, code, chain, settings, events, choice)
+    return result, choice
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--code", type=Path)
@@ -159,6 +300,10 @@ def main():
     parser.add_argument("--knowledge-sha256")
     parser.add_argument("--trust", type=Path)
     parser.add_argument("--series", help="独立站点预算编号，按实际签收和清账恢复")
+    parser.add_argument("--develop", type=Path, help="在独立开发目录编译原交接对应的返回件")
+    parser.add_argument("--program", action="store_true", help="依分级预登记和回传输出下一批单窗计划")
+    parser.add_argument("--checks", type=Path, help="L0、L1 独立只读检查投递")
+    parser.add_argument("--scaling", type=Path, help="固定预算、规模轴和匹配条件")
     parser.add_argument("--prepare", type=int, help="离线预编下一批待采纳配方的最大深度")
     parser.add_argument("--drive", action="store_true", help="按最近清账选题，已安装且再次核对后输出规范请求")
     parser.add_argument("--audit", action="store_true")
@@ -187,6 +332,16 @@ def main():
     require(not (args.audit or args.submit or args.trust or args.drive) or args.series, "03 §4.2：须指定站点预算")
     require(not args.knowledge_sha256 or args.knowledge_sha256 == knowledge_hash(knowledge),
             "04 §4：知识库版本不符")
+    require(sum([args.prepare is not None, bool(args.develop), args.program, bool(args.scaling)]) <= 1
+            and (not args.checks or args.program)
+            and (not (args.program or args.scaling) or (args.study and not args.series and not args.replica)),
+            "04 §4：研究批量规划与站点请求必须分开")
+    if args.develop:
+        require(args.study and not (args.series or args.memory or args.archive or args.feedback),
+                "00 §5：开发交接只读取任务与已实现的新题")
+        guard.disjoint(code, args.out)
+        development.build(code,read(args.develop),read(args.study),args.out)
+        return
     if args.prepare is not None:
         require(not (args.series or args.feedback or args.archive or args.memory) and args.study,
                 "04 §4：离线预编仅接收显式计划，不处理站点证据")
@@ -203,7 +358,7 @@ def main():
                 and code == Path(__file__).resolve().parents[1], "00 §5.3：须从已发布的目标安装运行")
         guard.disjoint(code, args.archive, knowledge, args.out, *([args.memory] if args.memory else []))
         chain = station.scan(args.archive, args.series, audit=args.audit)
-        if args.audit or chain["status"] != "closed":
+        if chain["status"] != "closed":
             save(args.out/"station.json", chain)
             return
         last = chain["closed"][-1]
@@ -219,45 +374,17 @@ def main():
         doc, = (r["study"] for r in history if r["evidence"] == last["evidence"])
     require(isinstance(doc, dict), "04 §4：首次运行须指定研究计划")
     cycle.separate(state, args.memory, args.out)
-    result = context(code, doc, history, args.reference, state["events"], knowledge=knowledge)
-    result["knowledge_sha256"] = knowledge_hash(knowledge)
-    inherited = None
     if chain:
-        result["station"] = chain
-        inherited = next((r for r in history if r["evidence"] == last["evidence"]
-                          and r["provenance"]["source"] != guard.code_digest(code)), None)
-        if last["evidence"] in result["journal"]["excluded"]:
-            result["blocked"] = "withdrawn"
-            inherited = None
-        if inherited:
-            result["inherited"] = inherited["evidence"]
-    result["plan"] = research.compile_plan(code, doc)
-    valid = [r for r in history if r["evidence"] in result["usable"]]
-    if chain:
-        if not inherited and not result.get("blocked"):
-            require(last["evidence"] in result["usable"], "04 §4：同版存在多个来源，不能自动选择")
-        # 只对实际接收范围计票。异版仅允许沿最后一道原题判据另立假设。
-        require(all(all(r["provenance"][k] == last["provenance"][k] for k in ("inputs", "evidence"))
-                    for r in valid), "01 §8：训练来源改变")
-    active = [c["factor"] for c in result["journal"]["cases"] if c["evidence"] in result["usable"]
-              and c["state"] in ("open","retest")
-              and c["result"] in ("retain","disputed","counterexample")]
-    space = inquiry.extend(code,doc,result["explored"], history=valid) if args.discover or args.drive else doc
-    require(args.scale_by or args.tolerance == 0, "04 §4：须登记匹配尺度")
-    if args.scale_by:
-        result["pilots"] = levels.budget_design(doc,args.scale_by,valid,args.tolerance)
-        space = dict(space,matching=dict(axis=args.scale_by,tolerance=args.tolerance))
-    result["rejected"] = []
-
-    def propose(space):
-        return strategies.propose(code, space, valid, strategy=args.strategy, limit=args.limit,
-                                  priorities=active, rejected=result["rejected"], parent=doc, inherited=inherited)
-
-    candidates = [] if result.get("blocked") else propose(space)
-    if not result.get("blocked") and not candidates and not (args.discover or args.drive) and strategies.disposition(doc, valid) in ("pivot", "explore"):
-        space = inquiry.extend(code, space, result["explored"], history=valid)
-        candidates = [] if result.get("blocked") else propose(space)
-    result.update(search=space["search"], candidates=candidates)
+        records = {r["evidence"]:r for r in history}
+        history = [records[r["evidence"]] for r in chain["closed"]]
+    if args.program or args.scaling:
+        from rsi import program
+        program.run(code,doc,history,state["events"],args)
+        return
+    if args.audit:
+        audit_decisions(args, code, chain, knowledge, state, history)
+        return
+    result, choice = recommend(args, code, doc, history, state["events"], knowledge, chain)
     if args.note:
         result["analysis"] = note(read(args.note), history)
     if args.levels:
@@ -268,19 +395,7 @@ def main():
             result["bound"] = levels.replication(result["preregistration"], plans, clean)
         else:
             result["bound"] = levels.bind(result["preregistration"], doc)
-    if chain:
-        require(result["knowledge_sha256"] == args.knowledge_sha256, "04 §4：知识库在读取期间变化")
-        precheck(code, result, chain)
-        if args.drive and result["candidates"] and not args.choose:
-            top = result["candidates"][0]
-            # 同等优先级的机制优先用已采纳图。不得跳过明确的推进条件和局部复核。
-            priority = ("routine", "review", "attempts")
-            ready = next((c for c in result["candidates"] if c["installed"]
-                          and all(c[k] == top[k] for k in priority)
-                          and bool(c["diagnostic_retests"]) == bool(top["diagnostic_retests"])), None)
-            if ready:
-                args.choose = ready["study_sha256"]
-    cycle.finish(result, state, args.memory, args.out, args.choose, code=code)
+    cycle.finish(result, state, args.memory, args.out, choice, code=code)
     if args.drive and result["continuation"].get("delivery") == "await_acceptance":
         args.submit = args.out
         checked_request(args, code, chain, knowledge)

@@ -207,6 +207,17 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
     summary = read(tmp_path/"audit/station.json")
     assert summary["continuations"] == 3 and not summary["registrable"]
     assert summary["closed"][-1]["closing"]["totals"]["rounds"] == 4
+    assert summary["verified"] and summary["autonomous"] == 3
+    for row in summary["closed"][1:]:
+        assert row["accepted"]["request"]["schema"] == "research-request-v2"
+    # 处置没有抹掉实际消耗。后继也不能再计作无缺陷的自主决策。
+    with pytest.raises(schema.Blocked, match="自主决策"):
+        host(tmp_path/"invalid","--audit","--journal",tmp_path/"journal")
+    stopped = read(tmp_path/"invalid/station.json")
+    assert stopped["closed"] == summary["closed"] and stopped["autonomous"] == 0
+    host(tmp_path/"cascade","--drive","--journal",tmp_path/"journal")
+    assert read(tmp_path/"cascade/handoff.json")["status"] == "withdrawn"
+    assert not (tmp_path/"cascade/request.json").exists()
     with pytest.raises(schema.Blocked):
         station.scan(archive,"another",audit=True)
     # 只在合成投递夹具中模拟断链、错首单、重复工作和账目不平。

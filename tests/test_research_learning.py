@@ -1,0 +1,218 @@
+"""04 §4。用相反的合成回传检查实际训练内容，不能靠不同动作名称通过。"""
+from copy import deepcopy
+from dataclasses import replace
+import sys
+
+import pytest
+
+from rsi import experience, inquiry, levels, research, schema, strategies
+from test_research_agent import ROOT, STUDY
+from test_research_replication import observation
+
+
+def current():
+    return schema.read(ROOT/"recipes/next_transfer.json")["study"]
+
+
+def observed(doc, win):
+    def configure(row):
+        value = {"candidate": .75 if win else .45, "ablation": .65,
+                 "random": .62, "untrained": .59}[row["arm"].split("-")[0]]
+        row.update(val_auc=value, val_ap=value)
+    return observation(doc, configure=configure)
+
+
+def test_opposite_evidence_changes_actual_recipes():
+    doc = current()
+    history = [[], []]
+    paths = []
+    for win in (False, True):
+        parent = doc
+        chain = []
+        for _ in range(3):
+            record = observed(parent, win)
+            history[win].append(record)
+            space = inquiry.extend(ROOT, parent, [r["study"]["factor"] for r in history[win]],
+                                   history=history[win])
+            choice, = strategies.propose(ROOT, space, history[win], parent=parent, limit=1)
+            new = choice["proposal"]
+            assert new["recipe"]["finetune"]["lr"] == (.0003 if win else .0001)
+            section, key = parent["factor"].split(".")
+            if not win:
+                assert new["recipe"][section][key] == parent["ablation"][section][key]
+                assert choice["base_evidence"] == record["evidence"]
+            chain.append(schema.digest(research.design(new)[0]))
+            parent = new
+        paths.append(chain)
+    assert set(paths[0]).isdisjoint(paths[1])
+
+
+def unequal():
+    doc = current()
+    doc.update(factor="pretrain.epochs", ablation={"pretrain":{"epochs":2}},
+               search={"pretrain.epochs":[5,2]})
+    return doc
+
+
+def test_cost_follows_parent_without_double_charge():
+    doc = unequal()
+    doc["resources"]["trials"] = research.trial_count(doc)
+    doc["registration"] = research.registration(doc)
+    def counts(row):
+        if row["steps"]:
+            row["steps"] = 5 if row["arm"].startswith("candidate") else 2
+    record = observation(doc, configure=counts)
+    assert len(record["unmatched"]) == 9
+    assert not any(f["attributable"] for f in record["findings"] if f["factor"] == doc["factor"])
+    assert record["hours"] == pytest.approx(doc["resources"]["trials"]*.2)
+
+
+def test_conflict_rejected_before_training():
+    with pytest.raises(schema.Blocked, match="更新步数"):
+        research.register(unequal())
+
+
+def test_next_probe_and_four_arms():
+    from model.catalog import registry
+    doc = current()
+    assert registry().get(doc["recipe"]["algorithm"]).behavior_probe
+    record = observed(doc,True)
+    assert len(record["interactions"]) == 3
+    first = record["interactions"][0]
+    assert first["val_auc"]["random"]["mean"] == pytest.approx(.03)
+    assert first["val_auc"]["interaction"]["mean"] == pytest.approx(.07)
+
+
+def test_signal_contract():
+    from model.algorithm import AlgorithmRegistry
+    from model.catalog import registry
+    from model.config import ConfigError
+    base = registry().get(current()["recipe"]["algorithm"])
+    for missing in ("signal_keys","totals"):
+        with pytest.raises(ConfigError, match="目标"):
+            AlgorithmRegistry([replace(base, **{missing:None})])
+
+
+def test_retest_fresh_seeds_no_loop():
+    doc = current()
+    first = observed(doc,True)
+    cases = inquiry.agenda([first])
+    case = cases[0]
+    event = dict(case=case["key"],previous=None,action="retest",evidence=case["evidence"],explanation="复核")
+    journal = inquiry.journal(cases,[event])
+    retry = strategies.replicate(ROOT,first,[first],journal["cases"])
+    assert retry["proposal"]["recipe"] == doc["recipe"]
+    assert not set(retry["proposal"]["seeds"]).intersection(doc["seeds"])
+    after = observed(retry["proposal"], True)
+    cases = inquiry.agenda([first,after])
+    reviewed = dict(event,previous=schema.digest(event),action="reviewed",evidence=after["evidence"])
+    assert inquiry.journal(cases,[event,reviewed])["cases"][0]["state"]=="reviewed"
+    assert not strategies.replicate(ROOT,first,[first,after],inquiry.journal(cases,[event])["cases"])
+    assert not strategies.replicate(ROOT,observed(doc,False),[first],journal["cases"])
+
+
+def test_full_program_and_independent_boundary(tmp_path,monkeypatch):
+    from rsi import handoff, program
+    stages = levels.register(schema.read(ROOT/"doc/algorithms/levels.json")["levels"])
+    checks = tmp_path/"checks"
+    records = []
+    def run():
+        return program.advance(ROOT,STUDY,stages,records,checks)
+    initial, _ = run()
+    assert initial["level"] == "L0"
+    for level in ("L0","L1"):
+        entry = stages["levels"][int(level[1])]
+        row = entry["plan"]
+        data = dict(plan_sha256=entry["sha256"],trials=row["trials"],epochs=row["epochs"],
+                    checks=dict.fromkeys(entry["required"],True),seconds=4,pending=0,failures=0)
+        schema.save(checks/(level+".json"),dict(design=initial["design"],receipt=data))
+    with pytest.raises(schema.Blocked):
+        run()
+    monkeypatch.setattr(handoff,"_immutable",lambda p:None)
+    for level,count in (("L2",1),("L3",1),("L4",4)):
+        status,pending = run()
+        assert status["level"] == level and len(pending) == count
+        before = len(records)
+        for plan in pending:
+            records.append(observation(plan["frozen"]["study"]))
+        if level == "L4":
+            last = records.pop()
+            assert len(run()[1]) == 1
+            records.append(last)
+        assert len(records) == before+count
+    final,pending = run()
+    assert not pending and final["status"]=="await_independent" and not final["registrable"]
+    records[-1]["primary"]["supported"] = False
+    assert run()[0]["status"]=="hold"
+
+
+def test_scaling_plans(tmp_path,monkeypatch):
+    from rsi import program
+    from tools import research_agent
+    grid = dict(axes={"model.layers":[3,6],"model.context":[8,0],"finetune.label_fraction":[.5]},
+                matching=dict(axis="updates",tolerance=0.),max_trials=36,max_card_hours=148)
+    schema.save(tmp_path/"axes", grid)
+    args = ["agent","--study",str(ROOT/"doc/algorithms/multiscale-study.json"),
+            "--scaling",str(tmp_path/"axes"),"--out",str(tmp_path/"out")]
+    monkeypatch.setattr(sys,"argv",args)
+    research_agent.main()
+    cells = schema.read(tmp_path/"out/program.json")["cells"]
+    assert len(cells) == len(list((tmp_path/"out").glob("research_*"))) == 4
+    for bad in (dict(max_trials=35),dict(max_card_hours=147),dict(axes={"pretrain.horizon":[1]})):
+        with pytest.raises(schema.Blocked):
+            program.matrix(ROOT,STUDY,dict(grid,**bad))
+
+
+def test_return_requires_original_issue_and_adoption(tmp_path):
+    from rsi import development,guard
+    from test_research_station import install
+    code = install(tmp_path)
+    doc = current()
+    record = observed(doc,True)
+    last = dict(study=schema.digest(doc),evidence=record["evidence"],closing={"closed":True})
+    chain = dict(closed=[last],budget_id="series")
+    hand = dict(status="needs_hypothesis",recipient=None,decision=record["primary"])
+    result = dict(continuation=hand,station=chain,knowledge_sha256="c"*64,
+                  plan=research.compile_plan(code,doc),journal={"cases":[]},rejected=[])
+    development.issue(tmp_path,result,[])
+    task = schema.read(tmp_path/"development.json")
+    new = deepcopy(STUDY)
+    new.update(level="L3",seeds=doc["seeds"])
+    new = research.register(new)
+    delivery = tmp_path/"delivery"
+    development.build(code,task,new,delivery)
+    issued = {hand["ticket"]:None}
+    args = (code,chain,[],result["knowledge_sha256"],record)
+    assert development.recover(*args,issued) is None
+    for file in delivery.iterdir():
+        schema.save(code/"recipes"/file.name,file.read_bytes())
+    assert development.recover(*args,issued)["proposal"] == new
+    with pytest.raises(schema.Blocked):
+        development.recover(*args,{})
+    with pytest.raises(schema.Blocked):
+        development.recover(code,chain,[{}],result["knowledge_sha256"],record,issued)
+    with pytest.raises(schema.Blocked):
+        development.build(code,dict(task,sha256="0"*64),new,delivery)
+    assert guard.code_digest(code)==guard.code_digest(ROOT)
+
+
+def test_next_probe_keeps_training_rng_and_rejects_labels():
+    import torch
+    from model.config import parse_recipe, ConfigError
+    from model.pipeline import Pipeline
+    from model.algorithm import Stage
+    from test_next_history import PLAN,_batch
+    flow = Pipeline.resolve(parse_recipe(current()["recipe"],path=None,tasks=("drop_50",)))
+    net = flow.build(PLAN,"test")
+    batch = _batch(8,PLAN)._replace(label=None)
+    net.mix.fit([batch])
+    ctx = flow.context(Stage.PRETRAIN)
+    net.eval()
+    with torch.no_grad():
+        before = torch.get_rng_state()
+        terms = flow.spec.behavior_probe(net,batch,ctx)
+        assert set(terms) == {"V1","V2","C"}
+        assert all(torch.isfinite(loss) and count > 0 for loss,count in terms.values())
+        assert torch.equal(before, torch.get_rng_state())
+        with pytest.raises(ConfigError):
+            flow.spec.behavior_probe(net,batch._replace(label=torch.ones(8)),ctx)

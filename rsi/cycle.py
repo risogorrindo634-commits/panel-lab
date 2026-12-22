@@ -119,6 +119,8 @@ def finish(result, state, memory, out, choice=None, *, code=guard.SOURCE):
                   recipient=selected["study_sha256"] if selected else None,
                   source=result["plan"]["frozen"]["source"], scope=study["data"], seeds=study["seeds"],
                   registrable=False, execution_authorized=False, promoted=False)
+    if "selection" in result:
+        record["selection"] = result["selection"]
     if inherited:
         record["inherited"] = inherited
     if selected:
@@ -135,6 +137,9 @@ def finish(result, state, memory, out, choice=None, *, code=guard.SOURCE):
         save(out/"next"/"next_transfer.json", plan["frozen"])
         save(out/"next"/"matrix.json", plan)
     result["continuation"] = record
+    if "station" in result:
+        from rsi import development
+        development.issue(out, result, state["events"])
     if "analysis" in result and result["analysis"] not in state["notes"]:
         state["notes"].append(result["analysis"])
     result["notes"] = state["notes"]

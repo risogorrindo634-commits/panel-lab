@@ -1,0 +1,79 @@
+"""00 §5.2–5.3。开发任务只交换研究内容。宿主只从已采纳安装取回结果，不执行开发目录代码。"""
+from rsi import decisions, research
+from rsi.schema import digest, fields, read, require, save
+
+
+def identity(chain, events, knowledge):
+    last = chain["closed"][-1]
+    return dict(budget=chain["budget_id"], closing=digest(last["closing"]), evidence=last["evidence"],
+                parent=last["study"], journal=digest(events), knowledge=knowledge)
+
+
+def issue(out, result, events):
+    """证据和停止条件随问题交给开发 Agent，不包含账号、路径、数据或执行凭据。"""
+    hand = result["continuation"]
+    if hand.get("delivery") != "await_adoption" and hand["status"] != "needs_hypothesis":
+        return
+    link = identity(result["station"], events, result["knowledge_sha256"])
+    body = dict(schema="research-development-v1", link=link, action=hand["decision"]["action"],
+                study=result["plan"]["frozen"]["study"], recipient=hand["recipient"],
+                required=["causal", "mask", "gradient", "signals", "controls", "preflight"],
+                issues=result["journal"]["cases"], rejected=result["rejected"], execution_authorized=False)
+    hand["ticket"] = digest(body)
+    save(out/"development.json", dict(body=body, sha256=hand["ticket"]))
+
+
+def compatible(old, new, action):
+    """交接不提供改变范围、种子以外的控制变量或预登记推进条件的捷径。"""
+    require(new["schema"] == research.V2 and old["data"] == new["data"] and new["level"] == old["level"]
+            and action in ("advance","explore","pivot"), "04 §4：开发交接范围、级别或处置错误")
+    if action == "pivot":
+        require(new["factor"] != old["factor"], "04 §4：否定后不得沿原轴推进")
+    if action == "advance":
+        section, key = old["factor"].split(".")
+        require(new["factor"] == old["factor"] and new["recipe"][section][key] == decisions.rule(old)["target"]
+                and new["ablation"][section][key] == old["recipe"][section][key],
+                "04 §4：推进必须复现预登记目标")
+    research.check_budget_axis(new)
+
+
+def build(code, ticket, study, out):
+    """开发分支在完成实现后编译。输出走原 PR 采纳，禁止复制进运行版本。"""
+    body = ticket["body"]
+    require(ticket["sha256"] == digest(body) and body["schema"] == "research-development-v1"
+            and body["execution_authorized"] is False and digest(body["study"]) == body["link"]["parent"]
+            and body["recipient"] in (None,digest(study)), "04 §4：任务或指定配方漂移")
+    compatible(body["study"], study, body["action"])
+    frozen = research.compile_plan(code,study)["frozen"]
+    link = body["link"]
+    result = dict(schema="research-return-v1", link=link, ticket=ticket["sha256"],
+                  source=frozen["source"], recipient=frozen["study_sha256"], execution_authorized=False)
+    save(out/("research_"+result["recipient"]+".json"),frozen)
+    save(out/("resume_"+link["evidence"]+".json"),result)
+
+
+def recover(code, chain, events, knowledge, record, issued):
+    """只消费当前父回传对应的已安装返回件，旧账、旧处置、不同输入或未采纳配方都不可接续。"""
+    key = record["evidence"]
+    path = code/"recipes"/("resume_"+key+".json")
+    if not path.exists():
+        return None
+    result = read(path)
+    fields(result, "schema link ticket source recipient execution_authorized")
+    from rsi.recorded import valid_hash
+    require(valid_hash(result["ticket"]) in issued, "04 §4：开发任务缺少本轮原交接")
+    recipient = valid_hash(result["recipient"])
+    require(result["schema"] == "research-return-v1" and result["execution_authorized"] is False
+            and result["link"] == identity(chain,events,knowledge), "04 §4：交接已过期或处置变化")
+    frozen = read(code/"recipes"/("research_"+recipient+".json"))
+    study = frozen["study"]
+    action = record["primary"]["action"]
+    require(issued[result["ticket"]] in (None,recipient), "04 §4：开发返回替换指定研究")
+    compatible(record["study"],study,action)
+    require(frozen == research.compile_plan(code,study)["frozen"] and result["source"] == frozen["source"]
+            and digest(study) == recipient, "00 §5.3：已采纳实现或接收配方漂移")
+    return dict(factor=study["factor"], recipe=study["recipe"], changes=["development"], proposal=study,
+                study_sha256=recipient, parent_study=result["link"]["parent"], action=action,
+                evidence=[key], base_evidence=key, basis="adopted", review=True, retained=[],
+                diagnostic_retests=[], ticket=result["ticket"], score=0, gain=0, attempts=1,
+                routine=False, execution_authorized=False)

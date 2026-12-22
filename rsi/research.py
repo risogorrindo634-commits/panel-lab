@@ -114,6 +114,7 @@ def register(doc, variants=(), *, cards=None):
         require(draft["factor"] != "finetune.label_fraction", "04 §4：少样本比例变化不能声明同人群规模匹配")
         require(draft["matching"].get("axis") != "card_hours",
                 "03 §4：同源微调缺独立分段卡时，请按微调步数匹配")
+    check_budget_axis(draft)
     count = trial_count(draft)
     limits = draft["resources"]
     if cards is not None:
@@ -122,6 +123,15 @@ def register(doc, variants=(), *, cards=None):
     draft["registration"] = registration(draft)
     design(draft)
     return draft
+
+
+def check_budget_axis(doc):
+    """04 §4。固定人群和批量时，不以无效批次碰巧抵消轮次差异来设计等步数实验。"""
+    match = doc.get("matching")
+    if not match or match["axis"] != "updates":
+        return
+    if doc["factor"] in ("pretrain.epochs", "finetune.epochs", "pretrain.batch_size", "finetune.batch_size"):
+        require(match["tolerance"] != 0, "04 §4：改变轮数或批量不能预定相等更新步数，请另立规模问题")
 
 
 def expand(doc, base, other):
@@ -181,6 +191,7 @@ def placeholder(recipe):
 
 def compile_plan(code, doc):
     pair, nodes = design(doc)
+    check_budget_axis(doc)
     source = guard.code_digest(code)
     identity = doc["recipe"]["algorithm"]
     catalog = decode(guard._capture(guard.argv("tools.algorithms"), code))

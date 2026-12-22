@@ -68,11 +68,18 @@ def match(rows, axis, tolerance=0.):
             if (not isinstance(left.get("device"), str) or not left["device"].strip()
                     or any(left.get(k) is None or left[k] != right.get(k) for k in keys)):
                 continue
-            # 复用者只比较本路增量，另列共享来源。禁止把上游总成本计入接收方。
+            # 04 §4。仅同一上游可约去共享成本。不同快照的接收者必须核对整条依赖链。
             shared = left.get("pretrain_job") and left["pretrain_job"] == right.get("pretrain_job")
             measure = "finetune_updates" if axis == "updates" and shared else axis
             if measure in ("updates", "card_hours") and left["phase"] != right["phase"]:
                 continue
+            if left["phase"] == right["phase"] == "reuse" and not shared and axis != "parameters":
+                if not (left.get("pretrain_job") and right.get("pretrain_job") and
+                        left.get("origin_device") and left["origin_device"] == right.get("origin_device")):
+                    continue
+                measure = "chain_updates" if axis == "updates" else "chain_hours"
+                if left.get(measure) is None or right.get(measure) is None:
+                    continue
             x, y = number(left[measure]), number(right[measure])
             if x and y and isclose(x, y, rel_tol=tolerance):
                 pairs.append(dict(left=left["arm"], right=right["arm"], seed=left["seed"],
