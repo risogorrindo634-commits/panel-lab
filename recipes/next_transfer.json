@@ -1,6 +1,6 @@
 {
   "schema": "panel-research-v2",
-  "source": "a6b5cd12bb22239a30f8e2b87f79257b92b4221ffa0927b0fde87eb44824f985",
+  "source": "ead47ec458c6e8bb72dc06effbcd3c58a72e07a862abd9247ecf0464e982e9d5",
   "study": {
     "schema": "panel-research-v2",
     "level": "L3",
@@ -112,7 +112,18 @@
     "feedback": {
       "metric": "val_auc",
       "follow_up": "主任务三个配对种子均提升且平均 AP 不降，再独立登记七轮对五轮。",
-      "reject": "否则停止加长，核对同学习率随机初始化对照及微调学习率敏感性。"
+      "reject": "否则停止加长，核对同学习率随机初始化对照及微调学习率敏感性。",
+      "rule": {
+        "schema": "paired-v1",
+        "tasks": [
+          "drop_50"
+        ],
+        "aggregation": "all_seeds",
+        "noninferior": "val_ap",
+        "success": "advance",
+        "failure": "pivot",
+        "target": 7
+      }
     },
     "matching": {
       "axis": "parameters",
@@ -152,8 +163,8 @@
         "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
       },
       "sha256": "df5eacd8232bb17440340c1a211110a94ba9f60d89904ee7a87f3b36e12674f6",
-      "design": "d021172a14fd767c9750ab7c6cb99b6f619f92216433aca113ebf4fedcc4f9c3"
+      "design": "70dc2a90050096127e9cee20d4f10d638a49d5ccbcc375760920b8656880dd10"
     }
   },
-  "study_sha256": "b4b327a9fa4c4f1f33b94381f7527db645efce429c7915bc79fffb11a3ecc45d"
+  "study_sha256": "cd79cd878ce8542d530d43de5aee0aa658622357f6599ef352cc30709cd28cd3"
 }

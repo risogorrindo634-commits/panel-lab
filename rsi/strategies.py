@@ -5,7 +5,7 @@ from math import log, sqrt, prod
 from random import Random
 from statistics import fmean
 
-from rsi import guard, memory, native, overlay, priors, research
+from rsi import decisions, guard, memory, native, overlay, priors, research
 from rsi.schema import Blocked, digest, number, require
 
 
@@ -23,7 +23,7 @@ def local(rows, rng):
 
 def adaptive(rows, rng):
     """先覆盖结构与目标，再按尝试次数、置信上界和成本排序。轮换首选因素避免独占队列。"""
-    ordered = sorted(rows, key=lambda r: (r["routine"], r["attempts"], -r["score"]))
+    ordered = sorted(rows, key=lambda r: (r["routine"], r["attempts"], -r["score"], -len(r.get("retained", []))))
     seen = set()
     first, later = [], []
     for row in ordered:
@@ -79,18 +79,47 @@ def compatible_axes(code, doc, effective, factor):
     return search
 
 
+def recipients(doc, recipe, ablation):
+    """04 §4。把诊断臂重建到新基点，主比较已覆盖的微调和随机对照不重复训练。"""
+    kept, absorbed = [], []
+    seen = {digest(r["finetune"]) for r in (recipe, overlay.merge(recipe, ablation))}
+    extra = set()
+    for row in doc.get("variants", []):
+        ft = overlay.merge(recipe["finetune"], row["finetune"])
+        key = (row["task"], digest(ft))
+        if key[1] in seen or key in extra:
+            absorbed.append(row)
+        else:
+            extra.add(key)
+            kept.append(row)
+    return kept, absorbed
+
+
+def disposition(study, records):
+    """只允许当前问题的完整同范围回执引导推进。"""
+    matches = [r for r in records if digest(r["study"]) == digest(study)]
+    require(len(matches) <= 1, "04 §4：同题存在重复回传，请先核对来源")
+    return matches[0]["primary"]["action"] if matches else "explore"
+
+
 def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None, reference=None,
-            rejected=None, priorities=()):
+            rejected=None, priorities=(), parent=None):
     """同范围内的差异用于排序，跨范围只作检索。候选无论如何产生都由目标版本重解码。"""
     policies = STRATEGIES if policies is None else policies
     require(strategy in policies and number(limit, integer=True, minimum=1) <= 128, "04 §4：搜索策略或数量无效")
     base, axes = doc["recipe"], doc["search"]
     task = doc["data"]["tasks"][0]
     history = comparable(code, doc, history, reference)
+    parent = doc if parent is None else parent
+    action = disposition(parent, history)
+    if action in ("stop", "hold"):
+        return []
     observed = defaultdict(list)
     variants = defaultdict(list)
     seen = {memory.fingerprint(base)}
     evidence = set()
+    pivots = set()
+    components = []
     for item in history:
         old = item["study"]
         require(item["evidence"] not in evidence, "04 §4：回执不能重复计票")
@@ -98,31 +127,53 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         if item["missing"] or item["unmatched"]:
             continue
         seen.update(memory.fingerprint(x) for x in (old["recipe"], overlay.merge(old["recipe"], old["ablation"])))
+        if item["primary"]["action"] == "pivot":
+            section, field = old["factor"].split(".")
+            if base[section][field] == old["recipe"][section][field]:
+                pivots.add(old["factor"])
         # 同批接收任务共用上游，保留最弱的逐任务改善，不当成独立重复。
         comparisons = [r for r in item["findings"] if r["attributable"] and r["factor"] == old["factor"]]
         if comparisons:
             metric = min((r[doc["feedback"]["metric"]] for r in comparisons), key=lambda m:m["mean"])
             axis = old["factor"]
             section, field = axis.split(".")
+            positive = [f["task"] for f in comparisons if f["comparison"] in item["retain_for_retest"]]
+            if positive:
+                components.append(dict(factor=axis, value=old["recipe"][section][field],
+                                       tasks=positive, evidence=item["evidence"]))
             sample = (metric["mean"], metric["spread"], item["hours"], item["evidence"])
             observed[axis].append(sample)
             # 只能把改善归到具体取值。反向替换同一对照时，增益符号必须一起翻转。
             a = digest(old["recipe"][section][field])
             b = digest(old["ablation"][section][field])
             variants[axis, a, b].append(sample)
-            variants[axis, b, a].append((-sample[0], *sample[1:]))
+            # 反向后的最弱任务是原方向的最强任务，离散度也须随该任务切换。
+            strongest = max((r[doc["feedback"]["metric"]] for r in comparisons), key=lambda m:m["mean"])
+            variants[axis, b, a].append((-strongest["mean"], strongest["spread"], *sample[2:]))
     require(prod(map(len, axes.values())) <= 4096, "03 §4：搜索笛卡尔积过大，请拆分问题")
     rows = []
     sizes = range(1, len(axes)+1) if strategy in ("grid","random") else (1,2)
     for size in sizes:
         for keys in combinations(axes, size):
             for values in product(*(axes[k][1:] for k in keys)):
+                if action == "advance" and (keys != (parent["factor"],)
+                        or digest(values[0]) != digest(decisions.rule(parent)["target"])):
+                    if rejected is not None:
+                        rejected.append(dict(changes=list(keys), values=list(values), reason="未登记为推进目标"))
+                    continue
+                # 负例约束也适用于组合与新发现轴。仅在同一失败取值处转向，允许专门改题复验。
+                if pivots.intersection(keys):
+                    if rejected is not None:
+                        rejected.append(dict(changes=list(keys), values=list(values), reason="原假设未获支持，须转向"))
+                    continue
                 patch = {}
                 for key, value in zip(keys, values, strict=True):
                     section, field = key.split(".")
                     patch.setdefault(section, {})[field] = value
                 raw = overlay.merge(base, patch)
                 if memory.fingerprint(raw) in seen:
+                    if rejected is not None:
+                        rejected.append(dict(fingerprint=memory.fingerprint(raw), reason="同范围已有配方"))
                     continue
                 # 多因素候选只将新增的一个机制归因，其他变化保留在匹配消融中。
                 factor = next((k for k in keys if not k.startswith("finetune.")), keys[0])
@@ -140,7 +191,14 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                 # 未决复核只调整同等探索次数的次序，不改写已观测的改善。
                 review = any(k in priorities for k in keys)
                 score = gain-risk+bonus*(1.5 if review else 1)/sqrt(1+hours)
-                rows.append(dict(recipe=raw, changes=list(keys), factor=factor, attempts=n,
+                # 只列出实际带入匹配消融两侧的有效组件，旧组件不能冒充新因素的收益。
+                retained = []
+                for component in components:
+                    axis = component["factor"]
+                    section, field = axis.split(".")
+                    if axis != factor and raw[section][field] == component["value"]:
+                        retained.append(component)
+                rows.append(dict(retained=retained, recipe=raw, changes=list(keys), factor=factor, attempts=n,
                                  routine=prior["priority"] == "lower", prior=prior["evidence_sha256"],
                                  review=review, gain=gain, instability=risk, hours=hours,
                                  score=score, exploration=bonus, evidence=[x[3] for x in samples]))
@@ -167,8 +225,10 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
             question = dict(doc["question"],
                 hypothesis=f"其余条件匹配时，{factor} 从 {a} 改为 {b} 可改善 {doc['feedback']['metric']}",
                 counterexample=f"匹配消融后 {doc['feedback']['metric']} 未改善，或复验方向相反")
-            draft = dict(doc, recipe=effective, ablation=ablation, factor=factor, search=search, question=question)
-            study = research.register(draft, doc.get("variants", []))
+            draft = dict(doc, recipe=effective, ablation=ablation, factor=factor, search=search,
+                         question=question, feedback=decisions.successor(parent))
+            kept, absorbed = recipients(doc, effective, ablation)
+            study = research.register(draft, kept)
             plan = research.compile_plan(code, study)
         except Blocked as exc:
             if exc.code != "SCHEMA_INVALID":
@@ -178,6 +238,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
             continue
         seen.add(key)
         selected.append(dict(**row, fingerprint=key, diff=delta["changes"], proposal=study,
+                             parent_study=digest(parent), action=action, absorbed=absorbed,
+                             decision_evidence=sorted(evidence),
                              study_sha256=plan["frozen"]["study_sha256"],
                              requested_resources=study["resources"], needs_hypothesis=True,
                              execution_authorized=False))

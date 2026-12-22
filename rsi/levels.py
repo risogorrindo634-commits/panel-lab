@@ -1,5 +1,6 @@
 """04 §4、05 §3。分级预登记与规模配对。只分配研究优先级，不提供执行或晋级权限。"""
 from math import isclose
+from rsi import decisions
 from rsi.schema import digest, fields, identifier, number, require
 
 LEVELS = {
@@ -115,7 +116,7 @@ def replication(program, plans, history):
         require(cell in expected, "05 §3：复验窗口未登记或重复")
         expected.remove(cell)
         mechanism = digest([source, doc["recipe"], doc["factor"], doc["ablation"], doc["feedback"]["metric"],
-                            doc.get("variants"), doc.get("matching")])
+                            doc.get("variants"), doc.get("matching"), decisions.rule(doc)])
         if reference is None:
             reference = mechanism
         require(mechanism == reference, "05 §3：复验实现、主比较或配方不一致")

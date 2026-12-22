@@ -3,7 +3,7 @@
 from collections import defaultdict
 from statistics import fmean
 
-from rsi import guard, native, overlay, research
+from rsi import decisions, guard, native, overlay, research
 from rsi.schema import Blocked, decode, digest, fields, require
 
 
@@ -66,7 +66,8 @@ def agenda(history):
             )
             study = record["study"]
             basis = digest(
-                [record["provenance"], study["data"], study["recipe"], study["ablation"], study.get("variants")]
+                [record["provenance"], study["data"], study["recipe"], study["ablation"], study.get("variants"),
+                 study["feedback"]["metric"], decisions.rule(study)]
             )
             cases.append(
                 dict(case, key=digest(case), next_test=test, state="open", basis=basis, seeds=study["seeds"])
