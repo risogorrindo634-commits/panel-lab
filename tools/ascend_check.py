@@ -105,7 +105,7 @@ def _device() -> Any:
 
 def _wide_panel(root: Path, *, seed: int = 0, users: int = WIDE_USERS) -> Path:
     """造一个 700 列的合法合成宽面板。"""
-    from panel_io.synth import SynthConfig, make_panel
+    from data_tools.synth import SynthConfig, make_panel
     from panel_io.validate import validate_panel
 
     cfg = SynthConfig(

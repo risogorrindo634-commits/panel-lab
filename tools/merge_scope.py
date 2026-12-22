@@ -26,7 +26,7 @@ from tools.doctor import _load_integrity, repo_root
 
 _integrity = _load_integrity(repo_root())
 PROTECTED_DIRS = _integrity.PROTECTED_DIRS
-QUEUE_POLICY = _integrity.QUEUE_POLICY
+POLICIES = ("scheduler/queue.json", "orchestration/loops.json")
 
 LEVELS = ("ordinary", "protected", "owner")
 
@@ -44,8 +44,6 @@ def _match(path: str, patterns: tuple[str, ...]) -> bool:
 
 def level(path: str) -> str:
     path = path.removeprefix("./")
-    if path == QUEUE_POLICY:
-        return "ordinary"
     if _match(path, OWNER_PATHS):
         return "owner"
     if path.split("/", 1)[0] in PROTECTED_DIRS or _match(path, PROTECTED_EXTRA):
@@ -101,8 +99,9 @@ def review(base: str, head: str) -> dict:
     if "pyproject.toml" in changes and _description_only(*changes["pyproject.toml"]):
         result["files"]["pyproject.toml"] = "ordinary"
     # 00§5.1：仅普通队列策略内容可调，不能用链接、移除等方式替换它。
-    if QUEUE_POLICY in changes and changes[QUEUE_POLICY][:2] != ["100644", "100644"]:
-        result["files"][QUEUE_POLICY] = "protected"
+    for policy in POLICIES:
+        if policy in changes and changes[policy][:2] != ["100644", "100644"]:
+            result["files"][policy] = "protected"
     result["level"] = max(result["files"].values(), key=LEVELS.index)
     if result["level"] == "protected" and not result["version_bump_missing"]:
         # 普通模型、编排、文档和测试的同批修改不改变受保护文件的等价性。

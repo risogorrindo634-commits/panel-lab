@@ -222,7 +222,7 @@ def external(repo: Path, rev: str, protected_version: str, out: Path, *, devices
     m = next((integrity._CONTRACT_HEAD.match(ln) for ln in head if ln.startswith("版本 ")), None)
     if m is None:
         raise ValueError("00§7#2：读不到契约集版本")
-    protected = {n: b for n, b in files.items() if not n.startswith(cdir + "/") and n != integrity.QUEUE_POLICY}
+    protected = {n: b for n, b in files.items() if not n.startswith(cdir + "/")}
     # 校验器也在受保护包里。不能用与待发布提交不同的实现给它出具自核结果。
     if protected.get("panel_io/integrity.py") != Path(integrity.__file__).read_bytes():
         raise ValueError("00§5.1：请用与已复核提交一致的核验器生成发布目录")

@@ -53,7 +53,7 @@ python3 - "$run" <<'PY'
 import os
 import sys
 from pathlib import Path
-from panel_io.synth import SynthConfig, make_panel
+from data_tools.synth import SynthConfig, make_panel
 from panel_io.views import export_view
 root = Path(sys.argv[1])
 key = root / "key"

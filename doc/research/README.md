@@ -177,14 +177,14 @@ next_full 使用预训练、微调和推理。执行记录不全时只显示依�
 接手、断线恢复、按既有节奏看进度和批次交接时，先在当前主干核对清单。命令只读公开快照，不连接设备。
 
 ```bash
-python3 -m tools.research_queue --source doc/research --latest "$PAGES/latest.json"
-python3 -m tools.research_queue --source doc/research --compact
+python3 -m orchestration.research_queue --source doc/research --latest "$PAGES/latest.json"
+python3 -m orchestration.research_queue --source doc/research --compact
 ```
 
 - 先看 `snapshot` 和 `action`。超过两个采样周期未更新就复查现场，不能把缺测解释为空闲。已启动的原任务先核实状态，失败对账，禁止凭此清单补发、重试或取消任务。
 - `pending` 按优先级排列，不是设备队列。上一批核验前准备下一批允许独立开展的工作。区分单独立项的跨数据集问题和同范围复验。监督接入优先于新增消融，依赖不齐时使用已核实的备选。预训练只在入口支持且范围匹配后单列执行。
 - `engineering` 由研究 Agent 随工程进展更新，首次登记时间 `since` 不随刷新重置。仍未完成且登记满一天的项进入 `review_due` 提醒复盘。一天是管理提醒，不能据此关停、放行、删除任务。
-- 每批整理公开回传时，`--compact` 输出下一版清单。按契约版本、任务、机制、数据集和窗口精确匹配，仅移除已有核验摘要的批次。用输出同步工作清单和 `tools/research_queue.py` 的摘要，保持同一批提交。未核验、仅登记、失败待核账和受阻项保留。已核验的训练回看时间线和决策回放，已关闭的工程回看 Git，勿向清单追加历史日志或采样。七日滚动仅用于资源明细。
+- 每批整理公开回传时，`--compact` 输出下一版清单。按契约版本、任务、机制、数据集和窗口精确匹配，仅移除已有核验摘要的批次。用输出同步工作清单和 `orchestration/research_queue.py` 的摘要，保持同一批提交。未核验、仅登记、失败待核账和受阻项保留。已核验的训练回看时间线和决策回放，已关闭的工程回看 Git，勿向清单追加历史日志或采样。七日滚动仅用于资源明细。
 - 网页沿用已有的快照刷新，不另设轮询、定时服务、训练或人工审批。更新计划经静态构建和校验后随原七文件发布。
 
 

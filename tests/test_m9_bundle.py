@@ -335,13 +335,14 @@ def test_reject_python_disguised_as_recipe(repo):
         bundle.source(repo, "HEAD")
 
 
-def test_queue_policy_delivery(repo):
+@pytest.mark.parametrize("name", ["scheduler/queue.json", "orchestration/loops.json"])
+def test_queue_policy_delivery(repo, name):
     """00§5.1：只交付已登记的声明文件，不放宽到任意启动器数据。"""
-    directory = repo/"launcher"
+    directory = (repo/name).parent
     directory.mkdir(exist_ok=True)
-    (directory/"queue.json").write_bytes(b'{"order":"listed","backoff":30}')
+    (repo/name).write_bytes(b'{"order":"listed","backoff":30}')
     _commit(repo)
-    assert "launcher/queue.json" in bundle.source(repo, "HEAD")[1]
+    assert name in bundle.source(repo, "HEAD")[1]
     (directory/"extra.json").write_bytes(b'{}')
     _commit(repo)
     with pytest.raises(ValueError, match="00§6"):

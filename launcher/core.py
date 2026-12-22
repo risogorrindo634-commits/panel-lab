@@ -52,7 +52,7 @@ LOG_FORMAT = 1
 
 #: 子进程能 import 的代码。代码摘要覆盖它们，加上两个入口（03§1.1 第 5 条：代码摘要）。
 #: 预测用评测器读取清单。独立树与单网共用入口，运行任何一臂都须覆盖两个后端。
-CODE_DIRS: tuple[str, ...] = ("model", "ledger", "panel_io", "adapters", "evaluator", "gbdt")
+CODE_DIRS: tuple[str, ...] = ("model", "ledger", "panel_io", "adapters", "evaluator", "gbdt", "data_tools")
 ENTRY_FILES: tuple[str, ...] = ("train.py", "predict.py")
 
 Role = Literal["train", "predict"]

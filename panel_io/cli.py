@@ -11,7 +11,6 @@ import sys
 from pathlib import Path
 
 from panel_io.meta import MetaError, PanelMeta
-from panel_io.synth import SynthConfig, make_panel
 from panel_io.tables import PanelIOError, open_panel
 from panel_io.validate import validate_source
 
@@ -59,6 +58,8 @@ def _cmd_describe(args: argparse.Namespace) -> int:
 
 
 def _cmd_synth(args: argparse.Namespace) -> int:
+    from data_tools.synth import SynthConfig, make_panel
+
     panel = make_panel(SynthConfig(n_users=args.users, n_periods=args.periods, seed=args.seed))
     panel.write(args.out)
     print(f"写出合成面板到 {args.out}（{args.users} 用户 × {args.periods} 周期）")
