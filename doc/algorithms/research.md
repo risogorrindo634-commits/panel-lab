@@ -364,3 +364,29 @@ python3 -m pytest -q tests/test_next_duration.py tests/test_yambda_transfer.py t
 ```
 
 编译和合成验收都不产生执行授权。旧的三任务单种子回归配方保存在 `tests/fixtures/legacy/recipes/`。
+
+## 根据反馈改变研究
+
+主比较失败时先按可比人群、种子和任务查找工作对照。没有合格工作对照且出现负向、方向不稳或辅助指标违反保护条件时，回到本次已跑过的消融配置。`basis=ablation` 只是下一题的临时起点，不能登记成优胜者。检查 `selection.ranked`、`base_evidence` 和候选实际配方。平局没有方向。局部保留与主假设结论分别记录。
+
+在允许 explore 的 v2 题目中，处置要求 retest 或主效应通过但相对随机初始化的收益不稳定时，先检查同设计的另一份证据。没有时用未使用的种子组重编整图，保留配方、主消融及固定轮数。新题仍须采纳，结果回来后可用 reviewed 引用新证据。不得反复更换种子追逐正结果。强制推进、停止、缺证与证据撤销优先。
+
+- NEXT 与多尺度模型在预训练结束后、任何监督更新之前，用无标签留出特征、固定列遮蔽和归一化秩误差做行为诊断。NEXT 的第二项是两期后状态，多尺度模型的第二项是连续四期均值，不能混排。`behavior_pairs` 按目标分别列出误差减少量、下游 AUC 和 AP 变化。只作关联诊断。
+- `interactions` 对结构或微调的四臂设计分别记录预训练组因素差、随机组因素差和两者的逐种子差值。数值来源仍是独立回传中的原指标。不据此把额外预训练计算归为纯初始化效果。
+- 只有同一上游作业可以消去共享更新。不同快照复用者按上游预训练更新加本路监督更新匹配。卡时按相关整作业合计，包含上游导出作业自身的微调，不当作独立预训练卡时。实际扣账只按原作业一次。改变训练轮数或批量的设计不接受零容差等步数承诺，已归档实验仍按原版本复算。
+
+## 分级计划和规模矩阵
+
+```bash
+work=$(python3 -c 'import pathlib,tempfile; print(pathlib.Path(tempfile.mkdtemp()).resolve())')
+study=doc/algorithms/multiscale-study.json
+python3 -m tools.research_agent --study "$study" --levels doc/algorithms/levels.json \
+  --program --out "$work/start"
+python3 -m tools.research_agent --study "$study" --scaling doc/algorithms/scaling.json \
+  --out "$work/grid"
+```
+
+1. 首次读取 `start/program.json` 的 design 和当前级别。复查时给第一条命令附加 `--checks "$checks"`、多次 `--feedback "$inbox"` 或专用 `--archive`、完整 `--journal`，每次使用新输出目录。L0、L1 只接受独立只读投递的 `L0.json`、`L1.json`，各含 design 和 receipt。receipt 按 [levels.assess](../../rsi/levels.py) 绑定该级计划摘要、全部检查项、实际训练次数、耗时、轮数、在途和失败数。无独立检查投递时停在 await_checks。
+2. L2、L3、L4 只输出缺少的单窗冻结图。样例中 L4 是两个数据集各两个锚点、两个任务的四份独立 L3 图。保持物理周期、跨度与标签揭晓时延。每级满足登记条件及主判据才继续，负结果保留并暂停。L5 仅生成待独立评测材料，对照、锁定和最终采纳沿用原流程。
+3. 规模样例生成四份完整配对图，共 36 次训练和 36 次推理。按层数、可见上下文和监督比例分组，也可指定声明过的前馈宽度等轴。各格在内部对主因素做等步数匹配，不将不同监督人群混合。`tokens_per_user` 是物理槽位数，`visible_slots_upper` 是屏蔽早期历史后的可见上限，不代表实际有效行为数。按相同命令追加独立回传可查实测量、收益和未覆盖项。卡时上限是最坏预留。
+4. 上述命令只生成可交付问题和材料。当前迁移路线仍限 Yambda 首窗已核验的训练投影，未获支持的 VK、跨时间窗口需要相应独立执行能力，不能修改投影绕过限制。L3 在小投影上的结果也不能当成全量训练证据。

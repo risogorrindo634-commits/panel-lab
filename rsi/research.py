@@ -10,6 +10,51 @@ V2 = "panel-research-v2"
 STAGES = {"pretrain": [], "finetune": ["pretrain"], "inference": ["finetune"]}
 
 
+def recipe_name(frozen, *, distinct=False):
+    """03 §5。文件名供浏览，身份始终取完整研究摘要。"""
+    from decimal import Decimal
+    doc = frozen["study"]
+    recipe = doc["recipe"]
+    algorithm = identifier(recipe["algorithm"]["name"])
+    factor = identifier(doc["factor"].split(".")[-1])
+    lr = Decimal(str(recipe["finetune"]["lr"])).normalize()
+    suffix = "_"+frozen["study_sha256"][:10] if distinct else ""
+    return f"research_{algorithm}_{factor}_lr{lr:e}{suffix}.json"
+
+
+def save_recipe(code, out, frozen):
+    """跨窗、种子或规模组合可能同名。已安装和本批文件都不得被另一题覆盖。"""
+    name = recipe_name(frozen)
+    for folder in (code/"recipes", out):
+        path = folder/name
+        if path.exists() and read(path)["study_sha256"] != frozen["study_sha256"]:
+            name = recipe_name(frozen, distinct=True)
+            break
+    target = code/"recipes"/name
+    require(not target.exists() or read(target)["study_sha256"] == frozen["study_sha256"],
+            "03 §5：安装目录已有同名的其他研究")
+    save(out/name, frozen)
+
+
+def installed_recipes(code):
+    """00 §5.3。宿主和执行端按同一规则从安装目录重建索引，不信任文件名或短摘要。"""
+    folder = code/"recipes"
+    recipes = {}
+    for path in sorted(folder.glob("research_*.json")):
+        frozen = read(path)
+        key = digest(frozen["study"])
+        require(frozen.get("study_sha256") == key and key not in recipes
+                and path.name in (recipe_name(frozen), recipe_name(frozen, distinct=True)),
+                "00 §5.3：研究配方与名称或摘要不符，或重复安装")
+        recipes[key] = frozen
+    initial = read(folder/"next_transfer.json")
+    key = digest(initial["study"])
+    require(initial.get("study_sha256") == key and key not in recipes,
+            "00 §5.3：起始研究摘要错误或重复安装")
+    recipes[key] = initial
+    return recipes
+
+
 def design(doc):
     """不访问模型或数据。单因素消融与随机对照从同一份完整配置派生。"""
     current = doc.get("schema") == V2
@@ -114,6 +159,7 @@ def register(doc, variants=(), *, cards=None):
         require(draft["factor"] != "finetune.label_fraction", "04 §4：少样本比例变化不能声明同人群规模匹配")
         require(draft["matching"].get("axis") != "card_hours",
                 "03 §4：同源微调缺独立分段卡时，请按微调步数匹配")
+    check_budget_axis(draft)
     count = trial_count(draft)
     limits = draft["resources"]
     if cards is not None:
@@ -122,6 +168,15 @@ def register(doc, variants=(), *, cards=None):
     draft["registration"] = registration(draft)
     design(draft)
     return draft
+
+
+def check_budget_axis(doc):
+    """04 §4。固定人群和批量时，不以无效批次碰巧抵消轮次差异来设计等步数实验。"""
+    match = doc.get("matching")
+    if not match or match["axis"] != "updates":
+        return
+    if doc["factor"] in ("pretrain.epochs", "finetune.epochs", "pretrain.batch_size", "finetune.batch_size"):
+        require(match["tolerance"] != 0, "04 §4：改变轮数或批量不能预定相等更新步数，请另立规模问题")
 
 
 def expand(doc, base, other):
@@ -181,6 +236,7 @@ def placeholder(recipe):
 
 def compile_plan(code, doc):
     pair, nodes = design(doc)
+    check_budget_axis(doc)
     source = guard.code_digest(code)
     identity = doc["recipe"]["algorithm"]
     catalog = decode(guard._capture(guard.argv("tools.algorithms"), code))

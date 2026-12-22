@@ -141,6 +141,8 @@ class AlgorithmRegistry:
                 raise ConfigError("03 §5：默认模型部件不能同时指定独立整网工厂")
             if spec.checkpoint_family and (Stage.PRETRAIN not in spec.stages or spec.transfer is None):
                 raise ConfigError("00 §5.3：共享主干须提供预训练与阶段传递")
+            if spec.checkpoint_family and (not spec.signal_keys or not spec.totals):
+                raise ConfigError("04 §4：快照研究必须声明目标有效数及汇总器")
             for key in ("factory", "inference_factory", "transform", "fit", "pretrain_step", "finetune_step",
                         "prediction_step", "optimizer", "scheduler", "update", "loss", "totals", "transfer",
                         "freeze", "panel_parts", "pretrain_report", "validate", "validate_history", "behavior_probe", "signal_keys"):

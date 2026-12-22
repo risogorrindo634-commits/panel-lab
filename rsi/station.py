@@ -6,8 +6,10 @@ from rsi.recorded import valid_hash
 from rsi.schema import digest, fields, number, plain, require
 
 
-def request(last, recipient, source):
-    return dict(schema="research-request-v1", budget_id=last["budget_id"], closing=digest(last["closing"]),
+def request(last, recipient, source, decision=None):
+    # 旧回执保留旧摘要；v2 把选择证据随原请求纳入登记、签收与回传。
+    extra = {} if decision is None else dict(decision=valid_hash(decision))
+    return dict(**extra, schema="research-request-v2" if extra else "research-request-v1", budget_id=last["budget_id"], closing=digest(last["closing"]),
                 parent=last["study"], evidence=last["evidence"], recipient=recipient, source=source)
 
 
@@ -98,7 +100,8 @@ def scan(root, series, *, audit=False):
         if last:
             require(ack and ack["prior"] == last["closing"]["totals"]
                     and ack["closing"] == digest(last["closing"])
-                    and ack["request"] == request(last, ack["study"], ack["source"]),
+                    and isinstance(ack["request"], dict)
+                    and ack["request"] == request(last, ack["study"], ack["source"], ack["request"].get("decision")),
                     "03 §4.2：跨批请求或清账不连续")
         if last and row["status"] == "closed":
             require(all(last["provenance"][k] == row["provenance"][k] for k in ("inputs","evidence")),

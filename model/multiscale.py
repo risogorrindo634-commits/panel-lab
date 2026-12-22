@@ -114,11 +114,10 @@ def multiscale(base):
                                 "finetune.strategy", "finetune.epochs", "finetune.body_lr_scale"))
 
 
-def evaluate(model, batch, ctx):
-    """04 §4。统一在留出用户测一步、四步均值与遮蔽重建。相同坐标用同一秩回归尺度。"""
+def probe_inputs(model, batch):
+    """04 §4。留出用户使用不依赖观测值的固定遮蔽，全部目标在同一次前向上诊断。"""
     import torch
     from model.next_core import present
-    from model.next_history import _term
     if model.training or torch.is_grad_enabled() or batch.label is not None:
         raise ConfigError("01 §8：行为探针要求无标签、无梯度的验证批次")
     x = model.mix.numeric(batch.numeric)
@@ -130,14 +129,19 @@ def evaluate(model, batch, ctx):
     mask = ((t+f) % 7 == 0) & ~missing
     tok, u = model.mix.project(x.masked_fill(missing, 0), missing, valid, chunks=model.mix.chunks,
                                masked=mask, supervise=True)
-    hidden = model.body(tok, valid)
+    return model.body(tok, valid), valid, u, mask, model.mix.bin_count
+
+
+def evaluate(model, batch, ctx):
+    """04 §4。统一留出上的一步、四步均值与遮蔽重建。"""
+    from model.next_history import _term
+    hidden, valid, u, mask, bins = probe_inputs(model, batch)
     states = hidden[:, :, -1]
-    bins = model.mix.bin_count
     terms = {"C": _term(model.pretext.cell(hidden), u, mask, bins, "huber")}
     for h, name, slot in ((1, "V1", 1), (4, "mean", 2)):
-        if h >= x.size(1):
+        if h >= u.size(1):
             terms[name] = (states.sum()*0, valid.sum()*0)
             continue
         target, use = future(u, valid, h)
-        terms[name] = _term(model.pretext.value(states[:, :x.size(1)-h+slot], slot), target, use, bins, "huber")
+        terms[name] = _term(model.pretext.value(states[:, :u.size(1)-h+slot], slot), target, use, bins, "huber")
     return terms
