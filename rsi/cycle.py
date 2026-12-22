@@ -13,8 +13,13 @@ def restore(memory, archive, folders, journal):
             entry = read(plain(path))
             fields(entry, "body sha256")
             body = entry["body"]
-            fields(body, "receipts events notes archives previous sequence decision pending")
+            fields(body, "receipts events notes archives previous sequence decision pending"
+                   + (" offer" if "offer" in body else ""))
             expected = body["decision"]["recipient"] or body["decision"]["parent"]
+            if "offer" in body:
+                require((digest(body["offer"]) if body["offer"] else None) == body["decision"]["recipient"],
+                        "04 §4：待签收候选变化")
+                expected = body["decision"]["parent"]
             require(path.name == f"{n:08}.json" and entry["sha256"] == digest(body)
                     and digest(body["pending"]) == expected and body["previous"] == state["previous"] and body["sequence"] == n,
                     "04 §4：研究处置链损坏或缺页")
@@ -44,6 +49,9 @@ def restore(memory, archive, folders, journal):
         old = state["events"]
         require(isinstance(events, list) and events[:len(old)] == old, "04 §4：研究处置记录不得回退或改写")
         state["events"] = events
+    # 兼容旧页。仅在精确匹配的独立回传出现后才能将待签收草案当成已执行研究。
+    if state.get("offer") and any(digest(r["study"]) == digest(state["offer"]) for r in history.values()):
+        state["pending"] = state["offer"]
     return state, list(history.values())
 
 
@@ -78,42 +86,33 @@ def recall(study, history, usable, excluded, source):
     return rows
 
 
-def unmatched(previous, result, parent):
-    """本题没有可计票回执时区分原因。返回（状态、下一轮题目、候选依据回执）。"""
-    study = result["plan"]["frozen"]["study"]
+def unmatched(result, parent):
+    """本题没有可计票回执时区分原因，不能一律写成还在等结果。"""
     excluded = set(result["journal"]["excluded"])
     own = [r["evidence"] for r in result["feedback"] if digest(r["study"]) == parent]
     if any(key not in excluded for key in own):
-        # 实验做过，只是版本、输入或对照组不同。不能写成还在等结果。
-        return "receipt_not_comparable", study, None
-    if own:
-        return "basis_defective", study, None
-    basis = None
-    if previous and previous["status"] == "proposed" and previous["recipient"] == parent:
-        basis = previous["evidence"]
-    elif previous and previous["status"] == "candidate_pending" and previous["parent"] == parent:
-        basis = previous.get("basis")
-    if basis in excluded:
-        # 06 §0。依据失效的候选不再往下传，回到产生它的原题做无缺陷复验。
-        source = [r["study"] for r in result["feedback"] if r["evidence"] == basis]
-        return "basis_defective", source[0] if source else study, None
-    if basis:
-        return "candidate_pending", study, basis
-    return "await_feedback", study, None
+        # 实验做过，只是版本、输入或对照组不同。
+        return "receipt_not_comparable"
+    # 06 §0。本题回执全部标了缺陷，依据它提出的候选随本轮撤下，须无缺陷复验。
+    return "basis_defective" if own else "await_feedback"
 
 
-def finish(result, state, memory, out, choice=None):
+def finish(result, state, memory, out, choice=None, *, code=guard.SOURCE):
     """先固化候选，再提交追加记录。交接只接受本次通过预检的候选。"""
     study = result["plan"]["frozen"]["study"]
     parent = digest(study)
     usable = result["usable"]
     history = [r for r in result["feedback"] if r["evidence"] in usable]
+    inherited = result.get("inherited")
+    if inherited:
+        history.extend(r for r in result["feedback"] if r["evidence"] == inherited)
     matches = [r for r in history if digest(r["study"]) == parent]
     action = strategies.disposition(study, history)
     options = result["candidates"]
-    pending, basis = study, None
-    if not matches:
-        status, pending, basis = unmatched(state.get("decision"), result, parent)
+    if result.get("blocked"):
+        status = result["blocked"]
+    elif not matches:
+        status = unmatched(result, parent)
     elif action in ("stop", "hold"):
         status = action
     elif not options:
@@ -130,15 +129,19 @@ def finish(result, state, memory, out, choice=None):
                   retained=selected["retained"] if selected else [],
                   recipient=selected["study_sha256"] if selected else None,
                   source=result["plan"]["frozen"]["source"], scope=study["data"], seeds=study["seeds"],
-                  basis=basis, registrable=False, execution_authorized=False, promoted=False)
-    if digest(pending) != parent:
-        record["recipient"] = digest(pending)
+                  registrable=False, execution_authorized=False, promoted=False)
+    if inherited:
+        record["inherited"] = inherited
     if selected:
         # 单独目录保存下一题，绝不替换运行中或已安装的计划。
-        plan = research.compile_plan(guard.SOURCE, selected["proposal"])
+        plan = research.compile_plan(code, selected["proposal"])
         require(plan["frozen"]["study_sha256"] == record["recipient"]
                 and plan["frozen"]["source"] == record["source"], "00 §5：交接期间实现或候选变化")
         record["frozen_sha256"] = digest(plan["frozen"])
+        if "station" in result:
+            record["delivery"] = "await_acceptance" if selected["installed"] else "await_adoption"
+            record["workload"] = selected["workload"]
+            save(out/"next"/("research_"+record["recipient"]+".json"), plan["frozen"])
         save(out/"next"/"study.json", selected["proposal"])
         save(out/"next"/"next_transfer.json", plan["frozen"])
         save(out/"next"/"matrix.json", plan)
@@ -149,6 +152,6 @@ def finish(result, state, memory, out, choice=None):
     save(out/"context.json", result)
     if memory:
         body = dict(state, sequence=state["sequence"]+1, decision=record,
-                    pending=selected["proposal"] if selected else pending)
+                    pending=study, offer=selected["proposal"] if selected else None)
         save(memory/f'{body["sequence"]:08}.json', dict(body=body, sha256=digest(body)))
     save(out/"handoff.json", record)

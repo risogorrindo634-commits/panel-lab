@@ -214,7 +214,7 @@ M9 的 `rsi/` 目前只开放受监督的合成闭环，自动晋级、真实锁
 python3 -m rsi.workspace runs/research
 ```
 
-按输出的 `state`、`advice`、`checkpoint`、`batches`、`defects`、`warnings` 接续，流程如下：
+按输出的 `state`、`advice`、`checkpoint`、`batches`、`in_flight`、`defects`、`warnings` 接续，流程如下：
 
 1. 定位工作区，用上面的简报恢复记忆。
 2. 核对研究计划、历史结论、反例、未解决问题和在途实验。

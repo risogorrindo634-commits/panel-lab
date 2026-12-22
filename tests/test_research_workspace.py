@@ -62,7 +62,7 @@ def opening(lab):
 def site(tmp_path):
     """复制交付代码，用来模拟开发改动和代码树里的采纳，不碰本仓工作区。"""
     target = tmp_path/"site"
-    target.mkdir()
+    target.mkdir(parents=True)
     for name in env_policy.ENTRY_MODULES:
         shutil.copy(ROOT/name, target/name)
     for name in env_policy.DELIVERED_DIRS:
@@ -90,18 +90,19 @@ def test_generated_candidate_is_not_waiting_for_results(lab, tmp_path):
     brief = lab.session()
     assert brief["state"] == "generated" and not brief["study"]["adopted"] and not brief["batches"]
     assert brief["study"]["sha256"] == first["recipient"]
-    for _ in range(2):
-        repeat = lab.follow(lab.session())
-        # 重跑没有新证据时保留候选与依据，不写成等回传。
-        assert repeat["status"] == "candidate_pending" and repeat["basis"] == first["evidence"]
-        assert repeat["parent"] == first["recipient"]
+    assert brief["study"]["proposed_from"] == first["parent"] != first["recipient"]
+    # 重跑没有新证据时分析的仍是当前题目，提出同一候选，不把它写成等回传。
+    repeat = lab.follow(lab.session())
+    assert repeat["status"] == "proposed" and repeat["recipient"] == first["recipient"]
     assert lab.session()["state"] == "generated"
 
-    code = site(tmp_path)
-    save(code/"recipes"/"next_transfer.json", read(lab.root/"rounds"/"0002"/"next"/"next_transfer.json"),
-         replace=True)
-    adopted = lab.session(code)
-    assert adopted["state"] == "adopted" and "核实" in adopted["advice"]
+    frozen = read(lab.root/"rounds"/"0002"/"next"/"next_transfer.json")
+    # 写进当前冻结件或按研究摘要预装，都只说明进了代码树。
+    for number, name in enumerate(("next_transfer.json", f"research_{first['recipient']}.json")):
+        code = site(tmp_path/str(number))
+        save(code/"recipes"/name, frozen, replace=True)
+        adopted = lab.session(code)
+        assert adopted["state"] == "adopted" and "核实" in adopted["advice"]
 
 
 def test_running_experiment_is_verified_not_resubmitted(lab):
@@ -122,6 +123,33 @@ def test_running_experiment_is_verified_not_resubmitted(lab):
     assert brief["state"] == "submitted" and any("尚未分析" in w for w in brief["warnings"])
     save(batch/("closing-"+"0"*64+".json"), dict(closed=True))
     assert lab.session()["state"] == "failed"
+
+
+def test_service_receipts_show_running_and_stopped_batches(lab):
+    opening(lab)
+    candidate = lab.session()["study"]["sha256"]
+    batch = lab.archive/"2"
+    save(batch/"research-accepted.json", dict(study=candidate))
+    # 站点服务已签收，没有交接记录也算在途。
+    brief = lab.session()
+    assert brief["state"] == "submitted" and [r["state"] for r in brief["batches"]] == ["accepted"]
+    save(batch/"research-stopped.json", dict(reason="合成中止"))
+    assert lab.session()["state"] == "failed" and not lab.session()["in_flight"]
+    # 修正后重新采纳，旧批的中止不再盖住新一次的状态。
+    lab.record("adopted")
+    assert lab.session()["state"] == "generated"
+
+
+def test_new_proposal_does_not_hide_a_submitted_study(lab):
+    opening(lab)
+    other = "f"*64
+    lab.record("submitted", study=other, batch=lab.archive/"9")
+    brief = lab.session()
+    assert brief["state"] == "generated" and brief["in_flight"] == [dict(study_sha256=other,
+                                                                        batch=str(lab.archive/"9"))]
+    assert any("in_flight" in w for w in brief["warnings"])
+    lab.record("failed", study=other, batch=lab.archive/"9")
+    assert not lab.session()["in_flight"]
 
 
 def test_finished_experiment_is_analyzed_once(lab):
@@ -147,8 +175,9 @@ def test_defective_evidence_withdraws_the_candidate(lab, tmp_path):
                  explanation="合成缺陷：留出人群混入训练")
     save(tmp_path/"journal.json", dict(events=[issue]))
     result = lab.follow(lab.session(), "--journal", tmp_path/"journal.json")
-    # 候选的依据失效，回到产生它的原题，原回执不再计票。
-    assert result["status"] == "basis_defective" and result["recipient"] == digest(study)
+    # 当前题目的回执失效，依据它提出的候选撤下，回到原题复验。
+    assert result["status"] == "basis_defective" and result["parent"] == digest(study)
+    assert result["recipient"] is None
     brief = lab.session()
     assert brief["state"] == "basis_defective" and brief["defects"] == [first["evidence"]]
     assert brief["study"]["sha256"] == digest(study) and "--reference" not in brief["command"]

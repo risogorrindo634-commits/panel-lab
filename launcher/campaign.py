@@ -94,11 +94,13 @@ def prepare(record, args):
     if pool:
         require(first.pop("catalog_sha256") == file_hash(Path(first["paths"]["catalog"])),
                 "01§10：数据目录清单与授权不符")
-    pilot = first.pop("training_only", None) is not None
+    scope = first.pop("training_only", None)
+    pilot = scope is not None
+    selection = scope.get("continuation") if isinstance(scope, dict) else None
     require(not pilot or pool, "00§4：训练内研究仅限 v2")
     ctx = service._prepare(first, args, authorization=digest(record),
                            station=station(template, worker) if pool else None, training_only=pilot,
-                           device_scope=device_pool.active(budget))
+                           device_scope=device_pool.active(budget), **({"continuation": selection} if selection else {}))
     if pool:
         ctx.backend = "cpu" if args.slot == "cpu" else "npu"
         ctx.workers = workers
@@ -108,6 +110,9 @@ def prepare(record, args):
         evidence = ctx.settings["evidence"]
         actual = (training_scope.for_catalog(evidence, ctx.settings["catalog"])
                   if evidence.get("schema_version") == training_scope.MANIFEST else training_scope.LEGACY)
+        if selection:
+            require("transfer" in actual and device_pool.active(budget), "01 §8：续接要求原设备范围与实际迁移输入")
+            actual = dict(actual, continuation=selection)
         require(canonical(actual) == canonical(ctx.training_scope), "01§8：签发范围与实际训练输入不同")
     ctx.worker, ctx.budget = worker, budget
     return ctx

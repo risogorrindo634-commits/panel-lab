@@ -17,6 +17,8 @@ runs/research/          固定位置，被 git 忽略
   study.json            尚无记忆时的首题草案
 ```
 
+站点部署的宿主按[站点指南](station.md)运行，使用它自己的研究索引。工作区的 `memory/` 是研究智能体的索引，两者不要共用。
+
 有独立服务投递目录时，首次登记一次，之后不再传：
 
 ```bash
@@ -28,7 +30,7 @@ python3 -m rsi.workspace runs/research --archive "$inbox"
 ### 标准流程
 
 1. **定位与恢复**。`python3 -m rsi.workspace runs/research` 输出简报。`state` 为 `evidence_unverifiable` 时先修复投递目录或记忆链，不据此推断任何进度。
-2. **检查**。读简报的 `study`、`decision`、`checkpoint`、`batches`、`defects`、`warnings`。上一轮的 `rounds/NNNN/context.json` 中，`journal` 是线索、反例与缺陷，`unresolved`、`counterexamples` 是历史问题，`transfer_hints` 是因版本或缺陷不计票的旧回执，`candidates` 是待选项。
+2. **检查**。读简报的 `study`、`decision`、`checkpoint`、`batches`、`in_flight`、`defects`、`warnings`。研究记忆把待采纳提案单独存放，简报的 `study` 在有提案时指提案，`proposed_from` 指它出自哪道题；收到匹配回传前，研究轮次分析的仍是原题。上一轮的 `rounds/NNNN/context.json` 中，`journal` 是线索、反例与缺陷，`unresolved`、`counterexamples` 是历史问题，`transfer_hints` 是因版本或缺陷不计票的旧回执，`candidates` 是待选项。
 3. **提出假设**。写清机制、预期方向、什么结果推翻它、停止条件。解释性记录用 `--note`，格式见[读反馈、提出下一轮问题](#读反馈提出下一轮问题)。
 4. **搜索与创新**。运行简报的 `command`（参数列表，逐项加引号执行）。`--strategy`、`--limit`、`--discover` 调整搜索；现有空间不够时按下文开发新算法。
 5. **对照与执行**。候选的 `rejected`、`retained` 和预算先复核，再补匹配消融与随机初始化对照。新题用 `rsi.research --register` 登记编译，经采纳后由独立执行端按现有授权运行。
@@ -42,8 +44,8 @@ python3 -m rsi.workspace runs/research --archive "$inbox"
 | `empty` | 没有记忆，也没有采纳的研究 | 从研究计划和公开结果提出首题 |
 | `developing` | 有未完成的开发 | 按 `checkpoint` 与未提交改动续做 |
 | `generated` | 候选已生成，未采纳、未提交 | 复核后决定是否采纳。没有实验可等 |
-| `adopted` | 已写进代码树，没有提交记录 | 向执行端核实，确认未提交后才提交 |
-| `submitted` | 记为已提交，没有回传件 | 核实在跑、失败还是未受理，期间做不依赖结果的分析或开发 |
+| `adopted` | 已写进代码树（当前冻结件或预装配方），没有提交记录 | 向执行端核实，确认未提交后才提交 |
+| `submitted` | 记为已提交或服务已签收，没有回传件 | 核实在跑、失败还是未受理，期间做不依赖结果的分析或开发 |
 | `unknown` | 有归属不明的未结批次 | 先查清归属 |
 | `completed` | 回传件已到、未分析 | 运行 `command` |
 | `analyzed` | 本题回执已分析 | 按 `decision` 继续 |
@@ -51,11 +53,13 @@ python3 -m rsi.workspace runs/research --archive "$inbox"
 | `stop`、`hold` | 预登记停止，或证据不全 | 换题，或补证 |
 | `not_comparable` | 有本题回执，但版本、输入或对照组不可比 | 指定 `--reference`，或回到生成版本复核 |
 | `failed`、`abandoned` | 本题无结果或已放弃 | 查明原因后重新登记，或选下一题 |
-| `basis_defective` | 候选依据的回执有缺陷 | 放弃原候选，复验父研究 |
+| `basis_defective` | 当前题的回执有缺陷，由它提出的候选随之撤下 | 放弃原候选，复验当前题 |
 
-`completed` 只来自回传件。仅有清账件而没有 `round-1.json` 时，已记为提交的本题判为 `failed`。研究侧看不到执行端进程，"在跑"只能向执行端核实。
+`completed` 只来自回传件。站点流程的 `research-accepted.json` 可以证明已受理，`research-stopped.json` 或空清账件可以证明本批结束而无结果。其余流程里，仅有清账件而没有 `round-1.json` 时，已记为提交的本题判为 `failed`。研究侧看不到执行端进程，"在跑"只能向执行端核实。
 
-`handoff.json` 的 `status` 另有三个跨会话状态。`candidate_pending` 表示候选尚无回执，`basis` 记录它的依据。`receipt_not_comparable` 表示回执存在但不计票。`basis_defective` 表示依据已标缺陷，交接题目退回父研究。
+`in_flight` 列出当前题目之外、已提交或已签收而尚无结果的研究。新一轮提案换了候选，旧提交仍在这里，核实前不提交新训练。
+
+`handoff.json` 的 `status` 中，`receipt_not_comparable` 表示回执存在但不计票，`basis_defective` 表示本题回执全部标了缺陷。
 
 ### 记忆加载顺序
 
@@ -172,7 +176,7 @@ python3 -m tools.research_agent --study "$study" --levels doc/algorithms/levels.
 ## 如何使用反馈
 
 - 先检查 `provenance`、`missing`、`unmatched` 和 `tier`。每个种子保留各目标的有效总数。h=1 主动关闭长窗，无须该项信号。启用长窗但整段训练没有有效目标时保留原始差异，方向记为 insufficient。接收任务通过已核验的父链关联上游探针，不把同一预训练当成多次独立重复。
-- `--match parameters`、`--match updates` 或 `--match card_hours` 把同口径配对写入新计划。`--tolerance` 为预登记相对容差，默认零，最大 0.1。匹配要求同任务、种子、时间、环境、实现、输入、训练与留出人群、设备型号。同一预训练作业的导出臂和复用臂按微调更新数比较，匹配结果的 measure 为 finetune_updates。其他步数、卡时须同阶段。首任务导出臂没有单独签名的微调卡时，新登记的微调因素实验不能选择等卡时。整批成本仍以签名结算为准。没有工作节点设备证据时不能声称等成本。部分配对缺失时不能报告全图达标。固定训练轮数，不得按已消耗预算提前停训。
+- `--match parameters`、`--match updates` 或 `--match card_hours` 把同口径配对写入新计划。`--tolerance` 为预登记相对容差，默认零，最大 0.1。匹配要求同任务、种子、时间、环境、实现、输入、训练与留出人群、设备型号。同一预训练作业的导出臂和复用臂按微调更新数比较，匹配结果的 measure 为 finetune_updates。其他步数、卡时须同阶段。新登记的少样本比例实验不能同时声明同人群规模匹配。首任务导出臂没有单独签名的微调卡时，新登记的微调因素实验不能选择等卡时。整批成本仍以签名结算为准。没有工作节点设备证据时不能声称等成本。部分配对缺失时不能报告全图达标。固定训练轮数，不得按已消耗预算提前停训。
 - `--scale-by` 在下一批候选中登记匹配目标，并从历史试跑检索同尺度对照，输出到 pilots。匹配是待核验的研究条件，实际卡时取决于运行环境。预训练时间、微调时间、实测更新数、吞吐与每用户物理槽位分别记录，槽位含被屏蔽的物理期。
 - `--discover` 从当前算法声明发现新的参数邻域，并尝试引入在已有消融中获得双指标支持的局部取值。每个候选重新检验组合兼容性、各任务、随机对照和依赖。候选中的问题仅是草案，须结合反例补充科学解释。不要直接执行。超出当前算法能力的创新按下文新增模块。
 - 通过多个 `--feedback` 指定独立投递目录。研究端只把当前实现、范围、输入与环境相符的证据用于决策。有多个输入版本时用 `--reference` 指定参照回执摘要，否则不混合投票。缺少来源的旧档仅供阅读。主假设获得支持、主指标与当前问题一致，且同人群下各任务 AUC 和 AP 均稳定优于随机对照的候选，按最弱任务的种子平均表现、成本排序。没有唯一可比组时历史参照标为 historical_only。跨窗诊断 windows 按登记指标逐窗保留输入和证据摘要。要求相同实现、环境、数据定义、标签发布时延、种子、配方和比较条件。其他窗口不会进入当前窗口的候选计票。
@@ -180,6 +184,8 @@ python3 -m tools.research_agent --study "$study" --levels doc/algorithms/levels.
 - 先看 `primary.checks` 的逐任务判断和 `primary.action` 的下一步，再读初始化与局部组件的 `retain_for_retest`。分级检查只说明证据是否齐全。
 
 ## 连续研究与版本交接
+
+真实部署请读[站点连续研究操作指南](station.md)。下文的离线命令用于复读原件与生成草案。站点入口额外核验发布、来源、时序、签收、工作量与同账本清账。跨版本仅按上批原件解释原题和复验方向，旧版改善不计入新版收益。
 
 v2 可在 `feedback.rule` 登记 `paired-v1`。比较固定为候选减单因素消融，主指标沿用 `feedback.metric`。仅 `tasks` 中的任务参与主判断，其他任务分别报告。每个主任务按 `all_seeds` 要求每个种子严格改善，或按 `mean` 要求平均严格改善。若指定 `noninferior`，还要检查该任务另一指标的平均配对差不小于零。缺少必要证据一律暂停。无规则的旧计划沿用全部任务逐种子判断，唯有原先已明确登记的 NEXT 轮数问题按完整研究摘要识别原判据，原件保持不变。
 
@@ -189,6 +195,8 @@ v2 可在 `feedback.rule` 登记 `paired-v1`。比较固定为候选减单因素
 | pivot | 在原失败取值上停止沿该因素变更，组合搜索也遵守。优先在现有空间改题 |
 | explore | 继续尝试其他可证伪的配对。新题不继承原题的数值目标 |
 | stop、hold | 前者按预登记结束，后者等待补齐证据。都没有下一题交接 |
+
+否定后，优先恢复同人群同种子下有主比较及初始化支持的唯一工作对照，见 `base_evidence`。在相同预训练父节点下，导出和接收方式的差异不计为额外算法因素。单字段诊断若双指标逐种子受益，用 `diagnostic_retests` 保留任务、实际变化和回执，可优先复验。多字段诊断不能拆成单因素证据。预登记的推进值在组合变异策略下仍须满足。
 
 当学习率诊断被新主比较覆盖，`absorbed` 记录已合并的配置。重建后仍须包含独立随机对照。已有空间没有合适候选时，默认再从算法声明扩充一次邻域。查看 `rejected`、`retained` 和候选的实际预算。局部保留只说明哪些任务支持复核该取值，不表示整体获胜。反向替换的收益先逐任务反向，再取最弱任务及其波动。
 
@@ -201,7 +209,7 @@ python3 -m tools.research_agent --study "$study" --archive "$archive" \
 python3 -m tools.research_agent --memory "$work/memory" --out "$work/second"
 ```
 
-阅读每次输出的 `handoff.json`。本题从未有回执时为 `await_feedback`，重跑未提交的候选时为 `candidate_pending`，回执存在但不可比时为 `receipt_not_comparable`，依据有缺陷时为 `basis_defective`。候选耗尽时为 `needs_hypothesis`，此时结合反例提出新机制或实现新算法。只有 `proposed` 产生 `next/`。默认选排序第一项，可显式传入当前题 `--study` 和 `--choose` 指定候选的 study_sha256。后续不传 `--study` 时恢复上次选定的问题。若 Agent 修改假设、预算或判据，重新登记并在下一次显式传入该新题。
+阅读每次输出的 `handoff.json`。本题从未有回执时为 `await_feedback`，回执存在但不可比时为 `receipt_not_comparable`，本题回执全部标了缺陷时为 `basis_defective`。候选耗尽时为 `needs_hypothesis`，此时结合反例提出新机制或实现新算法。只有 `proposed` 产生 `next/`。默认选排序第一项，可显式传入当前题 `--study` 和 `--choose` 指定候选的 study_sha256。后续不传 `--study` 时继续上次研究，收到完整匹配回传才切换到提案。若 Agent 修改假设、预算或判据，重新登记并在下一次显式传入该新题。
 
 ```bash
 # offer 指向状态为 proposed 的那次输出。复算通过后，checked 中的冻结件可走原采纳流程。

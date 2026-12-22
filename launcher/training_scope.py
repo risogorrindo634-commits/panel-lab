@@ -36,6 +36,15 @@ def public(scope):
         _check(scope["transfer"] == TRANSFER and scope.get("train_ends") == [11]
                and scope.get("dataset") == "yambda_5b", "未知迁移范围")
         required.add("transfer")
+        if "continuation" in scope:
+            # 00 §5.3。续接只附加身份，不得替换任何输入字段。
+            link = scope["continuation"]
+            required.add("continuation")
+            _check(type(link) is dict and set(link) == set("schema budget_id closing parent evidence recipient source".split())
+                   and link["schema"] == "research-request-v1"
+                   and type(link["budget_id"]) is str and re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}",link["budget_id"])
+                   and all(type(link[k]) is str and re.fullmatch("[0-9a-f]{64}", link[k])
+                           for k in ("closing","parent","evidence","recipient","source")), "续接请求身份不符")
     _check(type(scope) is dict and set(scope) in (required, required | {"inputs_sha256"})
         and ("inputs_sha256" not in scope or (type(scope["inputs_sha256"]) is str
              and re.fullmatch("[0-9a-f]{64}", scope["inputs_sha256"])))

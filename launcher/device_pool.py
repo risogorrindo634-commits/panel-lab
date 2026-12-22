@@ -79,6 +79,11 @@ def binding(record):
            and active(b) and record["schema_version"] == "m9-campaign-v2"
            and t.get("truth_sha256") == {}
            and t["expires"] is None, "仅允许已登记的训练设备范围，不得混用限额或真值")
+    scope = t.get("training_only")
+    if public and "continuation" in scope:
+        link = scope["continuation"]
+        _check(link["closing"] == b["closing_sha256"] and link["budget_id"] == b["budget_id"]
+               and b["prior_rounds"] > 0, "续接与清账或预算不一致")
     roster = devices(workers)
     _check(type(b["cards"]) is int and b["cards"] == len(roster)
            and type(b["budget_id"]) is str and re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,79}", b["budget_id"])
@@ -146,6 +151,8 @@ def plan_family(plan):
         from panel_io import integrity
         scope = {k: plan["goal"][k] for k in ("dataset", "route", "inputs_sha256", "task", "train_ends",
                                              "evidence_sha256", "transfer")}
+        if "continuation" in plan["goal"]:
+            scope["continuation"] = plan["goal"]["continuation"]
         expected = transfer_jobs.proposal(integrity.repo_root(), scope)
         _check(core.canonical(expected) == core.canonical(plan), "迁移研究身份或配方不符")
         return expected["classes"]["parent_family"]
@@ -330,12 +337,16 @@ def verify_delivery(spec, draft, directory, frozen):
     _check(core.canonical(draft) == core.canonical(expected), "部署配置、清账或训练范围与冻结结果不符")
 
 
-def assemble(site, nodes):
+def assemble(site, nodes, *, request=None):
     """00§5.3：由无密钥的部署进程把现场事实整理为两端共用的只读配置。"""
     from pathlib import Path
 
     from launcher import service
 
+    site = dict(site)
+    previous = site.pop("previous_inbox", None)
+    _check((previous is None) == (request is None) and (request is None or
+           site["template"]["training_only"] == training_scope.PUBLIC), "续接需要部署指定的独立前批来件")
     _check(set(site) == set("commit source paths planner_sha256 key_sha256 template series_id "
                             "closing evidence".split()) and not service.visible_truth(site["source"]),
            "服务配置不完整或可访问评测数据")
@@ -354,6 +365,9 @@ def assemble(site, nodes):
         # 只消费系统指定投影的覆盖摘要。交给签发端的是精确的有序窗口和摘要。
         scope = training_scope.for_catalog(read(export/"coverage.json"), catalog)
         names = training_scope.validate_rows(scope, catalog)
+        if request is not None:
+            from launcher import research_link
+            scope = research_link.follow(site, scope, previous, request)
         site = dict(site, template=dict(site["template"], training_only=scope))
     else:
         _check(scope == training_scope.LEGACY, "未知部署范围")
@@ -375,12 +389,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--site", type=Path)
     parser.add_argument("--nodes", nargs="+", type=Path)
+    parser.add_argument("--follow", action="store_true", help="从标准输入读取小型研究摘要请求")
     args = parser.parse_args()
-    if bool(args.site) != bool(args.nodes):
+    if bool(args.site) != bool(args.nodes) or (args.follow and not args.site):
         parser.error("03§4.2：部署端需要站点和实际探测结果")
     service.start_isolated(0)
     if args.site:
-        result = assemble(json.loads(intake._trusted(args.site)), [json.loads(intake._trusted(p)) for p in args.nodes])
+        request = None
+        if args.follow:
+            import sys
+            raw = sys.stdin.buffer.read(4097)
+            _check(len(raw) <= 4096 and type(request := json.loads(raw)) is dict
+                   and raw == core.canonical(request)+b"\n", "续接只接受规范的小型摘要请求")
+        result = assemble(json.loads(intake._trusted(args.site)), [json.loads(intake._trusted(p)) for p in args.nodes],
+                          request=request)
     else:
         result = discover()
     print(core.canonical(result).decode())

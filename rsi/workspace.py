@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 import subprocess
 from pathlib import Path
 
-from rsi import cycle, experience, guard, inquiry
+from rsi import cycle, experience, guard, handoff, inquiry
 from rsi.schema import Blocked, canonical, digest, fields, plain, read, require, save
 
 CONFIG = "workspace.json"
@@ -96,7 +96,9 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
     if study is None:
         # 只读记忆页。回传目录暂时不可达时，也要能保存进度。
         bodies = list(pages(settings(root)["memory"]))
-        doc = bodies[-1]["pending"] if bodies else (_frozen(code) or {}).get("study")
+        # 待采纳提案就是眼前跟踪的题目。
+        doc = ((bodies[-1].get("offer") or bodies[-1]["pending"]) if bodies
+               else (_frozen(code) or {}).get("study"))
         require(doc is not None, "04 §4：尚无研究题目，须用 --study 指明")
         study = digest(doc)
     require(len(study) == 64 and set(study) <= set("0123456789abcdef"), "04 §4：研究摘要格式错误")
@@ -113,11 +115,19 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
     return body
 
 
-def _frozen(code):
+def _frozen(code, name=None):
     """仓库里当前采纳的冻结研究。它只说明采纳了什么，不说明是否提交过。"""
-    path = code / FROZEN
+    path = code / (FROZEN.with_name(name) if name else FROZEN)
     doc = read(path) if path.exists() else {}
     return doc if isinstance(doc.get("study"), dict) else None
+
+
+def _installed(code, key):
+    """研究是否已写进代码树。站点流程把待选配方按研究摘要预先安装。"""
+    for doc in (_frozen(code), _frozen(code, f"research_{key}.json")):
+        if doc and digest(doc["study"]) == key:
+            return doc
+    return None
 
 
 def batches(archives, receipts):
@@ -135,10 +145,21 @@ def batches(archives, receipts):
                                  evidence=record["evidence"],
                                  state="analyzed" if receipts.get(str(child)) == record["evidence"]
                                  else "completed"))
-            else:
+                continue
+            row = dict(path=str(child))
+            # 站点服务的签收件说明本批已经受理，也说明它是哪项研究。
+            if (child / "research-accepted.json").exists():
+                study = handoff._input(child, "research-accepted.json").get("study")
+                require(type(study) is str and len(study) == 64, "03 §4.2：签收件缺研究摘要")
+                row["study_sha256"] = study
+            if (child / "research-stopped.json").exists():
+                row["state"] = "stopped"
+            elif any(child.glob("closing-*.json")):
                 # 清账件只证明服务停下并结清了账。没有回传件就是没有结果。
-                rows.append(dict(path=str(child), state="closed_without_result"
-                                 if any(child.glob("closing-*.json")) else "unsettled"))
+                row["state"] = "closed_without_result"
+            else:
+                row["state"] = "accepted" if "study_sha256" in row else "unsettled"
+            rows.append(row)
     return rows
 
 
@@ -146,8 +167,11 @@ def lifecycle(study, decision, excluded, history, runs, marks, adopted):
     """返回当前题目的执行状态。独立回传优先于自报记录，自报记录优先于代码树里的采纳情况。"""
     key = digest(study)
     status = decision.get("status")
-    if any(r.get("study_sha256") == key and r["state"] == "completed" for r in runs):
+    mine = {r["state"] for r in runs if r.get("study_sha256") == key}
+    if "completed" in mine:
         return "completed"
+    if "accepted" in mine:
+        return "submitted"
     if any(digest(r["study"]) == key and r["evidence"] not in excluded for r in history):
         if status in ("needs_hypothesis", "stop", "hold") and decision["parent"] == key:
             return status
@@ -159,9 +183,12 @@ def lifecycle(study, decision, excluded, history, runs, marks, adopted):
     if last and last["stage"] in ("failed", "abandoned"):
         return last["stage"]
     if last and last["stage"] == "submitted":
-        closed = {r["path"] for r in runs if r["state"] == "closed_without_result"}
+        closed = {r["path"] for r in runs if r["state"] in ("closed_without_result", "stopped")}
         return "failed" if last["batch"] in closed else "submitted"
-    if status == "basis_defective":
+    # 服务签收过而中止或空清账，没有交接记录也能认定失败。重新采纳的记录排在其后。
+    if not last and mine & {"stopped", "closed_without_result"}:
+        return "failed"
+    if status in ("basis_defective", "withdrawn"):
         return "basis_defective"
     # 有说不清归属的批次时，任何"尚未提交"的推断都可能导致重复训练。
     claimed = {m["batch"] for m in marks if m["batch"]}
@@ -170,12 +197,27 @@ def lifecycle(study, decision, excluded, history, runs, marks, adopted):
     return "adopted" if adopted else "generated"
 
 
+def in_flight(marks, history, runs, key):
+    """当前题目之外、记过提交或服务已签收而尚无结果的研究。新一轮提案不能盖住它们。"""
+    done = {digest(r["study"]) for r in history}
+    ended = {r["path"] for r in runs
+             if r["state"] in ("completed", "analyzed", "closed_without_result", "stopped")}
+    latest = {m["study_sha256"]: m for m in marks
+              if m["stage"] in ("submitted", "failed", "abandoned", "adopted")}
+    found = {k: dict(study_sha256=k, batch=m["batch"]) for k, m in latest.items()
+             if m["stage"] == "submitted" and (m["batch"] not in ended if m["batch"] else k not in done)}
+    found.update((r["study_sha256"], dict(study_sha256=r["study_sha256"], batch=r["path"]))
+                 for r in runs if r["state"] == "accepted")
+    found.pop(key, None)
+    return list(found.values())
+
+
 # 这些状态下没有待核实的实验，未完成的开发就是眼前要续做的事。
 IDLE = ("empty", "generated", "adopted", "analyzed", "needs_hypothesis", "stop", "hold")
 ADVICE = {
     "empty": "尚无研究记忆和采纳的研究。读研究计划与公开结果，提出可证伪假设并登记首个研究。",
     "developing": "算法开发未完成。对照交接记录和未提交改动续做，通过测试后重新登记研究，再进入实验。",
-    "generated": "候选尚未采纳和提交，没有实验在跑。复核假设与对照，按授权采纳到 recipes/next_transfer.json。",
+    "generated": "本候选尚未采纳和提交。复核假设与对照，按授权采纳到 recipes/next_transfer.json。",
     "adopted": "研究已写进代码树，但没有提交记录。先向执行端核实是否已提交；确认没有后按授权提交，并记 submitted。",
     "submitted": "已记为提交，尚无回传件。向执行端核实是在跑、失败还是未受理；核实前不得重复提交或重训。",
     "unknown": "有归属不明的未结批次。先核实它们对应哪项研究，核实前不提交新训练。",
@@ -187,7 +229,7 @@ ADVICE = {
     "not_comparable": "有本题回执但与当前版本、输入或对照组不可比。指定 --reference，或在生成版本上复核。",
     "failed": "本题执行失败且无结果。查明原因，在原授权范围内修正后重新登记，不重复投递同一批。",
     "abandoned": "本题已放弃。从本轮其他候选、历史反例或新假设里选下一题。",
-    "basis_defective": "依据回执已标记缺陷。不采纳原候选，换种子无缺陷复验父研究。",
+    "basis_defective": "依据回执已标记缺陷。不采纳原候选，换种子无缺陷复验当前研究。",
     "evidence_unverifiable": "记忆或回传件核对失败，不能据此推断进度。先修复只读投递或记忆链。",
 }
 
@@ -216,19 +258,24 @@ def brief(root, code):
     excluded = set(inquiry.journal(inquiry.agenda(history), state["events"])["excluded"])
     decision = state.get("decision") or {}
     frozen = _frozen(code)
-    study = state.get("pending") or (frozen and frozen["study"])
+    current = state.get("pending") or (frozen and frozen["study"])
+    # 研究记忆把待采纳提案单独存放，收到匹配回传前当前题目不变。要跟进的是提案。
+    study = state.get("offer") or current
     result.update(rounds=state["sequence"], archives=archives,
                   # 已分析的批次不再列出，避免简报随历史增长。
                   batches=[r for r in runs if r["state"] != "analyzed"], defects=sorted(excluded),
                   notes=state["notes"][-3:])
     if decision:
         result["decision"] = {k: decision[k] for k in ("status", "parent", "evidence", "recipient")}
+        if "delivery" in decision:
+            result["decision"]["delivery"] = decision["delivery"]
         result["decision"]["action"] = decision["decision"] and decision["decision"]["action"]
     if study:
-        adopted = frozen is not None and digest(frozen["study"]) == digest(study)
+        adopted = _installed(code, digest(study)) is not None
         result["study"] = dict(sha256=digest(study), factor=study["factor"], level=study["level"],
                                question=study["question"], scope=study["data"], seeds=study["seeds"],
-                               adopted=adopted)
+                               adopted=adopted,
+                               proposed_from=digest(current) if digest(current) != digest(study) else None)
         result["state"] = lifecycle(study, decision, excluded, history, runs, marks, adopted)
     else:
         result["state"] = "empty"
@@ -246,16 +293,19 @@ def brief(root, code):
         warnings.append("采纳的冻结计划来自另一份代码，提交前须用 rsi.research --register 重新编译。")
     if result["state"] != "completed" and any(r["state"] == "completed" for r in runs):
         warnings.append("另有回传件尚未分析，先运行研究轮次读入，再决定提交。")
+    result["in_flight"] = in_flight(marks, history, runs, study and digest(study))
+    if result["in_flight"]:
+        warnings.append("另有已提交或已签收、尚无结果的研究（见 in_flight），核实前不提交新训练。")
     result["warnings"] = warnings
     # 首轮把仓库采纳的研究导出到工作区。已有文件是研究者的草案，不覆盖。
     if not state.get("pending") and study and not (root / "study.json").exists():
         save(root / "study.json", study)
     result["command"], result["command_notes"] = command(root, where, state, bodies, history, excluded,
-                                                         study, marks, result["code"]["source"])
+                                                         study, current, marks, result["code"]["source"])
     return result
 
 
-def command(root, where, state, bodies, history, excluded, study, marks, source):
+def command(root, where, state, bodies, history, excluded, study, current, marks, source):
     """给出下一次研究轮次的参数。记住的对照要重新核验适用性，不适用就丢掉并说明。"""
     out, n = root / "rounds", state["sequence"] + 1
     while (out / f"{n:04}").exists():
@@ -268,7 +318,7 @@ def command(root, where, state, bodies, history, excluded, study, marks, source)
     if not state.get("pending"):
         args += ["--study", str(root / "study.json")]
         notes.append("尚无研究记忆。--study 指向工作区草案，运行前核对它就是要研究的问题")
-    reference, extra = remembered(bodies, history, excluded, study, marks, source)
+    reference, extra = remembered(bodies, history, excluded, study, current, marks, source)
     if reference:
         args += ["--reference", reference]
     elif reference == "":
@@ -276,11 +326,13 @@ def command(root, where, state, bodies, history, excluded, study, marks, source)
     return args + extra, notes
 
 
-def remembered(bodies, history, excluded, study, marks, source):
+def remembered(bodies, history, excluded, study, current, marks, source):
     """返回（仍适用的工作对照, 其他交接参数）。空字符串表示需要对照但没有可继承的。"""
     # 取本题最近一次带参数的记录。中间记一页不带参数的进度，不应丢掉已作的选择。
+    # 研究轮次分析的是当前题目，跟踪的可能是由它提出的候选，两者的记录都算本题。
+    keys = {digest(doc) for doc in (study, current) if doc}
     extra = next((list(m["arguments"]) for m in reversed(marks)
-                  if study and m["study_sha256"] == digest(study) and m["arguments"]), [])
+                  if m["study_sha256"] in keys and m["arguments"]), [])
     chosen = []
     if "--reference" in extra:
         at = extra.index("--reference")
