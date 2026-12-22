@@ -188,7 +188,7 @@ def workload(plan):
                     node.body.pop(0)
         code[path.relative_to(root).as_posix()] = hashlib.sha256(ast.dump(tree).encode()).hexdigest()
     configs = [core.record_digest({k: v for k, v in r.items() if k != "name"}) for r in plan["pair"].values()]
-    if "nodes" in plan["classes"]:
+    if "nodes" in plan.get("classes", {}):
         # 同任务的下游配方可以一致，但必须由不同的已冻结上游提供快照。
         nodes = plan["classes"]["nodes"]
         configs = [core.record_digest([node["task"], plan["pair"][name], plan["pair"].get(node["parent"])])

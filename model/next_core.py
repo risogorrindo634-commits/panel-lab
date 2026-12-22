@@ -4,7 +4,7 @@ import torch
 from torch import nn
 
 from model.errors import ModelError
-from model.next_attention import Backbone, HEADS, INNER, QueryReadout, TaskHead
+from model.next_attention import Backbone, HEADS, QueryReadout, TaskHead
 from model.next_fields import D, FieldProjection, field_groups, quantile_stats, validate_stats
 from model.next_history import HistoryHeads
 
@@ -133,7 +133,7 @@ class NextBody(Backbone):
         p, s = self.periods, self.slots
         length = p*s if self.attention == "joint" else s+p
         entries = p*s*length
-        macs = p*s*(4*D*D + 3*D*INNER) + 2*D*entries
+        macs = p*s*(4*D*D + 3*D*self.layers[0].down.in_features) + 2*D*entries
         return dict(tokens_per_period=s, bridge_length=length, body_macs_per_user=len(self.layers)*macs,
                     score_bytes_per_layer=batch_size*HEADS*entries*4,
                     note="每层按实际构造的分数矩阵计。乘加不含分词、查询读出、归一化和反向。")

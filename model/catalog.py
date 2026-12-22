@@ -109,7 +109,7 @@ def registry():
     return AlgorithmRegistry((
         base, nxt,
         replace(base, name="focal_loss", objective="focal", routes=(("native-focal", "focal_loss"),)),
-        replace(nxt, name="next_huber", history="huber", matched_rate=False, routes=(("native-huber", "next_huber"),)),
+        replace(nxt, name="next_huber", recipient="next", history="huber", matched_rate=False, routes=(("native-huber", "next_huber"),)),
         replace(base, name="last_pool", pooling="last", routes=(("native-last", "last_pool"),)),
         replace(base, name="pwm_window", config_schema=Window, joint=True, routes=(),
                 fixed_finetune=(("initialization", "random"), ("objective", "bce"), ("optimizer", "adamw"),

@@ -39,7 +39,7 @@ def capabilities(spec):
             constraints["matched_rate"] = dict(axis="finetune.lr", source="pwm_next_joint",
                                                pairs=3, pretrain_unchanged=True)
         constraints["checkpoint"] = dict(
-            export="matched_pretrained", recipient_algorithm="next" if mandatory else spec.name, depth=1,
+            export="matched_pretrained", recipient_algorithm=spec.recipient or spec.name, depth=1,
             groups=["mix", "body"], same=["model", "seed", "anchor", "features", "train_users",
                                          "validation_users", "fitted"],
             source_cutoff_lte_recipient=True, signed_parent_required=True,
@@ -66,9 +66,11 @@ def capabilities(spec):
                              legacy="launcher.history_training.profiles" if nxt else "rsi.plan.validate"))
 
 
-def inspect(payload, task):
+def inspect(payload, task, periods=None):
     recipe = parse_recipe(payload, path=None, tasks=(task,))
     settings = recipe.settings or legacy(recipe.model, recipe.train)
+    if periods is not None:
+        settings.spec.check_history(settings, periods)
     effective = settings.effective()
     if settings.legacy:
         effective.update(model=recipe.model.to_json(), train=recipe.train.to_json())
@@ -110,6 +112,7 @@ def preview(payload, task, overlay=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--resolve-json", help="03 §5.1：独立编排器传入的原生候选数组，仅展开配置")
+    parser.add_argument("--periods", type=int)
     parser.add_argument("--project-window", action="store_true", help="只读预检已登记的窗口算法执行字段")
     parser.add_argument("--recipe", type=Path)
     parser.add_argument("--task")
@@ -125,7 +128,7 @@ def main():
             arms = json.loads(args.resolve_json, object_pairs_hook=_unique_fields)
             if not isinstance(arms, list) or not arms or not all(isinstance(a, dict) and "algorithm" in a for a in arms):
                 raise ConfigError("03 §5.1：缺少原生算法声明")
-            result = dict(effective=[inspect(a, args.task) for a in arms], execution_authorized=False)
+            result = dict(effective=[inspect(a, args.task, args.periods) for a in arms], execution_authorized=False)
             if args.project_window:
                 result["projected"] = [project_window(a, args.task) for a in arms]
         elif args.project_window:

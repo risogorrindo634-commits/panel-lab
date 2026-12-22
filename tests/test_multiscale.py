@@ -61,3 +61,12 @@ def test_causal_and_masked(backbone):
     assert result.terms["mean"][1] > 0 and torch.isfinite(result.loss)
     assert net.pretext.value.horizon_embed.grad[1].abs().sum() > 0
     assert all(p.grad is None or torch.isfinite(p.grad).all() for p in net.parameters())
+
+
+def test_scaled_body():
+    cfg = dict(RECIPE, pretrain=dict(RECIPE["pretrain"], horizon=2))
+    full = Pipeline.resolve(parse_recipe(cfg, path=None)).build(PLAN, "test")
+    small = dict(cfg, model=dict(cfg["model"], layers=3, ffn_width=384))
+    reduced = Pipeline.resolve(parse_recipe(small, path=None)).build(PLAN, "test")
+    assert len(reduced.body.layers) == 3 and reduced.body.layers[0].down.in_features == 384
+    assert reduced.body.cost(2)["body_macs_per_user"] < full.body.cost(2)["body_macs_per_user"]/2

@@ -1,6 +1,6 @@
 """负责人指定的独立开发分支。00§5.3、03§1.1、§4.2：训练内迁移验收。
 
-使用同一设备账本、签发和独占调度。只分发一个首窗、一个种子，不产生判定请求。
+使用同一设备账本、签发和独占调度。只分发一个首窗，旧配方单种子，新计划逐种子配对，不产生判定请求。
 """
 from pathlib import Path
 
@@ -117,7 +117,7 @@ def _recipe(code):
 
 
 def proposal(code, scope, budget=None):
-    """04§4：先核验既有研究身份。保留对照定义，本轮只验快照复用，不声称做了对照实验。"""
+    """04§4：先核验既有研究身份。旧版只验复用，新版从冻结声明派生匹配对照。"""
     require(training_scope.public(scope) and scope["transfer"] == training_scope.TRANSFER
             and "inputs_sha256" in scope, "00§5.3：缺少冻结的迁移范围")
     original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k != "transfer"})
@@ -292,11 +292,20 @@ def publish(ctx, book):
         log = verify(ctx, job, done[key])
         require(dispatch._message(ctx, "settled-" + key) == log, "03§4：缺迁移结算签名")
         rows.append(dict(task=log["task"], role=log["role"], receipt=digest(log), hours=log["card_hours"]))
+        if "nodes" in book["proposal"]["classes"]:
+            from launcher.research_plan import measurements
+            if job["role"] == "train":
+                rows[-1].update(measurements(ctx, job, log, book["proposal"]))
+            else:
+                rows[-1].update(arm=job["arm"], parent=job["model"])
+            rows[-1]["job"] = key
     require(abs(math.fsum(r["hours"] for r in rows) - book["round_hours"]) < 1e-8
             and abs(book["hours"] - ctx.budget["prior_card_hours"] - book["round_hours"]) < 1e-8,
             "03§4：训练及推理费用未全部入账")
     packet = dict(graph=graph["graph_sha256"], rows=rows, trials=trials, predictions=trials, queries=0,
                   card_hours=book["round_hours"], promoted=False, registrable=False)
+    if "nodes" in book["proposal"]["classes"]:
+        packet["study_sha256"] = book["proposal"]["goal"]["study_sha256"]
     item = dict(graph=graph["graph_sha256"], proposal=book["proposal"], feedback=digest(packet),
                 own_trials=trials, own_hours=book["round_hours"], trials=book["trials"],
                 hours=book["hours"], queries=book["queries"])

@@ -36,9 +36,8 @@ def check_capabilities(rows):
         parsed = parse_recipe(recipe, path=None, tasks=(task,))
         settings = parsed.settings
         spec = settings.spec
-        low, high = spec.periods
+        spec.check_history(settings, 12)
         if (not settings.staged or not spec.checkpoint_family or spec.inputs != "numeric"
-                or not (low <= 12 and (high is None or high >= 12))
                 or encode(settings.effective()) != encode(recipe)):
             raise ValueError("03 §5：算法未声明同窗快照能力或生效配置漂移")
 
@@ -51,6 +50,8 @@ def preflight(ctx, box):
     if "nodes" not in plan["classes"]:
         return
     rows = [[v["task"], research.placeholder(plan["pair"][k])] for k, v in plan["classes"]["nodes"].items()]
+    study = plan["classes"]["study"]
+    rows.extend([study["data"]["tasks"][0], recipe] for recipe in research.search_recipes(study))
     # 仅传不可执行的规范 JSON。避免把模型、研究者的 Python 或其依赖导入签名进程。
     entry = ("import json,sys; sys.path.insert(0,sys.argv[1]); "
              "from launcher.research_plan import check_capabilities; check_capabilities(json.loads(sys.argv[2]))")
@@ -82,3 +83,43 @@ def jobs(plan, context, hashes, tasks):
                     parents[name] = result[-1]["fingerprint"]
     require(len(result) == 2*plan["goal"]["resources"]["trials"], "03 §4：训练次数与任务图不符")
     return result
+
+
+def measurements(ctx, job, log, plan):
+    """03 §1.1、04 §4。仅投影已验签的末轮报告，不向研究端交付预测、用户或权重。"""
+    from rsi.schema import digest, file_hash, read, require
+    from rsi.recorded import bounded
+
+    root = ctx.paths["state"]/"outputs"/job["fingerprint"]
+    path = root/"train_report.json"
+    require(file_hash(path) == log["artifacts"][path.name], "03 §1.1：训练报告漂移")
+    report = read(path)
+    expected = plan["pair"][job["arm"]]
+    if job["model"]:
+        parent = ctx.paths["state"]/"outputs"/job["model"]/"access_log.json"
+        expected = dict(expected, checkpoint=dict(expected["checkpoint"], source_sha256=file_hash(parent)))
+    pre = report.get("pretraining")
+    ft = expected["finetune"]
+    metrics = report["metrics"]
+    last = report["epochs"][-1]
+    require(digest(report["pipeline"]["effective"]) == digest(expected)
+            and digest(report["pipeline"]["recipe"]) == digest(expected)
+            and report["seed"] == job["seed"] and report["task"] == job["task_order"][0]
+            and report["val_split"]["fraction"] == ft["val_fraction"]
+            and len(report["epochs"]) == last["epoch"] == ft["epochs"]
+            and all(metrics[k] == last[k] for k in ("val_auc", "val_ap", "n_train", "n_val"))
+            and bool(pre) == expected["pretrain"]["enabled"]
+            and (not pre or (len(pre["epochs"]) == expected["pretrain"]["epochs"]
+                             and pre["cutoff"] == plan["goal"]["train_ends"][0])),
+            "04 §4：执行阶段、时点、末轮或生效配方偏离预登记")
+    n = metrics["n_train"]
+    return dict(device=ctx.npu, seed=job["seed"], arm=job["arm"], anchor=plan["goal"]["train_ends"][0],
+                validation=report["val_split"]["sha256"],
+                population=report.get("supervised_subset", report["anchors"][0])["sha256"],
+                val_auc=bounded(metrics["val_auc"]), val_ap=bounded(metrics["val_ap"]),
+                behavior=pre.get("holdout") if pre else None,
+                parameters=report["model"]["n_params"], peak_bytes=report["memory"]["peak_bytes"],
+                users=n, steps=sum(e["updates"] for e in pre["epochs"]) if pre else 0,
+                supervised_steps=((n+ft["batch_size"]-1)//ft["batch_size"])*ft["epochs"],
+                seconds=report["timing"]["train_loop_seconds"],
+                slots=report["memory"]["pwm"]["tokens_per_period"])

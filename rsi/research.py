@@ -100,17 +100,22 @@ def compile_plan(code, doc):
     source = guard.code_digest(code)
     for task in doc["data"]["tasks"]:
         arms = [placeholder(pair[k]) for k, v in nodes.items() if v["task"] == task]
-        require(canonical(native.resolve(code, task, arms, source=source)) == canonical(arms),
+        require(canonical(native.resolve(code, task, arms, source=source, periods=doc['data']['history'])) == canonical(arms),
                 "03 §5.1：需冻结所有生效字段，禁止隐式默认值或无效参数")
+    axes = search_recipes(doc)
+    require(canonical(native.resolve(code, doc["data"]["tasks"][0], axes, source=source, periods=doc['data']['history'])) == canonical(axes)
+            and guard.code_digest(code) == source, "03 §5.1：搜索空间或代码版本不符")
+    frozen = dict(schema=VERSION, source=source, study=doc, study_sha256=digest(doc))
+    return dict(frozen=frozen, pair=pair, nodes=nodes, registrable=False, execution_authorized=False)
+
+
+def search_recipes(doc):
     base = doc["recipe"]
     axes = []
     for key, values in doc["search"].items():
         section, field = key.split(".")
         axes.extend(overlay.merge(base, {section: {field: v}}) for v in values[1:])
-    require(canonical(native.resolve(code, doc["data"]["tasks"][0], axes, source=source)) == canonical(axes)
-            and guard.code_digest(code) == source, "03 §5.1：搜索空间或代码版本不符")
-    frozen = dict(schema=VERSION, source=source, study=doc, study_sha256=digest(doc))
-    return dict(frozen=frozen, pair=pair, nodes=nodes, registrable=False, execution_authorized=False)
+    return axes
 
 
 def main():

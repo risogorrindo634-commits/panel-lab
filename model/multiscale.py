@@ -10,6 +10,7 @@ from model.config import ConfigError
 @dataclass(frozen=True)
 class StateModel(Next):
     layers: int = rule(6, 1, 6)
+    ffn_width: int = rule(704, 64, 2048)
     context: int = rule(0, 0, 64)
 
 
@@ -47,11 +48,16 @@ def build(ctx, layout, cfg):
             return last_valid(hidden[:, :, -1], valid)[:, None]
 
     net = build_next(ctx, layout, cfg)
-    pre = ctx.settings.pretrain
     net.body.layers = net.body.layers[:ctx.settings.model.layers]
-    context = ctx.settings.model.context or layout.columns.n_periods
-    if context > layout.columns.n_periods or (pre and pre.horizon >= context):
-        raise ConfigError("01 §9：状态预测视野越过训练历史")
+    validate_history(ctx.settings, layout.columns.n_periods)
+    width = ctx.settings.model.ffn_width
+    if width != net.body.layers[0].down.in_features:
+        # 读出与历史头消耗的随机数不同。固定独立流，预训练和随机对照共享起点。
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(torch.initial_seed())
+            for layer in net.body.layers:
+                layer.gate_value = nn.Linear(D, 2*width, bias=False)
+                layer.down = nn.Linear(width, D, bias=False)
     strategy = ctx.settings.finetune.strategy
     if strategy != "full":
         # 历史头在监督对照中不存在。独立随机流让线性探针与其随机主干对照同起点。
@@ -80,6 +86,12 @@ def describe(cfg):
                 mask_probability=cfg.mask_ratio, weights={"V1": 1., "mean": .5 if cfg.horizon > 1 else 0., "C": .5})
 
 
+def validate_history(settings, periods):
+    context = settings.model.context or periods
+    if context > periods or (settings.pretrain and settings.pretrain.horizon >= context):
+        raise ConfigError("01 §9：状态预测视野越过训练历史")
+
+
 def validate(model, pre, ft):
     if model.context and pre and pre.horizon >= model.context:
         raise ConfigError("01 §9：视野须小于可见上下文")
@@ -91,11 +103,11 @@ def validate(model, pre, ft):
 
 def multiscale(base):
     return replace(base, name="multiscale", routes=(), matched_rate=False,
-                   config_schema=StateModel, transform=visible, pretrain_schema=Scales, finetune_schema=Readout, factory=build,
+                   validate_history=validate_history, config_schema=StateModel, transform=visible, pretrain_schema=Scales, finetune_schema=Readout, factory=build,
                    pretrain_step=step, behavior_probe=evaluate, totals=totals, pretrain_report=describe, validate=validate,
                    fixed_finetune=(("history_aux", 0.),), periods=(2, 64),
                    search_axes=("pretrain.horizon", "pretrain.objective", "model.tokenizer",
-                                "model.backbone", "model.context", "model.layers", "pretrain.mask_ratio", "finetune.lr"))
+                                "model.backbone", "model.context", "model.layers", "model.ffn_width", "pretrain.mask_ratio", "finetune.lr"))
 
 
 def evaluate(model, batch, ctx):

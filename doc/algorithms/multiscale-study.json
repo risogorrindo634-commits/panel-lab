@@ -55,6 +55,7 @@
       "column_chunks": 2,
       "mode": "matched",
       "layers": 6,
+      "ffn_width": 704,
       "context": 0
     },
     "pretrain": {
@@ -126,6 +127,7 @@
       0,
       8
     ],
+    "model.ffn_width": [704, 384],
     "model.layers": [
       6,
       3
