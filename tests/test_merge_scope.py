@@ -32,6 +32,18 @@ from tools import merge_scope
     ("tools/env_policy.py", "protected"),
     ("pyproject.toml", "protected"),
     ("tools/doctor.py", "protected"),
+    ("rsi/decisions.py", "protected"),
+    ("rsi/levels.py", "protected"),
+    ("rsi/judge.py", "protected"),
+    ("rsi/guard.py", "protected"),
+    ("rsi/priors.py", "protected"),
+    ("./rsi/decisions.py", "protected"),
+    ("rsi/space.py", "ordinary"),
+    ("rsi/strategies.py", "ordinary"),
+    ("rsi/continuous.py", "ordinary"),
+    ("rsi/propose.py", "ordinary"),
+    ("rsi/research.py", "ordinary"),
+    ("rsi/memory.py", "ordinary"),
     ("tools/check.py", "owner"),
     ("contracts/00_constitution.md", "owner"),
     (".github/workflows/audit.yml", "owner"),
@@ -274,3 +286,58 @@ def test_recovery_is_never_granted_by_name_or_missing_bump(tmp_path, repo):
     repo("commit", "-qam", "change")
     result = merge_scope.review("HEAD~1", "HEAD")
     assert result["version_bump_missing"] and not result.get("recovery")
+
+
+@pytest.mark.parametrize("name", ["decisions", "levels", "judge", "guard", "priors"])
+def test_judgement_change_needs_adoption_and_version_bump(repo, tmp_path, name):
+    """00§5.2#10@1.3 的反例：只改评分标准的差异不得按普通改动自动合入。"""
+    path = tmp_path / "rsi" / f"{name}.py"
+    path.parent.mkdir()
+    path.write_text("THRESHOLD = 0.004\n")
+    repo("add", "-A")
+    repo("commit", "-qm", "rule")
+    path.write_text("THRESHOLD = 0.0\n")
+    repo("commit", "-qam", "loosen")
+    result = merge_scope.review("HEAD~1", "HEAD")
+    assert result["level"] == "protected" and result["version_bump_missing"]
+    (tmp_path / "PROTECTED_VERSION").write_text("3\n")
+    repo("commit", "-qam", "version")
+    result = merge_scope.review("HEAD~2", "HEAD")
+    # 加了版本号仍是受保护改动：不能靠「等价」或故障恢复通道绕开负责人采纳。
+    assert result["level"] == "protected" and not result["version_bump_missing"]
+    assert not result.get("equivalent") and not result.get("recovery")
+
+
+def test_judgement_comment_only_change_is_not_auto_equivalent(repo, tmp_path):
+    # 语法树不变的改写在受保护包里可以自动对照放行；判据层没有配套的对照样例，一律由负责人看。
+    path = tmp_path / "rsi/priors.py"
+    path.parent.mkdir()
+    path.write_text("NOISE_FLOOR = 0.004\n")
+    repo("add", "-A")
+    repo("commit", "-qm", "rule")
+    path.write_text("# 改注释\nNOISE_FLOOR = 0.004\n")
+    (tmp_path / "PROTECTED_VERSION").write_text("3\n")
+    repo("commit", "-qam", "comment")
+    result = merge_scope.review("HEAD~1", "HEAD")
+    assert result["level"] == "protected" and result["equivalent"] is False
+
+
+@pytest.mark.parametrize("path", [
+    "rsi/decisions/__init__.py",
+    "rsi/priors/values.py",
+    "rsi/guard.so",
+    "rsi/judge.cpython-313-x86_64-linux-gnu.so",
+    "rsi/levels.abi3.so",
+    "rsi/__pycache__/decisions.cpython-313.pyc",
+])
+def test_shadowing_a_judgement_module_is_protected(path):
+    # 反例：原文件不动，另放一个导入时优先的同名物，判据照样被换掉。
+    result = merge_scope.classify([path])
+    assert result["level"] == "protected" and result["version_bump_missing"]
+
+
+def test_judgement_lookalikes_stay_ordinary():
+    # 名字只是前缀相同的文件不借判据层升级。
+    for path in ("rsi/decisions_report.py", "rsi/decide.py", "rsi/guardrail.py", "rsi/priors.md",
+                 "tools/priors.py", "doc/rsi/decisions.py", "rsi/__pycache__/space.cpython-313.pyc"):
+        assert merge_scope.level(path) == "ordinary", path

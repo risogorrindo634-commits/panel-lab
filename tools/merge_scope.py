@@ -3,7 +3,7 @@
     python3 -m tools.merge_scope --base <基线> --head <候选>
     python3 -m tools.merge_scope --files <路径> ...
 
-仅凭路径不能证明等价。受保护包改动须将 PROTECTED_VERSION 恰好加一。
+仅凭路径不能证明等价。受保护包和判据层的改动须将 PROTECTED_VERSION 恰好加一。
 equivalent 与 recovery 只描述受保护部分。自动合入仍要求只读同输入对照和完整验收通过。
 """
 
@@ -32,9 +32,15 @@ LEVELS = ("ordinary", "protected", "owner")
 
 #: 只由研究负责人合入的路径。目录以 / 结尾，其余按完整路径比较。
 OWNER_PATHS: tuple[str, ...] = ("contracts/", ".github/", "tools/merge_scope.py", "AGENTS.md", "tools/check.py")
-#: 受保护包之外、同样按受保护改动处理的路径：版本号、发布链和白名单（00§5.2#2@1.3、03§2）。
+#: 判据层：配对判据、分级条件、逐期判定绑定、发布状态核验和阈值常量。提议方可以改自己的解题方法，
+#: 不能自行改自己的评分标准（00§5.2#10@1.3：削弱评测标准的改动，自动闸门一律不放行）。提案层
+#: （space、strategies、continuous、propose、research、memory）仍是普通级。
+JUDGEMENT_PATHS: tuple[str, ...] = ("rsi/decisions.py", "rsi/levels.py", "rsi/judge.py",
+                                    "rsi/guard.py", "rsi/priors.py")
+#: 受保护包之外、同样按受保护改动处理的路径：版本号、发布链、白名单和判据层（00§5.2#2@1.3、03§2）。
 PROTECTED_EXTRA: tuple[str, ...] = ("PROTECTED_VERSION", "tools/publish.py", "tools/bundle.py", "tools/offline.py",
-                                    "tools/env_policy.py", "tools/doctor.py", "pyproject.toml", "tools/mandate.py")
+                                    "tools/env_policy.py", "tools/doctor.py", "pyproject.toml", "tools/mandate.py",
+                                    *JUDGEMENT_PATHS)
 VERSION_FILE = "PROTECTED_VERSION"
 
 
@@ -42,11 +48,27 @@ def _match(path: str, patterns: tuple[str, ...]) -> bool:
     return any(path.startswith(p) if p.endswith("/") else path == p for p in patterns)
 
 
+def judgement(path: str) -> bool:
+    """00§5.2#10@1.3：这条路径是否决定判据层实际执行的代码。
+
+    只锁 .py 不够：导入时同名包目录、编译扩展和随提交带入的字节码都能盖过原文件，
+    原文件一个字不改，判据就换掉了。
+    """
+    path = path.removeprefix("./")
+    for name in JUDGEMENT_PATHS:
+        folder, stem = name.removesuffix(".py").rsplit("/", 1)
+        if (path == name or path.startswith(f"{folder}/{stem}/")
+                or path.startswith(f"{folder}/{stem}.") and path.endswith((".so", ".pyd", ".pyc"))
+                or path.startswith(f"{folder}/__pycache__/{stem}.")):
+            return True
+    return False
+
+
 def level(path: str) -> str:
     path = path.removeprefix("./")
     if _match(path, OWNER_PATHS):
         return "owner"
-    if path.split("/", 1)[0] in PROTECTED_DIRS or _match(path, PROTECTED_EXTRA):
+    if path.split("/", 1)[0] in PROTECTED_DIRS or _match(path, PROTECTED_EXTRA) or judgement(path):
         return "protected"
     return "ordinary"
 
@@ -74,8 +96,9 @@ def classify(paths: list[str], versions: tuple[str | None, str | None] | None = 
     files = {p: level(p) for p in sorted(set(paths))}
     overall = max(files.values(), key=LEVELS.index)
     # 00§5.2#2@1.3：改了受保护包就要在同一提交内加版本号，PROTECTED_SHA256SUMS 才对得上号。
+    # 判据层同样要求加号：每次改评分标准都留下一个可追溯的版本。它不在那份清单里。
     protected = {p.removeprefix("./") for p, v in files.items() if v == "protected"}
-    touched = bool(protected.difference(PROTECTED_EXTRA))
+    touched = bool(protected.difference(PROTECTED_EXTRA)) or any(map(judgement, protected))
     missing = touched and (VERSION_FILE not in protected
                            or versions is not None and not bumped(*versions))
     return dict(level=overall, files=files, version_bump_missing=missing)
