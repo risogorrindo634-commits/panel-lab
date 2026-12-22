@@ -146,7 +146,9 @@ def discover(code, study, tried, *, diagnostic=False):
     if diagnostic:
         axes = sorted(axes, key=lambda k: not k.startswith("pretrain."))
     for axis in axes:
-        if axis in study["search"] or axis in tried:
+        # 04 §4。已有目标轴也可能新增机制。诊断时只试未登记的邻值，原假设仍受转向约束。
+        revisit = diagnostic and axis == "pretrain.objective"
+        if (axis in study["search"] and not revisit) or axis in tried:
             continue
         section, field = axis.split(".")
         info = entry["parameters"][section][field]
@@ -159,7 +161,7 @@ def discover(code, study, tried, *, diagnostic=False):
             if info["type"] == "int":
                 options = list(map(int, options))
         for value in options:
-            if old == value:
+            if old == value or value in study["search"].get(axis, ()):
                 continue
             candidate = overlay.merge(base, {section: {field: value}})
             try:
@@ -204,9 +206,12 @@ def extend(code, study, tried, limit=2, history=(), *, diagnostic=False):
         if prod(map(len, enlarged.values())) <= 4096:
             axes = enlarged
     for key, values in discover(code, study, tried, diagnostic=diagnostic):
-        if len(axes) - len(study["search"]) >= limit or prod(map(len, axes.values())) * len(values) > 4096:
+        if len(axes) - len(study["search"]) >= limit:
             break
-        axes[key] = values
+        prior = axes.get(key, [])
+        expanded = values + [v for v in prior if v not in values]
+        if len(expanded) <= 32 and prod(map(len, dict(axes, **{key: expanded}).values())) <= 4096:
+            axes[key] = expanded
     draft = dict(study, search=axes)
     if study["schema"] == research.V2:
         draft = research.register(draft, study["variants"])
@@ -256,7 +261,20 @@ def diagnosis(record):
     if record["primary"]["action"] == "pivot":
         # 04 §4。微调学习率的反例不能代替预训练表征的证据。两档各自匹配随机初始化，
         # 所有任务均值都落后才提出诊断；不把同源任务当成独立显著性证据。
-        if record["study"]["factor"] != "finetune.lr" or record["missing"] or record["unmatched"]:
+        if record["missing"] or record["unmatched"]:
+            return None
+        if record["study"]["factor"] == "model.backbone" and metric == "val_auc":
+            # 同一任务在结构对照中逐种子变好，但对随机组的 AP 下降，不能归因为稳定迁移。
+            if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (main, init)):
+                return None
+            stable = {f["task"] for f in main if f[metric]["direction"] == "positive"}
+            gap = [f["task"] for f in init if f["task"] in stable and f["val_ap"]["mean"] < 0]
+            if gap:
+                return dict(evidence=record["evidence"], reason="transfer_ap_gap",
+                            initialization_loss=[f["task"] for f in init if f[metric]["mean"] < 0],
+                            probe_conflict=[], negative_interaction=[], ap_gap=gap,
+                            question="结构改善排序但迁移精度下降，检验多期变化幅度监督")
+        if record["study"]["factor"] != "finetune.lr":
             return None
         for factor in ("initialization", "control_initialization"):
             paired = [f for f in rows if f["factor"] == factor]

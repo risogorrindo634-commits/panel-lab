@@ -81,6 +81,11 @@ def history_totals():
 
 
 def summary(cfg):
+    if cfg.objective == "window":
+        from model.next_history import WINDOW_WEIGHT
+        return dict(objective=cfg.objective, mask_probability=cfg.mask_ratio, sigma=.75,
+                    window="two_period_rank_excursions", window_weight=WINDOW_WEIGHT,
+                    weights={"V1": 1., "V2": .5, "C": .5})
     if cfg.objective == "change":
         from model.next_history import CHANGE_WEIGHT
         return dict(objective=cfg.objective, mask_probability=cfg.mask_ratio, sigma=.75,
