@@ -9,13 +9,14 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from doc.algorithms.portable import exercise
+from experiments.algorithms.portable import exercise
 from model.columns import ColumnPlan
 from model.config import parse_recipe
 from model.pipeline import Pipeline
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "doc/algorithms"
+SCRIPTS = ROOT / "experiments/algorithms"
 
 
 def compare(expected, result, fixture):
@@ -41,7 +42,7 @@ def test_external_trainer(tmp_path):
     (core / "__init__.py").touch()
     for name in manifest["portable_modules"]:
         shutil.copy(ROOT / "model" / (name+".py"), core)
-    shutil.copy(DOC / fixture["script"], tmp_path)
+    shutil.copy(SCRIPTS / fixture["script"], tmp_path)
     code = """import sys, os, runpy
 sys.path.insert(0, os.getcwd())
 runpy.run_module("portable", run_name="__main__")
@@ -74,7 +75,7 @@ def test_multiscale_external(tmp_path):
     (package/"__init__.py").touch()
     for name in manifest["portable_modules"] + ["multiscale_core"]:
         shutil.copy(ROOT/"model"/(name+".py"), package)
-    shutil.copy(DOC/"portable.py", tmp_path)
+    shutil.copy(SCRIPTS/"portable.py", tmp_path)
     program = """import sys,os,runpy
 sys.path.insert(0,os.getcwd())
 runpy.run_module("portable",run_name="__main__")

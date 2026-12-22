@@ -5,7 +5,7 @@ import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：双通道检查需要张量运算")
 
-from doc.pwm.bridge_probe import _check
+from experiments.pwm.bridge_probe import _check
 from model.config import ConfigError, ModelConfig
 from model.errors import ModelError
 from model.net import load_weights, save_model
@@ -99,9 +99,9 @@ def test_memory_rejects_invalid_paths(bad):
 
 def test_memory_proposal_order_and_receipts(monkeypatch):
     from pathlib import Path
-    from doc.pwm import pilot
-    from doc.pwm.bridge_probe import probe
-    from doc.pwm.bridge_review import review
+    from experiments.pwm import pilot
+    from experiments.pwm.bridge_probe import probe
+    from experiments.pwm.bridge_review import review
     from launcher import device_pool, pwm_training
     from rsi import pwm_pilot, schema
 

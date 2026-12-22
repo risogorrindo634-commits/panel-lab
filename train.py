@@ -24,6 +24,7 @@ import sys
 import time
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Sequence
 
 import numpy as np
@@ -220,18 +221,8 @@ def _epoch_rows(history, primary):
     return rows
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    if args.device_cache_mib < 0:
-        raise TrainError("03 §4.1：--device-cache-mib 必须为非负整数")
-    started = time.perf_counter()
-    cpu_started = time.process_time()
-
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-
-    ledger = UsageLedger(allow_unsafe_read=args.unsafe_read)
-
+def _register(args, ledger):
+    """第一步：登记面板并核对任务名（03 §1）。"""
     # 1. 登记面板。只有登记过的面板才读得到（03 §1：只从显式传入的参数读取）。
     panels: list[tuple[PanelMeta, Path]] = []
     for path in args.panel:
@@ -246,30 +237,31 @@ def main(argv: list[str] | None = None) -> int:
                 f"面板 {meta.panel_id}（{path}）没有任务 {args.task!r}；"
                 f" 有的是 {sorted(meta.tasks)}"
             )
-    payload = recipe_payload(args.recipe)
-    if "estimator" in payload:
-        from gbdt.control import Control, train_control
+    return panels, pretrain
 
-        control = Control.parse(payload)
-        control.check_request(args, panels)
-        _check_anchors([m for m, _ in panels], args.task, control.joint)
-        validated = _validate_panels(panels, ledger)
-        readers, features, anchors, val, _, population = _supervised(
-            args, panels, ledger, validated, control, shuffle=False,
-        )
-        return train_control(
-            args, control, readers, features, val, ledger, anchors, population, validated,
-            contract=TARGET_CONTRACT_SET, started=started,
-        )
 
-    # 03 §2、04 §2：两个后端的线程运行库须在各自的子进程中加载。
-    import torch
-    from model.adapter import check_training, columns, routing_summary
-    from model.joint import AnchorBatches
-    from model.loop import CachedBatches, peak_memory, seed_everything
-    from model.net import load_init, save_model
+def _train_trees(args, panels, ledger, payload, started):
+    """04 §2：树对照走独立后端，不加载 torch。"""
+    from gbdt.control import Control, train_control
+
+    control = Control.parse(payload)
+    control.check_request(args, panels)
+    _check_anchors([m for m, _ in panels], args.task, control.joint)
+    validated = _validate_panels(panels, ledger)
+    readers, features, anchors, val, _, population = _supervised(
+        args, panels, ledger, validated, control, shuffle=False,
+    )
+    return train_control(
+        args, control, readers, features, val, ledger, anchors, population, validated,
+        contract=TARGET_CONTRACT_SET, started=started,
+    )
+
+
+def _prepare(args, payload, panels, pretrain, ledger):
+    """第二步：解析配方，核对来源、设备与阶段约束，之后固定种子。不读任何标签。"""
+    from model.adapter import check_training
+    from model.loop import seed_everything
     from model.pipeline import Pipeline
-    from model.artifacts import artifact, initial_digest, check_parent
     if args.init is not None and (args.init / CONFIG_FILE).is_file() and "estimator" in model_payload(args.init):
         raise TrainError("04 §2：单网不得继承树对照，训练和推理须隔离树产物")
     validated = _validate_panels(panels + pretrain, ledger)
@@ -302,6 +294,19 @@ def main(argv: list[str] | None = None) -> int:
         raise TrainError("03 §1.1：共享快照要求经过核验的训练视图")
     if staged and ((args.init is not None and not from_checkpoint) or args.unsafe_read):
         raise TrainError("01 §8–9、03 §1：NEXT 同窗微调拒绝外部权重和非常规读取")
+    return SimpleNamespace(recipe=recipe, flow=flow, settings=settings, checkpoint=checkpoint,
+                           from_checkpoint=from_checkpoint, device=device, metas=metas, primary=primary,
+                           auxiliary=auxiliary, staged=staged, validated=validated)
+
+
+def _open_data(args, panels, ledger, run):
+    """第三步：经账本打开监督、归一化与验证读取器，并按需抽少样本、登记同窗历史流。"""
+    from model.joint import AnchorBatches
+    recipe = run.recipe
+    settings = run.settings
+    primary = run.primary
+    auxiliary = run.auxiliary
+    validated = run.validated
     readers, norm_readers, summaries, val_reader, unique_users, population = _supervised(
         args, panels, ledger, validated, recipe.train, auxiliary=auxiliary,
         column_chunks=recipe.model.column_chunks, ordinal=recipe.model.ordinal != "off",
@@ -330,7 +335,6 @@ def main(argv: list[str] | None = None) -> int:
     # 01 §8–9、03 §1。同窗同人，仅复用已登记训练窗的可见历史；从不外接预训练语料。
     # 不把带标签的批次去掉标签后充当预训练流。预训练单独登记 features 及截止期。
     history_reader = None
-    pretraining = None
     if settings.pretrain:
         history_reader = ledger.open_features(
             primary, "pretrain", user_filter=UserFilter(eligible=unique_users), seed=args.seed,
@@ -338,15 +342,41 @@ def main(argv: list[str] | None = None) -> int:
         )
         if history_reader.selected_users != unique_users or history_reader.selected_users & val_reader.selected_users:
             raise TrainError("01 §8：预训练人群和监督训练不一致或包含留出用户")
+    run.__dict__.update(readers=readers, norm_readers=norm_readers, summaries=summaries, val_reader=val_reader,
+                        unique_users=unique_users, population=population, train_reader=train_reader,
+                        subset=subset, history_reader=history_reader)
 
+
+def _fit_and_train(args, out, panels, ledger, run):
+    """第四步：建模、拟合归一化、按需继承或预训练，然后监督训练。临时数据随本函数清理。"""
+    import torch
+    from model.adapter import columns, routing_summary
+    from model.loop import CachedBatches, seed_everything
+    from model.net import load_init
+    from model.artifacts import initial_digest, check_parent
+    recipe = run.recipe
+    flow = run.flow
+    settings = run.settings
+    checkpoint = run.checkpoint
+    from_checkpoint = run.from_checkpoint
+    device = run.device
+    primary = run.primary
+    staged = run.staged
+    summaries = run.summaries
+    readers = run.readers
+    norm_readers = run.norm_readers
+    val_reader = run.val_reader
+    unique_users = run.unique_users
+    train_reader = run.train_reader
+    history_reader = run.history_reader
     plan = columns(primary, args.task, recipe.model)
     n_numeric = plan.n_numeric
     model = flow.build(plan, meta_fingerprint(primary))
     initial = initial_digest(model)
     transfer = dict(inherited=[], reinitialized=[], ignored=[])
-
     # 03 §1、§4.1：临时数据仅在本次训练期间、仅在 --out 所在文件系统内存在。
     cache_report = None
+    pretraining = None
     with ExitStack() as stack:
         # 03 §1、§4.2。区分读取准备、临时写入、拟合与正式训练，不能用任务在途时长代替设备忙时。
         stage_start = time.perf_counter()
@@ -432,7 +462,28 @@ def main(argv: list[str] | None = None) -> int:
         with torch.no_grad():
             routing = routing_summary(model, validation, device)
         del training, validation
+    run.__dict__.update(plan=plan, n_numeric=n_numeric, model=model, initial=initial, transfer=transfer,
+                        cache_report=cache_report, pretraining=pretraining, inherited_usage=inherited_usage,
+                        inherited_weights=inherited_weights, history=history, routing=routing,
+                        norm_batches=norm_batches, stage_start=stage_start, cpu_stage=cpu_stage,
+                        fit_start=fit_start, cpu_fit=cpu_fit, device_start=device_start, cpu_device=cpu_device,
+                        train_start=train_start, cpu_train=cpu_train, train_end=train_end, cpu_end=cpu_end)
 
+
+def _save_artifacts(args, out, panels, pretrain, run):
+    """第五步：写权重（safetensors）与 config.json。"""
+    from model.net import save_model
+    from model.artifacts import artifact
+    model = run.model
+    recipe = run.recipe
+    flow = run.flow
+    settings = run.settings
+    primary = run.primary
+    plan = run.plan
+    n_numeric = run.n_numeric
+    initial = run.initial
+    transfer = run.transfer
+    inherited_weights = run.inherited_weights
     # 6. 落产物：权重（safetensors，不用 pickle）、config.json、train_report.json。
     save_model(model, out)
     provenance = {
@@ -460,7 +511,44 @@ def main(argv: list[str] | None = None) -> int:
     (out / CONFIG_FILE).write_text(
         json.dumps(config_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+    return provenance, config_payload
 
+
+def _report(args, out, panels, pretrain, ledger, run, provenance, config_payload, started, cpu_started):
+    """第六步：组装并写出 train_report.json（03 §1）。"""
+    import torch
+    from model.loop import peak_memory
+    recipe = run.recipe
+    flow = run.flow
+    device = run.device
+    primary = run.primary
+    plan = run.plan
+    model = run.model
+    validated = run.validated
+    summaries = run.summaries
+    unique_users = run.unique_users
+    population = run.population
+    subset = run.subset
+    readers = run.readers
+    train_reader = run.train_reader
+    val_reader = run.val_reader
+    history = run.history
+    pretraining = run.pretraining
+    cache_report = run.cache_report
+    routing = run.routing
+    inherited_usage = run.inherited_usage
+    inherited_weights = run.inherited_weights
+    norm_batches = run.norm_batches
+    stage_start = run.stage_start
+    cpu_stage = run.cpu_stage
+    fit_start = run.fit_start
+    cpu_fit = run.cpu_fit
+    device_start = run.device_start
+    cpu_device = run.cpu_device
+    train_start = run.train_start
+    cpu_train = run.cpu_train
+    train_end = run.train_end
+    cpu_end = run.cpu_end
     last = history[-1]
     report: dict[str, Any] = {
         **provenance,
@@ -583,13 +671,35 @@ def main(argv: list[str] | None = None) -> int:
             "reads": [u.to_json() for u in ledger.unsafe_reads],
             "note": "开了 --unsafe-read，data_usage 不保证完整，这一次的结果不得用于晋级",
         }
-
     (out / TRAIN_REPORT_FILE).write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     if not args.quiet:
         auc = "—" if last.val_auc is None else f"{last.val_auc:.4f}"
         print(f"train: 完成，{len(history)} 个 epoch，验证 AUC {auc}，产物在 {out}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.device_cache_mib < 0:
+        raise TrainError("03 §4.1：--device-cache-mib 必须为非负整数")
+    started = time.perf_counter()
+    cpu_started = time.process_time()
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    ledger = UsageLedger(allow_unsafe_read=args.unsafe_read)
+
+    # 阶段顺序决定读取顺序与随机数消耗，调整前须重新对账同种子权重（03 §3）。
+    panels, pretrain = _register(args, ledger)
+    payload = recipe_payload(args.recipe)
+    if "estimator" in payload:
+        return _train_trees(args, panels, ledger, payload, started)
+    run = _prepare(args, payload, panels, pretrain, ledger)
+    _open_data(args, panels, ledger, run)
+    _fit_and_train(args, out, panels, ledger, run)
+    provenance, config_payload = _save_artifacts(args, out, panels, pretrain, run)
+    _report(args, out, panels, pretrain, ledger, run, provenance, config_payload, started, cpu_started)
     return 0
 
 

@@ -1,0 +1,286 @@
+// 07§3.5：公开页面的行为测试。先构建站点，再运行
+//   SITE=<构建输出目录> node --test tests/research_browser.cjs
+// 只绑定回环地址，只读构建产物。页面内部怎么拆分都不影响这里的断言，断言只看人能看到的东西。
+'use strict'
+const test=require('node:test'),assert=require('node:assert'),http=require('node:http'),fs=require('node:fs'),path=require('node:path')
+const {chromium}=require('playwright')
+
+const SITE=process.env.SITE
+const TYPES={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml'}
+// 固定时钟：「超过 2 小时未更新」这类提示随当前时间变化，不固定就没法复现。
+const NOW=new Date('2026-12-22T04:00:00Z')
+const NAV=['home','routes','process','research-health','benchmark','system-monitor']
+// 已经发出去过的深链接。删掉任何一条都会让别人收藏的地址失效。
+const LINKS=['home/list','method','models','models/failed','round','research-health/1','pwm','pwm/agenda','pwm/yambda',
+  'pwm/windows','pwm/window-study/y9','pwm/grouping','pwm/bridge','pwm/baseline-guide','routes/map',
+  'routes/predictability','process/timeline','process/lineage','process/decisions']
+const UNAVAILABLE='研究记录暂不可用'
+let server,browser,base
+
+test.before(async()=>{
+  assert.ok(SITE&&fs.existsSync(path.join(SITE,'index.html')),'请用 SITE 指向 tools.research_pages 的输出目录')
+  server=http.createServer((q,r)=>{
+    const name=q.url.split('?')[0]
+    const file=path.join(SITE,path.basename(name==='/'?'index.html':name))
+    if(!fs.existsSync(file)){r.writeHead(404);return r.end()}
+    r.writeHead(200,{'content-type':TYPES[path.extname(file)]||'application/octet-stream'})
+    fs.createReadStream(file).pipe(r)
+  })
+  await new Promise(done=>server.listen(0,'127.0.0.1',done))
+  base='http://127.0.0.1:'+server.address().port+'/'
+  browser=await chromium.launch()
+})
+test.after(async()=>{await browser?.close();server?.close()})
+
+// 打开站点。patch 用来在传输途中改掉某个文件，模拟坏数据或坏页面。
+async function open({hash='home',patch={},viewport={width:1280,height:900}}={}){
+  const context=await browser.newContext({viewport}),page=await context.newPage(),errors=[]
+  await page.clock.setFixedTime(NOW)
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
+  for(const [pattern,change] of Object.entries(patch))await page.route(pattern,async route=>{
+    const response=await route.fetch()
+    await route.fulfill({response,body:change(await response.text())})
+  })
+  await page.goto(base+'#'+hash)
+  await page.waitForFunction(()=>!document.querySelector('#paper .loading')||document.querySelector('#paper').innerText.includes('暂不可用'))
+  return {context,page,errors}
+}
+const settle=page=>page.evaluate(()=>new Promise(d=>requestAnimationFrame(()=>requestAnimationFrame(d))))
+async function visit(page,hash){
+  await page.evaluate(h=>{location.hash=h},hash)
+  await settle(page)
+  return page.evaluate(()=>({text:document.querySelector('#paper').innerText,title:document.title,
+    current:document.querySelector('nav a[aria-current]')?.getAttribute('data-page')??null}))
+}
+
+// 每个导航页和旧链接都能打开。返回发现的问题，供反例测试复用。
+async function inspect(options){
+  const {context,page,errors}=await open(options),problems=[]
+  try{
+    const home=await visit(page,'home')
+    for(const hash of [...NAV,...LINKS]){
+      const got=await visit(page,hash)
+      if(got.text.trim().length<40)problems.push(hash+'：内容为空')
+      if(got.text.includes(UNAVAILABLE))problems.push(hash+'：数据不可用')
+      // 未识别的地址会退回首页。旧链接退回首页就等于失效。
+      if(hash!=='home'&&!hash.startsWith('home/')&&got.text===home.text)problems.push(hash+'：退回了首页')
+      if(NAV.includes(hash)&&got.current!==hash)problems.push(hash+'：导航没有标出当前页')
+    }
+    problems.push(...errors.map(e=>'控制台报错：'+e))
+  }finally{await context.close()}
+  return problems
+}
+
+test('每个导航页和旧链接都能打开，控制台无报错',async()=>{
+  assert.deepStrictEqual(await inspect(),[])
+})
+
+test('反例：页面脚本被弄坏时检查必须失败',async()=>{
+  const broken=await inspect({patch:{'**/viewer.js*':text=>text.replace("route==='method'","route==='method-gone'")}})
+  assert.ok(broken.some(p=>p.startsWith('method：')),broken.join('\n'))
+})
+
+test('摘要不符时给出拒绝原因，不显示任何结论',async()=>{
+  const {context,page}=await open({patch:{'**/study-*.json':text=>text+' '}})
+  try{
+    const text=await page.locator('#paper').innerText()
+    assert.match(text,/研究记录暂不可用/)
+    assert.doesNotMatch(text,/AUC|通过|支持|排除/)
+    assert.match(await page.locator('#message').innerText(),/未能核对公开快照/)
+  }finally{await context.close()}
+})
+
+test('数据缺失时给出拒绝原因',async()=>{
+  const {context,page}=await open({patch:{'**/latest.json':()=>'{}'}})
+  try{assert.match(await page.locator('#paper').innerText(),/研究记录暂不可用/)}finally{await context.close()}
+})
+
+test('数据更新后当前页重画，滚动位置、展开项和草稿保留',async()=>{
+  let later=false
+  const patch={'**/latest.json':text=>{
+    if(!later)return text
+    const data=JSON.parse(text)
+    data.formal.date=new Date(Date.parse(data.formal.date)+60000).toISOString().replace('.000Z','+00:00')
+    return JSON.stringify(data)
+  }}
+  const {context,page,errors}=await open({hash:'research-health',patch})
+  try{
+    const draft=page.locator('#rh-brief')
+    await draft.waitFor({state:'attached'})
+    await draft.evaluate(el=>{let node=el;while((node=node.parentElement))if(node.tagName==='DETAILS')node.open=true})
+    await draft.fill('负责人还没整理完的笔记')
+    await page.evaluate(()=>scrollTo(0,600))
+    // 顶部提示条出现时浏览器会连带调整 scrollY。读者看到的是内容在屏幕上的位置，量它。
+    const look=()=>page.evaluate(()=>{
+      const all=[...document.querySelectorAll('#paper h1,#paper h2,#paper h3')].filter(e=>e.getClientRects().length)
+      const i=all.findIndex(e=>e.getBoundingClientRect().top>=0)
+      return {index:i,top:all[i]?.getBoundingClientRect().top,
+        open:[...document.querySelectorAll('#paper details')].map(d=>d.open)}
+    })
+    await page.evaluate(()=>{window.__old=document.querySelector('#paper').firstElementChild})
+    const before=await look()
+    later=true
+    await page.locator('#refresh').evaluate(el=>el.click())
+    await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('记录已更新'))
+    const after=await look()
+    assert.ok(await page.evaluate(()=>document.querySelector('#paper').firstElementChild!==window.__old),'数据变化后没有重画')
+    assert.strictEqual(after.index,before.index)
+    assert.ok(Math.abs(after.top-before.top)<=4,'内容位置移动了 '+(after.top-before.top)+' 像素')
+    assert.deepStrictEqual(after.open,before.open)
+    assert.strictEqual(await page.locator('#rh-brief').inputValue(),'负责人还没整理完的笔记')
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('手机宽度下各导航页没有横向滚动',async()=>{
+  const {context,page}=await open({viewport:{width:390,height:844}})
+  try{
+    for(const hash of NAV){
+      await visit(page,hash)
+      const extra=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)
+      assert.ok(extra<=1,hash+' 多出 '+extra+' 像素')
+    }
+  }finally{await context.close()}
+})
+
+test('键盘可以到达导航并切换页面',async()=>{
+  const {context,page}=await open()
+  try{
+    await page.focus('nav a[data-page="routes"]')
+    await page.keyboard.press('Enter')
+    await settle(page)
+    assert.strictEqual(await page.evaluate(()=>location.hash),'#routes')
+  }finally{await context.close()}
+})
+
+test('首页可用键盘切换轮次，右侧明细随之更新',async()=>{
+  const {context,page,errors}=await open()
+  try{
+    const button=page.locator('[data-home-round="3"]')
+    await button.focus()
+    await page.keyboard.press('Enter')
+    assert.match(await page.locator('#home-round h3').innerText(),/第 3 轮/)
+    assert.strictEqual(await button.getAttribute('aria-pressed'),'true')
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('手机宽度下首页的表格不裁切',async()=>{
+  const {context,page}=await open({viewport:{width:390,height:844}})
+  try{
+    const clipped=await page.evaluate(()=>[...document.querySelectorAll('#paper table')]
+      .filter(t=>t.getBoundingClientRect().right>document.documentElement.clientWidth+1).length)
+    assert.strictEqual(clipped,0)
+  }finally{await context.close()}
+})
+
+// 07§3.5：formal 单独变化时，首页的跨期判定和最好一期必须跟着变。
+test('只有跨期判定数据变化时首页也重画',async()=>{
+  let later=false
+  const patch={'**/latest.json':text=>{
+    if(!later)return text
+    const data=JSON.parse(text)
+    data.formal.date=new Date(Date.parse(data.formal.date)+60000).toISOString().replace('.000Z','+00:00')
+    for(const row of data.formal.evidence)if(row.factor!=='moe')Object.assign(row,{mean_d_auc:.0123,direction:'领先',verdict:'反例判定'})
+    return JSON.stringify(data)
+  }}
+  const {context,page,errors}=await open({patch})
+  try{
+    const stats=page.locator('.hm-stats')
+    assert.doesNotMatch(await stats.innerText(),/0\.0123/)
+    await page.locator('[data-home-round="3"]').focus()
+    later=true
+    await page.locator('#refresh').evaluate(el=>el.click())
+    await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('记录已更新'))
+    assert.match(await stats.innerText(),/\+0\.0123/)
+    const text=await page.locator('#paper').innerText()
+    assert.match(text,/反例判定/)
+    assert.doesNotMatch(text,/两期都与对照持平/)
+    assert.strictEqual(await page.evaluate(()=>document.activeElement.dataset.homeRound),'3')
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 把最新批次换成指定状态。页面函数是全局的，只替换取数，渲染走原代码。
+const stubWindow=(page,state)=>page.evaluate(({run,q,exclusion,date})=>{
+  window.__real??=window.sysItem
+  window.sysItem=key=>{
+    const item=window.__real(key)
+    // 页面按对象核对登记，不能复制 spec。字段有无本身会被核对，只在要排除时写入。
+    if(!key&&exclusion)item.spec.exclusion='cutoff_and_device'
+    return key?item:{...item,capacity:false,
+      run:{...item.run,stop:false,verified:false,date,...run},q:{settled:1,failed:0,reserved:0,started:0,queued:0,cost:0,...q}}
+  }
+},{run:{},q:{},exclusion:false,date:NOW.toISOString(),...state})
+
+test('首页当前实验的状态与窗口实验页同一口径',async()=>{
+  const {context,page,errors}=await open()
+  try{
+    const cases=[
+      [{q:{queued:2}},/状态\s*等待领取/],
+      [{q:{reserved:1,queued:2}},/状态\s*已预留/],
+      [{q:{started:1,reserved:1}},/状态\s*执行中/],
+      [{},/状态\s*核验中/],
+      [{run:{stop:true}},/状态\s*已停发，原因待核对/],
+      [{run:{stop:true},q:{started:1}},/状态\s*已停发 · 快照有在途记录，原因待核对/],
+      [{q:{started:1},date:new Date(NOW-3*3600e3).toISOString()},/状态\s*进度已过期/],
+      [{run:{verified:true},exclusion:true},/状态\s*不参与选优。时点待核，设备独占异常/],
+    ]
+    for(const [state,expected] of cases){
+      await stubWindow(page,state)
+      const got=await page.evaluate(()=>{
+        const box=document.createElement('div');box.innerHTML=homeCurrent();document.body.append(box)
+        const text=box.innerText,label=windowOutcome(sysItem())[1];box.remove()
+        return {text,label}
+      })
+      assert.match(got.text,expected)
+      assert.ok(got.text.includes(got.label),got.label+' 与首页状态不一致：'+got.text)
+    }
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('数据不变但快照过期时，首页当前实验随刷新改口',async()=>{
+  const {context,page,errors}=await open()
+  try{
+    await stubWindow(page,{q:{started:1}})
+    await page.locator('#refresh').evaluate(el=>el.click())
+    await page.waitForFunction(()=>/执行中/.test(document.querySelector('#home-current').innerText))
+    await page.clock.setFixedTime(new Date(+NOW+3*3600e3))
+    await page.locator('#refresh').evaluate(el=>el.click())
+    await page.waitForFunction(()=>/进度已过期/.test(document.querySelector('#home-current').innerText))
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('各轮 E 一致时画一条共用基线，不一致时改为同轮配对',async()=>{
+  const {context,page,errors}=await open()
+  try{
+    const look=()=>page.evaluate(()=>({
+      lines:[...document.querySelectorAll('.hm-plot .hm-eline')].map(p=>p.getAttribute('d')),
+      card:document.querySelector('.hm-card').innerText,stats:document.querySelector('.hm-stats').innerText,
+      rounds:homeRounds().filter(r=>r.arms).length}))
+    const same=await look()
+    assert.strictEqual(same.lines.length,1)
+    assert.match(same.lines[0],/^M0 .*H100$/)
+    // 反例：第二个有证据的轮次换一条低得多的 E。只有它追上了自己的 E，沿用第一轮基线会数错。
+    await page.evaluate(()=>{
+      const real=homeRounds
+      window.homeRounds=()=>{
+        const rounds=real(),r=rounds.filter(x=>x.arms)[1]
+        const main=r.arms.find(x=>x.arm===r.primary)
+        r.arms=r.arms.map(x=>x.arm==='joint_E'?{...x,delta:main.delta.map(v=>v-.001),gain:main.gain-.001}:x)
+        return rounds
+      }
+      render(true)
+    })
+    const mixed=await look()
+    assert.strictEqual(mixed.lines.length,mixed.rounds)
+    assert.ok(mixed.lines.every(d=>!d.endsWith('H100')),mixed.lines.join(' '))
+    assert.match(mixed.card,/基线不一致/)
+    assert.match(mixed.card,/1 轮均值追上同轮的主力单网 E/)
+    assert.match(mixed.stats,/各轮基线不一致/)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})

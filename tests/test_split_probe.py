@@ -6,7 +6,7 @@ import sys
 import numpy as np
 import pytest
 
-from doc.pwm import split_probe as probe
+from experiments.pwm import split_probe as probe
 
 
 @pytest.mark.parametrize("run", [1, 7, 83])

@@ -12,8 +12,8 @@ from time import perf_counter
 
 import torch
 
-from doc.pwm.next_config import Event, Options, Panel, Task, check
-from doc.pwm.next_full import Core, NextFull
+from experiments.pwm.next_config import Event, Options, Panel, Task, check
+from experiments.pwm.next_full import Core, NextFull
 from model.loop import resolve_device
 
 

@@ -34,7 +34,7 @@ python3 -B -m pytest -o addopts= -q tests/test_next_history.py tests/test_next_s
 python3 -B -m pytest -o addopts= -q tests/test_pwm_next_*.py tests/test_pwm_factored_state.py
 ```
 
-[适配探针](next_transfer_probe.py)只在独占的单张昇腾卡核对同等宽度与批量的人工输入。它记录预训练、解冻辅助和推理的耗时、显存峰值和分母，不更新参数。探针未计入真实优化器状态、数据暂存或整轮消耗，不能替代训练回执。旧执行服务拒绝预训练配方。受保护版本尚未支持并核验该设计时，只保留提案，不能将预训练次数写成零、跳过签发或直接向设备下发训练命令。
+[适配探针](../../experiments/pwm/next_transfer_probe.py)只在独占的单张昇腾卡核对同等宽度与批量的人工输入。它记录预训练、解冻辅助和推理的耗时、显存峰值和分母，不更新参数。探针未计入真实优化器状态、数据暂存或整轮消耗，不能替代训练回执。旧执行服务拒绝预训练配方。受保护版本尚未支持并核验该设计时，只保留提案，不能将预训练次数写成零、跳过签发或直接向设备下发训练命令。
 
 ## 执行服务适配与核查
 
@@ -42,7 +42,7 @@ python3 -B -m pytest -o addopts= -q tests/test_pwm_next_*.py tests/test_pwm_fact
 
 1. 安装、设备、金丝雀、签发、挂载、成本、停机和清账仍走原服务。两阶段在一次训练进程中连续运行，不接受额外路径、站外预训练或独立签发的第二次运行。既有总账研究身份仍由目标与 E、J 决定。精确配方、执行代码、输入和种子在批次身份中另行绑定。配置中必须明确非零预训练轮数。
 2. 服务只接受 NX、NI、NR 与 E、J、NJ 的匹配组合。校验单窗人群、读序、历史目标、非空更新、末轮指标和同种子重复性。回传的 `expected_steps` 只比较主任务的监督步数。预训练的批数、有效更新、损失分母和耗时在签名训练报告的 `pretraining.epochs` 独立核对。费用计入整次训练。预训练与微调的用数以整次进程可见的挂载为上限，阶段日志只作一致性核验。
-3. 命名对照使用 `rsi.window_controls --single-design next_full`，独立复核使用 `doc.pwm.bridge_review --next-full`，二者均要求已核实的单窗范围。未得到双树回传前不作挑战判定。容量测量不接纳两阶段批次。
+3. 命名对照使用 `rsi.window_controls --single-design next_full`，独立复核使用 `experiments.pwm.bridge_review --next-full`，二者均要求已核实的单窗范围。未得到双树回传前不作挑战判定。容量测量不接纳两阶段批次。
 4. 本地验证用 `python3 -B -m pytest -o addopts= -q tests/test_next_service.py tests/test_m9_public_windows.py tests/test_m9_window_controls.py`。包括人工视图上的两阶段报告、越界和缺失反例，以及不接触真实卡位的双机队列模拟。验证不等同于版本审计或真机验收。
 5. 需要回退时停止向新批次分发候选版本。保留所有在途任务、失败记录和累计用量。由维护者以新的受保护版本提交回退，不能覆盖正在执行的安装或回写旧账。
 

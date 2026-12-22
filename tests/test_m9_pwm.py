@@ -156,7 +156,7 @@ def test_supervised_pwm_cli_and_receipts(checkout, capsys, monkeypatch):
     # 03 §1：诊断只对人造中间层输入进行。网络预测入口或标签访问都必须不可达。
     from model.net import PanelNet
     from ledger.usage import UsageLedger
-    from doc.pwm import probe
+    from experiments.pwm import probe
 
     def forbidden(*args, **kwargs):
         pytest.fail("04 §4：中间层检查不能读标签或生成预测")
@@ -218,7 +218,7 @@ def test_probe_bounds_require_one_changed_column_per_pair():
     """04 §4：混入其他列会破坏这个不等式的前提。已知范数能检查上下界方向。"""
     from types import SimpleNamespace
     torch = pytest.importorskip("torch")
-    from doc.pwm.probe import _bounds
+    from experiments.pwm.probe import _bounds
 
     fake = SimpleNamespace(head=SimpleNamespace(weight=torch.tensor([[3., 4.]])),
                            skip=SimpleNamespace(weight=torch.tensor([[8., -3., 1., 0.]])),

@@ -34,7 +34,7 @@
 
 2026 年 12 月 19 日，代码 `192dbd1`。两台昇腾服务器各取七张独占卡验证上表七组，另一张卡做宽表验收。每卡只见一个设备，无网络和业务数据挂载。开发副本没有正式环境锁和发布清单，环境自检对应项提示警告。算子检查通过。合成宽表训练走仓库验收入口，与七组无标签检查分开。
 
-[检查脚本](bridge_probe.py)以种子 17 生成独立人工张量，72 行用于统计，512 行用于前向与反向。包含全缺席、隔期缺席、真实零值。比较单块与八块重算，各自关闭随机失活。两机输出最大绝对差 1.64×10⁻⁷，梯度最大绝对差 2.38×10⁻⁷。改动后六周没有改变前六周的状态，后六周对前缀的梯度均为零。表中历史响应指最后一周状态第一个分量对过去各周**输入组令牌**的梯度是否非零，绕开列卷积以单测主体。
+[检查脚本](../../experiments/pwm/bridge_probe.py)以种子 17 生成独立人工张量，72 行用于统计，512 行用于前向与反向。包含全缺席、隔期缺席、真实零值。比较单块与八块重算，各自关闭随机失活。两机输出最大绝对差 1.64×10⁻⁷，梯度最大绝对差 2.38×10⁻⁷。改动后六周没有改变前六周的状态，后六周对前缀的梯度均为零。表中历史响应指最后一周状态第一个分量对过去各周**输入组令牌**的梯度是否非零，绕开列卷积以单测主体。
 
 | 模型 | 前向加反向中位数，毫秒 | 前向吞吐，行/秒 | 最高张量显存，MiB | 历史响应 |
 | --- | ---: | ---: | ---: | --- |
@@ -51,8 +51,8 @@
 ## 复算与回看
 
 ```bash
-python3 -B -m doc.pwm.pilot --bridge --recipes "$PWD/recipes"
-python3 -B -m doc.pwm.pilot --initial --recipes "$PWD/recipes"
+python3 -B -m experiments.pwm.pilot --bridge --recipes "$PWD/recipes"
+python3 -B -m experiments.pwm.pilot --initial --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_bridge.py tests/test_pwm_pilot.py tests/test_m9_pwm_training.py
 ```
 
@@ -61,7 +61,7 @@ python3 -B -m pytest tests/test_pwm_bridge.py tests/test_pwm_pilot.py tests/test
 在服务验签、结算后，按顺序传入该计划的**全部**回传文件。示例适用于一次完成的批次。
 
 ```bash
-python3 -B -m doc.pwm.bridge_review --code "$PWD" --feedback "$INBOX/round-1.json"
+python3 -B -m experiments.pwm.bridge_review --code "$PWD" --feedback "$INBOX/round-1.json"
 ```
 
-[回看工具](bridge_review.py)检查提案与回传摘要、费用、参数量、人群、读序、步数及种子完整性。只对已有指标做逐种子减法和算术平均，不能验证签名、计算新的 AUC、调用测试评测、晋级或触发训练。记录冲突时保留原件供服务核对。
+[回看工具](../../experiments/pwm/bridge_review.py)检查提案与回传摘要、费用、参数量、人群、读序、步数及种子完整性。只对已有指标做逐种子减法和算术平均，不能验证签名、计算新的 AUC、调用测试评测、晋级或触发训练。记录冲突时保留原件供服务核对。

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from doc.pwm.bridge_review import review
+from experiments.pwm.bridge_review import review
 from launcher import campaign, core, dispatch, freeze, judge, pwm_training as pilot, round_jobs
 from panel_io.views import manifest, view_digest
 from rsi import pwm_pilot, schema

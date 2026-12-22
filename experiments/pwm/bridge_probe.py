@@ -10,7 +10,7 @@ import time
 import numpy as np
 import torch
 
-from doc.pwm.pilot import _geometry
+from experiments.pwm.pilot import _geometry
 from model.batch import TensorBatch
 from model.columns import return_indices
 from model.config import BOUNDARY_VIEWS, parse_recipe

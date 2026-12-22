@@ -47,9 +47,9 @@ FS 同时支持快慢互补且稳定超过 N，才沿用这个新结构。对 J 
 问题摘要为 `b981c181e68737ac98f9a5795a989b55cd44afe06e9e15ae2c48619140f1b5a6`，类别与配方摘要为 `654654ca091549fbfcdca883138e9a2c2d31dc3368ff990dbd3b06a5986a26b8`。本地入口仅复算提案、人工反例和经执行端验签的回传。
 
 ```bash
-python3 -B -m doc.pwm.pilot --memory --recipes "$PWD/recipes"
+python3 -B -m experiments.pwm.pilot --memory --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_memory.py tests/test_m9_device_pool.py tests/test_m9_intake.py
-python3 -B -m doc.pwm.bridge_review --memory --code "$PWD" --feedback "$INBOX/round-1.json"
+python3 -B -m experiments.pwm.bridge_review --memory --code "$PWD" --feedback "$INBOX/round-1.json"
 ```
 
 ## 开发检查

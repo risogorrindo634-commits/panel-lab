@@ -8,8 +8,8 @@ import time
 
 import torch
 
-from doc.pwm.next_attention import Backbone, D, HEADS, block_mask, factored_mask
-from doc.pwm.next_config import check
+from experiments.pwm.next_attention import Backbone, D, HEADS, block_mask, factored_mask
+from experiments.pwm.next_config import check
 
 
 @torch.inference_mode()

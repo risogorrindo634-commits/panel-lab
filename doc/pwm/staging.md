@@ -70,8 +70,8 @@
 | 乙 | 5、9、9、5 | 1.111636 | 0.803977 | 0.651735 | 0.653819 |
 
 ```bash
-python3 -B -m doc.pwm.stage_probe --out "$SCRATCH" --rows 1024 --workers 5 9 5 5 9
-python3 -B -m doc.pwm.stage_probe --out "$SCRATCH" --rows 1024 --workers 5 5 9 9 5
+python3 -B -m experiments.pwm.stage_probe --out "$SCRATCH" --rows 1024 --workers 5 9 5 5 9
+python3 -B -m experiments.pwm.stage_probe --out "$SCRATCH" --rows 1024 --workers 5 5 9 9 5
 python3 -B -m pytest tests/test_stage_training.py tests/test_m9_public_windows.py
 ```
 
@@ -100,7 +100,7 @@ python3 -B -m pytest tests/test_stage_training.py tests/test_m9_public_windows.p
 [第二十轮](yambda-20.md)的九项匹配对照中，特征暂存平均每项 1,393.5 秒。提高并发仍然需要逐行定位和写入。这里单独检验在目标位置连续时，把乱序行按目标位置排序、每 64 行合写一次能否减少等待。两种变化一起测量，不单独归因。只动人工探针。
 
 ```bash
-python3 -B -m doc.pwm.stage_probe --out "$SCRATCH" --windows 3 --workers 3 \
+python3 -B -m experiments.pwm.stage_probe --out "$SCRATCH" --windows 3 --workers 3 \
   --rows 1024 --width 16656 --block-rows 1 64 1 64 64 1 64 1 1 64
 ```
 
@@ -135,7 +135,7 @@ python3 -B -m doc.pwm.stage_probe --out "$SCRATCH" --windows 3 --workers 3 \
 ```bash
 for length in 32 1 512
 do
-  python3 -m doc.pwm.split_probe --out "$TMPDIR" --run "$length" --sizes 1 64 1 64 64 1 64 1 1 64
+  python3 -m experiments.pwm.split_probe --out "$TMPDIR" --run "$length" --sizes 1 64 1 64 64 1 64 1 1 64
 done
 python3 -m pytest tests/test_split_probe.py tests/test_stage_training.py
 ```

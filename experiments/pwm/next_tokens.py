@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import torch
 
-from doc.pwm.next_config import Options, Panel, check, groups_for
+from experiments.pwm.next_config import Options, Panel, check, groups_for
 from model.next_fields import (
     D, K, FIELD, PERIODS, FieldProjection, embedding, quantile_stats, ramps, validate_stats,
 )

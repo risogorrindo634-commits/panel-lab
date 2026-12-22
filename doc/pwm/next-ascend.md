@@ -58,11 +58,11 @@
 仅在独占、已验证的目标设备上运行。单卡不满足条件时停止。下列命令展示入口，第一行可替换成表内其他分支。最后两行的输入可选 `narrow`、`wide`、`batch` 和 `long`，依次对应第二批的四种形状。多设备调度通过部署侧隔离，命令不承担分配设备或签发任务的职责。
 
 ```bash
-python3 -B -m doc.pwm.bridge_probe --recipes recipes --rhythm --arm pwm_local_scaled
-python3 -B -m doc.pwm.next_device_probe --periods 12
-python3 -B -m doc.pwm.next_device_probe --periods 64
-python3 -B -m doc.pwm.next_path_probe --case batch --attention joint
-python3 -B -m doc.pwm.next_path_probe --case batch --attention factored
+python3 -B -m experiments.pwm.bridge_probe --recipes recipes --rhythm --arm pwm_local_scaled
+python3 -B -m experiments.pwm.next_device_probe --periods 12
+python3 -B -m experiments.pwm.next_device_probe --periods 64
+python3 -B -m experiments.pwm.next_path_probe --case batch --attention joint
+python3 -B -m experiments.pwm.next_path_probe --case batch --attention factored
 ```
 
 NEXT 算子检查脚本 SHA-256 为 `491f39c914f3b3d8f5f048270e1af6f6586e0e0254b1bac4eab669211424fb9d`。第二批完整路径脚本 SHA-256 为 `bc1dfad1931c8c056f33a078ada1949dfcef460963e6b4136795a4215342ed1b`。仅使用合成输入的技术测量不写入公开数据集的训练矩阵。

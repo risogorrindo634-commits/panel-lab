@@ -51,9 +51,9 @@ Yambda 5B 的 `drop_50`，五个训练窗截止在 11、13、15、17、19 周。
 问题摘要 `3b640847cbdd50f8ff627f7b46f85feb27868e54b62f8b95e35b3c45b73f114b`，类别和配方摘要 `dfd6e0872b17e0b365d1ac5507e77bd7f9c47c7563f496e2b3c3408e8012c784`。只复算提案、人工反例和既有反馈。
 
 ```bash
-python3 -B -m doc.pwm.pilot --refine --recipes "$PWD/recipes"
+python3 -B -m experiments.pwm.pilot --refine --recipes "$PWD/recipes"
 python3 -B -m pytest tests/test_pwm_refine.py tests/test_m9_device_pool.py tests/test_m9_intake.py
-python3 -B -m doc.pwm.bridge_review --refine --code "$PWD" --feedback "$INBOX/round-1.json"
+python3 -B -m experiments.pwm.bridge_review --refine --code "$PWD" --feedback "$INBOX/round-1.json"
 ```
 
 ## 开发检查

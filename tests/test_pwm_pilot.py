@@ -6,7 +6,7 @@ import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：离线形状检查使用模型的真实构造器")
 
-from doc.pwm import pilot
+from experiments.pwm import pilot
 from rsi import pwm_pilot, schema
 
 

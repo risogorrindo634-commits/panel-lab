@@ -6,11 +6,11 @@ import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：NEXT 验证需要张量运算")
 
-from doc.pwm import pilot
-from doc.pwm.bridge_probe import _batch, _check, _reference_inputs
-from doc.pwm.bridge_review import review
-from doc.pwm.next_config import Options, Panel, Task
-from doc.pwm.next_full import Core, NextFull
+from experiments.pwm import pilot
+from experiments.pwm.bridge_probe import _batch, _check, _reference_inputs
+from experiments.pwm.bridge_review import review
+from experiments.pwm.next_config import Options, Panel, Task
+from experiments.pwm.next_full import Core, NextFull
 from launcher import device_pool, pwm_training
 from model.columns import ColumnPlan
 from model.config import ConfigError, ModelConfig, parse_recipe

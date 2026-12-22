@@ -6,9 +6,9 @@ import pytest
 
 torch = pytest.importorskip("torch", reason="03 §2：等待读出需要张量运算")
 
-from doc.pwm import pilot
-from doc.pwm.bridge_probe import _cadence_batch, _check, probe
-from doc.pwm.bridge_review import _paired, _paired_decision, review
+from experiments.pwm import pilot
+from experiments.pwm.bridge_probe import _cadence_batch, _check, probe
+from experiments.pwm.bridge_review import _paired, _paired_decision, review
 from launcher import device_pool, pwm_training
 from model.activity import Activity
 from model.columns import return_indices

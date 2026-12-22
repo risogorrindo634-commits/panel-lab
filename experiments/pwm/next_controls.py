@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 import time
 
-from doc.pwm.next_config import Options, check
-from doc.pwm.next_smoke import smoke
+from experiments.pwm.next_config import Options, check
+from experiments.pwm.next_smoke import smoke
 
 
 # 改初始化只能与同样关闭辅助项的配方比较，不能把两个因素合并归因。

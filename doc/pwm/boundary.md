@@ -45,10 +45,10 @@ Yambda 5B 连续九窗，锚点第 11–19 周，每窗十二周。按同一用�
 ## 核对入口
 
 ```bash
-python3 -m doc.pwm.pilot --recipes recipes --boundary
+python3 -m experiments.pwm.pilot --recipes recipes --boundary
 python3 -m pytest tests/test_pwm_boundary.py tests/test_m9_public_windows.py tests/test_m9_device_pool.py
-python3 -m doc.pwm.bridge_probe --recipes recipes --arm pwm_boundary_half_step --boundary
-python3 -m doc.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --boundary
+python3 -m experiments.pwm.bridge_probe --recipes recipes --arm pwm_boundary_half_step --boundary
+python3 -m experiments.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --boundary
 ```
 
 前两条只做提案复算和人工样本验收。第三条在可用的独占设备上检查人工数据的因果、分块、边界、梯度与耗时，不更新权重。末条只核对已由执行服务返回的完整证据。

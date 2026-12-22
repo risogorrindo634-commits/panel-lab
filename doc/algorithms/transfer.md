@@ -4,11 +4,11 @@
 
 ## 独立复算
 
-[机器清单](next.json) 给出核心文件、输入、拟合状态、阶段配置和容差。[外部训练器](portable.py) 使用自定义 ExternalBatch、独立优化循环与内存权重重载。[固定向量](golden.json) 保留关键张量切片、所有有效位和坐标、损失及输出。在仓库根目录运行以下命令。
+[机器清单](next.json) 给出核心文件、输入、拟合状态、阶段配置和容差。[外部训练器](../../experiments/algorithms/portable.py) 使用自定义 ExternalBatch、独立优化循环与内存权重重载。[固定向量](golden.json) 保留关键张量切片、所有有效位和坐标、损失及输出。在仓库根目录运行以下命令。
 
 ```bash
 python3 -m pytest tests/test_algorithm_portable.py
-python3 -m doc.algorithms.portable
+python3 -m experiments.algorithms.portable
 ```
 
 第一条将清单里的七个模块复制到临时空包，以隔离解释器启动。它验证没有导入面板、训练运行层、账本、评测器和调度器，先比较固定向量，再比较平台实际算法。外部框架只需在可导入目录下新建带空 __init__.py 的 model 包，按清单复制相应 .py，放置 portable.py 和 golden.json。保留包名或同步调整相对引用。外部路径不执行脚本中仅用于平台对照的 flow 分支。

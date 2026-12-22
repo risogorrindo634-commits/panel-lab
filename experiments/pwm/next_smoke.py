@@ -9,10 +9,10 @@ from pathlib import Path
 
 import torch
 
-from doc.pwm.next_attention import RMSNorm
-from doc.pwm.next_config import Event, Options, Panel, Task, check
-from doc.pwm.next_full import Core, NextFull
-from doc.pwm.next_io import load, save
+from experiments.pwm.next_attention import RMSNorm
+from experiments.pwm.next_config import Event, Options, Panel, Task, check
+from experiments.pwm.next_full import Core, NextFull
+from experiments.pwm.next_io import load, save
 
 
 PANEL = Panel(("a__x", "b__x", "a__y", "c", "b__y"),

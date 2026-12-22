@@ -119,5 +119,5 @@
 
 ```bash
 python3 -m rsi.pwm_report --code-root "$CODE" --base "$BASE"
-python3 -m doc.pwm.probe --code-root "$CODE" --base "$BASE"
+python3 -m experiments.pwm.probe --code-root "$CODE" --base "$BASE"
 ```

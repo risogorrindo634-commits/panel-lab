@@ -81,6 +81,16 @@ python3 -m tools.research_pages --source doc/research --study "$PUBLIC"/study-*.
 
 `SCRATCH` 是另外准备的空目录。用本地 HTTP 服务预览 `OUTPUT` 时只绑定本机回环地址。远程部署须使用 HTTPS，浏览器通过 Web Crypto 核对摘录后再展示。页面无第三方脚本、远程字体或分析服务。
 
+## 页面行为测试
+
+改页面脚本或样式后，先按上一节构建出 `OUTPUT`，再运行：
+
+```bash
+SITE="$OUTPUT" node --test tests/research_browser.cjs
+```
+
+它检查每个导航页和旧链接能打开、控制台无报错、数据更新后阅读位置和草稿保留、摘要不符时给出拒绝原因、手机宽度没有横向滚动。断言只看页面上能看到的东西，页面内部如何拆分不影响它。
+
 ## 第二轮研究与执行
 
 沿“研究路线 → 用户状态演化模型 → 第二轮”进入 [配对图](https://risogorrindo634-commits.github.io/panel-lab/#pwm/bridge)。五个问题分别展示一对状态模型和会削弱假设的观察。深链接保留选中的问题。配方、比较方向及双机人工张量检查对应[提案版本](https://github.com/risogorrindo634-commits/panel-lab/blob/f95fbb65559ea8869b545e4b4c1c3d203399a8bd/doc/pwm/bridge.md)。

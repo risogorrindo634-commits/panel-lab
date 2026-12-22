@@ -5,10 +5,10 @@ import pytest
 import torch
 
 from model import next_attention as attn
-from doc.pwm.next_config import Options
-from doc.pwm.next_full import Core, NextFull
-from doc.pwm.next_io import load, save
-from doc.pwm.next_smoke import PANEL
+from experiments.pwm.next_config import Options
+from experiments.pwm.next_full import Core, NextFull
+from experiments.pwm.next_io import load, save
+from experiments.pwm.next_smoke import PANEL
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -140,7 +140,7 @@ def test_sft_and_reload_bind_attention(tmp_path):
 
 
 def test_probe_counts_only_scores_and_rejects_unsupported_shapes():
-    from doc.pwm.next_attention_probe import compare
+    from experiments.pwm.next_attention_probe import compare
 
     result = compare(4, 5, 1)
     assert result["synthetic"] and not result["training"] and not result["registrable"]

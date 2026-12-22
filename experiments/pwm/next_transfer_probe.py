@@ -8,8 +8,8 @@ import time
 
 import torch
 
-from doc.pwm.bridge_probe import _batch
-from doc.pwm.pilot import _geometry
+from experiments.pwm.bridge_probe import _batch
+from experiments.pwm.pilot import _geometry
 from model.batch import TensorBatch
 from model.config import parse_recipe
 from model.loop import peak_memory, resolve_device, seed_everything

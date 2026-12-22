@@ -264,7 +264,7 @@ def _sample_report(job, goal):
 
 
 def test_synthetic_two_host_queue_closes_without_extra_budget_or_queries(nodes, tmp_path, monkeypatch):
-    from doc.pwm.bridge_review import review
+    from experiments.pwm.bridge_review import review
 
     cpu = nodes[0]
     root = tmp_path.resolve()/"device"/"joint"

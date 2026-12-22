@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Literal, Mapping, Sequence
 
 from evaluator.premise import DataUse, PremiseFailure, RunDir, View, check_cutoffs
-from launcher.core import ACCESS_LOG, RUNS_DIR, LaunchError, read_key, verify_access_log
+from panel_io.receipts import ACCESS_LOG, RUNS_DIR, LaunchError, read_key, verify_access_log
 from panel_io.meta import PanelMeta
 
 Side = Literal["candidate", "reference"]

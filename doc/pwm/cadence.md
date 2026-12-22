@@ -45,11 +45,11 @@ RW 在新增读出里保留所属周和同周内各日有效数量的多重集�
 ## 核验
 
 ```bash
-python3 -m doc.pwm.pilot --recipes recipes --cadence
-python3 -m doc.pwm.pilot --recipes recipes --rhythm
+python3 -m experiments.pwm.pilot --recipes recipes --cadence
+python3 -m experiments.pwm.pilot --recipes recipes --rhythm
 python3 -m pytest tests/test_pwm_cadence.py tests/test_pwm_rhythm.py tests/test_m9_device_pool.py
-python3 -m doc.pwm.bridge_probe --recipes recipes --arm pwm_return_both --cadence
-python3 -m doc.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --cadence
+python3 -m experiments.pwm.bridge_probe --recipes recipes --arm pwm_return_both --cadence
+python3 -m experiments.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --cadence
 ```
 
 前两条只建模并核对公开提案。第四条仅在独占且已验收的单卡上测人工张量，激活零初始化的投影检查反例。最后一条只读已验签回传生成建议，不能签发、晋级或改变运行中的模型。

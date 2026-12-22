@@ -30,11 +30,11 @@ QG 与 QM 使用相同的归一化、键和值投影、四个头、查询初值�
 ## 如何复核
 
 ```bash
-python3 -m doc.pwm.pilot --recipes recipes --query
-python3 -m doc.pwm.pilot --recipes recipes --analog
+python3 -m experiments.pwm.pilot --recipes recipes --query
+python3 -m experiments.pwm.pilot --recipes recipes --analog
 python3 -m pytest tests/test_pwm_query.py tests/test_m9_public_windows.py tests/test_m9_device_pool.py
-python3 -m doc.pwm.bridge_probe --recipes recipes --arm pwm_query_groups --query
-python3 -m doc.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --query
+python3 -m experiments.pwm.bridge_probe --recipes recipes --arm pwm_query_groups --query
+python3 -m experiments.pwm.bridge_review --code . --feedback "$FEEDBACK" --training-scope "$SCOPE" --query
 ```
 
 前两条分别复算本提案和已有的片段对照。第三条含人工反例和模拟调度。第四条使用独占昇腾设备、人工张量和不更新参数的算子检查。最后一条只处理服务核验过的整批回传和冻结范围。这些检查不能替代真实开发结果。
