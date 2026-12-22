@@ -135,6 +135,7 @@ def analyze(event):
                           **(proof or {}), phase=phase, scope=digest(doc["data"]), anchor=anchor,
                           training=row.get("training"), population=row["population"], validation=row["validation"],
                           parent=origin["job"] if parent else None, receipt=row["receipt"],
+                          pretrain_job=origin["job"] if phase != "random" else None,
                           pretrain_seconds=row.get("pretrain_seconds"), finetune_seconds=row.get("finetune_seconds"),
                           signals=origin.get("signals"), model=pair[arm]["model"], label_fraction=ft.get("label_fraction", 1.),
                           history=doc["data"]["history"], tokens_per_user=row["slots"]*doc["data"]["history"],
@@ -175,32 +176,47 @@ def analyze(event):
                              differences=overlay.differences(pair[right]["finetune"], pair[left]["finetune"]),
                              signs=memory.paired_signs(table,left,right,seeds), behavior_pairs=relation, **changes))
     keep = [f["comparison"] for f in findings if f["val_auc"]["direction"] == f["val_ap"]["direction"] == "positive"]
-    return dict(schema="research-observation-v1", study=doc, evidence=digest(packet), scale=scale,
+    # 04 §4。主假设只看预登记消融。初始化或局部任务有收益仍单列复验。
+    metric = doc["feedback"]["metric"]
+    directions = {f["task"]: f[metric]["direction"] for f in findings if f["factor"] == doc["factor"]}
+    supported = all(directions[t] == "positive" for t in doc["data"]["tasks"])
+    primary = dict(factor=doc["factor"], metric=metric, directions=directions, supported=supported)
+    return dict(primary=primary, schema="research-observation-v1", study=doc, evidence=digest(packet), scale=scale,
                 provenance=proof, missing=[dict(arm=k[0],seed=k[1],signals=v) for k,v in missing.items()],
                 unmatched=unmatched,
                 tier=levels.completion(doc,trains,rows,not missing and not unmatched) if proof else None,
                 findings=findings, retain_for_retest=keep, hours=packet["card_hours"],
                 confounders=["初始化和额外计算同时变化", "训练内留出不证明时间外迁移"],
-                next_test=doc["feedback"]["follow_up" if keep else "reject"],
+                next_test=doc["feedback"]["follow_up" if supported else "reject"],
                 status="open", registrable=False, promoted=False)
 
 
+def window_scope(data):
+    """04 §4。只允许平移物理窗口，标签发布相对时延也要一致。"""
+    return dict({k: v for k, v in data.items() if k not in ("anchors", "available_at")},
+                delay=data["available_at"][0] - data["anchors"][0])
+
+
 def across_windows(history):
-    """同一配方、消融、任务、数据定义和种子才能跨窗汇总，保留最差窗口和证据。"""
+    """逐窗列明各自输入和来源，只作跨期诊断，不合并为同批种子。"""
     groups = defaultdict(dict)
     for record in history:
-        doc = record["study"]
-        data = doc["data"]
-        scope = {k:v for k,v in data.items() if k not in ("anchors","available_at")}
+        doc, proof = record["study"], record["provenance"]
+        if not proof:
+            continue
+        scope = window_scope(doc["data"])
+        metric = doc["feedback"]["metric"]
         for f in record["findings"]:
             if not f["attributable"]:
                 continue
-            key = digest([record["provenance"], scope, doc["recipe"], doc["ablation"], doc["seeds"],
-                          doc.get("variants"), f["task"], f["factor"], f["comparison"]])
+            key = digest([proof["source"], proof["env"], scope, doc["recipe"], doc["ablation"],
+                          doc["seeds"], doc.get("matching"), doc.get("variants"), metric,
+                          f["task"], f["factor"], f["comparison"]])
             windows = groups[key]
-            anchor, = data["anchors"]
+            anchor, = doc["data"]["anchors"]
             require(anchor not in windows, "04 §4：重复的同窗实验不可追加计票")
             windows[anchor] = dict(task=f["task"], factor=f["factor"], evidence=record["evidence"],
-                                   mean=f["val_auc"]["mean"])
+                                   provenance=proof, comparison=f["comparison"], metric=metric,
+                                   mean=f[metric]["mean"])
     return [dict(windows=[dict(anchor=k, **v) for k,v in sorted(g.items())],
                  stability=effects([g[k]["mean"] for k in sorted(g)])) for g in groups.values()]
