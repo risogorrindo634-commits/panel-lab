@@ -153,3 +153,24 @@ test('键盘可以到达导航并切换页面',async()=>{
     assert.strictEqual(await page.evaluate(()=>location.hash),'#routes')
   }finally{await context.close()}
 })
+
+test('首页可用键盘切换轮次，右侧明细随之更新',async()=>{
+  const {context,page,errors}=await open()
+  try{
+    const button=page.locator('[data-home-round="3"]')
+    await button.focus()
+    await page.keyboard.press('Enter')
+    assert.match(await page.locator('#home-round h3').innerText(),/第 3 轮/)
+    assert.strictEqual(await button.getAttribute('aria-pressed'),'true')
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('手机宽度下首页的表格不裁切',async()=>{
+  const {context,page}=await open({viewport:{width:390,height:844}})
+  try{
+    const clipped=await page.evaluate(()=>[...document.querySelectorAll('#paper table')]
+      .filter(t=>t.getBoundingClientRect().right>document.documentElement.clientWidth+1).length)
+    assert.strictEqual(clipped,0)
+  }finally{await context.close()}
+})
