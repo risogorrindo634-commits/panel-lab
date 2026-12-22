@@ -167,7 +167,8 @@ def batches(archives, receipts, decisions=()):
                 record = experience.load(plain(child))
                 require(row.setdefault("study_sha256", digest(record["study"])) == digest(record["study"]),
                         "03 §1.1：签收与实际研究不符")
-                row.update(returned=True, evidence=record["evidence"])
+                # 04 §4：进展只读，供排优先级用。目标达成仍按 02 §6 的正式判定。
+                row.update(returned=True, evidence=record["evidence"], goals=record["goals"])
             if phase == "stopped":
                 handoff._input(child, "research-stopped.json")
                 row["state"] = "stopped"
