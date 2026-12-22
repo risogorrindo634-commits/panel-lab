@@ -13,8 +13,13 @@ def restore(memory, archive, folders, journal):
             entry = read(plain(path))
             fields(entry, "body sha256")
             body = entry["body"]
-            fields(body, "receipts events notes archives previous sequence decision pending")
+            fields(body, "receipts events notes archives previous sequence decision pending"
+                   + (" offer" if "offer" in body else ""))
             expected = body["decision"]["recipient"] or body["decision"]["parent"]
+            if "offer" in body:
+                require((digest(body["offer"]) if body["offer"] else None) == body["decision"]["recipient"],
+                        "04 §4：待签收候选变化")
+                expected = body["decision"]["parent"]
             require(path.name == f"{n:08}.json" and entry["sha256"] == digest(body)
                     and digest(body["pending"]) == expected and body["previous"] == state["previous"] and body["sequence"] == n,
                     "04 §4：研究处置链损坏或缺页")
@@ -44,6 +49,9 @@ def restore(memory, archive, folders, journal):
         old = state["events"]
         require(isinstance(events, list) and events[:len(old)] == old, "04 §4：研究处置记录不得回退或改写")
         state["events"] = events
+    # 兼容旧页。仅在精确匹配的独立回传出现后才能将待签收草案当成已执行研究。
+    if state.get("offer") and any(digest(r["study"]) == digest(state["offer"]) for r in history.values()):
+        state["pending"] = state["offer"]
     return state, list(history.values())
 
 
@@ -78,16 +86,21 @@ def recall(study, history, usable, excluded, source):
     return rows
 
 
-def finish(result, state, memory, out, choice=None):
+def finish(result, state, memory, out, choice=None, *, code=guard.SOURCE):
     """先固化候选，再提交追加记录。交接只接受本次通过预检的候选。"""
     study = result["plan"]["frozen"]["study"]
     parent = digest(study)
     usable = result["usable"]
     history = [r for r in result["feedback"] if r["evidence"] in usable]
+    inherited = result.get("inherited")
+    if inherited:
+        history.extend(r for r in result["feedback"] if r["evidence"] == inherited)
     matches = [r for r in history if digest(r["study"]) == parent]
     action = strategies.disposition(study, history)
     options = result["candidates"]
-    if not matches:
+    if result.get("blocked"):
+        status = result["blocked"]
+    elif not matches:
         status = "await_feedback"
     elif action in ("stop", "hold"):
         status = action
@@ -106,12 +119,18 @@ def finish(result, state, memory, out, choice=None):
                   recipient=selected["study_sha256"] if selected else None,
                   source=result["plan"]["frozen"]["source"], scope=study["data"], seeds=study["seeds"],
                   registrable=False, execution_authorized=False, promoted=False)
+    if inherited:
+        record["inherited"] = inherited
     if selected:
         # 单独目录保存下一题，绝不替换运行中或已安装的计划。
-        plan = research.compile_plan(guard.SOURCE, selected["proposal"])
+        plan = research.compile_plan(code, selected["proposal"])
         require(plan["frozen"]["study_sha256"] == record["recipient"]
                 and plan["frozen"]["source"] == record["source"], "00 §5：交接期间实现或候选变化")
         record["frozen_sha256"] = digest(plan["frozen"])
+        if "station" in result:
+            record["delivery"] = "await_acceptance" if selected["installed"] else "await_adoption"
+            record["workload"] = selected["workload"]
+            save(out/"next"/("research_"+record["recipient"]+".json"), plan["frozen"])
         save(out/"next"/"study.json", selected["proposal"])
         save(out/"next"/"next_transfer.json", plan["frozen"])
         save(out/"next"/"matrix.json", plan)
@@ -122,6 +141,6 @@ def finish(result, state, memory, out, choice=None):
     save(out/"context.json", result)
     if memory:
         body = dict(state, sequence=state["sequence"]+1, decision=record,
-                    pending=selected["proposal"] if selected else study)
+                    pending=study, offer=selected["proposal"] if selected else None)
         save(memory/f'{body["sequence"]:08}.json', dict(body=body, sha256=digest(body)))
     save(out/"handoff.json", record)

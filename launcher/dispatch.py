@@ -142,6 +142,10 @@ def _close(ctx):
 
 
 def _tick(ctx, book, commit):
+    # 03 §4.2。派单后进程中断时，在收账覆盖首个预留之前恢复签收。
+    if book["pending"] and not book["done"] and "source" in book["proposal"].get("classes", {}):
+        from launcher import research_link
+        research_link.acknowledge(ctx, book)
     _collect(ctx, book)
     if not book["stop"]:
         current(ctx.pin, ctx.permit["authorization_sha256"])
@@ -174,9 +178,13 @@ def _tick(ctx, book, commit):
             name = "grant-" + r["ticket"]
             if not (ctx.paths["state"] / (name+".json")).exists():
                 service._signed(ctx, name, dict(reservation=r, pair=book["proposal"]["pair"]))
+        if book["pending"] and not book["done"] and "source" in book["proposal"].get("classes", {}):
+            from launcher import research_link
+            research_link.acknowledge(ctx, book)
 
 
 def _schedule(ctx):
+    from launcher import research_link
     delay = policy.loops()["coordinator"]
     policy.queue()
     with campaign.ledger(ctx, single=True) as (book, commit):
@@ -188,10 +196,12 @@ def _schedule(ctx):
             except (Exception, SystemExit) as exc:
                 book["stop"] = getattr(exc, "code", "INFRA_ERROR")
                 commit()
+                research_link.stopped(ctx, book)
                 raise
             # 已启动的其他任务仍须收齐结算。未知状态不得自动恢复额度。
             if book["stop"] and (not book["pending"] or book["stop"] == "unsettled"):
                 # 失败保留原状态。已完成的核账只给部署端结转，不触发模型分支。
+                research_link.stopped(ctx, book)
                 status = campaign._status(book)
                 incident = _incident(ctx, book)
                 if incident is not None:

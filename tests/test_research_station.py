@@ -1,0 +1,247 @@
+"""独立站点接续。合成首窗、调度器签名和同一个计量目录，硬件、安装及训练读数为测试夹具。"""
+from copy import deepcopy
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from launcher import campaign, core, device_pool, dispatch, pwm_training, research_link, research_plan
+from launcher import round_jobs, training_scope, transfer_jobs
+from rsi import guard, handoff, inquiry, research, schema, station, strategies
+from rsi.schema import digest, read, save
+from tools import research_agent
+from tools.mandate import apply
+from test_research_agent import ROOT, STUDY
+from test_research_cycle import DURATION
+from test_research_replication import observation
+from test_yambda_transfer import case, export, nodes, pool, worker, _bind_devices, _record
+
+
+def install(tmp_path):
+    code = tmp_path/"code"
+    for folder in guard.DELIVERED_DIRS:
+        shutil.copytree(ROOT/folder, code/folder, ignore=shutil.ignore_patterns("__pycache__", "auto"))
+    for name in guard.ENTRY_MODULES:
+        shutil.copy(ROOT/name, code/name)
+    return code
+
+
+def test_split(tmp_path):
+    code = install(tmp_path)
+    planner = tmp_path/"planner"
+    for file in (ROOT/"rsi").glob("*.py"):
+        save(planner/"rsi"/file.name, file.read_bytes())
+    save(tmp_path/"study.json", STUDY)
+    knowledge = ROOT/"doc/research"
+    script = ('import sys,runpy;sys.path[:0]=sys.argv[1:3];sys.argv=sys.argv[3:];'
+              'runpy.run_module(sys.argv[0],run_name="__main__")')
+    args = [sys.executable, "-IB", "-c", script, code, planner, "tools.research_agent",
+            "--code", code, "--knowledge", knowledge, "--out", tmp_path/"out", "--limit", "1",
+            "--study", tmp_path/"study.json", "--knowledge-sha256"]
+    assert subprocess.run([*args, "0"*64], cwd=code, capture_output=True).returncode
+    subprocess.run([*args, research_agent.knowledge_hash(knowledge)], cwd=code, check=True)
+    doc = read(tmp_path/"out/context.json")
+    assert doc["observations"] and doc["plan"]["frozen"]["source"] == guard.code_digest(ROOT)
+
+
+def test_reject_mismatched_population():
+    doc = deepcopy(STUDY)
+    doc["recipe"]["finetune"]["label_fraction"] = .5
+    doc.update(factor="finetune.label_fraction", ablation={"finetune":{"label_fraction":1.}},
+               search={"finetune.label_fraction":[.5,1.]})
+    assert research.register(doc)
+    with pytest.raises(schema.Blocked, match="同人群"):
+        research.register(dict(doc, matching=dict(axis="parameters",tolerance=0.)))
+
+
+def simulate(monkeypatch):
+    def execute(ctx, job, seconds):
+        key = job["fingerprint"]
+        assert key not in ctx.logs
+        ctx.logs[key] = dict(task=job["task_order"][0], key=key, role=job["role"], card_hours=.01, exit_code=0)
+        return ctx.logs[key]
+
+    def measure(ctx, job, log, plan):
+        rows = observation(plan["classes"]["study"], raw_event=True)["packet"]["rows"]
+        row, = (r for r in rows if r["arm"] == job["arm"] and r["role"] == "train" and r["seed"] == job["seed"])
+        return dict(row, parent=job["model"], hours=.01, receipt=digest(log), val_auc=.5, val_ap=.5)
+
+    monkeypatch.setattr(round_jobs, "execute", execute)
+    monkeypatch.setattr(transfer_jobs, "verify", lambda ctx, job, row: ctx.logs[job["fingerprint"]])
+    monkeypatch.setattr(research_plan, "measurements", measure)
+    monkeypatch.setattr(handoff, "_immutable", lambda path: None)
+    monkeypatch.setattr(handoff, "_external", lambda *args: dict(test_only=False))
+
+
+def run_batch(cpu, nodes, record, ledger, code, folder, graph):
+    _bind_devices(nodes, record, ledger)
+    inbox, state = folder, folder.parent.parent/("state-"+folder.name)
+    inbox.mkdir(parents=True)
+    state.mkdir()
+    cpu.paths.update(inbox=inbox, state=state, code=code)
+    cpu.permit["study_sha256"] = graph["study_sha256"]
+    for node in nodes:
+        node.record["env_id"] = "synthetic"
+        node.training_scope = record["template"]["training_only"]
+        node.tune = graph
+    with campaign.ledger(cpu, single=True) as (book, commit):
+        commit()
+        for i in range(len(graph["jobs"])+1):
+            for node in nodes:
+                node.ticket = dispatch._ready(node)
+            dispatch._tick(cpu, book, commit)
+            if book["stop"]:
+                break
+            if not i:
+                ack = read(inbox/"research-accepted.json")
+                assert ack == dispatch._message(cpu, "research-accepted")
+                # 签名已落盘，通知投递中断。恢复不能重新登记或更换首单。
+                (inbox/"research-accepted.json").unlink()
+                research_link.acknowledge(cpu, book)
+                assert read(inbox/"research-accepted.json") == ack
+                assert station.scan(inbox.parent,"joint")["status"] == "accepted"
+            for node in nodes:
+                grant = dispatch._message(node,"grant-"+node.ticket)
+                if grant:
+                    dispatch._execute(node,node.ticket,grant)
+        assert book["stop"] == "space_exhausted"
+    assert station.scan(inbox.parent,"joint")["status"] == "await_closing"
+    assert dispatch._close(cpu)["state"] == "closed"
+    return read(next(inbox.glob("closing-*.json")))
+
+
+@pytest.mark.parametrize("export",[2],indirect=True)
+def test_budget_series(tmp_path, monkeypatch, nodes):
+    """一批引导和三次宿主重启，每次重建登记、派发、结算，禁止把草案当回传。"""
+    code = install(tmp_path)
+    simulate(monkeypatch)
+    monkeypatch.setattr(research_agent,"__file__",str(code/"tools/research_agent.py"))
+    monkeypatch.setattr(core.integrity, "repo_root", lambda: code)
+    cpu = nodes[0]
+    archive, ledger, memory = tmp_path/"archive", tmp_path/"joint", tmp_path/"memory"
+    ledger.mkdir()
+    knowledge = ROOT/"doc/research"
+    args = ["agent","--code",code,"--knowledge",knowledge,"--knowledge-sha256",
+            research_agent.knowledge_hash(knowledge),"--trust",tmp_path/"trust","--series","joint",
+            "--archive",archive,"--memory",memory,"--limit","8"]
+    def host(out,*opts):
+        monkeypatch.setattr(sys,"argv",list(map(str,[*args,"--out",out,*opts])))
+        research_agent.main()
+
+    data, catalog = cpu.settings["evidence"], cpu.settings["catalog"]
+    scope = training_scope.for_catalog(data,catalog)
+    doc = deepcopy(STUDY)
+    doc["data"]["tasks"] = ["drop_50"]
+    doc["search"] = {"pretrain.horizon":[4,1]}
+    study = research.register(doc,cards=2)
+    frozen = research.compile_plan(code,study)["frozen"]
+    monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
+    closing, request = None, None
+    for n in range(4):
+        current = scope
+        if request:
+            site = dict(series_id="joint",closing=closing,paths=dict(code=str(code)))
+            with pytest.raises(schema.Blocked):
+                research_link.follow(site, scope, previous, dict(request, evidence="0"*64))
+            current = research_link.follow(site, scope, previous, request)
+            with pytest.raises(core.LaunchError):
+                training_scope.public(dict(current,continuation=dict(request,code="other")))
+        plan = pwm_training.proposal(code,scope=current)
+        record = _record(closing,tag="test"+str(n))
+        b,t = record["budget"], record["template"]
+        b.update(goal_sha256=digest(plan["goal"]),classes_sha256=digest(plan["classes"]),
+                 family_sha256=device_pool.plan_family(plan),workload_sha256=device_pool.workload(plan))
+        t.update(training_only=current, catalog_sha256=digest(catalog), protected_version=str(19+n),
+                 protected_sha256=digest(n), max_card_hours=device_pool.job_hours(plan,t["site"]["seconds"]))
+        for w in record["workers"]:
+            w["acceptance_sha256"] = campaign.station_hash(t,w)
+        campaign.limits(record)
+        apply(ledger,record,closing=closing)
+        graph = pwm_training.build(code=code,round_id="study"+str(n),max_card_hours=t["max_card_hours"],
+                                   evidence=data,views=cpu.paths["views"],catalog=catalog,continuation=request)
+        previous = archive/str(n)
+        closing = run_batch(cpu,nodes,record,ledger,code,previous,graph)
+        if n == 3:
+            break
+        out = tmp_path/("host"+str(n))
+        if not n:
+            with (code/"tools/research_agent.py").open("a") as file:
+                file.write("\n# 演练工具升级\n")
+            host(out,"--drive")
+            result = read(out/"context.json")
+            assert result["inherited"] and not result["usable"] and result["continuation"]["decision"]["action"]=="pivot"
+            assert result["continuation"]["delivery"] == "await_adoption" and not (out/"request.json").exists()
+            with pytest.raises(schema.Blocked,match="尚未采纳"):
+                host(tmp_path/"blocked","--submit",out)
+            # 只在升级时统一安装三个预检图。后两次派发之间不再替换配方。
+            research_agent.prepare(code,study,3,tmp_path/"proposals")
+            for file in (tmp_path/"proposals").glob("research_*.json"):
+                shutil.copyfile(file,code/"recipes"/file.name)
+        live = tmp_path/("live"+str(n))
+        host(live,"--drive")
+        hand = read(live/"handoff.json")
+        assert hand["delivery"] == "await_acceptance", read(live/"context.json")["search"]
+        request = read(live/"request.json")
+        assert request["recipient"] == hand["recipient"]
+        if n == 1:
+            case = next(c for c in read(live/"context.json")["journal"]["cases"] if c["evidence"]==hand["evidence"])
+            save(tmp_path/"journal",dict(events=[dict(case=case["key"],evidence=hand["evidence"],
+                 explanation="合成撤销反例",action="defect",previous=None)]))
+            with pytest.raises(schema.Blocked,match="隔离"):
+                host(tmp_path/"withdrawn","--submit",live,"--journal",tmp_path/"journal")
+            assert not (tmp_path/"withdrawn/request.json").exists()
+    host(tmp_path/"audit","--audit")
+    summary = read(tmp_path/"audit/station.json")
+    assert summary["continuations"] == 3 and not summary["registrable"]
+    assert summary["closed"][-1]["closing"]["totals"]["rounds"] == 4
+    with pytest.raises(schema.Blocked):
+        station.scan(archive,"another",audit=True)
+    shutil.move(archive/"1",tmp_path/"detached")
+    with pytest.raises(schema.Blocked,match="不连续"):
+        station.scan(archive,"joint",audit=True)
+
+
+def test_diagnostic_and_advance():
+    def values(row):
+        score = {"variant0":.65, "candidate":.55, "random0":.68}.get(row["arm"].split("-")[0],.60)
+        row.update(val_auc=score,val_ap=score)
+    failed = observation(DURATION,configure=values)
+    space = inquiry.extend(ROOT,DURATION,[DURATION["factor"]],history=[failed])
+    for strategy in ("adaptive","mutation"):
+        row, = strategies.propose(ROOT,space,[failed],parent=DURATION,limit=1,strategy=strategy)
+        assert row["factor"] == "finetune.lr" and not row["gain"] and not row["evidence"]
+        assert row["review"] and row["diagnostic_retests"][0]["evidence"] == failed["evidence"]
+        assert row["diagnostic_retests"][0]["task"] == "drop_50"
+    win = observation(DURATION)
+    advance, = strategies.propose(ROOT,DURATION,[win],strategy="mutation")
+    assert advance["proposal"]["recipe"]["pretrain"]["epochs"] == 7
+
+
+def test_restart_and_stopped(tmp_path,monkeypatch):
+    monkeypatch.setattr(handoff,"_immutable",lambda p:None)
+    save(tmp_path/"x/research-stopped.json",dict(schema="research-stopped-v1",budget_id="joint",
+         graph="1"*64,authorization="2"*64,reason="failed"))
+    assert station.scan(tmp_path,"joint")["status"] == "stopped"
+    with pytest.raises(schema.Blocked):
+        station.scan(tmp_path,"joint",audit=True)
+    save(tmp_path/"y/verified-feedback-projection.json",{})
+    with pytest.raises(schema.Blocked,match="投影"):
+        station.scan(tmp_path,"joint")
+
+
+def test_pivot_restores_control():
+    def positive(row):
+        value = .72 if row["arm"].startswith("candidate-") else .60
+        row.update(val_auc=value,val_ap=value)
+    original = observation(DURATION,configure=positive)
+    higher, = strategies.propose(ROOT,DURATION,[original],limit=1)
+    def negative(row):
+        value = .50 if row["arm"].startswith("candidate-") else .60
+        row.update(val_auc=value,val_ap=value)
+    failed = observation(higher["proposal"],configure=negative)
+    assert failed["primary"]["action"] == "pivot"
+    candidate, = strategies.propose(ROOT,failed["study"],[original,failed],limit=1)
+    assert candidate["proposal"]["recipe"]["pretrain"]["epochs"] == 5
+    assert candidate["base_evidence"] == original["evidence"]
+    assert candidate["proposal"]["factor"] != "pretrain.epochs"

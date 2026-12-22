@@ -111,6 +111,7 @@ def register(doc, variants=(), *, cards=None):
     draft = deepcopy(dict(doc, schema=V2, variants=list(variants),matching=doc.get("matching")))
     # 03 §4。首任务的签名卡时含预训练，不能用自报微调秒数拆账。旧冻结图仍可复算。
     if draft["factor"].startswith("finetune.") and isinstance(draft["matching"], dict):
+        require(draft["factor"] != "finetune.label_fraction", "04 §4：少样本比例变化不能声明同人群规模匹配")
         require(draft["matching"].get("axis") != "card_hours",
                 "03 §4：同源微调缺独立分段卡时，请按微调步数匹配")
     count = trial_count(draft)
@@ -217,7 +218,7 @@ def search_recipes(doc):
     return axes
 
 
-def receive(code, folder):
+def receive(code, folder, *, memory=None, journal=None):
     """04 §4。接收待采纳草案时重编全部节点。宿主摘要只用于查错，不作为签发凭据。"""
     hand = read(folder/"handoff.json")
     require(hand["schema"] == "research-handoff-v1" and hand["status"] == "proposed"
@@ -225,7 +226,20 @@ def receive(code, folder):
             "04 §4：没有可接收的待采纳研究")
     context = read(folder/"context.json")
     study = read(folder/"next"/"study.json")
-    require(hand == context["continuation"] and hand["evidence"] in context["usable"]
+    inherited = hand.get("inherited")
+    if inherited:
+        require(inherited == hand["evidence"] == context["inherited"]
+                and any(t["reason"] == "version" and t["evidence"] == inherited for t in context["transfer_hints"]),
+                "04 §4：跨版本来源错误")
+    if memory:
+        from rsi import cycle, inquiry
+        state, history = cycle.restore(memory, None, [], journal)
+        excluded = inquiry.journal(inquiry.agenda(history), state["events"])["excluded"]
+        require(state.get("decision") == hand and state.get("offer") == study
+                and not set([hand["evidence"], *hand["used"]]).intersection(excluded)
+                and not any(digest(r["study"]) == hand["recipient"] for r in history),
+                "04 §4：交接已过期、已执行或证据已隔离")
+    require(hand == context["continuation"] and (inherited or hand["evidence"] in context["usable"])
             and hand["parent"] == digest(context["plan"]["frozen"]["study"])
             and hand["recipient"] == digest(study)
             and any(c["proposal"] == study and c["parent_study"] == hand["parent"] for c in context["candidates"]),
@@ -246,6 +260,8 @@ def main():
     source.add_argument("--handoff", type=Path, help="复算科研宿主交接目录，仅接受当前版本原件")
     for key in ("code", "out"):
         parser.add_argument("--"+key, type=Path, required=True)
+    parser.add_argument("--memory", type=Path)
+    parser.add_argument("--journal", type=Path)
     parser.add_argument("--register", action="store_true", help="以当前计划生成新的 v2 草案")
     parser.add_argument("--cards", type=int, help="新登记的 v2 图最大并发卡数，省略时保留原值")
     parser.add_argument("--variants", type=Path)
@@ -254,7 +270,8 @@ def main():
     args = parser.parse_args()
     require(args.cards is None or args.register, "04 §4：改变并发上限须显式重新登记")
     require(not (args.handoff and args.register), "04 §4：重新登记须显式提供新问题")
-    plan = receive(args.code.resolve(), args.handoff) if args.handoff else None
+    require(not args.journal or args.memory, "04 §4：复核处置须指定研究索引")
+    plan = receive(args.code.resolve(), args.handoff, memory=args.memory, journal=args.journal) if args.handoff else None
     doc = plan["frozen"]["study"] if plan else read(args.plan)
     if args.register:
         variants = read(args.variants)["variants"] if args.variants else doc.get("variants", [])
