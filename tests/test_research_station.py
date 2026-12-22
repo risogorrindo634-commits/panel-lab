@@ -148,6 +148,11 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
                 research_link.follow(site, scope, previous, dict(request, evidence="0"*64))
             current = research_link.follow(site, scope, previous, request)
             with pytest.raises(core.LaunchError):
+                training_scope.public(dict(current,continuation=dict(request,decision="invalid")))
+            old = dict(request, schema="research-request-v1")
+            del old["decision"]
+            assert research_link.follow(site,scope,previous,old)["continuation"] == old
+            with pytest.raises(core.LaunchError):
                 training_scope.public(dict(current,continuation=dict(request,code="other")))
         plan = pwm_training.proposal(code,scope=current)
         release = dict(version="synthetic",env_id="b"*64,protected_version=str(19+min(n,1)),
@@ -187,6 +192,14 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
             with pytest.raises(schema.Blocked,match="尚未采纳"):
                 host(tmp_path/"blocked","--submit",out)
             # 只在升级时统一安装三个预检图。后两次派发之间不再替换配方。
+            # 只在合成版本目录模拟开发、采纳和安装。宿主从交接任务复得原选择。
+            assert read(out/"development.json")["sha256"] == result["continuation"]["ticket"]
+            dev = tmp_path/"dev"
+            monkeypatch.setattr(sys,"argv",list(map(str,["agent","--code",code,"--study",out/"next/study.json",
+                                                        "--develop",out/"development.json","--out",dev])))
+            research_agent.main()
+            for file in dev.glob("*.json"):
+                shutil.copyfile(file,code/"recipes"/file.name)
             research_agent.prepare(code,study,3,tmp_path/"proposals")
             for file in (tmp_path/"proposals").glob("research_*.json"):
                 shutil.copyfile(file,code/"recipes"/file.name)
@@ -196,6 +209,10 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
         assert hand["delivery"] == "await_acceptance", read(live/"context.json")["search"]
         request = read(live/"request.json")
         assert request["recipient"] == hand["recipient"]
+        assert request["decision"] == digest(hand["selection"])
+        if n == 0:
+            assert hand["selection"]["ranked"][0]["basis"] == "adopted"
+            assert request["recipient"] == result["continuation"]["recipient"]
         if n == 1:
             case = next(c for c in read(live/"context.json")["journal"]["cases"] if c["evidence"]==hand["evidence"])
             save(tmp_path/"journal",dict(events=[dict(case=case["key"],evidence=hand["evidence"],
@@ -207,6 +224,17 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
     summary = read(tmp_path/"audit/station.json")
     assert summary["continuations"] == 3 and not summary["registrable"]
     assert summary["closed"][-1]["closing"]["totals"]["rounds"] == 4
+    assert summary["verified"] and summary["autonomous"] == 3
+    for row in summary["closed"][1:]:
+        assert row["accepted"]["request"]["schema"] == "research-request-v2"
+    # 处置没有抹掉实际消耗。后继也不能再计作无缺陷的自主决策。
+    with pytest.raises(schema.Blocked, match="自主决策"):
+        host(tmp_path/"invalid","--audit","--journal",tmp_path/"journal")
+    stopped = read(tmp_path/"invalid/station.json")
+    assert stopped["closed"] == summary["closed"] and stopped["autonomous"] == 0
+    host(tmp_path/"cascade","--drive","--journal",tmp_path/"journal")
+    assert read(tmp_path/"cascade/handoff.json")["status"] == "withdrawn"
+    assert not (tmp_path/"cascade/request.json").exists()
     with pytest.raises(schema.Blocked):
         station.scan(archive,"another",audit=True)
     # 只在合成投递夹具中模拟断链、错首单、重复工作和账目不平。

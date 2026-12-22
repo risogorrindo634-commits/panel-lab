@@ -129,11 +129,22 @@ def origin(parent, history):
     comparable_rows = [r for r in history if inquiry.cohort(r) == inquiry.cohort(current)
                        and decisions.rule(r["study"])["tasks"] == decisions.rule(parent)["tasks"]]
     best = inquiry.working(parent, comparable_rows)
-    return best[0] if len(best) == 1 else None
+    if len(best) == 1:
+        return dict(best[0], basis="working")
+    # 04 §4。未获支持不能直接升级为下一题基点。平局没有方向，不把平局写成反证。
+    # 对唯一改变的因素回退到实际跑过的消融。该消融仍是暂用对照，不授予获胜身份。
+    checks = current["primary"]["checks"]
+    effect = current["primary"]["metric"]
+    if any(f["factor"] == parent["factor"] and f["task"] in checks
+           and (f[effect]["direction"] in ("negative", "mixed") or not checks[f["task"]]["noninferior"])
+           for f in current["findings"]):
+        return dict(recipe=overlay.merge(parent["recipe"], parent["ablation"]),
+                    source=current["evidence"], basis="ablation")
+    return None
 
 
 def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None, reference=None,
-            rejected=None, priorities=(), parent=None, inherited=None):
+            rejected=None, priorities=(), parent=None, inherited=None, precedents=(), diagnosis=None):
     """同范围内的差异用于排序，跨范围只作检索。候选无论如何产生都由目标版本重解码。"""
     policies = STRATEGIES if policies is None else policies
     require(strategy in policies and number(limit, integer=True, minimum=1) <= 128, "04 §4：搜索策略或数量无效")
@@ -146,7 +157,9 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         require(not any(digest(r["study"]) == digest(parent) for r in history)
                 and digest(inherited["study"]) == digest(parent), "04 §4：跨版续题来源冲突")
     action = disposition(parent, [inherited] if inherited else history)
-    anchor = origin(parent, history)
+    anchor = origin(parent, [inherited] if inherited else history)
+    if inherited and anchor and anchor["basis"] == "working":
+        anchor = None
     if anchor:
         base = anchor["recipe"]
         axes = {k: [base[a][b]] + [v for v in vs if v != base[a][b]]
@@ -171,7 +184,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         if item["primary"]["action"] == "pivot":
             section, field = old["factor"].split(".")
             failed.add((old["factor"], digest(old["recipe"][section][field])))
-            if base[section][field] == old["recipe"][section][field] or old == parent:
+            if (base[section][field] in (old["recipe"][section][field], old["ablation"][section][field])
+                    or old == parent):
                 pivots.add(old["factor"])
         if item is inherited:
             continue
@@ -245,14 +259,28 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                     section, field = axis.split(".")
                     if axis != factor and raw[section][field] == component["value"]:
                         retained.append(component)
-                rows.append(dict(retained=retained, diagnostic_retests=leads,
-                                 base_evidence=anchor and anchor["source"], recipe=raw, changes=list(keys), factor=factor, attempts=n,
+                # 相同条件下保留有效设定，避免重引反例。旧版实验不能增加本版试验次数。
+                conflicts = []
+                for hint in precedents:
+                    group, name = hint["factor"].split(".")
+                    if hint["keep"] is not None and (raw[group].get(name) == hint["value"]) != hint["keep"]:
+                        conflicts.append(hint["evidence"])
+                rows.append(dict(retained=retained, diagnostic_retests=leads, precedents=list(precedents),
+                                 conflicts=conflicts, diagnosis=diagnosis,
+                                 base_evidence=anchor and anchor["source"], basis=anchor["basis"] if anchor else "parent", recipe=raw, changes=list(keys), factor=factor, attempts=n,
                                  routine=prior["priority"] == "lower", prior=prior["evidence_sha256"],
                                  review=review, gain=gain, instability=risk, hours=hours,
                                  score=score, exploration=bonus, evidence=[x[3] for x in samples]))
     selected = []
     # 明确的推进条件优先于变异策略。先复核本题有正向证据的单因素，再拓宽邻域。
     ranked = rows if action == "advance" else policies[strategy](rows, Random(seed))
+    if strategy == "adaptive" and action != "advance":
+        # 保持同分时的单因素对照。已经明确的诊断优先于一般探索。
+        def order(r):
+            diagnostic = diagnosis and r["factor"].startswith("pretrain.") and len(r["changes"]) == 1
+            return (not diagnostic if diagnosis else False, len(r["conflicts"]),
+                    any(p["factor"] in r["changes"] for p in precedents), len(r["changes"]))
+        ranked.sort(key=order)
     if action == "pivot":
         ranked = [r for r in rows if r["diagnostic_retests"]] + [r for r in ranked if not r["diagnostic_retests"]]
     for row in ranked:
@@ -299,3 +327,47 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         if len(selected) == limit:
             break
     return selected
+
+
+def replicate(code, record, history, cases):
+    """04 §4。只复核当前可探索题，保留精确配方和判据，仅更换完整种子组。"""
+    parent = record["study"]
+    if parent["schema"] != research.V2 or record["primary"]["action"] != "explore":
+        return None
+    relevant = [c for c in cases if c["evidence"] == record["evidence"]
+                and c["state"] in ("open", "retest") and c["result"] != "insufficient"]
+    requested = [c for c in relevant if c["state"] == "retest"]
+    # 主效应成立但对随机初始化的优势不稳定时，先独立复验一次。相同问题不能无限换种子。
+    disputed = [c for c in relevant if c["result"] == "disputed" and c["factor"] == "initialization"
+                and c["comparison"][0].startswith("candidate-")]
+    # 一致落后时直接做目标消融。跨任务有争议时先更换种子复验。
+    if not requested and not disputed:
+        return None
+    basis = {c["basis"] for c in requested or disputed}
+    if any(c["basis"] in basis and c["evidence"] != record["evidence"] for c in cases):
+        return None
+    # 旧版不能投票，但同一输入已经补过一组独立种子时，升级不能重启自动复验。
+    if not requested and record["provenance"]:
+        def controls(study):
+            return {k:v for k,v in study.items() if k not in ("registration","seeds")}
+        if any(r["provenance"] and r["tier"]["consider_next"]
+               and all(r["provenance"][k] == record["provenance"][k] for k in ("inputs","evidence","env"))
+               and controls(r["study"]) == controls(parent)
+               and set(r["study"]["seeds"]).isdisjoint(parent["seeds"])
+               and len(r["study"]["seeds"]) == len(parent["seeds"]) for r in history):
+            return None
+    used = {seed for r in history for seed in r["study"]["seeds"]}
+    seeds = []
+    for index in range(len(used)+len(parent["seeds"])):
+        seed = (max(parent["seeds"])+1+index) % (2**32-1)
+        if seed not in used:
+            seeds.append(seed)
+        if len(seeds) == len(parent["seeds"]):
+            break
+    doc = research.register(dict(parent, seeds=seeds), parent["variants"])
+    plan = research.compile_plan(code, doc)
+    return dict(factor=doc["factor"], recipe=doc["recipe"], changes=["seeds"], proposal=doc,
+                study_sha256=plan["frozen"]["study_sha256"], parent_study=digest(parent),
+                action="explore", evidence=[record["evidence"]], base_evidence=record["evidence"],
+                basis="retest", review=True, retained=[], diagnostic_retests=[c["key"] for c in requested or disputed],
+                score=0, gain=None, instability=None, attempts=1, routine=False, execution_authorized=False)
