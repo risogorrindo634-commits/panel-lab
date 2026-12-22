@@ -1,8 +1,159 @@
 {
-  "hypothesis": "一次历史学习后，三项任务能独立微调并覆盖全部训练内留出用户",
-  "stop": "任何父链、训练人群、特征、留出名单、成本或推理产物不符即停止",
-  "seed": 17,
-  "model": {"column_chunks": 2},
-  "pretrain": {"epochs": 2, "batch_size": 32, "lr": 0.0003, "weight_decay": 0.0001},
-  "finetune": {"epochs": 2, "batch_size": 32, "lr": 0.0001, "weight_decay": 0.0001, "freeze_epochs": 1}
+  "schema": "panel-research-v2",
+  "source": "17d520b15d1e21c8f1798f80ce869456a32de2f24b8003956502b47387ec8166",
+  "study": {
+    "schema": "panel-research-v2",
+    "level": "L3",
+    "question": {
+      "hypothesis": "固定十轮微调和同一留出人群，五轮预训练相对两轮提升 drop_50 的三种子平均 AUC，另两任务检验迁移。",
+      "direction": "increase",
+      "counterexample": "主任务平均差非正，或种子间方向不一致，均不支持直接增加到七轮。",
+      "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
+    },
+    "data": {
+      "dataset": "yambda_5b",
+      "tasks": [
+        "drop_50",
+        "drop_75",
+        "drop_days_50"
+      ],
+      "unit": "week",
+      "granularity": "period",
+      "anchors": [
+        11
+      ],
+      "history": 12,
+      "span": 4,
+      "available_at": [
+        15
+      ],
+      "split": "train"
+    },
+    "seeds": [
+      17,
+      29,
+      43
+    ],
+    "resources": {
+      "seconds": 7200,
+      "trials": 33,
+      "card_hours": 133,
+      "cards": 1
+    },
+    "stages": {
+      "pretrain": [],
+      "finetune": [
+        "pretrain"
+      ],
+      "inference": [
+        "finetune"
+      ]
+    },
+    "recipe": {
+      "algorithm": {
+        "name": "next",
+        "version": 1
+      },
+      "model": {
+        "tokenizer": "piecewise",
+        "backbone": "block",
+        "column_chunks": 2,
+        "mode": "matched"
+      },
+      "pretrain": {
+        "epochs": 5,
+        "batch_size": 32,
+        "lr": 0.0003,
+        "weight_decay": 0.0001,
+        "dropout": 0.1,
+        "optimizer": "adamw",
+        "scheduler": "constant",
+        "enabled": true,
+        "objective": "distribution",
+        "mask_ratio": 0.15
+      },
+      "finetune": {
+        "epochs": 10,
+        "batch_size": 32,
+        "lr": 0.0001,
+        "weight_decay": 0.0001,
+        "dropout": 0.1,
+        "optimizer": "adamw",
+        "scheduler": "constant",
+        "initialization": "pretrained",
+        "objective": "bce",
+        "freeze_epochs": 1,
+        "body_lr_scale": 1.0,
+        "history_aux": 0.0,
+        "val_fraction": 0.25
+      },
+      "inference": {
+        "predictor": "default"
+      }
+    },
+    "baseline": "random",
+    "factor": "pretrain.epochs",
+    "ablation": {
+      "pretrain": {
+        "epochs": 2
+      }
+    },
+    "search": {
+      "pretrain.epochs": [
+        5,
+        2,
+        7
+      ],
+      "finetune.lr": [
+        0.0001,
+        0.0003
+      ]
+    },
+    "feedback": {
+      "metric": "val_auc",
+      "follow_up": "主任务三个配对种子均提升且平均 AP 不降，再独立登记七轮对五轮。",
+      "reject": "否则停止加长，核对同学习率随机初始化对照及微调学习率敏感性。"
+    },
+    "matching": {
+      "axis": "parameters",
+      "tolerance": 0.0
+    },
+    "variants": [
+      {
+        "task": "drop_50",
+        "finetune": {
+          "lr": 0.0003
+        }
+      }
+    ],
+    "registration": {
+      "plan": {
+        "level": "L3",
+        "scope": "full",
+        "dataset": [
+          "yambda_5b"
+        ],
+        "tasks": [
+          "drop_50",
+          "drop_75",
+          "drop_days_50"
+        ],
+        "anchors": [
+          11
+        ],
+        "seeds": [
+          17,
+          29,
+          43
+        ],
+        "epochs": 10,
+        "seconds": 7200,
+        "trials": 33,
+        "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
+      },
+      "sha256": "df5eacd8232bb17440340c1a211110a94ba9f60d89904ee7a87f3b36e12674f6",
+      "design": "d021172a14fd767c9750ab7c6cb99b6f619f92216433aca113ebf4fedcc4f9c3"
+    }
+  },
+  "study_sha256": "b4b327a9fa4c4f1f33b94381f7527db645efce429c7915bc79fffb11a3ecc45d"
 }
