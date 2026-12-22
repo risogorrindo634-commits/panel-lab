@@ -94,6 +94,13 @@ const mean3=xs=>xs.reduce((a,b)=>a+b,0)/xs.length
 // 主图的纵轴范围固定，超出的点画在边缘并在图下说明。
 const HOME_TOP=.0030,HOME_BOTTOM=-.0055
 const homeY=v=>num(300*(HOME_TOP-Math.max(HOME_BOTTOM,Math.min(HOME_TOP,v)))/(HOME_TOP-HOME_BOTTOM),2)
+const roundE=r=>r.arms?.find(x=>x.arm==='joint_E')
+// 04 §4。各轮 E 的逐种子差值都一致时才算同一条基线。不一致或缺失时各轮只与本轮的 E 配对比较。
+function homeBaseline(rounds){
+ const es=rounds.filter(r=>r.arms).map(roundE)
+ if(!es.length||es.some(e=>!e))return null
+ return es.every(e=>e.delta.every((v,i)=>Math.abs(v-es[0].delta[i])<=1e-9))?es[0]:null
+}
 // 04 §4。每轮固定用登记时的主候选，不按结果挑。
 function homeRounds(){
  return primaryRounds().map(([key,title,tag,primary,run],i)=>{
@@ -119,7 +126,7 @@ function homeRoundPanel(r){
 }
 function homeChart(rounds){
  let clipped=false
- const e=rounds.find(r=>r.arms)?.arms.find(x=>x.arm==='joint_E')
+ const shared=homeBaseline(rounds), own=!shared&&rounds.some(r=>roundE(r))
  const width=100/rounds.length
  const line=(y,cls)=>'<path class="'+cls+'" d="M0 '+y+'H100"/>'
  const columns=rounds.map((r,i)=>{
@@ -128,6 +135,7 @@ function homeChart(rounds){
    if(r.arms){
      marks=r.arms.filter(m=>m.arm!==r.primary&&!m.arm.startsWith('joint_'))
        .map(m=>'<path class="hm-rest" d="M'+num(x-width*.22,2)+' '+homeY(m.gain)+'h'+num(width*.44,2)+'"/>').join('')
+     if(own&&roundE(r))marks+='<path class="hm-eline" d="M'+num(x-width*.4,2)+' '+homeY(roundE(r).gain)+'h'+num(width*.8,2)+'"/>'
      r.arms.find(m=>m.arm===r.primary).delta.forEach((v,j)=>{
        if(v>HOME_TOP||v<HOME_BOTTOM)clipped=true
        marks+='<path class="hm-dot" d="M'+num(x+(j-1)*width*.2,2)+' '+homeY(v)+'h0.001"/>'
@@ -138,22 +146,25 @@ function homeChart(rounds){
  const ticks=rounds.map(r=>'<button type="button" data-home-round="'+r.number+'" aria-pressed="'+(r.number===homeRound)+
    '" aria-label="第 '+r.number+' 轮 '+safe(r.name)+'"><b>'+r.number+'</b><span>'+safe(r.tag)+'</span></button>').join('')
  return '<div class="hm-legend"><span><i class="hm-key-dot"></i>主候选，每点一个种子</span><span><i class="hm-key-rest"></i>同轮消融的均值</span>'+
-   (e?'<span><i class="hm-key-e"></i>主力单网 E 均值 '+fourth(e.gain)+'</span>':'')+'</div>'+
+   (shared?'<span><i class="hm-key-e"></i>主力单网 E 均值 '+fourth(shared.gain)+'</span>':
+     own?'<span><i class="hm-key-e"></i>各轮自己的 E 均值（基线不一致）</span>':'')+'</div>'+
    '<div class="hm-plot"><div class="hm-axis" aria-hidden="true"><span class="hm-y1">+.002</span><span class="hm-y2">0</span><span class="hm-y3">−.002</span><span class="hm-y4">−.004</span></div>'+
    '<svg viewBox="0 0 100 300" preserveAspectRatio="none" role="img" aria-label="各轮主候选相对强树的 AUC 差">'+columns+
    line(homeY(.002),'hm-grid')+line(homeY(0),'hm-zero')+line(homeY(-.002),'hm-grid')+line(homeY(-.004),'hm-grid')+
-   (e?line(homeY(e.gain),'hm-eline'):'')+'</svg></div><div class="hm-ticks">'+ticks+'</div>'+
+   (shared?line(homeY(shared.gain),'hm-eline'):'')+'</svg></div><div class="hm-ticks">'+ticks+'</div>'+
    sub('横轴为轮次和主候选代号。按这张图的比例，+0.200 的目标线远在图的上方。'+(clipped?'超出刻度的点画在边缘。':''))
 }
 function homeExperiments(rounds){
  if(!rounds.length||!rounds.some(r=>r.arms))return '<section class="paper hm-card"><h2>状态模型逐轮结果</h2><p class="tree-wait">本次快照缺少已配对强树的整批回传，不画图。</p></section>'
  if(!rounds.some(r=>r.number===homeRound))homeRound=rounds.at(-1).number
  const gain=r=>r.arms?.find(x=>x.arm===r.primary).gain
- const e=rounds.find(r=>r.arms).arms.find(x=>x.arm==='joint_E').gain
- const full=rounds.filter(r=>r.arms), passed=full.filter(r=>gain(r)>=e).length
- const title=full.length+' 轮状态模型的主候选，'+(passed?passed+' 轮均值追上主力单网 E':'没有一个追上主力单网 E')
+ const full=rounds.filter(r=>r.arms), compared=full.filter(r=>roundE(r)), shared=homeBaseline(rounds)
+ const passed=compared.filter(r=>gain(r)>=roundE(r).gain).length, peer=shared?'主力单网 E':'同轮的主力单网 E'
+ const title=full.length+' 轮状态模型的主候选，'+(!compared.length?'缺少同轮 E，未作比较':
+   passed?passed+' 轮均值追上'+peer:'没有一个追上'+peer)
  return '<section class="paper hm-card" aria-label="状态模型逐轮结果"><div class="eyebrow">EXPERIMENTS / R'+String(rounds[0].number).padStart(2,'0')+'–R'+String(rounds.at(-1).number).padStart(2,'0')+'</div>'+
-   '<h2>'+title+'</h2>'+sub('相对强树的 ΔAUC，第 19 周训练内留出，同种子配对。点选一轮查看全部配置。')+
+   '<h2>'+title+'</h2>'+sub('相对强树的 ΔAUC，第 19 周训练内留出，同种子配对。'+(shared?'':'各轮的 E 不一致或缺失，只与本轮的 E 比较。')+
+     (compared.length&&compared.length<full.length?(full.length-compared.length)+' 轮缺 E，未计入。':'')+'点选一轮查看全部配置。')+
    '<div class="hm-split"><div class="hm-main-col">'+homeChart(rounds)+'</div><div class="hm-side" id="home-round" aria-live="polite">'+
    homeRoundPanel(rounds.find(r=>r.number===homeRound))+'</div></div></section>'
 }
@@ -206,8 +217,10 @@ function homeCurrent(){
  const item=sysItem()
  if(!item)return '<div class="eyebrow">NOW</div><h2>当前实验</h2><p class="tree-wait">当前版本未收录执行快照。</p>'+a('process','任务计划 →')
  const {spec,run,q}=item, mechanism=windowMechanism(spec)
- const state=run.stop?'<b class="hm-main">已停发</b>，原因待核对':run.verified?'已完成':overdue(run)?'快照已过 2 小时':'运行中'
- const counts=run.rows.length+' 项中成功 '+q.settled+'，失败 '+q.failed+'，'+(run.stop?'未派发 ':'排队 ')+q.queued
+ // 07 §5.4。状态与研究路线页共用 windowOutcome，排队、执行、停发和过期在两处同一口径。
+ const [,label,why]=windowOutcome(item)
+ const state='<b class="hm-main">'+safe(label)+'</b>'+(run.stop?'，原因待核对':run.verified?'。'+safe(why):'')
+ const counts=run.rows.length+' 项中成功 '+q.settled+'，失败 '+q.failed+'，执行中 '+q.started+'，已预留 '+q.reserved+'，'+(run.stop?'未派发 ':'排队 ')+q.queued
  return '<div class="eyebrow">NOW</div><h2>当前实验：'+safe(windowTitle(spec))+'</h2><p>'+safe(windowQuestion(spec))+'</p><dl class="hm-dl">'+
    [['对照条件',safe(mechanism?.controls??'见实验设计')],['状态',state],['进度',counts],['快照',routeClock(run)+' 北京时间']]
      .map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+
@@ -221,11 +234,12 @@ function homeBestState(){
 function homeStats(){
  const tree=(statusInfo?.evidence??[]).filter(r=>r.factor!=='moe')
  const best=tree.length?tree.reduce((x,y)=>y.mean_d_auc>x.mean_d_auc?y:x):null
- const e=homeRounds().find(r=>r.arms)?.arms.find(x=>x.arm==='joint_E')
+ const rounds=homeRounds(), shared=homeBaseline(rounds), latest=rounds.filter(r=>roundE(r)).at(-1)
+ const e=shared??(latest&&roundE(latest))
  const state=homeBestState()
  return [['+0.200','目标 ΔAUC，对强树'],
    [best?fourth(best.mean_d_auc):'—',best?'跨期最好一期，第 '+best.week+' 周':'尚无跨期判定'],
-   [e?fourth(e.gain):'—','主力单网 E，训练内留出'],
+   [e?fourth(e.gain):'—',shared||!e?'主力单网 E，训练内留出':'第 '+latest.number+' 轮的 E，各轮基线不一致'],
    [state===null?'—':fourth(state),state===null?'状态模型尚未配齐':'各轮状态模型配置中最高']]
    .map(([n,t],i)=>'<div><dt>'+t+'</dt><dd'+(i===1?' class="hm-main"':'')+'>'+n+'</dd></div>').join('')
 }
@@ -240,11 +254,12 @@ function home(){
    '<dl class="hm-stats">'+homeStats()+'</dl>'+
    homeExperiments(homeRounds())+
    '<section class="hm-two">'+homeCross()+'</section>'+
-   '<section class="hm-two hm-rule"><div><div class="eyebrow">PRETRAINING</div><h2>预训练迁移的配对结果</h2>'+homePretraining()+'</div><div>'+homeCurrent()+'</div></section>'+
+   '<section class="hm-two hm-rule"><div><div class="eyebrow">PRETRAINING</div><h2>预训练迁移的配对结果</h2>'+homePretraining()+'</div><div id="home-current">'+homeCurrent()+'</div></section>'+
    '<section class="hm-open"><h2>还没有答案的问题</h2><div>'+
    problem(line===null?'只靠历史行为，能领先 0.200 AUC 吗？':'只靠历史行为，AUC 能到 '+num(line+.200,3)+' 吗？',
      line===null?'任务本身的可预测上限还没有论证。':'训练内强树约为 '+num(line,3)+'，须再领先 0.200。任务本身的可预测上限还没有论证。','routes/predictability','必要条件与反例 →')+
-   problem('状态模型比 E 差在哪里？',top?'各轮状态模型配置里，事后挑出的最高平均 ΔAUC 为 '+top+'。':'强树配对证据尚未配齐。','pwm/agenda','假设与停止条件 →')+
+   problem(homeRounds().some(r=>roundE(r)&&r.arms.find(x=>x.arm===r.primary).gain>=roundE(r).gain)?
+     '状态模型与 E 的差距有多稳定？':'状态模型比 E 差在哪里？',top?'各轮状态模型配置里，事后挑出的最高平均 ΔAUC 为 '+top+'。':'强树配对证据尚未配齐。','pwm/agenda','假设与停止条件 →')+
    problem('共享头下该放几个任务？','单网路线的下一步，按原计划先做这组比较。','process/decisions/round','路由规则 →')+
    '</div></section>'+
    '<div class="links hm-more">'+a('routes','研究路线')+a('process/decisions','决策回放')+a('models','配置索引')+a('home/list','研究全景与早期单网探索')+'</div>'
@@ -2687,10 +2702,10 @@ async function refresh(manual=false){
    reviewMatches=checkedReview
    if(start)render(true)
    else if(changed&&(currentPath==='process'||currentPath.startsWith('benchmark')||currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
-     /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||(telemetryChanged&&currentPath==='home')||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
-     (pilotChanged&&(currentPath==='home'||currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
+     /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||currentPath==='home'||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
+     (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
-     const active=document.activeElement?.id
+     const active=document.activeElement?.id, roundFocus=document.activeElement?.dataset.homeRound
      // 进度轮询不应覆盖负责人正在整理的本地笔记。切换页面后不持久化。
      const draft=$('rh-brief')
      render(true)
@@ -2701,7 +2716,15 @@ async function refresh(manual=false){
      }
      $('paper').querySelectorAll('details').forEach((d,i)=>{d.open=!!opened[i]})
      if(active)$(active)?.focus({preventScroll:true})
+     if(roundFocus)document.querySelector('[data-home-round="'+roundFocus+'"]')?.focus({preventScroll:true})
      window.scrollTo(0,scroll)
+   }
+   // 07 §5.4。数据没变时快照也会过期，首页的当前实验要跟着改口。
+   const current=$('home-current')
+   if(current&&!start){
+     const fresh=document.createElement('div')
+     fresh.innerHTML=homeCurrent()
+     if(fresh.innerHTML!==current.innerHTML)current.innerHTML=fresh.innerHTML
    }
    // 只更新概览中的进度片段，保留当前问题、键盘焦点与滚动位置。
    const summary=document.querySelector('.route-summary')

@@ -174,3 +174,113 @@ test('手机宽度下首页的表格不裁切',async()=>{
     assert.strictEqual(clipped,0)
   }finally{await context.close()}
 })
+
+// 07§3.5：formal 单独变化时，首页的跨期判定和最好一期必须跟着变。
+test('只有跨期判定数据变化时首页也重画',async()=>{
+  let later=false
+  const patch={'**/latest.json':text=>{
+    if(!later)return text
+    const data=JSON.parse(text)
+    data.formal.date=new Date(Date.parse(data.formal.date)+60000).toISOString().replace('.000Z','+00:00')
+    for(const row of data.formal.evidence)if(row.factor!=='moe')Object.assign(row,{mean_d_auc:.0123,direction:'领先',verdict:'反例判定'})
+    return JSON.stringify(data)
+  }}
+  const {context,page,errors}=await open({patch})
+  try{
+    const stats=page.locator('.hm-stats')
+    assert.doesNotMatch(await stats.innerText(),/0\.0123/)
+    await page.locator('[data-home-round="3"]').focus()
+    later=true
+    await page.locator('#refresh').evaluate(el=>el.click())
+    await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('记录已更新'))
+    assert.match(await stats.innerText(),/\+0\.0123/)
+    const text=await page.locator('#paper').innerText()
+    assert.match(text,/反例判定/)
+    assert.doesNotMatch(text,/两期都与对照持平/)
+    assert.strictEqual(await page.evaluate(()=>document.activeElement.dataset.homeRound),'3')
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 把最新批次换成指定状态。页面函数是全局的，只替换取数，渲染走原代码。
+const stubWindow=(page,state)=>page.evaluate(({run,q,exclusion,date})=>{
+  window.__real??=window.sysItem
+  window.sysItem=key=>{
+    const item=window.__real(key)
+    // 页面按对象核对登记，不能复制 spec。字段有无本身会被核对，只在要排除时写入。
+    if(!key&&exclusion)item.spec.exclusion='cutoff_and_device'
+    return key?item:{...item,capacity:false,
+      run:{...item.run,stop:false,verified:false,date,...run},q:{settled:1,failed:0,reserved:0,started:0,queued:0,cost:0,...q}}
+  }
+},{run:{},q:{},exclusion:false,date:NOW.toISOString(),...state})
+
+test('首页当前实验的状态与窗口实验页同一口径',async()=>{
+  const {context,page,errors}=await open()
+  try{
+    const cases=[
+      [{q:{queued:2}},/状态\s*等待领取/],
+      [{q:{reserved:1,queued:2}},/状态\s*已预留/],
+      [{q:{started:1,reserved:1}},/状态\s*执行中/],
+      [{},/状态\s*核验中/],
+      [{run:{stop:true}},/状态\s*已停发，原因待核对/],
+      [{run:{stop:true},q:{started:1}},/状态\s*已停发 · 快照有在途记录，原因待核对/],
+      [{q:{started:1},date:new Date(NOW-3*3600e3).toISOString()},/状态\s*进度已过期/],
+      [{run:{verified:true},exclusion:true},/状态\s*不参与选优。时点待核，设备独占异常/],
+    ]
+    for(const [state,expected] of cases){
+      await stubWindow(page,state)
+      const got=await page.evaluate(()=>{
+        const box=document.createElement('div');box.innerHTML=homeCurrent();document.body.append(box)
+        const text=box.innerText,label=windowOutcome(sysItem())[1];box.remove()
+        return {text,label}
+      })
+      assert.match(got.text,expected)
+      assert.ok(got.text.includes(got.label),got.label+' 与首页状态不一致：'+got.text)
+    }
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('数据不变但快照过期时，首页当前实验随刷新改口',async()=>{
+  const {context,page,errors}=await open()
+  try{
+    await stubWindow(page,{q:{started:1}})
+    await page.locator('#refresh').evaluate(el=>el.click())
+    await page.waitForFunction(()=>/执行中/.test(document.querySelector('#home-current').innerText))
+    await page.clock.setFixedTime(new Date(+NOW+3*3600e3))
+    await page.locator('#refresh').evaluate(el=>el.click())
+    await page.waitForFunction(()=>/进度已过期/.test(document.querySelector('#home-current').innerText))
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('各轮 E 一致时画一条共用基线，不一致时改为同轮配对',async()=>{
+  const {context,page,errors}=await open()
+  try{
+    const look=()=>page.evaluate(()=>({
+      lines:[...document.querySelectorAll('.hm-plot .hm-eline')].map(p=>p.getAttribute('d')),
+      card:document.querySelector('.hm-card').innerText,stats:document.querySelector('.hm-stats').innerText,
+      rounds:homeRounds().filter(r=>r.arms).length}))
+    const same=await look()
+    assert.strictEqual(same.lines.length,1)
+    assert.match(same.lines[0],/^M0 .*H100$/)
+    // 反例：第二个有证据的轮次换一条低得多的 E。只有它追上了自己的 E，沿用第一轮基线会数错。
+    await page.evaluate(()=>{
+      const real=homeRounds
+      window.homeRounds=()=>{
+        const rounds=real(),r=rounds.filter(x=>x.arms)[1]
+        const main=r.arms.find(x=>x.arm===r.primary)
+        r.arms=r.arms.map(x=>x.arm==='joint_E'?{...x,delta:main.delta.map(v=>v-.001),gain:main.gain-.001}:x)
+        return rounds
+      }
+      render(true)
+    })
+    const mixed=await look()
+    assert.strictEqual(mixed.lines.length,mixed.rounds)
+    assert.ok(mixed.lines.every(d=>!d.endsWith('H100')),mixed.lines.join(' '))
+    assert.match(mixed.card,/基线不一致/)
+    assert.match(mixed.card,/1 轮均值追上同轮的主力单网 E/)
+    assert.match(mixed.stats,/各轮基线不一致/)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
