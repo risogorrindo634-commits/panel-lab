@@ -31,6 +31,9 @@ def parser() -> argparse.ArgumentParser:
         if key == "round":
             cmd.add_argument("--steps", type=int, choices=(1, 2), default=1, help="受监督的合成演练步数")
             cmd.add_argument("--dry-run", action="store_true", help="只验证金丝雀和冻结计划，不训练实验臂")
+        if key in ("plan", "round"):
+            cmd.add_argument("--expected-effect", type=float, help="预登记的预期 AUC 增益，随计划冻结备查")
+            cmd.add_argument("--mde", type=Path, help="tools.power 的 MDE 报告，只记录不准入")
         if key == "plan":
             cmd.add_argument("--card", type=Path, help="显式候选实验卡，与 --recipe 同时提供")
             cmd.add_argument("--recipe", type=Path)
@@ -97,6 +100,14 @@ def _step(runtime, journal, frozen, approval):
     require(not failure, "03§5.1：本次尝试失败，详见宿主记录", failure)
     seal.seal(runtime, journal, create=True, card=frozen["card_id"])
     return receipt
+
+
+def _prereg(args):
+    """04 §4：预登记材料只从显式参数读，没给就按没有处理，不影响排队。"""
+    mde = getattr(args, "mde", None)
+    return dict(mde=read(plain(mde)) if mde else None,
+                expected_effect=getattr(args, "expected_effect", None))
+
 
 
 def _roots(args, policy_path, settings):
@@ -172,9 +183,10 @@ def _dispatch(args, runtime, journal):
         require(bool(args.card) == bool(args.recipe), "03§5.1：请同时提供卡片和配方")
         card = read(plain(args.card)) if args.card else None
         chosen = read(plain(args.recipe)) if args.recipe else None
-        return _frozen(plan.prepare(runtime, settings, journal, card=card, chosen=chosen, route=args.route))
+        return _frozen(plan.prepare(runtime, settings, journal, card=card, chosen=chosen, route=args.route,
+                                    **_prereg(args)))
     if command == "round" and args.dry_run:
-        frozen = plan.prepare(runtime, settings, journal, route=args.route)
+        frozen = plan.prepare(runtime, settings, journal, route=args.route, **_prereg(args))
         journal.log("dry_run", **_frozen(frozen), launched=False)
         return {**_frozen(frozen), "status": "planned", "launched_trials": 0}
     if command == "run":
@@ -184,7 +196,8 @@ def _dispatch(args, runtime, journal):
         require(settings["backend"] == "cpu" and settings["scope"] == "synthetic",
                 "03§4.2：合成自动演练不得申请 NPU", "POLICY_BLOCKED")
         for _ in range(args.steps):
-            item = plan.prepare(runtime, settings, journal, route=getattr(args, "route", "default"))
+            item = plan.prepare(runtime, settings, journal, route=getattr(args, "route", "default"),
+                                **_prereg(args))
             _step(runtime, journal, item, item["plan_sha256"])
     rows = journal.snapshot()
     return {"identity": runtime.identity(), "status": "done", "registrable": False,

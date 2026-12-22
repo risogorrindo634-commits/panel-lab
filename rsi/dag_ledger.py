@@ -161,6 +161,28 @@ def validate(rows: list[dict]) -> None:
         _check(row, state)
 
 
+def read_rows(root, *, allow_missing=False) -> list[dict]:
+    """03 §5.1：读一个账本目录的事件流并校验。只读，不加锁，不写回。
+
+    `Journal._read` 和只读的旁路消费者（如 `rsi/productivity.py` 的产出度量）共用这一份实现，
+    避免第二处账本解析。`allow_missing=True` 时空目录给空表，供 `Journal` 首次落盘前使用；
+    默认要求两份文件都在，截尾或链头不符都停。
+    """
+    root = plain(Path(root))
+    events, head = root / "events.jsonl", root / "head.json"
+    if allow_missing and not plain(events).exists():
+        _sound(not head.exists())
+        return []
+    require(events.is_file() and head.is_file(), f"03 §5.1：{root} 不是开发账本目录", "PREMISE_FAILED")
+    raw = events.read_bytes()
+    require(raw.endswith(b"\n"), "03 §5.1：账本截尾", "PREMISE_FAILED")
+    rows = [decode(line) for line in raw.splitlines()]
+    validate(rows)
+    require(read(head) == {"seq": len(rows), "sha256": rows[-1]["sha256"]},
+            "03 §5.1：账本尾与链头记录不符", "PREMISE_FAILED")
+    return rows
+
+
 def ancestors(rows: list[dict], card_id: str) -> set[str]:
     by_id = {r["card_id"]: r["parents"] for r in rows if r["event"] == "plan"}
     visited, stack = set(), [card_id]
@@ -279,15 +301,8 @@ class Journal:
                     "03§4.2@1.3：授权内容在轮次之间被改动", "POLICY_BLOCKED")
 
     def _read(self):
-        if not plain(self.events).exists():
-            _sound(not self.head.exists())
-            return []
         try:
-            raw = self.events.read_bytes()
-            _sound(raw.endswith(b"\n"))
-            rows = [decode(line) for line in raw.splitlines()]
-            validate(rows)
-            _sound(read(self.head) == {"seq": len(rows), "sha256": rows[-1]["sha256"]})
+            rows = read_rows(self.root, allow_missing=True)
             for row in rows:
                 if row["round_id"] == self.header["round_id"]:
                     _sound(row["policy_sha256"] == self.header["policy_sha256"])

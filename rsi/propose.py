@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from rsi import overlay, priors
+from rsi import overlay, power, priors
 from rsi.schema import digest, require
 
 
@@ -28,6 +28,16 @@ def candidate(reference: dict, factor: str) -> dict:
     require(digest(result) != digest(reference), "03§5.1：改动未生效")
     overlay.freeze(reference, result, ["model." + factor])
     return result
+
+
+def assess_effect(policy: dict, *, expected_effect=None, report=None) -> dict | None:
+    """04 §4：把预期效应和当前 MDE 整理成随计划冻结的只读记录。排队没有任何准入。
+
+    低于 MDE 照常排队（`rsi/power.py`），缺零训练信息探针报告也照常排队（`rsi/ceiling.py`）：
+    两者都只报告，换不换信息源由研究者按证据、预期收益和计算成本自己决定。
+    """
+    return power.assess(policy, expected_effect=expected_effect, report=report)
+
 
 
 def propose(policy: dict, reference: dict, history: list[dict], *, parent=None) -> tuple[dict, dict]:
