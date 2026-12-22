@@ -38,9 +38,12 @@ def test_the_six_stages_and_the_final_challenge_are_registered():
     assert goals.FOCUS == "G2" and goals.stage("G2").threshold == 0.004
 
 
-def test_final_challenge_keeps_the_strict_formal_wording():
-    assert goals.reached({"tree": 0.200}, judged=True) == "G5"
-    assert goals.reached({"tree": 0.2000001}, judged=True) == "final"
+def test_final_challenge_is_registered_but_never_judged_here():
+    """0.200 仍是登记在表里的长期目标，但本模块最高只记 G5。"""
+    assert goals.stage("final").threshold == 0.200 and goals.stage("final").strict
+    assert goals.reached({"tree": 0.200}) == "G5"
+    assert goals.reached({"tree": 0.2000001}) == "G5"
+    assert [s["key"] for s in goals.table() if s["formal_only"]] == ["final"]
 
 
 def test_stage_goal_and_noise_floor_stay_separate():
@@ -67,7 +70,7 @@ def test_stage_goal_and_noise_floor_stay_separate():
     ({"tree": 0.05}, "G5"),
     # 越级不要求先过前一层：只有强树那一维达到 G3，就记 G3。
     ({"tree": 0.012}, "G3"),
-    # 没有正式判定时，强树对照再大也只记到 G5：final 是正式评测结果的事。
+    # 强树对照再大也只记到 G5：最终挑战达没达成是正式评测体系的事。
     ({"tree": 0.3}, "G5"),
     ({}, None),
 ])
@@ -227,12 +230,13 @@ def test_each_task_gets_its_own_row():
 
 
 def _report(task, delta, *, reference="tree_A", verdict="通过", direction="更高",
-            dataset="yambda_5b", phase="locked", anchor=30):
+            dataset="yambda_5b", phase="locked", anchor=30, candidate="cand", contract="1.9",
+            scope="a" * 64):
     """一份已核验的公开基准报告，形状同 tools/research_benchmark.catalog 的 reports。"""
     contrast = dict(reference=reference, mean_d_auc=delta, mean_d_ap=delta / 2,
                     verdict=verdict, direction=direction)
-    return dict(dataset=dataset, task=task, phase=phase, contract="1.9", scope="a" * 64,
-                candidate="cand", seed_count=3, date="2026-12-20", evidence=f"{anchor:064d}",
+    return dict(dataset=dataset, task=task, phase=phase, contract=contract, scope=scope,
+                candidate=candidate, seed_count=3, date="2026-12-20", evidence=f"{anchor:064d}",
                 periods=[dict(anchor=anchor, metrics=dict(auc=0.7, ap=0.5, positive_rate=0.2, top5=None),
                               contrasts=dict(frozen=dict(contrast), same_input=dict(contrast)))])
 
@@ -255,20 +259,32 @@ def test_g0_separates_one_observation_from_a_replication():
     assert twice["confirmation"] == goals.REPLICATED
 
 
-def test_a_single_tree_contrast_never_marks_the_final_challenge():
-    """修复二：ΔAUC > 0.200 只凭一次强树对照不记 final。"""
+def test_the_module_never_marks_the_final_challenge_reached():
+    """修复二：无论证据多强，本模块都不给 final，只提示去走正式判定。"""
     plain = goals.assess({"tree": 0.3})
     assert plain["reached"] == "G5" and plain["established"] is None
-    assert any("只认正式评测结果" in a for a in plain["follow_up"])
+    assert plain["final_challenge"] == dict(threshold=0.200, judged_elsewhere=True)
+    assert any("不判定最终挑战" in a and "02 §6" in a for a in plain["follow_up"])
+    # 正式判定的证据档位照记，但达成层级仍封在 G5。
     judged = goals.assess({"tree": 0.3}, judged=True)
-    assert judged["reached"] == "final" and judged["established"] == "final"
+    assert judged["reached"] == "G5" and judged["established"] == "G5"
     assert judged["confirmation"] == goals.JUDGED
-    # 复验再多也不行：正式判定只能来自 evaluator/。
     assert goals.assess({"tree": 0.3}, batches=9, periods=9)["reached"] == "G5"
 
 
+def test_no_call_shape_can_get_final_out_of_this_module():
+    """修改二的反例：任何入口都拿不到 final 这个达成状态。"""
+    assert "final" not in {goals.reached({"tree": d}) for d in (0.2, 0.21, 1.0)}
+    assert goals.established({"tree": 1.0}, level=goals.JUDGED) == "G5"
+    report = goals.from_findings([], factor=FACTOR, tasks=["go"], reports=[_report("go", 0.9)],
+                                 dataset="yambda_5b")
+    row = report["tasks"][0]
+    assert row["tree_source"]["judged"] is True and row["reached"] == "G5"
+    assert all(r["reached"] != "final" for r in report["tasks"])
+
+
 def test_explicit_tree_numbers_do_not_buy_formal_status():
-    """修复二：分析方显式给的强树读数能算进度，但带不来正式判定资格。"""
+    """修复二：分析方显式给的强树读数能算进度，但带不来「正式判定」那一档证据强度。"""
     report = goals.from_findings([], factor=FACTOR, tasks=["go"], tree={"go": 0.3})
     row = report["tasks"][0]
     assert row["dimensions"]["tree"] == 0.3 and row["reached"] == "G5"
@@ -296,8 +312,8 @@ def test_tree_progress_is_read_from_existing_benchmark_records():
     row = report["tasks"][0]
     assert row["dimensions"]["tree"] == 0.21 and row["tree_source"]["reference"] == "tree_A"
     assert row["tree_source"]["evidence"] and row["tree_source"]["judged"] is True
-    # 来自正式判定，所以这一次 final 算达成。
-    assert row["reached"] == "final" and row["confirmation"] == goals.JUDGED
+    # 证据档位记成正式判定，但达成层级仍封在 G5：最终挑战不由本模块判。
+    assert row["reached"] == "G5" and row["confirmation"] == goals.JUDGED
 
 
 def test_the_most_conservative_period_wins_and_conflicts_stay_unknown():
@@ -355,3 +371,47 @@ def test_a_single_variant_may_stand_in_but_several_may_not():
     many = one + [_finding("go", "initialization", 0.02, left="variant1-")]
     assert goals.from_findings(many, factor=FACTOR, tasks=["go"])["tasks"][0][
         "dimensions"]["random_init"] is None
+
+
+# ------------------------------------------------- 修改一：只用可比的那一组报告
+
+
+@pytest.mark.parametrize("other", [
+    dict(candidate="another_net"),   # 换了候选算法
+    dict(contract="1.8"),            # 换了契约版本
+    dict(scope="b" * 64),            # 换了实验范围
+    dict(phase="out_of_time"),       # 换了评测档位
+])
+def test_reports_from_another_line_are_never_mixed_in(other):
+    """修改一：不同算法、契约版本、实验范围或评测档位的报告不混算，按未知处理。"""
+    rows = goals.from_reports([_report("go", 0.01), _report("go", 0.21, anchor=37, **other)],
+                              dataset="yambda_5b", tasks=["go"])
+    assert rows["go"]["delta"] is None
+    assert "互不可比" in rows["go"]["reason"] and "哪个候选" in rows["go"]["reason"]
+    # 进度按未知走，不会顺手说成「收益低于 G2」。
+    row = goals.from_findings([_finding("go", FACTOR, 0.002)], factor=FACTOR, tasks=["go"],
+                              reports=[_report("go", 0.01), _report("go", 0.21, anchor=37, **other)],
+                              dataset="yambda_5b")["tasks"][0]
+    assert row["dimensions"]["tree"] is None and row["progress_known"] is False
+    assert not any("收益低于" in a for a in row["follow_up"])
+
+
+def test_one_comparable_line_can_be_named_explicitly():
+    """修改一：混了多条线时，显式指定候选算法等四项就能取回那一条。"""
+    mixed = [_report("go", 0.01), _report("go", 0.21, anchor=37, candidate="another_net")]
+    picked = goals.from_reports(mixed, dataset="yambda_5b", tasks=["go"], candidate="another_net")
+    assert picked["go"]["delta"] == 0.21 and picked["go"]["candidate"] == "another_net"
+    assert goals.from_reports(mixed, dataset="yambda_5b", tasks=["go"],
+                              candidate="cand")["go"]["delta"] == 0.01
+    missing = goals.from_reports(mixed, dataset="yambda_5b", tasks=["go"], candidate="nobody")
+    assert missing["go"]["delta"] is None and "相符" in missing["go"]["reason"]
+
+
+def test_the_comparable_identity_travels_with_the_reading():
+    """修改一：取回的读数带上它那条线的身份，报告里看得见是谁的进度。"""
+    row = goals.from_reports([_report("go", 0.01), _report("go", 0.005, anchor=37)],
+                             dataset="yambda_5b", tasks=["go"])["go"]
+    assert {k: row[k] for k in goals.COMPARABLE} == dict(
+        candidate="cand", contract="1.9", scope="a" * 64, phase="locked")
+    # 同一条线的多个评测期仍取最小的那个。
+    assert row["delta"] == 0.005 and row["periods"] == 2
