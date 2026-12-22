@@ -14,6 +14,9 @@ from rsi.schema import canonical, digest, identifier, number, plain, read, recip
 def proposal(code, budget=None, *, scope=training_scope.LEGACY):
     """00§4：启动器从实际配方复算两个摘要，须与独立服务绑定的本批内容一致。"""
     public = training_scope.public(scope)
+    if public and "transfer" in scope:
+        from launcher import transfer_jobs
+        return transfer_jobs.proposal(code, scope, budget)
     plan = pwm_pilot.public_plan(code, scope) if public else pwm_pilot.proposal(code)
     if public:
         require(all(canonical(plan["goal"][k]) == canonical(v) for k, v in scope.items()),
@@ -105,6 +108,9 @@ def build(*, code, round_id, max_card_hours, evidence, views, catalog):
     scope = training_scope.LEGACY
     if evidence.get("schema_version") == training_scope.MANIFEST:
         scope = training_scope.for_catalog(evidence, catalog)
+        if "transfer" in scope:
+            from launcher import transfer_jobs
+            return transfer_jobs.build(code, round_id, max_card_hours, plain(views), catalog, scope)
         inputs = _public_views(plain(views), catalog, evidence, scope)
     else:
         coverage = windows.verify(evidence)
@@ -156,6 +162,12 @@ def batch(ctx, index):
     return dict(part, graph_sha256=digest(part))
 
 
+def trial_count(book, keys):
+    if "transfer" not in book["proposal"]["goal"]:
+        return len(keys)
+    return sum(j["role"] == "train" and j["fingerprint"] in keys for j in book["graph"]["jobs"])
+
+
 def check_book(ctx, book):
     """授权、图、配方和已扣次数逐项一致。恢复时不能合入其他图的派发。"""
     prior = set()
@@ -174,7 +186,7 @@ def check_book(ctx, book):
             and not done.intersection(pending) and prior <= done
             and (done - prior) | pending <= {j["fingerprint"] for j in current["jobs"]}
             and book["queries"] == b["prior_queries"]
-            and book["trials"] == b["prior_trials"] + len(done) + len(pending),
+            and book["trials"] == b["prior_trials"] + trial_count(book, done | pending),
             "03§4.2：训练图、配方或结算与签发不一致")
 
 
@@ -243,6 +255,13 @@ def _lineage(plan, rows):
 
 
 def publish(ctx, book):
+    if "transfer" in book["proposal"]["goal"]:
+        from launcher import transfer_jobs
+        return transfer_jobs.publish(ctx, book)
+    return _publish_training(ctx, book)
+
+
+def _publish_training(ctx, book):
     """03§4：按原计划接续。只回传已签训练诊断，不创建新候选、预测、评测查询或晋级。"""
     from launcher import dispatch, round_service
 

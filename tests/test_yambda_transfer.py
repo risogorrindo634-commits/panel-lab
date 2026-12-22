@@ -1,0 +1,229 @@
+"""01§8、03§1.1、§4.2：首窗训练内迁移。只使用合成周表。"""
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from adapters import first_round as first, panels, transfer_export
+from launcher import core, device_pool, freeze, pwm_training, training_scope, transfer_jobs
+from panel_io.hashing import keep_fraction
+from rsi import transfer_flow
+from rsi.schema import Blocked, digest, file_hash, read
+from test_m9_public_windows import candidate
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def example():
+    groups = [[], []]
+    for i in range(100000):
+        u = f"u{i:010}"
+        if panels.split_of(u) == "train" and keep_fraction(u, .01, "ladder"):
+            g = groups[int(keep_fraction(u, .25, "val_split"))]
+            if len(g) < 8:
+                g.append(u)
+        if min(map(len, groups)) == 8:
+            break
+    ids = np.array(sorted(groups[0] + groups[1]))
+    base = np.zeros((len(ids), 16, len(first.yambda.FIELDS)), dtype=np.float32)
+    detail = np.zeros((len(ids), 16, len(first.DETAILS)), dtype=np.float32)
+    for group in groups:
+        for j, u in enumerate(group):
+            i = list(ids).index(u)
+            detail[i, :12, 7:14] = 2
+            detail[i, 12:, 7:14] = (0, 1, 2, 0)[j % 4]
+            if j == 2:
+                detail[i, 12:, 7:14] = [15, 0, 0, 0, 0, 0, 0]
+            if j == 5:
+                detail[i, 12:, 7:14] = [4, 0, 0, 0, 0, 0, 0]
+    detail[:, :, :7] = detail[:, :, 7:14]
+    base[:, :, :3] = detail[:, :, 7:14].sum(-1, keepdims=True)
+    return ids, base, detail
+
+
+def prepare(tmp_path):
+    export = tmp_path / "export"
+    evidence = dict(candidate(15), dataset="yambda_5b")
+    transfer_export.project([example()], evidence, dict(name="item_context", max_period=11,
+                            sha256="1"*64), export)
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    freeze._build({"export": export, "vault": tmp_path/"absent"}, snapshot, ["W11"], training_only=True)
+    data, catalog = read(snapshot / "evidence.json"), read(snapshot / "catalog.json")
+    scope = training_scope.for_catalog(data, catalog)
+    graph = pwm_training.build(code=ROOT, round_id="flow", max_card_hours=12, evidence=data,
+                               views=snapshot/"views", catalog=catalog)
+    plan = pwm_training.proposal(ROOT, scope=scope)
+    key = tmp_path / "key"
+    key.write_bytes(os.urandom(32))
+    key.chmod(0o600)
+    budget = dict(policy=device_pool.POLICY, classes_sha256=digest(plan["classes"]),
+                  goal_sha256=digest(plan["goal"]), prior_trials=4, prior_queries=0)
+    return SimpleNamespace(paths=dict(code=ROOT, views=snapshot/"views", state=tmp_path/"state"),
+                           training_scope=scope, pair=plan["pair"], budget=budget, judge=None, key=key,
+                           training_only=True, device_scope=True, tune=graph, record={},
+                           permit=dict(study_sha256=graph["study_sha256"])), plan
+
+
+def test_graph(tmp_path):
+    ctx, plan = prepare(tmp_path)
+    jobs = ctx.tune["jobs"]
+    assert len(jobs) == 6 and not ctx.tune["comparisons"]
+    assert [j["model"] for j in jobs] == [None, jobs[0]["fingerprint"], jobs[0]["fingerprint"],
+                                          jobs[2]["fingerprint"], jobs[0]["fingerprint"], jobs[4]["fingerprint"]]
+    assert device_pool.job_hours(plan, 3599) == 6
+    assert device_pool.plan_family(plan) == device_pool.plan_family(pwm_training.proposal(
+        ROOT, scope={k:v for k,v in ctx.training_scope.items() if k != "transfer"}))
+    with pytest.raises(Blocked):
+        transfer_jobs.request(ctx, dict(jobs[0], arm="drop_75"))
+    with pytest.raises(core.LaunchError):
+        training_scope.public(dict(ctx.training_scope, dataset="other"))
+    folder = ctx.paths["views"] / "W11" / "drop_50" / "inference"
+    (folder/"labels.parquet").touch()
+    with pytest.raises(Blocked):
+        transfer_jobs._inspect(ctx.paths["views"])
+
+
+def test_six_launches(tmp_path, monkeypatch):
+    ctx, plan = prepare(tmp_path)
+    # 合成验收只用开发身份。真实请求始终要求外网包和单卡沙箱。
+    # 只模拟外网安装状态，不替换签名校验、视图、父记录、模型或预测。
+    monkeypatch.setattr(core.integrity, "require", lambda *a, **kw: SimpleNamespace(
+        status="verified", env=SimpleNamespace(env_id="synthetic-test")))
+    logs = {}
+    for job in ctx.tune["jobs"]:
+        req = transfer_jobs.request(ctx, job)
+        assert req.formal and "--require-npu" in req.extra_args
+        req.extra_args = ["--quiet"]
+        log = core.launch(req)
+        assert log["exit_code"] == 0
+        log = core.verify_access_log(req.out, core.read_key(req.key), req.registry)
+        parent = req.init or req.model
+        source = file_hash(parent / "access_log.json") if parent else None
+        transfer_flow._verify(req.out, log, dict(task=req.task, role=req.role, seed=req.seed, source_sha256=source),
+                              req.recipe, logs.get(job["model"]))
+        logs[job["fingerprint"]] = log
+        ctx.record["env_id"] = log["env_id"]
+    assert len(logs) == 6
+
+
+from launcher import campaign, dispatch, round_jobs
+from tools.mandate import apply
+from test_independent_service import case
+from test_m9_campaign import worker
+from test_m9_device_pool import _bind_devices, _record
+from test_m9_pool_scheduler import pool
+from test_m9_public_windows import _new_batch
+from test_m9_pwm_training import nodes
+
+
+@pytest.fixture
+def export(tmp_path):
+    folder = tmp_path / "frozen"
+    transfer_export.project([example()], dict(candidate(15), dataset="yambda_5b"),
+                            dict(name="item_context", max_period=11, sha256="1"*64), folder)
+    return SimpleNamespace(source=dict(export=str(folder), truth=str(tmp_path/"absent1"),
+                                       vault=str(tmp_path/"absent2")), names=["W11"],
+                           options=dict(code=ROOT, round_id="handoff", max_card_hours=12))
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_metering(nodes, tmp_path, monkeypatch, fail):
+    cpu = nodes[0]
+    prior = _record()
+    root = tmp_path.resolve()/"budget"/prior["budget"]["budget_id"]
+    root.mkdir(parents=True)
+    batch, closing = _new_batch(prior, apply(root, prior), cpu.settings["evidence"], package=15,
+                                catalog=cpu.settings["catalog"])
+    apply(root, batch, closing=closing)
+    _bind_devices(nodes, batch, root)
+    for node in nodes:
+        node.training_scope = batch["template"]["training_only"]
+
+    # 此处只验调度与核账。上面的实际启动器用例单独核验模型、签名及每路挂载。
+    def execute(ctx, job, seconds):
+        key = job["fingerprint"]
+        assert key not in ctx.logs
+        assert not job["model"] or ctx.logs[job["model"]]["exit_code"] == 0
+        ctx.logs[key] = dict(task=job["arm"], role=job["role"], card_hours=.01, exit_code=1 if fail else 0)
+        return ctx.logs[key]
+
+    monkeypatch.setattr(round_jobs, "execute", execute)
+    monkeypatch.setattr(transfer_jobs, "verify", lambda ctx, job, row: ctx.logs[job["fingerprint"]])
+    with campaign.ledger(cpu, single=True) as (book, commit):
+        commit()
+        for count in (1, 3, 2):
+            for node in nodes:
+                node.ticket = dispatch._ready(node)
+            dispatch._tick(cpu, book, commit)
+            sent = 0
+            for node in nodes:
+                grant = dispatch._message(node, "grant-" + node.ticket)
+                if grant:
+                    dispatch._execute(node, node.ticket, grant)
+                    sent += 1
+            assert sent == count
+            if fail:
+                break
+        dispatch._tick(cpu, book, commit)
+        assert book["trials"] == batch["budget"]["prior_trials"] + (1 if fail else 3)
+        assert not book["pending"] and not book["queries"]
+        assert book["hours"] == pytest.approx(batch["budget"]["prior_card_hours"] + (.01 if fail else .06))
+        assert book["stop"] == ("failed" if fail else "space_exhausted")
+    if not fail:
+        assert dispatch._close(cpu)["state"] == "closed"
+        packet = dispatch._message(cpu, "round-1")["packet"]
+        assert packet["trials"] == packet["predictions"] == 3 and not packet["registrable"]
+
+
+def test_parent_only_attached_to_finetune(tmp_path):
+    from launcher.sandbox import Sandbox
+    tool = tmp_path / "tool"
+    tool.write_bytes(b"test")
+    site = dict(bwrap=str(tool), bwrap_sha256=file_hash(tool), runtime=[], env={}, dev="/dev", proc="/proc")
+    sandbox = Sandbox(site, 0, 1, 1)
+    req = SimpleNamespace(init=tmp_path / "upstream", role="train", model=None, recipe=None,
+                          out=tmp_path / "result", panels=[])
+    args = sandbox.command(["python"], req, ROOT)
+    i = args.index(str(req.init))
+    assert args[i-1:i+2] == ["--ro-bind", str(req.init), str(req.init)]
+    req.role = "predict"
+    with pytest.raises(core.LaunchError):
+        sandbox.command([], req, ROOT)
+
+
+def test_no_future_features_or_task_aliases(tmp_path):
+    import pandas as pd
+    ids, base, detail = example()
+    for i in range(2):
+        transfer_export.project([(ids, base, detail)], dict(candidate(15), dataset="yambda_5b"),
+                                dict(name="item_context", max_period=11, sha256="1"*64), tmp_path/str(i))
+        base[:, 12:] = base[::-1, 12:].copy()
+        detail[:, 12:] = detail[::-1, 12:].copy()
+    x = tmp_path / "0/views/W11"
+    y = tmp_path / "1/views/W11"
+    tasks = transfer_jobs.TASKS
+    for task in tasks:
+        for role in ("train", "inference"):
+            path = Path(task)/role/transfer_jobs.FEATURE
+            assert file_hash(x/path) == file_hash(y/path)
+    vectors = [tuple(pd.read_parquet(x/task/"train/labels.parquet")[task]) for task in tasks]
+    assert len(set(vectors)) == 3
+
+
+def test_invalid_holdout_and_resealed_roster(tmp_path):
+    import pandas as pd
+    from panel_io.views import manifest
+    from rsi.schema import save
+    ctx, plan = prepare(tmp_path)
+    path = ctx.paths["views"] / "W11/drop_days_50/inference"
+    roster = path / "eval_users/drop_days_50.parquet"
+    pd.read_parquet(roster).iloc[:-1].to_parquet(roster, index=False)
+    save(path/"receipt.json", dict(read(path/"receipt.json"), files=manifest(path)), replace=True)
+    with pytest.raises(Blocked, match="应评清单"):
+        transfer_jobs._inspect(ctx.paths["views"])
+    plan["classes"]["parent_family"] = "0"*64
+    with pytest.raises(core.LaunchError):
+        device_pool.plan_family(plan)

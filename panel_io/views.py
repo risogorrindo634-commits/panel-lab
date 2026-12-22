@@ -87,6 +87,11 @@ def verify_view(path: Path, panel_id: str, role: str) -> bool:
         taste.check_development(meta, role)
     if json.loads(file.read_text()) != {"validated": panel_id, "role": role, "files": manifest(path)}:
         raise ValueError("01 §10：视图角色或文件与数据准备回执不一致")
+    if taste.is_transfer(meta):
+        task, = meta.tasks
+        expected = ("labels.parquet" if role == "train" else f"eval_users/{task}.parquet")
+        if set(manifest(path)) != {"meta.json", "features/part-00000.parquet", expected}:
+            raise ValueError("01§8：迁移视图含非本任务文件")
     if role == "train":
         split = pd.read_parquet(path / "labels.parquet", columns=["split"])["split"]
         if set(split) != {"train"}:

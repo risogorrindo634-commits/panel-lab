@@ -82,12 +82,17 @@ def _closing(ctx, book, control):
     """03§4.2：停机并排空在途记录后自动封存余额。未完成的本轮按已消耗一轮计。"""
     finished = device_pool.active(book["budget"]) and book["stop"] == "space_exhausted"
     if finished:
+        trials = len(book["done"])
+        if "transfer" in book.get("proposal", {}).get("goal", {}):
+            from launcher import pwm_training
+            trials = pwm_training.trial_count(book, set(book["done"]))
+            require(trials == 3 and len(book["done"]) == 6, "03§4：迁移图结算不全")
         require(book["phase"] == "pwm_train" and len(book["history"]) == 1
                 and book["history"][0]["graph"] == book["graph"]["graph_sha256"]
                 and set(book["done"]) == {j["fingerprint"] for j in book["graph"]["jobs"]}
-                and len(book["done"]) == book["history"][0]["own_trials"]
+                and trials == book["history"][0]["own_trials"]
                 and all(row["exit_code"] == 0 for row in book["done"].values())
-                and book["trials"] == book["budget"]["prior_trials"] + len(book["done"])
+                and book["trials"] == book["budget"]["prior_trials"] + trials
                 and book["queries"] == book["budget"]["prior_queries"]
                 and book["hours"] == book["history"][0]["hours"],
                 "03§4.2：设备批次未完整结算")
