@@ -1,10 +1,11 @@
-"""零训练上界探针的命令行（04 §4、06 §1#1）。
+"""零训练信息探针的命令行（04 §4）。
 
     python3 -m tools.ceiling_probe --panel <面板> --task <任务> --source ratio|partial_07 \\
         --baseline <强树训练产物> ... --out <工作目录>
 
 不训练任何模型。产物是设计阶段的测量，文件名前缀 `ceiling-`，registrable=false。
-判断与口径见 rsi/ceiling.py。
+跑不跑由研究者自己按预期收益和计算成本决定：它不是闸门，也不是任何算法的理论上界，
+读数不计入阶段性科研目标。口径、适用范围和两个未来信息标志见 rsi/ceiling.py。
 """
 
 from __future__ import annotations
@@ -62,13 +63,9 @@ def main(argv=None) -> int:
     if report["status"] == "unsupported":
         print(report["reason"])
     else:
-        base = report["baseline"]
-        print(json.dumps(dict(
-            upper_bound_auc=report["upper_bound"]["auc"],
-            baseline_auc=None if base is None else base["auc"],
-            headroom_auc=report["headroom_auc"], exceeds_noise_floor=report["exceeds_noise_floor"],
-            source_covers_label_window=report["source_covers_label_window"], registrable=False,
-        ), ensure_ascii=False, sort_keys=True))
+        print(json.dumps(dict(ceiling.readout(report), registrable=False,
+                              scope=report["scope"]["comparable_with"]),
+                         ensure_ascii=False, sort_keys=True))
         for line in report["warnings"]:
             print("注意：" + line, file=sys.stderr)
     return 0

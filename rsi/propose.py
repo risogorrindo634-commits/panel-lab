@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-from rsi import ceiling, overlay, priors
+from rsi import overlay, priors
 from rsi.schema import digest, require
 
 
@@ -28,11 +28,6 @@ def candidate(reference: dict, factor: str) -> dict:
     require(digest(result) != digest(reference), "03§5.1：改动未生效")
     overlay.freeze(reference, result, ["model." + factor])
     return result
-
-
-def admit(policy: dict, *, probe=None) -> None:
-    """04 §4：排队入口的准入检查。任务级问题（还有没有可学信息）先于任何提案级问题。"""
-    ceiling.admit(policy["task"], probe, policy["train_panels"])
 
 
 def propose(policy: dict, reference: dict, history: list[dict], *, parent=None) -> tuple[dict, dict]:
