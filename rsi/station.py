@@ -13,11 +13,24 @@ def request(last, recipient, source, decision=None):
                 parent=last["study"], evidence=last["evidence"], recipient=recipient, source=source)
 
 
+def phase(folder):
+    """03 §4.2。批次判定次序，站点账本和研究简报共用。只看固定名称是否投递，内容另行核验。
+
+    中止件优先。没有回传时看签收件。有回传而没有清账时本批仍未结清。
+    """
+    if (folder/"research-stopped.json").exists():
+        return "stopped"
+    if not (folder/"round-1.json").exists():
+        return "accepted" if (folder/"research-accepted.json").exists() else None
+    return "closed" if any(folder.glob("closing-*.json")) else "await_closing"
+
+
 def inspect(folder, series):
     folder = plain(folder)
     handoff._immutable(folder)
     read = lambda name: handoff._input(folder, name)
-    if (folder/"research-stopped.json").exists():
+    state = phase(folder)
+    if state == "stopped":
         stop = read("research-stopped.json")
         fields(stop, "schema budget_id authorization graph reason")
         require(stop["budget_id"] == series and stop["schema"] == "research-stopped-v1",
@@ -35,7 +48,7 @@ def inspect(folder, series):
         for k in "closing authorization registration graph workload study source first_job dispatch".split():
             valid_hash(accepted[k])
         counters(accepted["prior"])
-    if not (folder/"round-1.json").exists():
+    if state in (None, "accepted"):
         require(not receipts and not any((folder/name).exists() for name in (
             "feedback.json", "verified-feedback-projection.json")), "03 §1.1：清账或反馈投影缺完整独立回传")
         if accepted:
@@ -53,7 +66,7 @@ def inspect(folder, series):
                 and accepted["request"] == summary["proposal"]["goal"].get("continuation")
                 and accepted["first_job"] in {row["job"] for row in packet["rows"] if row["role"] == "train"},
                 "03 §1.1：签收与实际研究不符")
-    if not receipts:
+    if state == "await_closing":
         return dict(status="await_closing", accepted=accepted)
     closing = read(receipts[0].name)
     fields(closing, "authorization generation snapshot closed pending totals")

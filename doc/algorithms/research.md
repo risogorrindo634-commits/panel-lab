@@ -2,6 +2,107 @@
 
 研究问题是哪些周期状态表示和自监督信号能迁移到未来的业务任务。首先寻找能推翻假设的实验。模型选择和最终验收仍遵守 [00](../../contracts/README.md)、[公开基准](../research/benchmark.md)和[部署边界](../../DEPLOY.md)。
 
+## 自主科研工作流
+
+单个研究智能体（当前为 Codex）跨会话接续研究时按本节办。入口和硬规矩见 [AGENTS.md 第九节](../../AGENTS.md#九接到科研指令时rsi-自主科研)。
+
+### 工作区
+
+```text
+runs/research/          固定位置，被 git 忽略
+  workspace.json        可选。记忆或回传根目录在工作区外时登记一次
+  memory/               研究轮次的追加记忆页
+  progress/             交接记录页，只说明做到哪一步
+  rounds/NNNN/          各轮输出 context.json、handoff.json 和 next/
+  study.json            尚无记忆时的首题草案。与当前题目不一致时简报给出警告
+```
+
+站点部署的宿主按[站点指南](station.md)运行，使用它自己的研究索引。工作区的 `memory/` 是研究智能体的索引，两者不要共用。
+
+有独立服务投递目录时，首次登记一次，之后不再传：
+
+```bash
+python3 -m rsi.workspace runs/research --archive "$inbox"
+```
+
+`runs/` 只在本机。换机器或使用会回收的容器时，须把工作区放在持久位置并把记忆登记进来（`--memory`），或整体搬运 `runs/research`。工作区丢失后，简报按仓库已采纳的研究重新开始，并提示核实是否已经提交。
+
+### 标准流程
+
+1. **定位与恢复**。`python3 -m rsi.workspace runs/research` 输出简报。`state` 为 `evidence_unverifiable` 时先修复投递目录或记忆链，不据此推断任何进度。
+2. **检查**。读简报的 `study`、`decision`、`checkpoint`、`batches`、`in_flight`、`defects`、`warnings`。研究记忆把待采纳提案单独存放，简报的 `study` 在有提案时指提案，`proposed_from` 指它出自哪道题；收到匹配回传前，研究轮次分析的仍是原题。上一轮的 `rounds/NNNN/context.json` 中，`journal` 是线索、反例与缺陷，`unresolved`、`counterexamples` 是历史问题，`transfer_hints` 是因版本或缺陷不计票的旧回执，`candidates` 是待选项。
+3. **提出假设**。写清机制、预期方向、什么结果推翻它、停止条件。解释性记录用 `--note`，格式见[读反馈、提出下一轮问题](#读反馈提出下一轮问题)。
+4. **搜索与创新**。运行简报的 `command`（参数列表，逐项加引号执行）。`--strategy`、`--limit`、`--discover` 调整搜索；现有空间不够时按下文开发新算法。
+5. **对照与执行**。候选的 `rejected`、`retained` 和预算先复核，再补匹配消融与随机初始化对照。新题用 `rsi.research --register` 登记编译，经采纳后由独立执行端按现有授权运行。
+6. **分析**。逐任务、逐种子读 `findings`，先排查泄漏、版本、数据和计算量差异，再解释收益。发现缺陷用 `--journal` 追加处置，不改写旧记录。
+7. **持久化与迭代**。研究轮次自动追加记忆页；另记一页交接，写明下一步。
+
+### 简报状态
+
+| `state` | 含义 | 下一步 |
+| --- | --- | --- |
+| `empty` | 没有记忆，也没有采纳的研究 | 从研究计划和公开结果提出首题 |
+| `developing` | 有未完成的开发 | 按 `checkpoint` 与未提交改动续做 |
+| `generated` | 候选已生成，未采纳、未提交 | 复核后决定是否采纳。没有实验可等 |
+| `adopted` | 已写进代码树（当前冻结件或已安装配方，按完整研究摘要查找），没有提交记录 | 向执行端核实，确认未提交后才提交 |
+| `submitted` | 本题有记为已提交或服务已签收、尚无结果的批次 | 核实在跑、失败还是未受理，期间做不依赖结果的分析或开发 |
+| `unknown` | 有归属不明的未结批次，或中止与采纳记录的先后说不清 | 先向执行端查清 |
+| `completed` | 回传件已到、未分析 | 运行 `command` |
+| `analyzed` | 本题回执已分析 | 按 `decision` 继续 |
+| `needs_hypothesis` | 搜索空间耗尽 | 分析停滞和反例，提新假设 |
+| `stop`、`hold` | 预登记停止，或证据不全 | 换题，或补证 |
+| `not_comparable` | 有本题回执，但版本、输入或对照组不可比 | 指定 `--reference`，或回到生成版本复核 |
+| `failed`、`abandoned` | 本题无结果、被服务中止或已放弃 | 查明原因后重新登记，或选下一题 |
+| `basis_defective` | 依据回执有缺陷或所在批次被中止，由它提出的候选随之撤下 | 放弃原候选，复验当前题 |
+
+`completed` 只来自回传件。批次判定次序与站点账本一致：`research-stopped.json` 优先于回传件，被中止批次的回执保留原件可追溯，研究轮次恢复时一律排除：不匹配提案、不作对照、不计票，引用它的复验不算数。站点批次有回传而没有清账时仍列在 `batches` 中并标 `await_closing`。简报只读研究归属和判定次序，签收、清账与回传的内容对账仍由 `research_agent --series` 执行。其余流程里，仅有清账件而没有 `round-1.json` 时，已记为提交的批次判为 `failed`。研究侧看不到执行端进程，"在跑"只能向执行端核实。
+
+`in_flight` 按批次列出记过提交或服务已签收、尚无结果的研究。历史回执、后来的采纳记录和新一轮提案都盖不住它，要等回传到达，或记 `failed`、`abandoned`。服务已签收的批次不因自报失败而移除。列表非空时，核实前不提交新训练。
+
+`handoff.json` 的 `status` 中，`receipt_not_comparable` 表示回执存在但不计票，`basis_defective` 表示本题回执全部被排除（缺陷或批次中止）。
+
+### 记忆加载顺序
+
+1. 简报。只有这一步是每次必做的。
+2. 当前题目最近一轮的 `handoff.json`，需要展开时读同目录 `context.json` 的相应字段。
+3. 要改假设、提新机制或发现相似失败时，再按需检索：[研究记忆](../research/memory.md)的 `tools.research_memory`、[06 经验库](../../contracts/06_lessons.md)的相关条目、[研究先验](../../rsi/priors.py)。
+4. 不整读 `memory/`、`rounds/` 和回传原件。回传原件只在复核具体数字时打开。
+
+### 何时记交接
+
+| 时机 | `--stage` | 附加 |
+| --- | --- | --- |
+| 开始实现或改动算法，以及会话中断风险高时 | `developing` | 在 `--next` 写未完成项 |
+| 研究写进 `recipes/next_transfer.json` | `adopted` | 记录时回传目录应可读，用来区分它与服务中止的先后 |
+| 交给执行端后立即记 | `submitted` | `--batch` 指向该批投递目录，必填 |
+| 执行端确认失败；决定不再做 | `failed`、`abandoned` | `--batch` |
+| 分析中途，选定工作对照或搜索参数 | `analyzing` | `--keep` 带给下一会话 |
+
+```bash
+python3 -m rsi.workspace runs/research --stage developing \
+  --intent "检验按周期间隔衰减的注意力偏置" --next "补缺席期反例测试后登记 L2"
+```
+
+```bash
+python3 -m rsi.workspace runs/research --stage analyzing \
+  --keep=--reference --keep="$evidence" --intent "用指定输入版本作对照" --next "运行研究轮次"
+```
+
+交接参数取本题最近一次带 `--keep` 的记录。记住的 `--reference` 每次恢复都重新核验：回执仍在、未标缺陷、所在批次未被中止、交付代码未变、同数据范围、同算法，否则丢弃。`--keep=--reference=<摘要>` 与分开写法一样处理。没有记录而同范围有多组输入版本时，从记忆页最近一次计票的回执继承；继承不到就在 `command_notes` 里提示指定。
+
+### 开放式算法创新
+
+研究主线是基于 Transformer 的多周期用户行为时序预训练：下一行为与未来周期状态预测、时序表征、预训练目标、模型结构、训练策略和下游迁移。
+
+- 持续优化已有的好算法和探索全新方向同时保留预算，不把全部轮次压在当前最优的邻域。
+- 收益停滞、候选耗尽或出现重要反例时，先写出原因假设（信号、目标、结构、优化、数据或评测哪一环），再决定扩空间还是换方向。
+- 可以跳出现有搜索空间设计新结构、新目标和新训练法。按[算法开发模板](#算法开发模板)实现，加进 [registry](../../model/catalog.py) 与研究计划的 `search`，有新搜索逻辑时传 `policies`。改动交付代码会改变源码摘要，旧回执随之只作线索，须重新登记，要沿用的结论须复验。
+- 失败实验、局部收益和跨周期差异都是线索：`retain_for_retest`、`disputed` 分层和 `windows` 值得优先追。
+- 重要发现依次做消融、多种子、跨周期和跨数据集复验，完成哪几步就只声称到哪一步。
+- 收益异常大或机制全新时专项复核：篡改未来期不改变历史表示、目标与归一化只用训练人群拟合、标签在预测时点确已可用、同配置重放一致。复核通过前不归因。
+
+时间因果不可让步：先定周期粒度、历史窗口和预测跨度，再定标签可用时间；任何特征、统计量和采样都不得越过预测时点。不同周期单位不直接合并，跨周期泛化单独验证。
+
 ## 从可复现实验开始
 
 在仓库根目录、已安装开发依赖的环境执行。每轮使用新的规范绝对路径。下面的脚本只写临时目录，不读取业务数据，不申请执行凭据。
@@ -108,7 +209,7 @@ python3 -m tools.research_agent --study "$study" --archive "$archive" \
 python3 -m tools.research_agent --memory "$work/memory" --out "$work/second"
 ```
 
-阅读每次输出的 `handoff.json`。尚无同版可比完整回传时为 `await_feedback`。候选耗尽时为 `needs_hypothesis`，此时结合反例提出新机制或实现新算法。只有 `proposed` 产生 `next/`。默认选排序第一项，可显式传入当前题 `--study` 和 `--choose` 指定候选的 study_sha256。后续不传 `--study` 时继续上次研究，收到完整匹配回传才切换到提案。若 Agent 修改假设、预算或判据，重新登记并在下一次显式传入该新题。
+阅读每次输出的 `handoff.json`。本题从未有回执时为 `await_feedback`，回执存在但不可比时为 `receipt_not_comparable`，本题回执全部标了缺陷时为 `basis_defective`。候选耗尽时为 `needs_hypothesis`，此时结合反例提出新机制或实现新算法。只有 `proposed` 产生 `next/`。默认选排序第一项，可显式传入当前题 `--study` 和 `--choose` 指定候选的 study_sha256。后续不传 `--study` 时继续上次研究，收到完整匹配回传才切换到提案。若 Agent 修改假设、预算或判据，重新登记并在下一次显式传入该新题。
 
 ```bash
 # offer 指向状态为 proposed 的那次输出。复算通过后，checked 中的冻结件可走原采纳流程。
