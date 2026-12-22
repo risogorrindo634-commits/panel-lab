@@ -514,8 +514,15 @@ def test_station_checks_whole_eligible_stage_before_truncation(tmp_path):
         schema.save(args.scaling,dict(axes={"pretrain.epochs":order},matching=current()["matching"],
                                       max_trials=72,max_card_hours=290))
         args.scheduled = program.run(ROOT,current(),[old],[],args,station=True)
+        assert not list(args.out.glob("research_*.json"))
         result,key = replay(args,[old])
+        program.write_pending(ROOT,args.out,*args.scheduled,station=True,choice=key)
+        report = schema.read(args.out/"program.json")
+        assert report == result["program"]
+        assert report["pending"] == ([key] if key else [])
+        assert [schema.read(p)["study_sha256"] for p in args.out.glob("research_*.json")] == report["pending"]
         if len(order)==1:
+            assert report["status"] == "hold"
             assert result["blocked"] == "hold" and not key
             continue
         assert key and result["candidates"][0]["recipe"]["pretrain"]["epochs"] == 2

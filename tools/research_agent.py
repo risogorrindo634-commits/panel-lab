@@ -529,6 +529,8 @@ def main(argv=None):
         audit_decisions(args, code, chain, knowledge, state, history)
         return
     result, choice = recommend(args, code, doc, history, state["events"], knowledge, chain)
+    if scheduled:
+        program.write_pending(code, args.out, *args.scheduled, station=True, choice=choice)
     if args.note:
         result["analysis"] = note(read(args.note), history)
     if args.levels and not scheduled:
