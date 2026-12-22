@@ -36,7 +36,7 @@ python3 -m pytest tests/test_research_protocol.py tests/test_research_agent.py t
 | recipe、baseline、ablation | 显式列出完整生效字段。由候选派生随机初始化及单因素消融，核对配置实际差异。消融也保留预训练 |
 | search、factor | 每个轴首项是当前值。消融值必须登记在相同轴。能力声明、单轴取值和组合分别预检 |
 | stages、seeds | 预训练先于微调，推理依赖本路微调。种子不可重复。每个种子独立导出快照 |
-| resources、level | 固定轮次、单次秒数、训练次数、单卡和整批最坏卡时预留。旧限额、站点时限及独占租约同时生效 |
+| resources、level | 固定轮次、单次秒数、训练次数、并发卡数和整批最坏卡时预留。旧限额、站点时限及独占租约同时生效 |
 
 `plan/matrix.json` 列出模板与依赖。每种子有候选、消融、随机三组，各含三个任务与对应推理。前两组分别以 drop_50 为源，drop_75 与 drop_days_50 只继承本组预训练主干，不继承监督头。每组的来源、目标任务、人群、拟合统计量、特征、时点和种子必须一致或满足既有迁移核验。实际来源摘要只在父任务成功验签后填入。按每次 7200 秒再加一秒预留，9 次训练和 9 次推理共需 36.005 卡时。样例上界为 37 卡时。超限、缺签、孤立预测、在途未结算或缺配对均不能产出完成记录。
 
@@ -46,11 +46,13 @@ python3 -m pytest tests/test_research_protocol.py tests/test_research_agent.py t
 
 ## v2 多路微调与预登记
 
+v1 保持单卡。仅新登记 v2 时可指定 `--cards`，范围从 1 到实际训练次数，省略时沿用输入计划。每份训练或推理仍独占一张卡。执行器在授权范围内按空卡和就绪依赖派发，接收任务及推理均等待对应父任务成功结算。提高并发不会增加训练次数、降低预留、拆分单次训练或改变在途任务。调整并发会改变设计摘要，须使用新登记的计划。
+
 沿用上面的 `work` 和 `study`。下面第一条生成新的实验草案，第二条按冻结摘要重检。v1 仍可复算。更改假设、窗口、资源或任意配方后需显式重新登记。研究端生成的预算是申请量，不会更改生效的授权或已结算账本。
 
 ```bash
 python3 -m rsi.research --code . --plan "$study" --register \
-  --variants doc/algorithms/recipients.json --match parameters --out "$work/v2"
+  --cards 4 --variants doc/algorithms/recipients.json --match parameters --out "$work/v2"
 python3 -m rsi.research --code . --plan "$work/v2/study.json" --out "$work/replay"
 cmp "$work/v2/next_transfer.json" "$work/replay/next_transfer.json"
 python3 -m tools.research_agent --study "$study" --levels doc/algorithms/levels.json \

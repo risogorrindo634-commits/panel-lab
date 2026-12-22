@@ -138,3 +138,28 @@ def test_signed_research_graph(tmp_path, monkeypatch, fanout):
         assert sum(r["steps"] > 0 for r in rows if r["role"] == "train") == 1
         assert result["findings"][0]["factor"] == "finetune.lr"
         assert len({r["parent"] for r in rows if r["role"]=="train" and r["parent"]}) == 1
+
+
+def test_concurrency_requires_new_design(tmp_path, monkeypatch):
+    single = research.register(STUDY)
+    parallel = research.register(single, cards=4)
+    assert single["resources"]["cards"] == STUDY["resources"]["cards"] == 1
+    assert parallel["resources"] == dict(single["resources"], cards=4)
+    assert single["registration"]["design"] != parallel["registration"]["design"]
+    assert research.design(parallel) == research.design(single)
+    assert research.register(parallel) == parallel
+    for invalid in (True, 0, -1, 1.5, single["resources"]["trials"]+1):
+        with pytest.raises(schema.Blocked):
+            research.register(single, cards=invalid)
+    parallel["resources"]["cards"] = 2
+    with pytest.raises(schema.Blocked, match="登记后"):
+        research.design(parallel)
+    argv = ["research", "--code", str(ROOT), "--plan", str(ROOT/"doc/algorithms/multiscale-study.json"),
+            "--out", str(tmp_path), "--cards", "4"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(schema.Blocked, match="重新登记"):
+        research.main()
+    monkeypatch.setattr(sys, "argv", argv + ["--register"])
+    research.main()
+    assert schema.read(tmp_path/"study.json") == research.register(STUDY, cards=4)
+    assert not schema.read(tmp_path/"matrix.json")["execution_authorized"]
