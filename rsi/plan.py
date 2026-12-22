@@ -9,7 +9,7 @@ from rsi import native, priors, progress, pwm
 from rsi.dag_ledger import Journal, plan_hash
 from rsi.guard import SOURCE, argv, code_digest, development, panel_spec
 from rsi.policy import SEEDS
-from rsi.propose import admit_effect, baseline, candidate, propose
+from rsi.propose import assess_effect, baseline, candidate, propose
 from rsi.schema import TARGET_CONTRACT_SET, canonical, digest, fields, file_hash, identifier, number, plain, read, recipe, require, save, words
 
 
@@ -99,9 +99,9 @@ def fingerprint(runtime, policy, train, evaluation, chosen, control, *, init_sha
 
 def prepare(runtime, policy, journal, *, card=None, chosen=None, route="default",
             expected_effect=None, mde=None) -> dict:
-    # 04 §4：只有提案级准入（检不检得出），所有排队路径（含显式卡片）都要过，拒绝时不碰账本。
-    # 任务级没有准入：零训练信息探针只作诊断，缺报告照常排队（rsi/ceiling.py）。
-    admission = admit_effect(policy, expected_effect=expected_effect, report=mde)
+    # 04 §4：排队没有准入。预期效应与 MDE 只随计划冻结备查（rsi/power.py），零训练信息探针
+    # 只作诊断（rsi/ceiling.py），两者都不拒绝任何提案。
+    prereg = assess_effect(policy, expected_effect=expected_effect, report=mde)
     rows = journal.snapshot()
     journal.ready(rows)
     journal.capacity(rows)
@@ -143,9 +143,9 @@ def prepare(runtime, policy, journal, *, card=None, chosen=None, route="default"
                          "policy_sha256": digest(policy), "feedback_sha256": [r["sha256"] for r in previous]}}
     if search:
         data["manifest"]["native"] = search[3]
-    if admission:
-        # 预期效应随计划一起冻结，看到结果之后改不了。
-        data["manifest"]["admission"] = admission
+    if prereg:
+        # 预期效应和当时的 MDE 随计划一起冻结，看到结果之后改不了。只备查，不构成准入。
+        data["manifest"]["power"] = prereg
     data["plan_sha256"] = plan_hash(data)
     for obj in (chosen, control):
         save(runtime.work / "recipes/auto" / f"{digest(obj)}.json", obj)

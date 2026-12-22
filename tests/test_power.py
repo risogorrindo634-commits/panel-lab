@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from rsi import experience, guard, handoff, power, research, schema
+from rsi.power import INSUFFICIENT
 from tools import power as tool
 from test_m9_round import _call, checkout  # noqa: F401  checkout 是夹具
 from test_research_protocol import ROOT, STUDY
@@ -60,7 +61,7 @@ def test_judgement_never_reads_mde():
     assert not [str(p) for p in files if _imports_power(p.read_text(encoding="utf-8"))]
 
 
-@pytest.mark.parametrize("line", ["import rsi.power", "from rsi import power", "from rsi.power import admissible",
+@pytest.mark.parametrize("line", ["import rsi.power", "from rsi import power", "from rsi.power import detectable",
                                   "from . import power", "from .power import admit",
                                   "def f():\n    from rsi import levels, power"])
 def test_scan_catches_an_inserted_import(line):
@@ -171,25 +172,30 @@ def test_fewer_than_three_seeds(seeds):
         power.estimate(records(), seeds=seeds)
 
 
-# —— 准入 ——
+# —— 只报告：记录，不准入 ——
 
 def _bound(**kwargs):
     return report(groups=40, sigma=0.0009, **kwargs)["entries"][0]["metrics"]["auc"]["mde"]
 
 
-def test_small_effect_waits_for_enough_seeds():
+def test_small_effect_needs_more_seeds_only_under_the_mean_rule():
     """0.0005 的预期效应在 3 个种子下检不出；均值聚合加够种子后检得出。"""
-    assert not power.admissible(0.0005, _bound(rule="mean", seeds=3))
-    assert power.admissible(0.0005, _bound(rule="mean", seeds=12))
+    assert not power.detectable(0.0005, _bound(rule="mean", seeds=3))
+    assert power.detectable(0.0005, _bound(rule="mean", seeds=12))
     # 全同向规则下加种子救不了它：要过的关更多。
-    assert not power.admissible(0.0005, _bound()) and not power.admissible(0.0005, _bound(seeds=12))
+    assert not power.detectable(0.0005, _bound()) and not power.detectable(0.0005, _bound(seeds=12))
 
 
-def test_queue_refuses_an_undetectable_effect():
+def test_undetectable_effect_is_recorded_not_refused():
+    """核心反例：低于 MDE 只记一条说明，照常返回记录，不抛错、不拦排队。"""
     evidence = report(groups=40)
-    with pytest.raises(schema.Blocked, match="04 §4、06 §1#1.*不可判定"):
-        power.admit(policy(), expected_effect=0.0005, report=evidence)
-    record = power.admit(policy(), expected_effect=0.01, report=evidence)
+    low = power.assess(policy(), expected_effect=0.0005, report=evidence)
+    assert low["detectable"] is False and low["advisory"] is True
+    assert low["expected_effect"] == 0.0005 and low["mde"] > 0.0005
+    assert any("判不出方向" in n and "不拦排队" in n for n in low["notes"])
+    assert any("初步观察" in n for n in low["notes"])
+    record = power.assess(policy(), expected_effect=0.01, report=evidence)
+    assert record["detectable"] is True and record["notes"] == []
     assert record["mde"] == evidence["entries"][0]["metrics"]["auc"]["mde"]
     assert record["mde_sha256"] == schema.digest(evidence) and record["expected_effect"] == 0.01
 
@@ -197,59 +203,83 @@ def test_queue_refuses_an_undetectable_effect():
 def test_strictest_anchor_wins():
     quiet, loud = records(groups=40), records(groups=40, panel="synth/A02", tag="l", sigma=4 * SIGMA)
     evidence = power.estimate(quiet + loud, seeds=3)
-    assert power.admit(policy(), expected_effect=0.01, report=evidence)["mde"] == max(
+    assert power.assess(policy(), expected_effect=0.01, report=evidence)["mde"] == max(
         e["metrics"]["auc"]["mde"] for e in evidence["entries"])
 
 
-def test_synthetic_drill_may_omit_both():
-    assert power.admit(policy()) is None
+def test_nothing_given_freezes_nothing():
+    assert power.assess(policy()) is None
 
 
 @pytest.mark.parametrize("change", [dict(scope="development"), dict(backend="npu")])
-def test_real_proposals_must_bring_both(change):
-    with pytest.raises(schema.Blocked, match="须同时给出"):
-        power.admit(policy(**change))
+def test_real_proposals_are_not_required_to_bring_either(change):
+    """取消强制准入后，真实任务也不再要求必须附 MDE 报告。"""
+    assert power.assess(policy(**change)) is None
 
 
-@pytest.mark.parametrize("given", [dict(expected_effect=0.01), dict(report={})])
-def test_half_an_admission_is_refused(given):
-    with pytest.raises(schema.Blocked, match="须同时给出"):
-        power.admit(policy(), **given)
+def test_half_the_material_is_still_recorded():
+    """只给预期效应或只给报告都照记：缺的那一半写成 None 并说明，不要求成对出现。"""
+    only_effect = power.assess(policy(), expected_effect=0.01)
+    assert only_effect["expected_effect"] == 0.01 and only_effect["mde"] is None
+    assert only_effect["detectable"] is None
+    assert any("没有可比的 MDE" in n and "不据此排优先级" in n for n in only_effect["notes"])
+    only_report = power.assess(policy(), report=report(groups=40))
+    assert only_report["expected_effect"] is None and only_report["mde"] > 0
+    assert only_report["detectable"] is None
+    assert any("未登记预期效应" in n for n in only_report["notes"])
 
 
-@pytest.mark.parametrize("evidence,match", [
-    (dict(rule="mean"), "all_seeds"), (dict(seeds=5), "种子数"),
-    (dict(device="npu"), "证据不足以估计 MDE"), (dict(task="drop_50"), "证据不足以估计 MDE"),
-    (dict(panel="other/A01"), "证据不足以估计 MDE")])
-def test_report_must_match_the_proposal(evidence, match):
-    with pytest.raises(schema.Blocked, match=match):
-        power.admit(policy(), expected_effect=0.01, report=report(**evidence))
+@pytest.mark.parametrize("evidence,note", [
+    (dict(seeds=5), "不可比"),
+    (dict(device="npu"), INSUFFICIENT), (dict(task="drop_50"), INSUFFICIENT),
+    (dict(panel="other/A01"), INSUFFICIENT)])
+def test_a_report_that_does_not_cover_this_proposal_gives_no_mde(evidence, note):
+    """取不到适用的分列时给 None 和原因，不拿别的分列顶替，也不抛错。"""
+    result = power.assess(policy(), expected_effect=0.01, report=report(**evidence))
+    assert result["mde"] is None and result["detectable"] is None
+    assert any(note in n for n in result["notes"])
 
 
-def test_edited_report_is_refused():
+def test_mean_rule_report_is_recorded_with_a_caveat():
+    """均值规则的 MDE 比逐种子判据低，记下来并说明，不再因此拒收。"""
+    result = power.assess(policy(), expected_effect=0.01, report=report(rule="mean"))
+    assert result["rule"] == "mean" and result["mde"] > 0
+    assert any("按逐种子同向判定" in n and "偏低" in n for n in result["notes"])
+
+
+def test_edited_report_is_still_refused():
+    """放宽的是准入，不是材料核验：改过参数的报告仍然不收。"""
     evidence = report()
     for change in (dict(target_power=0.5), dict(min_pairs=1), dict(registrable=True)):
         with pytest.raises(schema.Blocked):
-            power.admit(policy(), expected_effect=0.01, report=dict(evidence, **change))
+            power.assess(policy(), expected_effect=0.01, report=dict(evidence, **change))
     edited = deepcopy(evidence)
     edited["entries"][0]["metrics"]["auc"]["mde"] = 0.0
     with pytest.raises(schema.Blocked, match="正数"):
-        power.admit(policy(), expected_effect=0.01, report=edited)
+        power.assess(policy(), expected_effect=0.01, report=edited)
 
 
-def test_gate_on_the_real_queue_path(tmp_path, capsys, checkout):
-    """经 rsi.cli 的排队入口：检不出的提案不入账本，检得出的把预期效应冻结进计划。"""
+def test_the_real_queue_path_never_refuses(tmp_path, capsys, checkout):
+    """经 rsi.cli 的排队入口：检不出的提案照样入账本，预期效应和 MDE 一起冻结进计划。"""
     path = tmp_path / "mde.json"
     schema.save(path, report(groups=40))
-    work, ledger = checkout.parent / "work", checkout.parent / "records"
-    refused = _call(capsys, checkout, "round", "--dry-run", "--mde", str(path), "--expected-effect", "0.0001",
-                    expected=2)
-    assert refused["code"] == "POLICY_BLOCKED" and not list(work.glob("cards/*.json"))
-    result = _call(capsys, checkout, "round", "--dry-run", "--mde", str(path), "--expected-effect", "0.01")
-    assert result["status"] == "planned" and result["launched_trials"] == 0
+    ledger = checkout.parent / "records"
+    low = _call(capsys, checkout, "round", "--dry-run", "--mde", str(path), "--expected-effect", "0.0001")
+    assert low["status"] == "planned"
     rows = [json.loads(line) for line in next(ledger.rglob("*.jsonl")).read_text().splitlines()]
     (frozen,) = [r for r in rows if r["event"] == "plan"]
-    assert frozen["manifest"]["admission"]["expected_effect"] == 0.01
+    assert frozen["manifest"]["power"]["expected_effect"] == 0.0001
+    assert frozen["manifest"]["power"]["detectable"] is False
+    assert any("判不出方向" in n for n in frozen["manifest"]["power"]["notes"])
+
+
+def test_queue_without_any_prereg_material(tmp_path, capsys, checkout):
+    """一样材料都不给也能排队，计划里就没有 power 这一项。"""
+    result = _call(capsys, checkout, "round", "--dry-run")
+    assert result["status"] == "planned"
+    rows = [json.loads(line) for line in next((checkout.parent / "records").rglob("*.jsonl")).read_text().splitlines()]
+    (frozen,) = [r for r in rows if r["event"] == "plan"]
+    assert "power" not in frozen["manifest"]
 
 
 # —— 命令行：只认服务投递的完整回传 ——

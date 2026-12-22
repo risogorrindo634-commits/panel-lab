@@ -1,4 +1,4 @@
-"""04 §4、06 §1#1：最小可检测效应（MDE）与提案准入。
+"""04 §4、06 §1#1：最小可检测效应（MDE）。只报告，辅助科研决策，不拒绝任何提案。
 
 做法：同一配置、同一锚点、同一任务、同类设备上，不同种子的指标两两相减，得到真实效应为零时 Δ 的
 经验分布。把它平移 δ，按预登记的聚合规则重采样，判为支持的概率达到 0.8 的最小 δ 就是 MDE。
@@ -8,14 +8,18 @@
 
 1. δ=0 时判为支持的概率不是显著性水平。它由规则形状决定（3 个种子全为正约 1/8，几乎与噪声大小无关），
    没有人事先挑过 α，也不含同批并行配置取最大值带来的选择偏差，后者另列。
-2. MDE 只反映种子噪声。跨期波动（06 §1#1 的 0.004）和跨设备基线差不在里面，过了准入不等于结论能跨期成立。
+2. MDE 只反映种子噪声。跨期波动（06 §1#1 的 0.004）和跨设备基线差不在里面，高于 MDE 不等于结论能跨期成立。
 3. 评测器的方向结论另要求配对均值不小于 T = max(2σ₀, 0.003)（02 §6.1）。本 MDE 只针对"同向"本身，
    不含这道门槛。
 4. all_seeds（每个种子都为正）下，种子越多 MDE 越高：要过的关更多了。加种子换来的是更低的误判率，
    不是更小的可检测效应。mean（种子均值为正）下加种子才会压低 MDE。
 
-两两相减不利用同号种子配对可能带来的相关，偏保守。本模块只决定提案排不排队；
-evaluator/、rsi/decisions.py、rsi/levels.py 一律不读它（tests/test_power.py 扫描）。
+两两相减不利用同号种子配对可能带来的相关，偏保守。
+
+**它不是闸门。** `assess` 只把预期效应和当前 MDE 写进冻结计划，低于 MDE 照常排队，由研究者自己
+决定换信息源、加锚点还是接受低可判定性。判定门槛不在这里：`evaluator/`、`rsi/decisions.py`、
+`rsi/levels.py` 一律不读本模块（tests/test_power.py 扫描）。阶段性科研目标见 `rsi/goals.py`，
+低于 MDE 的机制照样可以保留、组合和继续优化。
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from __future__ import annotations
 import numpy as np
 
 from evaluator.verdict import MIN_SEEDS, T_FLOOR
+from rsi.goals import OBSERVED
 from rsi.schema import Blocked, digest, fields, identifier, number, require
 
 SCHEMA = "mde-v1"
@@ -183,40 +188,61 @@ def validate(report) -> None:
                 require(number(entry["metrics"][metric]["mde"]) > 0, "04 §4：MDE 须为正数", "POLICY_BLOCKED")
 
 
-def admissible(expected_effect: float, mde: float) -> bool:
-    """预登记的预期效应检不检得出。低于 MDE 即不可判定。"""
-    require(number(expected_effect) > 0, "04 §4：预登记预期效应须为正数", "POLICY_BLOCKED")
-    require(number(mde) > 0, "04 §4：MDE 须为正数", "POLICY_BLOCKED")
+def detectable(expected_effect: float, mde: float) -> bool:
+    """预登记的预期效应检不检得出。低于 MDE 即判不出方向。只是一句陈述，不是许可。"""
+    require(number(expected_effect) > 0, "04 §4：预登记预期效应须为正数", "PREMISE_FAILED")
+    require(number(mde) > 0, "04 §4：MDE 须为正数", "PREMISE_FAILED")
     return float(expected_effect) >= float(mde)
 
 
-def admit(policy: dict, *, expected_effect=None, report=None) -> dict | None:
-    """提案准入（04 §4、06 §1#1）。通过时返回写进冻结计划的预登记记录。
-
-    合成工程演练可以两样都不给：它验证的是编排机制，没有可预登记的效应。其余任务缺一不可。
-    """
-    required = policy["scope"] != "synthetic" or policy["backend"] != "cpu"
-    if expected_effect is None and report is None:
-        require(not required, "04 §4、06 §1#1：非合成或 NPU 任务的提案须同时给出预登记预期效应和 MDE 报告",
-                "POLICY_BLOCKED")
-        return None
-    require(expected_effect is not None and report is not None,
-            "04 §4：预期效应和 MDE 报告须同时给出", "POLICY_BLOCKED")
-    validate(report)
-    # 冻结的问题按评测器的方向结论判定，逐种子都要成立。换个更松的聚合规则算出来的 MDE 不算数。
-    require(report["rule"] == "all_seeds", "02 §6.1：本入口的问题按逐种子同向判定，MDE 须用 all_seeds 计算",
-            "POLICY_BLOCKED")
-    require(report["seeds"] == len(policy["seeds"]), "02 §6.1：MDE 报告的种子数与策略不一致", "POLICY_BLOCKED")
+def bound(policy: dict, report: dict) -> tuple[float | None, str | None]:
+    """取本提案适用的那个 MDE。取不到就给 None 和原因，不外推、不拿别的分列顶替。"""
+    if report["seeds"] != len(policy["seeds"]):
+        return None, (f"MDE 报告按 {report['seeds']} 个种子估计，本提案 {len(policy['seeds'])} 个种子，"
+                      "两者不可比，这里不填 MDE")
     domain = policy["judge_anchors"][0].split("/")[0]
     matched = [e for e in report["entries"] if e["metrics"] is not None and e["task"] == policy["task"]
                and e["device"] == policy["backend"] and e["panel"].split("/")[0] == domain]
-    require(matched, f"{INSUFFICIENT}：报告里没有数据域 {domain}、任务 {policy['task']}、"
-                     f"设备 {policy['backend']} 的分列", "POLICY_BLOCKED")
+    if not matched:
+        return None, (f"{INSUFFICIENT}：报告里没有数据域 {domain}、任务 {policy['task']}、"
+                      f"设备 {policy['backend']} 的分列")
     # 多个锚点各自成列时取最严的一个。
-    bound = max(e["metrics"]["auc"]["mde"] for e in matched)
-    require(admissible(expected_effect, bound),
-            f"04 §4、06 §1#1：预登记预期效应 {expected_effect} 低于 MDE {bound:.6f}。"
-            "该提案在当前种子与锚点数下不可判定，请改变信息源"
-            "（all_seeds 要求每个种子同向，加种子或锚点只会抬高 MDE）", "POLICY_BLOCKED")
-    return dict(expected_effect=float(expected_effect), mde=bound, mde_sha256=digest(report),
-                seeds=report["seeds"], rule=report["rule"])
+    return max(e["metrics"]["auc"]["mde"] for e in matched), None
+
+
+def assess(policy: dict, *, expected_effect=None, report=None) -> dict | None:
+    """04 §4：把预登记的预期效应和当前 MDE 整理成一条只读记录，随计划一起冻结。
+
+    **不拒绝任何提案。** 低于 MDE 只是「这个提案在当前种子与锚点数下判不出方向」，
+    研究者据此换信息源、加锚点或接受低可判定性，都由自己决定。两样材料都没给就返回 None，
+    计划里不写这一项；只给一样也照记，不要求成对出现。
+    """
+    if expected_effect is None and report is None:
+        return None
+    notes = []
+    limit = None
+    if report is not None:
+        validate(report)
+        limit, missing = bound(policy, report)
+        if missing:
+            notes.append(missing)
+        if report["rule"] != "all_seeds":
+            # 冻结的问题按评测器的方向结论判定，逐种子都要成立；均值规则下的 MDE 比它低。
+            notes.append(f"MDE 用 {report['rule']} 规则估计，而冻结问题按逐种子同向判定（02 §6.1），"
+                         "这个数偏低")
+    if expected_effect is None:
+        notes.append("未登记预期效应，只记下当前 MDE")
+    elif limit is None:
+        notes.append("没有可比的 MDE，判不判得出方向属未知，不据此排优先级")
+    elif not detectable(expected_effect, limit):
+        notes.append(f"预登记预期效应 {expected_effect} 低于 MDE {limit:.6f}："
+                     f"当前种子与锚点数下判不出方向，结论最多算{OBSERVED}。"
+                     "可换信息源、加锚点，或明知可判定性低仍要做——本项只报告，不拦排队"
+                     "（all_seeds 要求每个种子同向，加种子只会抬高 MDE）")
+    return dict(expected_effect=None if expected_effect is None else float(expected_effect), mde=limit,
+                mde_sha256=None if report is None else digest(report),
+                seeds=None if report is None else report["seeds"],
+                rule=None if report is None else report["rule"],
+                detectable=None if expected_effect is None or limit is None
+                else detectable(expected_effect, limit),
+                notes=notes, advisory=True)

@@ -30,13 +30,13 @@ def candidate(reference: dict, factor: str) -> dict:
     return result
 
 
-def admit_effect(policy: dict, *, expected_effect=None, report=None) -> dict | None:
-    """04 §4：提案级准入，只问这个提案检不检得出。
+def assess_effect(policy: dict, *, expected_effect=None, report=None) -> dict | None:
+    """04 §4：把预期效应和当前 MDE 整理成随计划冻结的只读记录。排队没有任何准入。
 
-    任务级没有准入：零训练信息探针（`rsi/ceiling.py`）只作诊断，跑不跑由研究者按预期收益
-    和计算成本自己决定，缺探针报告照样排队。
+    低于 MDE 照常排队（`rsi/power.py`），缺零训练信息探针报告也照常排队（`rsi/ceiling.py`）：
+    两者都只报告，换不换信息源由研究者按证据、预期收益和计算成本自己决定。
     """
-    return power.admit(policy, expected_effect=expected_effect, report=report)
+    return power.assess(policy, expected_effect=expected_effect, report=report)
 
 
 
