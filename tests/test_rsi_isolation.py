@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 import pytest
@@ -24,10 +23,6 @@ def settings():
     return schema.read(POLICY)
 
 
-# 00§5.2、M9§4：编排端只准从交付侧导入这一个纯标准库模块（核验函数本身要受保护）。
-ALLOWED = {"tools.env_policy", "panel_io.canonical"}
-
-
 def _violations(source):
     problems = []
     tree = ast.parse(source)
@@ -39,7 +34,7 @@ def _violations(source):
         else:
             names = []
         for name in names:
-            if name.split(".")[0] not in sys.stdlib_module_names | {"rsi"} and name not in ALLOWED:
+            if name.split(".")[0] not in sys.stdlib_module_names | {"rsi"} and name != "tools.env_policy":
                 problems.append(name)
         if isinstance(node, ast.Attribute) and node.attr in {"environ", "getenv", "import_module", "putenv"}:
             problems.append(node.attr)
@@ -63,18 +58,6 @@ def test_orchestrator_imports_and_delivery():
     assert not (ROOT / "rsi/run.py").exists()
 
 
-def test_shared_verification_module_stays_stdlib_only():
-    """放行 panel_io.canonical 的前提：它和它触发的包初始化都不带进第三方包或其他交付代码。"""
-    probe = ("import sys, panel_io.canonical\n"
-             "extra = {n for n in sys.modules if n.split('.')[0] not in sys.stdlib_module_names"
-             " and n.split('.')[0] not in {'__main__', '_distutils_hack'}}\n"
-             "new = extra - {'panel_io', 'panel_io.canonical'}\n"
-             "print(sorted(n for n in new if n.split('.')[0] in"
-             " {'numpy', 'pandas', 'pyarrow', 'torch', 'panel_io', 'model', 'launcher', 'evaluator'}))\n")
-    out = subprocess.run([sys.executable, "-c", probe], cwd=ROOT, capture_output=True, text=True, check=True)
-    assert out.stdout.strip() == "[]"
-
-
 def test_old_commands_and_package_cannot_reenter_the_main_checkout():
     """M9§2.2：旧代码留在标签，打包、静态扫描与业务测试均无需它。"""
     import tomllib
@@ -96,8 +79,7 @@ def test_old_commands_and_package_cannot_reenter_the_main_checkout():
     "import evaluator", "from panel_io import synth", "import train", "from os import getenv as read",
     "from m8_replay import parallel", "import m8_replay.run",
     "from yaml import safe_load", "os.environ.copy()", "os.getenv('TAG')", "from torch import optim",
-    "importlib.import_module('model')", "__import__('ledger')", "from panel_io import canonical",
-    "import panel_io.meta", "from panel_io.integrity import sha256_file", "x='contracts'", "x='/fixed/input'",
+    "importlib.import_module('model')", "__import__('ledger')", "x='contracts'", "x='/fixed/input'",
 ])
 def test_isolation_scanner_rejects_forbidden_examples(bad):
     assert _violations(bad)
