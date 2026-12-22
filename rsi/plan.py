@@ -9,7 +9,7 @@ from rsi import native, priors, progress, pwm
 from rsi.dag_ledger import Journal, plan_hash
 from rsi.guard import SOURCE, argv, code_digest, development, panel_spec
 from rsi.policy import SEEDS
-from rsi.propose import baseline, candidate, propose
+from rsi.propose import admit, baseline, candidate, propose
 from rsi.schema import TARGET_CONTRACT_SET, canonical, digest, fields, file_hash, identifier, number, plain, read, recipe, require, save, words
 
 
@@ -97,7 +97,9 @@ def fingerprint(runtime, policy, train, evaluation, chosen, control, *, init_sha
                    "devices": 1, "delivered_source_sha256": runtime.source_sha256, "env_id": runtime.environment})
 
 
-def prepare(runtime, policy, journal, *, card=None, chosen=None, route="default") -> dict:
+def prepare(runtime, policy, journal, *, card=None, chosen=None, route="default", probe=None) -> dict:
+    # 04 §4、06 §1#1：所有排队路径（含显式卡片）都先过任务准入，拒绝时不碰账本。
+    admit(policy, probe=probe)
     rows = journal.snapshot()
     journal.ready(rows)
     journal.capacity(rows)

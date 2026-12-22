@@ -28,6 +28,20 @@ python3 -m rsi.cli drill --base "$(cd "$base" && pwd -P)"
 
 另有独立的 [用户状态演化模型（PWM）监督路线](doc/pwm/README.md)，用 `drill --route pwm` 明确指定。提议先比较整体方案，再依据两期反馈选择一种匹配消融。执行范围、预算和可登记性与普通合成演练相同。[Yambda 训练内对照](doc/pwm/pilot.md)单独描述真实数据候选，合成演练无法启动这些任务。
 
+## 新任务排队前的零训练上界探针
+
+`churn` 与 `drop_50` 之外的任务，排队前须有一份过噪声地板的探针报告（04 §4、06 §1#1），否则 `plan`、`round` 拒绝排队并指明缺哪一条。探针不训练任何模型，只把细档标签列当打分列，在训练内留出上对主任务打分，再减同批强树基线。
+
+```bash
+python3 -m tools.ceiling_probe --panel <面板> --task <任务> --source partial_07 --baseline <强树训练产物> --out <独立目录>
+```
+
+```bash
+python3 -m rsi.cli round --dry-run --probe <独立目录>/ceiling-<任务>-partial_07.json ...
+```
+
+`--baseline` 按方案和种子重复给出，留出人群、任务和面板须与探针一致。`--source` 有两种：`ratio` 是四周细档 `ratio_*`，与 `drop_50` 同一个观察窗口，上界几乎等于看答案，报告会记 `source_covers_label_window=true`；`partial_07` 只看首周，是标签窗口的真前缀。面板没有对应细档列时报告“该域暂不支持细档探针”，这样的报告过不了闸门。产物 `registrable=false`，不进基准页或研究记忆。
+
 ## 自动使用空闲设备
 
 项目已经接入的机器由[部署服务](doc/operations/M9-SERVICE.md#自动使用空闲设备)自动发现卡位、验空和调度。对话中给出机器或说明限制即可。研究者无需审批设备、发布版本、填写累计卡时、训练次数、轮数、并发数或有效期。训练步数和单次安全上限保持原值。
