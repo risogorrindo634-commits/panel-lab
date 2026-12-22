@@ -162,6 +162,8 @@ Yambda 跨期进度在独立的核对端从已知研究计划提取，不把别�
 
 ## 任务计划与交接
 
+[NEXT 微调学习率配对](https://risogorrindo634-commits.github.io/panel-lab/#timeline/window-study/y11lr)沿用首窗 W11，单独登记 9 组配方、3 个种子。工作计划用 `next_rate`、`yfirst` 和 `paired` 关联该批。原批完成不能核销新实验，视图准备成本只计一次。仅在本批内比较完整方案和随机初始化方案各自的学习率干预，不计入跨期复现。见[事前方案](../pwm/next_rate.md)。
+
 [任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)由[工作清单](work-plan.json)和已核验的公开执行快照生成。清单只登记未完成的研究问题、优先顺序、启动条件和工程依赖。同一末窗的 NEXT 监督对照和 [next_full](../pwm/next_transfer.md) 分别登记。两项研究可以共用一次只读视图准备，须有不同的提案、执行标识和审计摘要，先完成的研究不能替另一项核销。网页内的“排队、预留、已启动、已结算”只来自当批进度。采到计算的设备数单列，计时覆盖只统计已结算且五段齐全的成功项。实际执行仍以独立服务、凭据、占用和账本为准。
 
 [研究过程](https://risogorrindo634-commits.github.io/panel-lab/#process)分开列出待接续的 RSI 研究与功能任务。前者按范围和登记版本核销，后者列出依赖、状态和开始时间。页面无权下发训练或更改研究决定。

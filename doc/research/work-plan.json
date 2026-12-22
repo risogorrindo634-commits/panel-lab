@@ -2,8 +2,15 @@
   "schema": 1,
   "version": "1.9",
   "task": "drop_50",
-  "reviewed": "2026-12-21T20:11:07Z",
-  "experiments": [],
+  "reviewed": "2026-12-22T00:38:58Z",
+  "experiments": [
+    {
+      "scope": "yfirst",
+      "design": "next_rate",
+      "condition": "paired",
+      "version": "1.9"
+    }
+  ],
   "engineering": [
     {
       "work": "native_rounds",
@@ -13,7 +20,7 @@
     },
     {
       "work": "next_schedule",
-      "state": "blocked",
+      "state": "checking",
       "needs": "paired_rate",
       "since": "2026-12-21T17:27:58Z"
     },

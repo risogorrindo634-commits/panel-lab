@@ -12,7 +12,7 @@ const workLabels={
 const workNeeds={
  prior_transfer:'逐窗核对预训练、微调、留出推理和全部配对。任一项异常退出就只核账，不用残缺结果决定方向。',
  signed_feedback:'已核验首窗重放，未重复派发。三窗查询因故障中止，依赖它的回访分支没有启动。真实数据的条件接续仍待验证。',
- paired_rate:'首窗学习率配对已预检。执行服务需核对同版安装、输入、27 项任务图和新凭据。预检不代表已派发。',
+ paired_rate:'同一窗口重训 9 组配置。完整方案和随机初始化组都须在 3 个种子上同时提高 AUC 和 AP。查看上方快照了解实际进度。',
  linked_tasks:'主任务已跑训练内留出推理。独立推理及多个微调任务复用同一份预训练权重目前只在合成数据上验过。',
  time_limit:'容量测量不计入模型收益。训练、推理和准备开销分开核算。',
  panel_mapping:'接入匿名列、有效期掩码与训练分位数，验证保存重载和缺期。',
@@ -135,11 +135,11 @@ function workRows(state){
   const {weeks,design}=row
   const next=design==='next_supervised'
   const info=windowMechanisms[design]
-  const prior=row.scope==='yprior',first=row.scope==='yfirst'
+  const prior=row.scope==='yprior',first=row.scope==='yfirst'&&design==='next_full'
   const name=first?'next_full · 记录起点':prior?'next_full · 较早窗口复验':next?workLabels.next_supervised[0]:info.label
   const question=first?'从数据记录的第一周开始学习，预训练初始化是否仍不及随机初始化？':
     prior?'换到更早的训练窗口，预训练初始化和微调辅助损失的影响方向是否仍然相反？':next?workLabels.next_supervised[1]:info.question
-  const condition=first?'独立比较初始化和辅助目标。只看本窗 6 组、3 个种子的完整配对，不能补算中断的前窗。':
+  const condition=design==='next_rate'?info.controls:first?'独立比较初始化和辅助目标。只看本窗 6 组、3 个种子的完整配对，不能补算中断的前窗。':
     prior?'先核对前批结算。6 套配方、3 个配对种子。两窗的标签期不重叠，历史可能重叠。':workTrigger[row.condition]
   const consecutive=weeks.at(-1)-weeks[0]+1===weeks.length
   const scope=sysDataset(row.dataset)+' · W'+(consecutive&&weeks.length>1?weeks[0]+'–'+weeks.at(-1):weeks.join('、'))

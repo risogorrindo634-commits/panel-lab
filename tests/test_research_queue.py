@@ -22,7 +22,8 @@ def _plan(source=SOURCE):
 
 
 @pytest.mark.parametrize("scope, design, condition", [
-    ("y1", "next_schedule", "paired"),
+    ("y1", "next_schedule", "paired"), ("y1", "next_rate", "paired"),
+    ("yfirst", "next_rate", "backup"), ("y9", "next_rate", "parallel_question"),
     ("y3", "survival", "paired"), ("y4", "query", "after_query"),
     ("y4", "survival", "paired"), ("y9", "survival", "after_query"),
     ("yfirst", "next_supervised", "adapter"), ("yfirst", "query", "paired")])
@@ -237,3 +238,28 @@ def test_first_cannot_be_checked_off_by_earlier_studies(tmp_path, monkeypatch):
     assert queue.compact(tmp_path)["experiments"] == []
     definitions["preparations"][1][1] = "prior"
     assert queue.compact(tmp_path)["experiments"] == [item]
+
+
+def test_rate_requires_own_receipt_and_handoff(tmp_path, monkeypatch):
+    """04 §4。原问题已经核验不能代结同窗微调干预。"""
+    doc, definitions = _plan(), _index()
+    doc["experiments"] = [dict(scope="yfirst", design="next_rate", condition="paired", version="1.9")]
+    doc["engineering"] = [dict(work="next_schedule", state="checking", needs="paired_rate",
+                               since=doc["reviewed"])]
+
+    def check():
+        raw = pages.encode(doc)
+        (tmp_path / "work-plan.json").write_bytes(raw)
+        monkeypatch.setattr(queue, "PLAN", pages.digest(raw))
+        return queue.catalog(tmp_path, definitions)
+
+    plan = check()
+    row, = plan["experiments"]
+    actual = definitions["studies"][row["index"]]
+    assert actual["key"] == "y11lr" and actual["paired_with"] == "y11"
+    original = next(i for i, s in enumerate(definitions["studies"]) if s["key"] == "y11")
+    assert queue.remaining(plan, {original})["experiments"] == doc["experiments"]
+    assert not queue.remaining(plan, {row["index"]})["experiments"]
+    doc["engineering"] = []
+    with pytest.raises(ValueError, match="独立交接"):
+        check()

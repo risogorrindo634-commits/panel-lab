@@ -588,11 +588,9 @@ test('完整 NEXT 的决策单独检查初始化差值，缺少 NI 对 NR 不倒
 test('学习率配对只共享已登记首窗，不能借用原批回执或冒充跨期复验',()=>{
  const defs=JSON.parse(fs.readFileSync(path.join(__dirname,'../doc/research/window-studies.json'),'utf8'))
  const origin=defs.studies.find(s=>s.key==='y11')
- const spec={...origin,key:'sample',paired_with:origin.key,design:'next_rate',primary:'pwm_next_full_lr',
-   study:hash('sample'),proposal:hash('rate'),audit:null}
- delete spec.time_check_of
- delete spec.after_failure
- defs.studies.push(spec)
+ const spec=defs.studies.find(s=>s.key==='y11lr')
+ assert.equal(spec.paired_with,origin.key)
+ assert.equal(spec.design,'next_rate')
  const check=()=>monitor.studyWindow(defs,spec)
  assert.deepEqual(check(),defs.preparations[origin.prep])
  for(const [k,v] of [['time_check_of',origin.key],['audit',origin.audit],['study',origin.study],

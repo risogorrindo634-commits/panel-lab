@@ -979,7 +979,10 @@ def test_public_exclusion_cannot_be_reassigned_to_other_trials(tmp_path, monkeyp
 def test_only_a_separate_earlier_next_run_can_check_stability(tmp_path, monkeypatch, invalid):
     doc = monitor.catalog(SOURCE)
     # 独立构造追加前窗之前的登记，保留原选择、历史和只读摘录。
-    doc["studies"] = [s for s in doc["studies"] if "time_check_of" not in s]
+    # 04 §4。删去首窗时，同源的学习率配对及其专属说明也必须随测试副本一起移出。
+    doc["studies"] = [s for s in doc["studies"] if not {"time_check_of", "paired_with"}.intersection(s)]
+    retained = {s["design"] for s in doc["studies"]}
+    doc["designs"] = [d for d in doc["designs"] if d["key"] in retained]
     doc["preparations"] = [p for p in doc["preparations"] if p[1] not in ("prior", "first")]
     last = next(s for s in doc["studies"] if s["key"] == "yf")
     target = dict(copy.deepcopy(last), key="test-earlier", version="1.8", audit=None,
