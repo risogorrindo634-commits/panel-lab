@@ -227,3 +227,23 @@ def test_invalid_holdout_and_resealed_roster(tmp_path):
     plan["classes"]["parent_family"] = "0"*64
     with pytest.raises(core.LaunchError):
         device_pool.plan_family(plan)
+
+
+def test_routine_recipe_does_not_grant_permissions(tmp_path):
+    from rsi.schema import save
+    from tools.merge_scope import level
+
+    name = "recipes/next_transfer.json"
+    assert level(name) == "ordinary"
+    path = tmp_path / name
+    base = read(ROOT / name)
+    changed = dict(base, seed=29, finetune=dict(base["finetune"], epochs=4, lr=.0004))
+    save(path, changed)
+    assert transfer_jobs._recipe(tmp_path) == changed
+    for bad in (dict(changed, test_queries=1), dict(changed, seed=True),
+                dict(changed, finetune=dict(changed["finetune"], val_fraction=.1)),
+                dict(changed, pretrain=dict(changed["pretrain"], enabled=False)),
+                dict(changed, model=dict(changed["model"], init="outside"))):
+        save(path, bad, replace=True)
+        with pytest.raises(Blocked):
+            transfer_jobs._recipe(tmp_path)

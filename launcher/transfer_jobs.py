@@ -8,7 +8,7 @@ from launcher import core, device_pool, training_scope
 from panel_io import taste
 from panel_io.views import view_digest
 from rsi import pwm_pilot, transfer_flow
-from rsi.schema import canonical, digest, file_hash, plain, read, require, save
+from rsi.schema import canonical, digest, fields, file_hash, number, plain, read, require, save
 
 TASKS = taste.TRANSFER_TASKS
 ROLES = ("train", "inference")
@@ -95,22 +95,40 @@ def _inspect(views):
     return hashes
 
 
+def _recipe(code):
+    """00§5.2：研究选择在普通配方里。受保护端不能从配方取得路径、权限或计量策略。"""
+    recipe = read(code / "recipes" / "next_transfer.json")
+    fields(recipe, "hypothesis stop seed model pretrain finetune")
+    require(all(type(recipe[k]) is str and recipe[k].strip() for k in ("hypothesis", "stop"))
+            and number(recipe["seed"], integer=True) < 2**32, "04§4：缺少假设、停止条件或种子")
+    fields(recipe["model"], "column_chunks")
+    number(recipe["model"]["column_chunks"], integer=True, minimum=1)
+    for name in ("pretrain", "finetune"):
+        block = recipe[name]
+        fields(block, "epochs batch_size lr weight_decay" + (" freeze_epochs" if name == "finetune" else ""))
+        number(block["batch_size"], integer=True, minimum=1)
+        epochs = number(block["epochs"], integer=True, minimum=1)
+        require(0 < number(block["lr"]) <= 1 and number(block["weight_decay"]) <= 1
+                and number(block.get("freeze_epochs", 0), integer=True) <= epochs,
+                "03§5：训练配方越界")
+    return recipe
+
+
 def proposal(code, scope, budget=None):
     """04§4：先核验既有研究身份。保留对照定义，本轮只验快照复用，不声称做了对照实验。"""
     require(training_scope.public(scope) and scope["transfer"] == training_scope.TRANSFER
             and "inputs_sha256" in scope, "00§5.3：缺少冻结的迁移范围")
     original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k != "transfer"})
-    ft = dict(epochs=2, batch_size=32, lr=.0001, weight_decay=.0001, freeze_epochs=1)
-    common = dict(algorithm=dict(name="next", version=1), model=dict(column_chunks=2))
-    pair = {TASKS[0]: dict(common, pretrain=dict(enabled=True, epochs=2, batch_size=32, lr=.0003,
-                                                 weight_decay=.0001), checkpoint=dict(export=True),
-                           finetune=dict(ft, initialization="pretrained"))}
+    recipe = _recipe(code)
+    ft = recipe["finetune"]
+    common = dict(algorithm=dict(name="next", version=1), model=recipe["model"])
+    pair = {TASKS[0]: dict(common, pretrain=dict(recipe["pretrain"], enabled=True),
+                           checkpoint=dict(export=True), finetune=dict(ft, initialization="pretrained"))}
     for task in TASKS[1:]:
         pair[task] = dict(common, finetune=dict(ft, initialization="checkpoint"),
                           checkpoint=dict(source_task=TASKS[0], recipient=task))
-    goal = dict(scope, seeds=[17], labels="train", test_queries=0, promoted=False,
-                hypothesis="一次历史学习后，三项任务能独立微调并覆盖全部训练内留出用户",
-                stop="任何父链、训练人群、特征、留出名单、成本或推理产物不符即停止")
+    goal = dict(scope, seeds=[recipe["seed"]], labels="train", test_queries=0, promoted=False,
+                hypothesis=recipe["hypothesis"], stop=recipe["stop"])
     classes = dict(recipes={k: digest(v) for k, v in pair.items()}, tasks=list(TASKS),
                    parent_family=device_pool.plan_family(original), mode=training_scope.TRANSFER)
     if budget is not None:
@@ -129,7 +147,8 @@ def build(code, round_id, hours, views, catalog, scope):
     parent = None
     for i, task in enumerate(TASKS):
         for j, role in enumerate(("train", "predict")):
-            job = dict(phase="pwm_train", role=role, arm=task, seed=None if j else 17, backend="npu",
+            job = dict(phase="pwm_train", role=role, arm=task, seed=None if j else plan["goal"]["seeds"][0],
+                       backend="npu",
                        recipe_sha256=None if j else digest(plan["pair"][task]), task_order=[task],
                        model=jobs[-1]["fingerprint"] if j else parent, view_sha256=hashes[2*i+j])
             jobs.append(dict(job, fingerprint=digest([context, job])))
