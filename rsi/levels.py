@@ -69,3 +69,14 @@ def match(rows, axis, tolerance=0.):
                 pairs.append(dict(left=left["arm"], right=right["arm"], seed=left["seed"],
                                   task=left["task"], axis=axis, values=[x,y]))
     return pairs
+
+
+def scaling(history, axis, tolerance=0.):
+    """04 §4。跨批按同输入、同设备与实测值找对照。共享的预训练另列，不给接收任务重复摊账。"""
+    groups = {}
+    for record in history:
+        study = record["study"]
+        for row in record["scale"]:
+            scope = digest([study["data"], row["task"], row["seed"], row["device"]])
+            groups.setdefault(scope, []).append(dict(row, arm=record["evidence"]+"/"+row["arm"]))
+    return [pair for rows in groups.values() for pair in match(rows, axis, tolerance)]

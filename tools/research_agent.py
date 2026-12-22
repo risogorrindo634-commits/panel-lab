@@ -41,6 +41,7 @@ def context(code, study, history):
                 unresolved=[r["key"] for r in local if r["outcome"] == "insufficient"],
                 counterexamples=[r["key"] for r in local if r["outcome"] == "exclude"],
                 explored=tried, unexplored=sorted(set(study["search"])-set(tried)),
+                matched={k:levels.scaling(history, k) for k in ("parameters", "updates", "card_hours")},
                 feedback=history, windows=experience.across_windows(history),
                 capabilities=native_windows.discover(code), execution_authorized=False, registrable=False)
 

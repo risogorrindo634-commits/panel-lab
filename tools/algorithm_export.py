@@ -6,7 +6,8 @@ import platform
 
 from rsi import experience, guard, research
 from rsi.schema import digest, file_hash, plain, read, require, save
-from tools.algorithms import capabilities, registry
+from tools.algorithms import capabilities
+from model.catalog import registry
 
 
 def export(study, target, feedback=()):

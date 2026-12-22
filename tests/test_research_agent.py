@@ -39,6 +39,7 @@ def test_negative_still_teaches():
     assert result["status"] == "open"
     assert experience.effects([.01,-.02])["direction"] == "mixed"
     context = research_agent.context(ROOT, STUDY, [result])
+    assert all(context["matched"].values())
     assert context["explored"] == ["pretrain.horizon"] and context["recall"]["visible"] > 0
     assert context["working_reference"]["name"] == "joint_J" and context["challenge"]["gap"] is None
     with pytest.raises(schema.Blocked):
@@ -123,9 +124,7 @@ def test_reject_unobservable_horizon():
 def test_reverse_variant():
     record = experience.analyze(packet())
     doc = deepcopy(STUDY)
-    doc["recipe"]["pretrain"]["horizon"] = 1
-    doc["ablation"]["pretrain"]["horizon"] = 4
-    doc["search"] = {"pretrain.horizon":[1,4],"model.layers":[6,3]}
+    doc["search"] = {"pretrain.horizon":[4,1],"model.layers":[6,3]}
     combined, = strategies.propose(ROOT, doc, [record], strategy="mutation")
     assert combined["gain"] == pytest.approx(-.05)
     assert combined["evidence"] == [record["evidence"]]

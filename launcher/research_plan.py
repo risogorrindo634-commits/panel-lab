@@ -27,7 +27,7 @@ def bind(code, scope, frozen, family, tasks):
     return dict(goal=goal, pair=pair, classes=classes)
 
 
-def check_capabilities(rows):
+def check_capabilities(rows, axes=()):
     """仅在无密钥、无数据、无卡沙箱内执行已安装的算法注册表。"""
     from model.config import parse_recipe
     from launcher.core import canonical as encode
@@ -37,7 +37,7 @@ def check_capabilities(rows):
         settings = parsed.settings
         spec = settings.spec
         spec.check_history(settings, 12)
-        if (not settings.staged or not spec.checkpoint_family or spec.inputs != "numeric"
+        if (not set(axes) <= set(spec.search_axes) or not settings.staged or not spec.checkpoint_family or spec.inputs != "numeric"
                 or encode(settings.effective()) != encode(recipe)):
             raise ValueError("03 §5：算法未声明同窗快照能力或生效配置漂移")
 
@@ -54,9 +54,9 @@ def preflight(ctx, box):
     rows.extend([study["data"]["tasks"][0], recipe] for recipe in research.search_recipes(study))
     # 仅传不可执行的规范 JSON。避免把模型、研究者的 Python 或其依赖导入签名进程。
     entry = ("import json,sys; sys.path.insert(0,sys.argv[1]); "
-             "from launcher.research_plan import check_capabilities; check_capabilities(json.loads(sys.argv[2]))")
+             "from launcher.research_plan import check_capabilities; check_capabilities(*json.loads(sys.argv[2]))")
     root = ctx.paths["code"]
-    payload = canonical(rows)
+    payload = canonical([rows, list(study["search"])])
     require(len(payload) <= 65536 and not box.devices, "03 §4：配方预检超出隔离边界")
     with tempfile.TemporaryDirectory(dir=ctx.paths["state"]) as tmp:
         req = SimpleNamespace(out=Path(tmp), panels=(), recipe=None, model=None)

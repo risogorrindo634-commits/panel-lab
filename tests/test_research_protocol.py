@@ -53,6 +53,7 @@ def test_bind_real_service(tmp_path, monkeypatch):
     ("resources", dict(trials=8)), ("resources", dict(seconds=7201)), ("resources", dict(card_hours=2)),
     ("resources", dict(cards=2)), ("stages", dict(inference=[])), ("data", dict(split="test")),
     ("data", dict(available_at=[14])), ("data", dict(granularity="event")),
+    ("search", {"model.column_chunks":[2, 1]}),
     ("ablation", dict(finetune=dict(lr=.9))), ("question", dict(counterexample="")),
     ("search", {"model.backbone":["factored","unknown"]}),
 ])

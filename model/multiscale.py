@@ -107,7 +107,10 @@ def multiscale(base):
                    pretrain_step=step, behavior_probe=evaluate, totals=totals, pretrain_report=describe, validate=validate,
                    fixed_finetune=(("history_aux", 0.),), periods=(2, 64),
                    search_axes=("pretrain.horizon", "pretrain.objective", "model.tokenizer",
-                                "model.backbone", "model.context", "model.layers", "model.ffn_width", "pretrain.mask_ratio", "finetune.lr"))
+                                "model.backbone", "model.context", "model.layers", "model.ffn_width", "pretrain.mask_ratio",
+                                "pretrain.epochs", "pretrain.batch_size", "pretrain.lr",
+                                "finetune.lr", "finetune.label_fraction", "finetune.freeze_epochs",
+                                "finetune.strategy", "finetune.epochs", "finetune.body_lr_scale"))
 
 
 def evaluate(model, batch, ctx):

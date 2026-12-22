@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 from rsi import guard, native, overlay
-from rsi.schema import canonical, digest, fields, identifier, number, read, require, save
+from rsi.schema import canonical, decode, digest, fields, identifier, number, read, require, save
 
 VERSION = "panel-research-v1"
 STAGES = {"pretrain": [], "finetune": ["pretrain"], "inference": ["finetune"]}
@@ -98,6 +98,12 @@ def placeholder(recipe):
 def compile_plan(code, doc):
     pair, nodes = design(doc)
     source = guard.code_digest(code)
+    identity = doc["recipe"]["algorithm"]
+    catalog = decode(guard._capture(guard.argv("tools.algorithms"), code))
+    entries = [entry for entry in catalog["algorithms"]
+               if entry["name"] == identity["name"] and entry["version"] == identity["version"]]
+    require(len(entries) == 1 and set(doc["search"]) <= set(entries[0]["constraints"].get("search_axes", ())),
+            "03 §5.1：算法或搜索因素未经目标版本声明")
     for task in doc["data"]["tasks"]:
         arms = [placeholder(pair[k]) for k, v in nodes.items() if v["task"] == task]
         require(canonical(native.resolve(code, task, arms, source=source, periods=doc['data']['history'])) == canonical(arms),
