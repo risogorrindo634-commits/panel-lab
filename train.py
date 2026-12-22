@@ -345,6 +345,7 @@ def _fit_and_train(args, out, panels, ledger, run):
     from model.artifacts import initial_digest, check_parent
     recipe = run.recipe
     flow = run.flow
+    settings = run.settings
     checkpoint = run.checkpoint
     from_checkpoint = run.from_checkpoint
     device = run.device
