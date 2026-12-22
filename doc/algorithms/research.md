@@ -170,3 +170,29 @@ sample="$work/test/test_multiscale_experiment0"
 行为探针分别有 658 个一步目标、231 个连续四期均值目标、128 个遮蔽目标。联合目标在这个种子上优于单步消融，同时低于随机初始化。线性探针还改变了监督量和读出，不能据此认定少样本学习有效。下一步应在相同监督子集分别比较随机与预训练的冻结主干，并补等计算预算对照。
 
 **验收边界**。合成面板的签名图测试模拟安装和设备环境，实际执行训练及推理。派发核账测试使用模拟工作节点。未部署新的执行包，未做真实 Yambda 训练、昇腾峰值与同种子验收、跨数据集复验、正式双树评测、锁定确认或生产迁移。
+
+## NEXT 预训练轮数研究
+
+当前 `recipes/next_transfer.json` 是 v2 冻结声明。用首个 12 周观测窗和后 4 周构造的三项标签，在 Yambda 训练用户固定 1% 投影内再留出 25%。只比较末轮，不查测试集。全量单任务周窗、跨期双树和锁定结果另列。
+
+|问题|处理组|对照组|决策|
+|---|---|---|---|
+|延长预训练是否有效|5 轮|2 轮|先看 drop_50 三个配对种子的末轮 ΔAUC，再看平均 ΔAP。另列 drop_75 和 drop_days_50|
+|初始化是否有用|5 轮后微调|相同学习率、随机初始化|报告各任务增益，预训练计算单列|
+|主任务是否对微调学习率敏感|3e-4|1e-4|复用 5 轮权重，另有对应随机初始化。只作诊断，不替换预登记主候选|
+
+全组固定微调 10 轮，首轮冻结核心，关闭历史辅助。按参数量匹配，预训练步数与卡时不等。种子 17、29、43 各有两个导出预训练快照的训练节点，各自对接同一种子的接收任务。每种子合计 11 个训练节点和 11 个独立推理节点，预训练包含在导出节点内。卡时字段为最坏预留，实际消耗只读结算。缺父链、结算不完整或证据不匹配时不作收益判断。
+
+仅当主任务三个种子 5 轮相对 2 轮的 AUC 都提高、平均 AP 不降且证据齐全时，才另行登记 7 轮对 5 轮。搜索空间中的 7 轮不会在本轮派发。否则停止延长，复盘学习率和随机对照。不同种子只平均指标，不平均预测。
+
+在仓库根目录复算交付摘要和节点，输出到仓库外的新目录。实现发生变化时须检查差异并重新冻结，不能把旧输出认作新版结果。
+
+```bash
+work=$(mktemp -d)
+python3 -c 'import json,sys; json.dump(json.load(open("recipes/next_transfer.json"))["study"],sys.stdout)' > "$work/study.json"
+python3 -m rsi.research --code . --plan "$work/study.json" --out "$work/compiled"
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1])) == json.load(open(sys.argv[2]))' recipes/next_transfer.json "$work/compiled/next_transfer.json"
+python3 -m pytest -q tests/test_next_duration.py tests/test_yambda_transfer.py tests/test_research_protocol.py
+```
+
+编译和合成验收都不产生执行授权。旧的三任务单种子回归配方保存在 `tests/fixtures/legacy/recipes/`。

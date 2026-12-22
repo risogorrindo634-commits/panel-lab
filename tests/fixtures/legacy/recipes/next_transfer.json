@@ -1,0 +1,8 @@
+{
+  "hypothesis": "一次历史学习后，三项任务能独立微调并覆盖全部训练内留出用户",
+  "stop": "任何父链、训练人群、特征、留出名单、成本或推理产物不符即停止",
+  "seed": 17,
+  "model": {"column_chunks": 2},
+  "pretrain": {"epochs": 2, "batch_size": 32, "lr": 0.0003, "weight_decay": 0.0001},
+  "finetune": {"epochs": 2, "batch_size": 32, "lr": 0.0001, "weight_decay": 0.0001, "freeze_epochs": 1}
+}

@@ -16,6 +16,16 @@ from test_m9_public_windows import candidate
 ROOT = Path(__file__).resolve().parents[1]
 
 
+LEGACY = ROOT / "tests/fixtures/legacy"
+
+
+@pytest.fixture
+def legacy_recipe(monkeypatch):
+    """固定早期三任务六节点回归样例，仍由生产解析器检查配方。"""
+    reader = transfer_jobs._recipe
+    monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: reader(LEGACY))
+
+
 def example():
     groups = [[], []]
     for i in range(100000):
@@ -67,7 +77,7 @@ def prepare(tmp_path):
                            permit=dict(study_sha256=graph["study_sha256"])), plan
 
 
-def test_graph(tmp_path):
+def test_graph(legacy_recipe, tmp_path):
     ctx, plan = prepare(tmp_path)
     jobs = ctx.tune["jobs"]
     assert len(jobs) == 6 and not ctx.tune["comparisons"]
@@ -86,7 +96,7 @@ def test_graph(tmp_path):
         transfer_jobs._inspect(ctx.paths["views"])
 
 
-def test_six_launches(tmp_path, monkeypatch):
+def test_six_launches(legacy_recipe, tmp_path, monkeypatch):
     ctx, plan = prepare(tmp_path)
     # 合成验收只用开发身份。真实请求始终要求外网包和单卡沙箱。
     # 只模拟外网安装状态，不替换签名校验、视图、父记录、模型或预测。
@@ -127,6 +137,8 @@ def export(tmp_path, request, monkeypatch):
         frozen = research.compile_plan(ROOT, read(ROOT/"doc/algorithms/multiscale-study.json"))["frozen"]
         monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
         monkeypatch.setattr(research_plan, "measurements", lambda *args: {})
+    else:
+        request.getfixturevalue("legacy_recipe")
     folder = tmp_path / "frozen"
     transfer_export.project([example()], dict(candidate(15), dataset="yambda_5b"),
                             dict(name="item_context", max_period=11, sha256="1"*64), folder)
@@ -220,7 +232,7 @@ def test_no_future_features_or_task_aliases(tmp_path):
     assert len(set(vectors)) == 3
 
 
-def test_invalid_holdout_and_resealed_roster(tmp_path):
+def test_invalid_holdout_and_resealed_roster(legacy_recipe, tmp_path):
     import pandas as pd
     from panel_io.views import manifest
     from rsi.schema import save
@@ -243,7 +255,7 @@ def test_routine_recipe_does_not_grant_permissions(tmp_path):
     name = "recipes/next_transfer.json"
     assert level(name) == "ordinary"
     path = tmp_path / name
-    base = read(ROOT / name)
+    base = read(LEGACY / name)
     changed = dict(base, seed=29, finetune=dict(base["finetune"], epochs=4, lr=.0004))
     save(path, changed)
     assert transfer_jobs._recipe(tmp_path) == changed
