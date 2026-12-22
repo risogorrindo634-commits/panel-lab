@@ -7,6 +7,11 @@ from rsi import decisions, guard, native, overlay, research
 from rsi.schema import Blocked, decode, digest, fields, require
 
 
+def cohort(record):
+    return digest(sorted((r["task"], r["seed"], r["training"], r["population"], r["validation"])
+                         for r in record["scale"] if r["arm"] == "candidate-"+r["task"]))
+
+
 def working(study, history):
     """只在同一批种子、同一人群和同范围内按最弱任务均值选择开发对照。"""
     candidates = defaultdict(list)
@@ -22,14 +27,11 @@ def working(study, history):
         ):
             continue
         rows = [r for r in record["scale"] if r["arm"] == "candidate-" + r["task"]]
-        cohort = digest(
-            sorted((r["task"], r["seed"], r["training"], r["population"], r["validation"]) for r in rows)
-        )
         score = min(
             fmean(r[study["feedback"]["metric"]] for r in rows if r["task"] == task)
             for task in study["data"]["tasks"]
         )
-        candidates[cohort].append(
+        candidates[cohort(record)].append(
             dict(
                 name="candidate",
                 score=score,

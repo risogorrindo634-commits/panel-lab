@@ -5,7 +5,7 @@ from math import log, sqrt, prod
 from random import Random
 from statistics import fmean
 
-from rsi import decisions, guard, memory, native, overlay, priors, research
+from rsi import decisions, guard, inquiry, memory, native, overlay, priors, research
 from rsi.schema import Blocked, digest, number, require
 
 
@@ -102,8 +102,38 @@ def disposition(study, records):
     return matches[0]["primary"]["action"] if matches else "explore"
 
 
+def diagnostic_axes(record):
+    """04 §4。只将单字段、双指标逐种子获益的诊断映射到实值。多字段差异不能拆分归因。"""
+    for row in record["findings"]:
+        if (not row["factor"].startswith("variant") or not row["attributable"]
+                or row["comparison"] not in record["retain_for_retest"]):
+            continue
+        # 导出臂用 pretrained，接收臂用 checkpoint。只在重建的同一父节点下消去存取差异。
+        _, nodes = research.design(record["study"])
+        left, right = row["comparison"]
+        if (nodes[left]["parent"] or left) != (nodes[right]["parent"] or right):
+            continue
+        differences = {k:v for k,v in row["differences"].items() if k != "initialization"}
+        if len(differences) != 1:
+            continue
+        field, change = next(iter(differences.items()))
+        yield dict(factor="finetune."+field, before=change["before"], value=change["after"],
+                   task=row["task"], evidence=record["evidence"], comparison=row["comparison"])
+
+
+def origin(parent, history):
+    """04 §4。否定后仅回到相同人群、同一批种子下有充分证据的唯一工作对照。"""
+    current = next((r for r in history if digest(r["study"]) == digest(parent)), None)
+    if not current or current["primary"]["action"] != "pivot":
+        return None
+    comparable_rows = [r for r in history if inquiry.cohort(r) == inquiry.cohort(current)
+                       and decisions.rule(r["study"])["tasks"] == decisions.rule(parent)["tasks"]]
+    best = inquiry.working(parent, comparable_rows)
+    return best[0] if len(best) == 1 else None
+
+
 def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None, reference=None,
-            rejected=None, priorities=(), parent=None):
+            rejected=None, priorities=(), parent=None, inherited=None):
     """同范围内的差异用于排序，跨范围只作检索。候选无论如何产生都由目标版本重解码。"""
     policies = STRATEGIES if policies is None else policies
     require(strategy in policies and number(limit, integer=True, minimum=1) <= 128, "04 §4：搜索策略或数量无效")
@@ -111,7 +141,16 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     task = doc["data"]["tasks"][0]
     history = comparable(code, doc, history, reference)
     parent = doc if parent is None else parent
-    action = disposition(parent, history)
+    # 跨版本只用原题处置限制动作，不向当前收益、次数或工作对照加票。
+    if inherited:
+        require(not any(digest(r["study"]) == digest(parent) for r in history)
+                and digest(inherited["study"]) == digest(parent), "04 §4：跨版续题来源冲突")
+    action = disposition(parent, [inherited] if inherited else history)
+    anchor = origin(parent, history)
+    if anchor:
+        base = anchor["recipe"]
+        axes = {k: [base[a][b]] + [v for v in vs if v != base[a][b]]
+                for k, vs in axes.items() for a,b in [k.split(".")]}
     if action in ("stop", "hold"):
         return []
     observed = defaultdict(list)
@@ -119,18 +158,23 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     seen = {memory.fingerprint(base)}
     evidence = set()
     pivots = set()
-    components = []
-    for item in history:
+    failed = set()
+    components, diagnostics = [], []
+    for item in history + ([inherited] if inherited else []):
         old = item["study"]
         require(item["evidence"] not in evidence, "04 §4：回执不能重复计票")
         evidence.add(item["evidence"])
         if item["missing"] or item["unmatched"]:
             continue
         seen.update(memory.fingerprint(x) for x in (old["recipe"], overlay.merge(old["recipe"], old["ablation"])))
+        diagnostics.extend(diagnostic_axes(item))
         if item["primary"]["action"] == "pivot":
             section, field = old["factor"].split(".")
-            if base[section][field] == old["recipe"][section][field]:
+            failed.add((old["factor"], digest(old["recipe"][section][field])))
+            if base[section][field] == old["recipe"][section][field] or old == parent:
                 pivots.add(old["factor"])
+        if item is inherited:
+            continue
         # 同批接收任务共用上游，保留最弱的逐任务改善，不当成独立重复。
         comparisons = [r for r in item["findings"] if r["attributable"] and r["factor"] == old["factor"]]
         if comparisons:
@@ -150,6 +194,7 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
             # 反向后的最弱任务是原方向的最强任务，离散度也须随该任务切换。
             strongest = max((r[doc["feedback"]["metric"]] for r in comparisons), key=lambda m:m["mean"])
             variants[axis, b, a].append((-strongest["mean"], strongest["spread"], *sample[2:]))
+    seen.add(memory.fingerprint(base))
     require(prod(map(len, axes.values())) <= 4096, "03 §4：搜索笛卡尔积过大，请拆分问题")
     rows = []
     sizes = range(1, len(axes)+1) if strategy in ("grid","random") else (1,2)
@@ -162,7 +207,7 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                         rejected.append(dict(changes=list(keys), values=list(values), reason="未登记为推进目标"))
                     continue
                 # 负例约束也适用于组合与新发现轴。仅在同一失败取值处转向，允许专门改题复验。
-                if pivots.intersection(keys):
+                if pivots.intersection(keys) or any((k, digest(v)) in failed for k,v in zip(keys, values)):
                     if rejected is not None:
                         rejected.append(dict(changes=list(keys), values=list(values), reason="原假设未获支持，须转向"))
                     continue
@@ -189,7 +234,9 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                 focus = {"model":"native_model", "pretrain":"native_history", "finetune":"native_fit"}
                 prior = priors.profile(focus[factor.split(".")[0]])
                 # 未决复核只调整同等探索次数的次序，不改写已观测的改善。
-                review = any(k in priorities for k in keys)
+                leads = [d for d in diagnostics if keys == (d["factor"],)
+                         and d["before"] == base["finetune"][factor.split(".")[1]] and d["value"] == values[0]]
+                review = bool(leads) or any(k in priorities for k in keys)
                 score = gain-risk+bonus*(1.5 if review else 1)/sqrt(1+hours)
                 # 只列出实际带入匹配消融两侧的有效组件，旧组件不能冒充新因素的收益。
                 retained = []
@@ -198,12 +245,17 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                     section, field = axis.split(".")
                     if axis != factor and raw[section][field] == component["value"]:
                         retained.append(component)
-                rows.append(dict(retained=retained, recipe=raw, changes=list(keys), factor=factor, attempts=n,
+                rows.append(dict(retained=retained, diagnostic_retests=leads,
+                                 base_evidence=anchor and anchor["source"], recipe=raw, changes=list(keys), factor=factor, attempts=n,
                                  routine=prior["priority"] == "lower", prior=prior["evidence_sha256"],
                                  review=review, gain=gain, instability=risk, hours=hours,
                                  score=score, exploration=bonus, evidence=[x[3] for x in samples]))
     selected = []
-    for row in policies[strategy](rows, Random(seed)):
+    # 明确的推进条件优先于变异策略。先复核本题有正向证据的单因素，再拓宽邻域。
+    ranked = rows if action == "advance" else policies[strategy](rows, Random(seed))
+    if action == "pivot":
+        ranked = [r for r in rows if r["diagnostic_retests"]] + [r for r in ranked if not r["diagnostic_retests"]]
+    for row in ranked:
         try:
             effective, = native.resolve(code, task, [row["recipe"]], periods=doc["data"]["history"])
         except Blocked as exc:
@@ -239,7 +291,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         seen.add(key)
         selected.append(dict(**row, fingerprint=key, diff=delta["changes"], proposal=study,
                              parent_study=digest(parent), action=action, absorbed=absorbed,
-                             decision_evidence=sorted(evidence),
+                             decision_evidence=sorted(r["evidence"] for r in history),
+                             inherited=inherited and inherited["evidence"],
                              study_sha256=plan["frozen"]["study_sha256"],
                              requested_resources=study["resources"], needs_hypothesis=True,
                              execution_authorized=False))

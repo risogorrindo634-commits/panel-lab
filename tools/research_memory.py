@@ -311,9 +311,9 @@ def _brief(history, target, limit):
     return dict(memory.recall(history, target, limit=limit), priors=prior)
 
 
-def library(code, *, before=None):
+def library(code, *, before=None, source=None):
     """还原被冻结的历史条件及配置。按轮次截断，回放不使用目标轮的决策和成绩。"""
-    source = code / "doc" / "research"
+    source = code / "doc" / "research" if source is None else source
     _, specs, notes, _ = _inputs(source)
     facts = checked_cases(source)
     mapping = directions(source)

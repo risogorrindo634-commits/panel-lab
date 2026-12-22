@@ -120,8 +120,16 @@ def proposal(code, scope, budget=None):
     """04§4：先核验既有研究身份。旧版只验复用，新版从冻结声明派生匹配对照。"""
     require(training_scope.public(scope) and scope["transfer"] == training_scope.TRANSFER
             and "inputs_sha256" in scope, "00§5.3：缺少冻结的迁移范围")
-    original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k != "transfer"})
-    recipe = _recipe(code)
+    original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k not in ("transfer", "continuation")})
+    if "continuation" in scope:
+        from launcher import research_link
+        link = scope["continuation"]
+        recipe = research_link.select(code, link["recipient"])
+        require(recipe["source"] == link["source"] and (budget is None or (
+                budget["budget_id"] == link["budget_id"] and budget["closing_sha256"] == link["closing"])),
+                "03 §4.2：续接交付版本或预算链不符")
+    else:
+        recipe = _recipe(code)
     if "schema" in recipe:
         from launcher import research_plan
         plan = research_plan.bind(code, scope, recipe, device_pool.plan_family(original), TASKS)
