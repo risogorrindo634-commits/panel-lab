@@ -209,6 +209,15 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
     assert summary["closed"][-1]["closing"]["totals"]["rounds"] == 4
     with pytest.raises(schema.Blocked):
         station.scan(archive,"another",audit=True)
+    # 只在合成投递夹具中模拟断链、错首单、重复工作和账目不平。
+    ack = previous/"research-accepted.json"
+    original = read(ack)
+    for patch in (dict(first_job="f"*64), dict(workload=summary["closed"][1]["accepted"]["workload"]),
+                  dict(prior=dict(original["prior"],trials=0)),dict(closing="1"*64)):
+        save(ack,dict(original,**patch),replace=True)
+        with pytest.raises(schema.Blocked):
+            station.scan(archive,"joint",audit=True)
+    save(ack,original,replace=True)
     shutil.move(archive/"1",tmp_path/"detached")
     with pytest.raises(schema.Blocked,match="不连续"):
         station.scan(archive,"joint",audit=True)
