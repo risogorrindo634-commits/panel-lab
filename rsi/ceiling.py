@@ -9,7 +9,7 @@
 报告里的 `headroom_auc` 是这个信息源相对该基线的距离，不是可达收益的承诺。阶段性科研目标的达成
 一律按真实实验读数算（`rsi/goals.py`），探针数字不计入。
 
-读取只经 `UsageLedger.open_labels`（use="finetune"、split="train"），算指标只调 `evaluator.metrics`。
+取数与测量在 tools.ceiling_probe。读取只经 `UsageLedger.open_labels`（use="finetune"、split="train"），算指标只调 `evaluator.metrics`。
 打分列来自标签，本模块不得被训练路径（train.py、predict.py、model/、gbdt/）导入。
 
 打分按「低于几个阈值」计数，越多越像减收。它假定正例率随细档单调，这对减收类任务成立，
@@ -32,22 +32,16 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-import numpy as np
-
-from panel_io.hashing import SALTS, keep_fraction
-from panel_io.reader import UserFilter
-from panel_io.repertoire import EXTRA
-from panel_io.tables import canonical_user_digest
 from rsi import priors
 from rsi.schema import read, require
-from rsi.space import WEEK_TARGETS
+from rsi.space import TASKS, WEEK_TARGETS
 
 
 SCHEMA = "ceiling-probe-v1"
 PREFIX = "ceiling-"
 # 与首轮强树的 val_fraction 一致（rsi/first_round.py），留出人群才能逐人对上。
 HOLDOUT_FRACTION = 0.25
-SOURCES = {"ratio": tuple(f"ratio_{k:02}" for k in EXTRA), "partial_07": WEEK_TARGETS}
+SOURCES = {"ratio": tuple(t for t in TASKS if t.startswith("ratio_")), "partial_07": WEEK_TARGETS}
 UNSUPPORTED = "该域暂不支持细档探针"
 SAME_WINDOW = "信息源覆盖任务的整个标签窗口，打分近似等于看答案，不能说明输入里还有可学信息"
 FUTURE = "信息源取自标签窗口之内，预测时拿不到，只能作诊断或训练内辅助监督，不得当作模型输入"
@@ -62,21 +56,6 @@ def exceeds_floor(headroom: float) -> bool:
     阶段性科研目标另见 `rsi/goals.py`，两个数不互相代入。
     """
     return headroom - priors.NOISE_FLOOR > 1e-12
-
-
-def holdout_filter(fraction: float) -> UserFilter:
-    """01 §8 规则 2：只在 train 内按 val_split 盐切出的留出上打分。"""
-    require(type(fraction) is float and 0 < fraction < 1,
-            "01 §8 规则 2：探针只能在训练内留出上打分，留出比例须在 0 与 1 之间（不含两端）")
-    return UserFilter(fraction=fraction, purpose="val_split")
-
-
-def require_holdout(user_ids, fraction: float) -> None:
-    """打分前逐人复核留出归属，把全体 train 当打分人群会在这里被拒。"""
-    holdout_filter(fraction)
-    require(len(user_ids) > 0, "01 §8：训练内留出为空")
-    require(all(keep_fraction(str(u), fraction, "val_split") for u in user_ids),
-            "01 §8 规则 2：打分人群超出了训练内留出")
 
 
 def covers_label_window(meta, task: str, columns) -> bool:
@@ -151,67 +130,6 @@ def read_baseline(folders, *, task: str, panel: str, users_sha256: str) -> dict 
     best = max(means, key=means.get)
     return dict(auc=means[best], recipe_sha256=best, recipes=len(means), seeds=sorted(groups[best]),
                 selection="各方案三种子均值里取最好，含挑选偏倚")
-
-
-def probe(ledger, meta, *, measure, task: str, source: str, fraction: float = HOLDOUT_FRACTION,
-          baselines=()) -> dict:
-    """返回一份探针报告。缺细档列时报告 unsupported，不用二值标签伪造上界。
-
-    02 §8：仅由工具层传入唯一评测器的双向测量函数，宿主不依赖评测包。
-    `ledger` 须已登记 `meta`（`UsageLedger.register`）。探针不训练，也不产生任何判定。
-    """
-    require(source in SOURCES, f"04 §4：未知信息源，只接受 {sorted(SOURCES)}")
-    require(task in meta.tasks, f"01 §5：面板 {meta.panel_id} 没有任务 {task}")
-    columns = SOURCES[source]
-    require(task not in columns, "04 §4：任务本身就是打分列之一，上界必然是 1")
-    base = dict(schema_version=SCHEMA, registrable=False, probe_as_score=True, kind="design_measurement",
-                panel=meta.panel_id, task=task, source=source, columns=list(columns))
-    missing = [c for c in columns if c not in meta.tasks]
-    if missing:
-        return dict(base, status="unsupported",
-                    reason=f"{UNSUPPORTED}：面板 {meta.panel_id} 缺少细档列 {missing}")
-
-    reader = ledger.open_labels(meta, task=task, use="finetune", split="train", auxiliary=columns,
-                                user_filter=holdout_filter(fraction), batch_size=4096)
-    require(tuple(reader.auxiliary) == columns, "01 §9：细档列的可用期晚于主任务可用期，不能用来打分")
-    users, labels = [], []
-    for batch in reader:
-        n = batch.n_real
-        users.extend(str(u) for u in batch.user_id[:n])
-        labels.append(np.asarray(batch.label[:n], dtype=np.float64))
-    require_holdout(users, fraction)
-    table = np.concatenate(labels)
-    y, scores = table[:, 0], table[:, 1:]
-    require(not np.isnan(table).any(), "01 §8：细档列与主任务的应评人群不一致，不能补值")
-
-    measured = measure(y, scores.sum(axis=1))
-    digest = canonical_user_digest(users)
-    baseline = read_baseline(baselines, task=task, panel=meta.panel_id, users_sha256=digest)
-    headroom = None if baseline is None else measured["auc"] - baseline["auc"]
-    covers = covers_label_window(meta, task, columns)
-    future = future_information(meta, task, columns)
-    warnings = [NOT_A_BOUND]
-    if covers:
-        warnings.append(SAME_WINDOW)
-    if future:
-        warnings.append(FUTURE)
-    if baseline is None:
-        warnings.append("没有提供同批强树基线，这份报告只有信息源自身的读数，不能和任何基线相减")
-    elif not exceeds_floor(headroom):
-        warnings.append(f"读数减基线 {headroom:.6f} 不超过 06 §1#1 的跨期波动经验量级 "
-                        f"{priors.NOISE_FLOOR}，这个差距可能只是噪声")
-    holdout = dict(purpose="val_split", salt=SALTS["val_split"], fraction=fraction,
-                   n_users=len(users), sha256=digest)
-    return dict(
-        base, status="probed", holdout=holdout,
-        scope=scope(meta, task, source, columns, holdout, baseline),
-        source_auc=measured, baseline=baseline, headroom_auc=headroom,
-        noise_floor=priors.NOISE_FLOOR,
-        exceeds_noise_floor=None if headroom is None else exceeds_floor(headroom),
-        source_covers_label_window=covers, future_information=future,
-        prediction_time_available=not future, counts_toward_goals=False,
-        warnings=warnings, data_usage=ledger.to_json(), ledger=ledger.stamp(),
-    )
 
 
 def validate_report(report) -> None:

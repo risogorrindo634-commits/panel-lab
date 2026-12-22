@@ -197,7 +197,7 @@ def test_scoring_the_whole_train_set_is_refused():
     panel = _panel()
     everyone = panel.labels[panel.labels["split"] == "train"]["user_id"].tolist()
     with pytest.raises(schema.Blocked, match="超出了训练内留出"):
-        ceiling.require_holdout(everyone, 0.25)
+        ceiling_probe.require_holdout(everyone, 0.25)
 
 
 @pytest.mark.parametrize("change", [
@@ -413,3 +413,7 @@ def test_future_information_sources_are_never_model_inputs(tmp_path):
         assert report["prediction_time_available"] is False
         assert ceiling.FUTURE in report["warnings"]
     assert partial["source_covers_label_window"] is False
+
+
+def test_ratio_probe_matches_panel_tasks():
+    assert ceiling.SOURCES["ratio"] == tuple(f"ratio_{k:02}" for k in EXTRA)
