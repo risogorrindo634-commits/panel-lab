@@ -278,7 +278,10 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         # 保持同分时的单因素对照。已经明确的诊断优先于一般探索。
         def order(r):
             diagnostic = diagnosis and r["factor"].startswith("pretrain.") and len(r["changes"]) == 1
-            return (not diagnostic if diagnosis else False, len(r["conflicts"]),
+            # 04 §4。有迁移反例时先查新增的单因素目标，再调整轮数。反例过滤仍先于排序。
+            new_target = (diagnostic and r["factor"] == "pretrain.objective"
+                          and r["recipe"]["pretrain"]["objective"] not in parent["search"].get("pretrain.objective", ()))
+            return (not new_target, not diagnostic if diagnosis else False, len(r["conflicts"]),
                     any(p["factor"] in r["changes"] for p in precedents), len(r["changes"]))
         ranked.sort(key=order)
     if action == "pivot":

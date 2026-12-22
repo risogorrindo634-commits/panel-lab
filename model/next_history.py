@@ -102,6 +102,36 @@ def change_term(logits, source, target, allowed, masked_source, bins):
     return base + CHANGE_WEIGHT * direction.sum() / n.clamp_min(1), n
 
 
+WINDOW_WEIGHT = 0.5
+
+
+def window_score(first, second, u, valid, masked, bins):
+    """01 §8–9。以 t 前后各连续两期为窗，分别拟合向上和向下的平均偏离幅度。
+
+    t 从第二期开始。两个边际分布都来自 S_t，禁止借用 S_{t+1}。
+    分别比较正负部分的期望，往返波动不会被平均成持平，也不假定两期独立。
+    """
+    n = bins.float()
+    center = (torch.minimum(u.detach().float().floor(), n - 1) + .5) / n
+    reference = (center[:, :-3] + center[:, 1:-2]) * .5
+    grid = (torch.arange(K, device=u.device, dtype=torch.float32) + .5) / n[:, None]
+    # 只在四期连续可用且两个历史参照格都可见时加监督。未来格被遮仍是真值。
+    live = (valid[:, :-3] & valid[:, 1:-2] & valid[:, 2:-1] & valid[:, 3:])[..., None] & (bins > 1)
+    if masked is not None:
+        live = live & ~masked[:, :-3] & ~masked[:, 1:-2]
+    probabilities = []
+    for logits in (first[:, 1:-1], second[:, 1:]):
+        logp, real = _log_probs(logits, bins)
+        probabilities.append(logp.exp().masked_fill(~real, 0.))
+    prob = (probabilities[0] + probabilities[1]) * .5
+    loss = torch.zeros_like(reference)
+    for sign in (-1., 1.):
+        distance = (sign * (grid - reference[..., None])).relu()
+        observed = sum((sign * (x - reference)).relu() for x in (center[:, 2:-1], center[:, 3:])) * .5
+        loss = loss + ((prob * distance).sum(-1) - observed).square()
+    return loss.masked_fill(~live, 0.)
+
+
 def _term(logits, coord, eligible, bins, objective):
     if objective == "huber":
         # 05 §2。对齐每列真实箱数，在相同观察位置回归归一化秩。
@@ -135,17 +165,28 @@ class HistoryHeads(nn.Module):
         zero = states.float().sum() * 0
         empty = (zero, zero.new_zeros((), dtype=torch.long))
         terms = {k: empty for k in ("V1", "V2", "C")}
+        window = objective == "window"
+        first = None
         for h in (1, 2):
             if states.shape[1] > h:
                 allowed = (valid[:, :-h] & valid[:, h:])[..., None]
                 logits = self.value(states, h)
-                if objective == "change":
+                if window:
+                    loss, n = _term(logits, u[:, h:], allowed, bins, "distribution")
+                    if h == 1:
+                        first = logits
+                    elif states.shape[1] >= 4:
+                        # 04 §2。保留逐期任务与分母。辅助项只在两步项中记一次。
+                        aux = window_score(first, logits, u, valid, masked, bins)
+                        loss = loss + WINDOW_WEIGHT * aux.sum() / n.clamp_min(1)
+                    terms[f"V{h}"] = loss, n
+                elif objective == "change":
                     start_mask = None if masked is None else masked[:, :-h]
                     terms[f"V{h}"] = change_term(logits, u[:, :-h], u[:, h:], allowed, start_mask, bins)
                 else:
                     terms[f"V{h}"] = _term(logits, u[:, h:], allowed, bins, objective)
         if masked is not None:
-            cell = "distribution" if objective == "change" else objective
+            cell = "distribution" if window or objective == "change" else objective
             terms["C"] = _term(self.cell(hidden), u, masked, bins, cell)
         total = terms["V1"][0] + 0.5*terms["V2"][0] + 0.5*terms["C"][0]
         return total, terms
