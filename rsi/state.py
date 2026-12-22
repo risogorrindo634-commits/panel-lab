@@ -111,8 +111,8 @@ def _station(roots):
     return in_flight, unsettled, settled
 
 
-def ledger_summary(root) -> dict:
-    """03 §5.1：开发账本的在途预留。链校验用 dag_ledger.validate，截尾或链头不符都停。"""
+def ledger_rows(root) -> list[dict]:
+    """03 §5.1：读开发账本的事件流。链校验用 dag_ledger.validate，截尾或链头不符都停。"""
     root = plain(Path(root))
     events, head = root / "events.jsonl", root / "head.json"
     require(events.is_file() and head.is_file(), f"03 §5.1：{root} 不是开发账本目录", "PREMISE_FAILED")
@@ -122,6 +122,12 @@ def ledger_summary(root) -> dict:
     dag_ledger.validate(rows)
     require(read(head) == {"seq": len(rows), "sha256": rows[-1]["sha256"]},
             "03 §5.1：账本尾与链头记录不符", "PREMISE_FAILED")
+    return rows
+
+
+def ledger_summary(root) -> dict:
+    """03 §5.1：开发账本的在途预留。"""
+    rows = ledger_rows(root)
     return dict(outstanding=sorted(dag_ledger.outstanding(rows)), **dag_ledger.totals(rows))
 
 

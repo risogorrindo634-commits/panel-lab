@@ -63,6 +63,17 @@ python3 -m tools.research_state --code . --memory <处置链目录> --publicatio
 现在的公开页只载五窗研究批次，不含 NEXT 处置链的回传，后者不要带 `--publication`。
 处置链只丢了最后几页时链本身仍然自洽，这条命令发现不了。
 
+## 研究产出与记忆有效性的六个数
+
+```bash
+python3 -m tools.research_productivity --code . --ledger <账本目录> --returns <回传目录> --restarts <重启记录目录> --out <工作目录>/productivity.json
+```
+
+重复实验率、复验命中率、采用影响率、重启恢复率、每卡时可判定结论数、证据不足率。口径和读法见
+[`rsi/productivity.py`](rsi/productivity.py) 的模块说明。**只报告，不决策**：这六个数不接派发、
+判定、停发和晋级，测试里有一条扫描守着。缺项按缺项报告，分母为零给 `null`，不外推。
+账本有在途预留时整份报告标 `provisional`，此时的产出率只是下界。
+
 ## 自动使用空闲设备
 
 项目已经接入的机器由[部署服务](doc/operations/M9-SERVICE.md#自动使用空闲设备)自动发现卡位、验空和调度。对话中给出机器或说明限制即可。研究者无需审批设备、发布版本、填写累计卡时、训练次数、轮数、并发数或有效期。训练步数和单次安全上限保持原值。
