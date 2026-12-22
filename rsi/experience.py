@@ -67,6 +67,27 @@ def missing_signals(row):
     return missing
 
 
+def interactions(doc, table, findings):
+    """04 §4。逐种子拆开随机组因素效应和预训练增量，不把四臂当成独立重复。"""
+    rows = []
+    if doc["schema"] != research.V2 or not doc["factor"].startswith(("model.", "finetune.")):
+        return rows
+    for task in doc["data"]["tasks"]:
+        if any(not f["attributable"] for f in findings if f["task"] == task
+               and f["factor"] in (doc["factor"], "initialization", "control_initialization")):
+            continue
+        row = dict(task=task, factor=doc["factor"], seeds=doc["seeds"])
+        for metric in ("val_auc", "val_ap"):
+            def delta(a, b):
+                return [table[a+"-"+task,s][metric]-table[b+"-"+task,s][metric] for s in doc["seeds"]]
+            pre = delta("candidate", "ablation")
+            rand = delta("random", "untrained")
+            row[metric] = dict(pretrained=effects(pre), random=effects(rand),
+                               interaction=effects([p-r for p,r in zip(pre,rand,strict=True)]))
+        rows.append(row)
+    return rows
+
+
 def analyze(event):
     fields(event, "packet summary budget_id promoted")
     packet, summary = event["packet"], event["summary"]
@@ -139,6 +160,11 @@ def analyze(event):
                           pretrain_seconds=row.get("pretrain_seconds"), finetune_seconds=row.get("finetune_seconds"),
                           signals=origin.get("signals"), model=pair[arm]["model"], label_fraction=ft.get("label_fraction", 1.),
                           history=doc["data"]["history"], tokens_per_user=row["slots"]*doc["data"]["history"],
+                          visible_slots_upper=row["slots"]*(pair[arm]["model"].get("context") or doc["data"]["history"]),
+                          # 独立计量仍按本路记账。跨来源实验的比较成本另列，不能重复结算。
+                          origin_device=origin["device"],
+                          chain_updates=origin["steps"]+row["supervised_steps"],
+                          chain_hours=row["hours"]+(origin["hours"] if parent else 0),
                           pretrain_updates=row["steps"], finetune_updates=row["supervised_steps"],
                           updates=row["steps"]+row["supervised_steps"], card_hours=row["hours"],
                           peak_bytes=row["peak_bytes"], seconds=row["seconds"],
@@ -167,8 +193,11 @@ def analyze(event):
             x, y = a["behavior"], b["behavior"]
             if (not insufficient and x and y and x["counts"] == y["counts"] and x["counts"].get("V1")
                     and pair[left]["model"].get("context") == pair[right]["model"].get("context")):
-                relation.append(dict(seed=seed, one_step_error_reduction=number(y["losses"]["V1"])-number(x["losses"]["V1"]),
-                                     downstream=a["val_auc"]-b["val_auc"]))
+                reductions = {k:number(y["losses"][k])-number(x["losses"][k])
+                              for k,n in x["counts"].items() if n}
+                relation.append(dict(seed=seed, one_step_error_reduction=reductions["V1"],
+                                     error_reduction=reductions, downstream=a["val_auc"]-b["val_auc"],
+                                     downstream_ap=a["val_ap"]-b["val_ap"]))
         if insufficient:
             for item in changes.values():
                 item["direction"] = "insufficient"
@@ -183,7 +212,8 @@ def analyze(event):
                 provenance=proof, missing=[dict(arm=k[0],seed=k[1],signals=v) for k,v in missing.items()],
                 unmatched=unmatched,
                 tier=tier,
-                findings=findings, retain_for_retest=keep, hours=packet["card_hours"],
+                findings=findings, interactions=interactions(doc, table, findings),
+                retain_for_retest=keep, hours=packet["card_hours"],
                 confounders=["初始化和额外计算同时变化", "训练内留出不证明时间外迁移"],
                 next_test=("缺少完整归因证据，暂停推进" if primary["action"] == "hold"
                            else doc["feedback"]["follow_up" if primary["supported"] else "reject"]),

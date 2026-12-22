@@ -15,6 +15,8 @@ def bind(code, scope, frozen, family, tasks):
     require(frozen["schema"] == doc["schema"] and frozen["schema"] in (research.VERSION, research.V2) and frozen["source"] == guard.code_digest(code)
             and frozen["study_sha256"] == digest(doc), "00 §5.3：研究计划或交付版本漂移")
     pair, nodes = research.design(doc)
+    if scope.get("continuation", {}).get("schema") == "research-request-v2":
+        research.check_budget_axis(doc)
     # 训练权限仍取自实物核验过的投影。新能力须另经采纳，不能靠改计划开启。
     selected = doc["data"]["tasks"]
     require(set(selected) <= set(tasks) and (doc["schema"] == research.V2 or selected == list(tasks)),

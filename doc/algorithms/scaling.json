@@ -1,0 +1,10 @@
+{
+  "axes": {
+    "model.layers": [3, 6],
+    "model.context": [8, 0],
+    "finetune.label_fraction": [0.5]
+  },
+  "matching": {"axis": "updates", "tolerance": 0.0},
+  "max_trials": 36,
+  "max_card_hours": 148
+}

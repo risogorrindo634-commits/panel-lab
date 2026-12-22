@@ -1,10 +1,10 @@
 {
   "schema": "panel-research-v2",
-  "source": "a1c5b9fcf814fbaa7290407501520cdd4dc154ffc05351d065a4a613d84ca185",
+  "source": "12292da6f3ce55122263e99fceddcc8b6892e1383a12fd9ffee2e4b303beb8b7",
   "study": {
     "ablation": {
-      "pretrain": {
-        "objective": "distribution"
+      "model": {
+        "backbone": "block"
       }
     },
     "baseline": "random",
@@ -27,7 +27,7 @@
       ],
       "unit": "week"
     },
-    "factor": "pretrain.objective",
+    "factor": "model.backbone",
     "feedback": {
       "follow_up": "保留本次配对证据并在合法空间检验其他机制",
       "metric": "val_auc",
@@ -54,7 +54,7 @@
     "question": {
       "counterexample": "匹配消融后 val_auc 未改善，或复验方向相反",
       "direction": "increase",
-      "hypothesis": "其余条件匹配时，pretrain.objective 从 distribution 改为 huber 可改善 val_auc",
+      "hypothesis": "其余条件匹配时，model.backbone 从 block 改为 factored 可改善 val_auc",
       "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
     },
     "recipe": {
@@ -81,7 +81,7 @@
         "predictor": "default"
       },
       "model": {
-        "backbone": "block",
+        "backbone": "factored",
         "column_chunks": 2,
         "mode": "matched",
         "tokenizer": "threshold"
@@ -100,7 +100,7 @@
       }
     },
     "registration": {
-      "design": "c4724d040a59e817854b433e884cc8fc5e9bd41edb8e3f05c1553a1192b0a980",
+      "design": "4699065d8a5319618a64ef725a6a956ff487bad3d50e1d3535fdd25fdd2d195a",
       "plan": {
         "anchors": [
           11
@@ -123,15 +123,15 @@
           "drop_75",
           "drop_days_50"
         ],
-        "trials": 27
+        "trials": 36
       },
-      "sha256": "1c054ed76eb1294bcee9df201f747d15096645a278a9d205b5f8b76f7af80799"
+      "sha256": "05d3754d6597473068bf3f950ae767d60192243d70b5c6b9842e0e496e422f68"
     },
     "resources": {
-      "card_hours": 109,
+      "card_hours": 145,
       "cards": 16,
       "seconds": 7200,
-      "trials": 27
+      "trials": 36
     },
     "schema": "panel-research-v2",
     "search": {
@@ -140,8 +140,8 @@
         0.0001
       ],
       "model.backbone": [
-        "block",
-        "factored"
+        "factored",
+        "block"
       ],
       "model.tokenizer": [
         "threshold",
@@ -172,5 +172,5 @@
     },
     "variants": []
   },
-  "study_sha256": "bf9b234849dbfa9d89787542809bf64eaad244a83ab3f012526e4106c13abf3d"
+  "study_sha256": "a510443e593c6dd177741b0ba7bb30c6df90389f6d1989d241a2cde4ef59906b"
 }

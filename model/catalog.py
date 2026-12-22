@@ -21,6 +21,13 @@ def history(model, batch, ctx):
     return Step(loss, sum(n for _, n in terms.values()).item(), loss.detach(), terms=terms)
 
 
+def behavior(model, batch, ctx):
+    """04 §4。不同训练目标共用固定秩误差探针，不能用训练损失比较模型。"""
+    from model.multiscale import probe_inputs
+    hidden, valid, values, mask, bins = probe_inputs(model, batch)
+    return model.pretext(hidden, valid, values, mask, bins, "huber")[1]
+
+
 def downstream(model, batch, ctx):
     from model.next_steps import historical_forward
     from model.objectives import focal, masked_bce
@@ -108,7 +115,7 @@ def registry():
                         routes=(("native", "next"), ("native-matched", "matched")), matched_rate=True,
                         search_axes=("model.tokenizer", "model.backbone", "pretrain.objective",
                                      "pretrain.epochs", "finetune.lr"),
-                        pretrain_step=history, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
+                        pretrain_step=history, behavior_probe=behavior, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,
         replace(base, name="focal_loss", objective="focal", routes=(("native-focal", "focal_loss"),)),

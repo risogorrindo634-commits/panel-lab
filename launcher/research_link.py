@@ -8,14 +8,11 @@ from pathlib import Path
 
 def select(code, key):
     from rsi.recorded import valid_hash
-    from rsi.schema import read, require
+    from rsi.schema import require
     from rsi import research
 
-    path = code/"recipes"/("research_"+valid_hash(key)+".json")
-    if not path.exists():
-        path = code/"recipes"/"next_transfer.json"
-    frozen = read(path)
-    require(frozen.get("schema") == research.V2 and frozen.get("study_sha256") == key,
+    frozen = research.installed_recipes(code).get(valid_hash(key))
+    require(frozen and frozen.get("schema") == research.V2 and frozen.get("study_sha256") == key,
             "00 §5.3：研究摘要不在当前已安装的 v2 配方中")
     # 交付源码、登记条件和实际配方由原 research_plan.bind 再次核验。
     return frozen
@@ -26,12 +23,17 @@ def follow(site, scope, previous, request):
     from rsi import experience, handoff
     from rsi.schema import digest, fields, plain, require
 
-    fields(request, "schema budget_id closing parent evidence recipient source")
+    # 04 §4。摘要只用于事后复算，不能替代下方独立复核，不能提升权限。
+    decision = request.get("schema") == "research-request-v2"
+    fields(request, "schema budget_id closing parent evidence recipient source" + (" decision" if decision else ""))
+    if decision:
+        from rsi.recorded import valid_hash
+        valid_hash(request["decision"])
     inbox = plain(Path(previous))
     handoff._immutable(inbox)
     handoff._immutable(inbox.parent)
     closing = site["closing"]
-    require(request["schema"] == "research-request-v1" and "transfer" in scope and closing
+    require((decision or request["schema"] == "research-request-v1") and "transfer" in scope and closing
             and request["budget_id"] == site["series_id"] and request["closing"] == digest(closing)
             and closing["closed"] is True and closing["pending"] == 0
             and handoff._input(inbox, "closing-"+digest(closing)+".json") == closing,
