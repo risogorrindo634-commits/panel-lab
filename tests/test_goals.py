@@ -31,14 +31,16 @@ def test_the_six_stages_and_the_final_challenge_are_registered():
     assert [s.threshold for s in goals.STAGES] == [0.0, 0.0, 0.004, 0.010, 0.020, 0.050, 0.200]
     # G0 看随机初始化对照，G1–G5 和最终挑战都以同输入强树为参照。
     assert [s.reference for s in goals.STAGES] == ["random_init"] + ["tree"] * 6
-    # 最终挑战沿用 04 的原文口径：严格大于 0.200。阶段性目标是不小于。
-    assert [s.strict for s in goals.STAGES] == [False] * 6 + [True]
+    # G0 和最终挑战都要严格大于：ΔAUC 恰为零不算优于随机初始化。G1–G5 是不小于。
+    assert [s.strict for s in goals.STAGES] == [True] + [False] * 5 + [True]
+    # 只有最终挑战的达成状态限定为正式评测结果。
+    assert [s.formal for s in goals.STAGES] == [False] * 6 + [True]
     assert goals.FOCUS == "G2" and goals.stage("G2").threshold == 0.004
 
 
 def test_final_challenge_keeps_the_strict_formal_wording():
-    assert goals.reached({"tree": 0.200}) == "G5"
-    assert goals.reached({"tree": 0.2000001}) == "final"
+    assert goals.reached({"tree": 0.200}, judged=True) == "G5"
+    assert goals.reached({"tree": 0.2000001}, judged=True) == "final"
 
 
 def test_stage_goal_and_noise_floor_stay_separate():
@@ -65,6 +67,8 @@ def test_stage_goal_and_noise_floor_stay_separate():
     ({"tree": 0.05}, "G5"),
     # 越级不要求先过前一层：只有强树那一维达到 G3，就记 G3。
     ({"tree": 0.012}, "G3"),
+    # 没有正式判定时，强树对照再大也只记到 G5：final 是正式评测结果的事。
+    ({"tree": 0.3}, "G5"),
     ({}, None),
 ])
 def test_reached_reports_the_highest_stage_met(deltas, expected):
@@ -187,11 +191,13 @@ def test_without_a_tree_baseline_the_stage_goal_is_unknown():
 # ------------------------------------------------- 从回传读数整理三个维度
 
 
-def test_from_findings_maps_the_three_dimensions():
+def test_from_findings_maps_the_four_dimensions():
     findings = [_finding("drop_50", "initialization", 0.03), _finding("drop_50", FACTOR, 0.006)]
     report = goals.from_findings(findings, factor=FACTOR, tasks=["drop_50"], tree={"drop_50": 0.005})
     row = report["tasks"][0]
-    assert row["dimensions"] == {"random_init": 0.03, "transformer": 0.006, "tree": 0.005}
+    # 本轮消融进 ablation；transformer 要跨轮对照，不由本批回传填。
+    assert row["dimensions"] == {"random_init": 0.03, "ablation": 0.006, "transformer": None,
+                                 "tree": 0.005}
     assert row["reached"] == "G2" and row["confirmation"] == goals.OBSERVED
     assert report["target"] == "G2" and report["registrable"] is False
     assert [s["key"] for s in report["stages"]] == [s.key for s in goals.STAGES]
@@ -202,7 +208,8 @@ def test_unattributable_pairs_do_not_count_as_measured():
     findings = [_finding("drop_50", "initialization", 0.03, attributable=False),
                 _finding("drop_50", FACTOR, 0.9, attributable=False)]
     report = goals.from_findings(findings, factor=FACTOR, tasks=["drop_50"])
-    assert report["tasks"][0]["dimensions"] == {"random_init": None, "transformer": None, "tree": None}
+    assert report["tasks"][0]["dimensions"] == {"random_init": None, "ablation": None,
+                                                "transformer": None, "tree": None}
     assert report["tasks"][0]["reached"] is None
 
 
@@ -214,3 +221,137 @@ def test_each_task_gets_its_own_row():
     rows = {r["task"]: r for r in report["tasks"]}
     assert rows["drop_50"]["reached"] == "G2" and rows["drop_75"]["reached"] is None
     assert rows["drop_75"]["dimensions"]["random_init"] is None
+
+
+# ------------------------------------------------- 合入前的五项修复
+
+
+def _report(task, delta, *, reference="tree_A", verdict="通过", direction="更高",
+            dataset="yambda_5b", phase="locked", anchor=30):
+    """一份已核验的公开基准报告，形状同 tools/research_benchmark.catalog 的 reports。"""
+    contrast = dict(reference=reference, mean_d_auc=delta, mean_d_ap=delta / 2,
+                    verdict=verdict, direction=direction)
+    return dict(dataset=dataset, task=task, phase=phase, contract="1.9", scope="a" * 64,
+                candidate="cand", seed_count=3, date="2026-12-20", evidence=f"{anchor:064d}",
+                periods=[dict(anchor=anchor, metrics=dict(auc=0.7, ap=0.5, positive_rate=0.2, top5=None),
+                              contrasts=dict(frozen=dict(contrast), same_input=dict(contrast)))])
+
+
+def test_g0_needs_a_strict_gain_over_matched_random_init():
+    """修复一：ΔAUC 恰为零不算优于随机初始化。"""
+    assert goals.meets(0.0, goals.stage("G0")) is False
+    assert goals.meets(1e-9, goals.stage("G0")) is True
+    assert goals.reached({"random_init": 0.0}) is None
+
+
+def test_g0_separates_one_observation_from_a_replication():
+    """修复一：单次为正只进 reached，稳定复验才进 established。"""
+    once = goals.assess({"random_init": 0.02})
+    assert once["reached"] == "G0" and once["established"] is None
+    assert once["confirmation"] == goals.OBSERVED
+    assert any("稳定优于随机初始化" in a and "单次观察" in a for a in once["follow_up"])
+    twice = goals.assess({"random_init": 0.02}, batches=2, periods=2)
+    assert twice["reached"] == "G0" and twice["established"] == "G0"
+    assert twice["confirmation"] == goals.REPLICATED
+
+
+def test_a_single_tree_contrast_never_marks_the_final_challenge():
+    """修复二：ΔAUC > 0.200 只凭一次强树对照不记 final。"""
+    plain = goals.assess({"tree": 0.3})
+    assert plain["reached"] == "G5" and plain["established"] is None
+    assert any("只认正式评测结果" in a for a in plain["follow_up"])
+    judged = goals.assess({"tree": 0.3}, judged=True)
+    assert judged["reached"] == "final" and judged["established"] == "final"
+    assert judged["confirmation"] == goals.JUDGED
+    # 复验再多也不行：正式判定只能来自 evaluator/。
+    assert goals.assess({"tree": 0.3}, batches=9, periods=9)["reached"] == "G5"
+
+
+def test_explicit_tree_numbers_do_not_buy_formal_status():
+    """修复二：分析方显式给的强树读数能算进度，但带不来正式判定资格。"""
+    report = goals.from_findings([], factor=FACTOR, tasks=["go"], tree={"go": 0.3})
+    row = report["tasks"][0]
+    assert row["dimensions"]["tree"] == 0.3 and row["reached"] == "G5"
+    assert row["confirmation"] == goals.OBSERVED and row["tree_source"] is None
+
+
+def test_round_ablation_and_best_comparable_transformer_stay_separate():
+    """修复三：本轮匹配消融对照不能顶替当前最佳可比 Transformer 工作对照。"""
+    findings = [_finding("go", FACTOR, 0.006)]
+    only_ablation = goals.from_findings(findings, factor=FACTOR, tasks=["go"])["tasks"][0]
+    assert only_ablation["dimensions"]["ablation"] == 0.006
+    assert only_ablation["dimensions"]["transformer"] is None
+    assert any("不能互相顶替" in a for a in only_ablation["follow_up"])
+    both = goals.from_findings(findings, factor=FACTOR, tasks=["go"],
+                              transformer={"go": 0.002})["tasks"][0]
+    assert both["dimensions"] == {"random_init": None, "ablation": 0.006,
+                                  "transformer": 0.002, "tree": None}
+    assert not any("不能互相顶替" in a for a in both["follow_up"])
+
+
+def test_tree_progress_is_read_from_existing_benchmark_records():
+    """修复四：强树那一维自动从已核验的公开基准报告取数，不要求手填。"""
+    report = goals.from_findings([_finding("go", FACTOR, 0.001)], factor=FACTOR, tasks=["go"],
+                                 reports=[_report("go", 0.21)], dataset="yambda_5b")
+    row = report["tasks"][0]
+    assert row["dimensions"]["tree"] == 0.21 and row["tree_source"]["reference"] == "tree_A"
+    assert row["tree_source"]["evidence"] and row["tree_source"]["judged"] is True
+    # 来自正式判定，所以这一次 final 算达成。
+    assert row["reached"] == "final" and row["confirmation"] == goals.JUDGED
+
+
+def test_the_most_conservative_period_wins_and_conflicts_stay_unknown():
+    """修复四：多期取最小值；对照树不一致时按未知处理，不挑一份当代表。"""
+    rows = goals.from_reports([_report("go", 0.21, anchor=30), _report("go", 0.05, anchor=37)],
+                              dataset="yambda_5b", tasks=["go"])
+    assert rows["go"]["delta"] == 0.05 and rows["go"]["periods"] == 2
+    conflict = goals.from_reports([_report("go", 0.21), _report("go", 0.05, reference="tree_B")],
+                                  dataset="yambda_5b", tasks=["go"])
+    assert conflict["go"]["delta"] is None and "多棵不同的对照树" in conflict["go"]["reason"]
+
+
+@pytest.mark.parametrize("reports,dataset", [
+    ([], "yambda_5b"),
+    ([_report("go", 0.21, dataset="other")], "yambda_5b"),
+    ([_report("other_task", 0.21)], "yambda_5b"),
+])
+def test_no_matching_record_stays_unknown_without_manual_entry(reports, dataset):
+    """修复四：没有可靠匹配证据就保持未知，既不外推也不要求人工填写。"""
+    rows = goals.from_reports(reports, dataset=dataset, tasks=["go"])
+    assert rows["go"]["delta"] is None and rows["go"]["reason"]
+    row = goals.from_findings([_finding("go", FACTOR, 0.002)], factor=FACTOR, tasks=["go"],
+                              reports=reports, dataset=dataset)["tasks"][0]
+    assert row["dimensions"]["tree"] is None and row["progress_known"] is False
+
+
+def test_unknown_progress_is_never_reported_as_below_the_goal():
+    """修复四：目标进度未知时不得同时提示收益低于 G2。"""
+    result = goals.assess({"random_init": 0.02, "ablation": 0.006})
+    assert result["on_target"] is None and result["progress_known"] is False
+    advice = " ".join(result["follow_up"])
+    assert "收益低于" not in advice
+    assert "按未知处理" in advice and "也不记为低于目标" in advice
+    # 真的低于目标时照旧提示，并且仍然建议保留。
+    known = goals.assess({"random_init": 0.02, "tree": 0.001})
+    assert known["on_target"] is False and known["progress_known"] is True
+    assert any("收益低于" in a and "保留该机制" in a for a in known["follow_up"])
+
+
+def test_main_candidate_keeps_its_random_init_gain_when_variants_exist():
+    """修复五：同一任务有多个 variant 初始化对照时，主候选的收益不得被置空。"""
+    findings = [_finding("go", "initialization", 0.02),
+                _finding("go", "initialization", 0.01, left="variant0-"),
+                _finding("go", "initialization", 0.005, left="variant1-"),
+                _finding("go", FACTOR, 0.003)]
+    row = goals.from_findings(findings, factor=FACTOR, tasks=["go"])["tasks"][0]
+    assert row["dimensions"]["random_init"] == 0.02 and row["reached"] == "G0"
+
+
+def test_a_single_variant_may_stand_in_but_several_may_not():
+    """修复五：没有主候选读数时，只有唯一一个 variant 能代表本任务。"""
+    one = [_finding("go", "initialization", 0.01, left="variant0-")]
+    assert goals.from_findings(one, factor=FACTOR, tasks=["go"])["tasks"][0][
+        "dimensions"]["random_init"] == 0.01
+    many = one + [_finding("go", "initialization", 0.02, left="variant1-")]
+    assert goals.from_findings(many, factor=FACTOR, tasks=["go"])["tasks"][0][
+        "dimensions"]["random_init"] is None
