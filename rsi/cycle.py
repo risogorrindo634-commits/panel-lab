@@ -119,6 +119,8 @@ def finish(result, state, memory, out, choice=None, *, code=guard.SOURCE):
                   recipient=selected["study_sha256"] if selected else None,
                   source=result["plan"]["frozen"]["source"], scope=study["data"], seeds=study["seeds"],
                   registrable=False, execution_authorized=False, promoted=False)
+    if result.get("program_design"):
+        record["program_design"] = result["program_design"]
     if "selection" in result:
         record["selection"] = result["selection"]
     if inherited:

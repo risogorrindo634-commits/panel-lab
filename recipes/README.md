@@ -31,6 +31,13 @@
 | 主干结构 | [backbone · lr1e-4](research_next_backbone_lr1e-4.json) | [backbone · lr3e-4](research_next_backbone_lr3e-4.json) |
 | 预训练目标 | [objective · lr1e-4](research_next_objective_lr1e-4.json) | [objective · lr3e-4](research_next_objective_lr3e-4.json) |
 
+另有四份学习率 0.0003 的匹配计划。按保留条件选用，不能按文件出现顺序派发。
+
+- [复验微调学习率](research_next_finetune_lr3e-4.json)使用独立种子 128、129、130。
+- [分段编码下的主干消融](research_next_backbone_lr3e-4_1a0524383e.json)保留 distribution 目标。
+- [阈值编码下的主干消融](research_next_backbone_lr3e-4_8741f29b9e.json)保留 distribution 目标。
+- [分解主干下的目标消融](research_next_objective_lr3e-4_ea3575a064.json)保留 threshold 编码。
+
 例如 `research_next_backbone_lr1e-4.json` 研究 NEXT 主干结构，微调学习率为 0.0001。不同窗口、种子或规模导致重名时，生成器才在末尾追加研究摘要前 10 位。签收仍核对完整研究摘要与实现版本。历史复算使用原安装包。升级时应从研究计划重新编译，不能在运行目录重命名。
 
 ## M4 训练参数

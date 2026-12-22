@@ -17,6 +17,8 @@ def recipe_name(frozen, *, distinct=False):
     recipe = doc["recipe"]
     algorithm = identifier(recipe["algorithm"]["name"])
     factor = identifier(doc["factor"].split(".")[-1])
+    if factor == "lr":
+        factor = identifier(doc["factor"].split(".")[0])
     lr = Decimal(str(recipe["finetune"]["lr"])).normalize()
     suffix = "_"+frozen["study_sha256"][:10] if distinct else ""
     return f"research_{algorithm}_{factor}_lr{lr:e}{suffix}.json"

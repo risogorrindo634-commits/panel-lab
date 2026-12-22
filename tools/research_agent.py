@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 from rsi import cycle, development, experience, guard, inquiry, levels, memory, native_windows, priors, research, station, strategies
-from rsi.schema import canonical, file_hash, plain, digest, fields, read, require, save
+from rsi.schema import canonical, decode, file_hash, plain, digest, fields, read, require, save
 from tools import research_benchmark, research_memory, research_records
 
 
@@ -141,13 +141,13 @@ def prepare(code, study, rounds, out):
         def new_axes(rows, rng):
             independent = [r for r in strategies.adaptive(rows, rng)
                            if len(r["changes"]) == 1 and r["factor"] not in axes]
-            return sorted(independent, key=lambda r:r["factor"] in study["search"])
+            return independent
         rows = strategies.propose(code, extended, [], parent=study, limit=1, strategy="prepare",
                                   policies={"prepare":new_axes})
         if not rows:
             require(i, "04 §4：没有可预编的独立因素")
             break
-        study = rows[0]["proposal"]
+        study = decode(canonical(rows[0]["proposal"]))
         axes.add(study["factor"])
         frozen = research.compile_plan(code, study)["frozen"]
         research.save_recipe(code, out, frozen)
@@ -155,26 +155,27 @@ def prepare(code, study, rounds, out):
 
 
 def select(result, code, chain, settings, events, choice):
-    """04 §4。冻结排名和选择依据。安装状态只打破同分，不跳过更优的科研问题。"""
+    """04 §4。安装只影响能否送审与执行，不改变选题顺序。"""
     precheck(code, result, chain)
     options = result["candidates"]
     if not options:
         return choice
     top = options[0]
     if settings["automatic"]:
-        priority = ("routine", "review", "attempts", "score")
-        ready = next((c for c in options if c["installed"]
-                      and all(c[k] == top[k] for k in priority)
-                      and bool(c["diagnostic_retests"]) == bool(top["diagnostic_retests"])
-                      and len(c["retained"]) == len(top["retained"])), None)
-        choice = (ready or top)["study_sha256"]
+        choice = top["study_sha256"]
+    if result.get("program_design"):
+        settings = dict(settings, automatic=False)
+    if top.get("origin"):
+        settings = dict(settings, automatic=settings["automatic"] and top["origin"]["kind"] == "automatic"
+                        and top["reproduced"])
     ranked = [{k:c[k] for k in ("study_sha256", "workload", "installed", "basis", "base_evidence",
               "factor", "score", "attempts", "review", "gain", "instability", "retained", "diagnostic_retests")}
               for c in options]
     result["selection"] = dict(schema="research-selection-v1", policy=settings, ranked=ranked,
         parent=chain["closed"][-1]["evidence"], used=sorted(result["usable"]), journal=digest(events),
         knowledge=result["knowledge_sha256"], source=result["plan"]["frozen"]["source"],
-        ticket=top.get("ticket"), chosen=choice or top["study_sha256"], rejected=digest(result["rejected"]))
+        ticket=top.get("ticket"), origin=top.get("origin"), program=result.get("program_design"), precedents=result.get("precedents",[]), diagnosis=result.get("diagnosis"),
+        chosen=choice or top["study_sha256"], rejected=digest(result["rejected"]))
     return choice
 
 
@@ -203,7 +204,7 @@ def audit_decisions(args, code, chain, knowledge, state, history):
             trace, events = pages[key]
             policy = trace["policy"]
             if not policy["automatic"]:
-                reason = "显式指定候选或人工提交"
+                reason = "人工、预登记、开发补题或未复得原自动选择"
             elif events != state["events"][:len(events)] or digest(events) != trace["journal"]:
                 reason = "处置历史不一致"
             elif trace["source"] != guard.code_digest(code) or trace["knowledge"] != args.knowledge_sha256:
@@ -253,45 +254,92 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     active = [c["factor"] for c in result["journal"]["cases"] if c["evidence"] in result["usable"]
               and c["state"] in ("open","retest")
               and c["result"] in ("retain","disputed","counterexample")]
-    space = (inquiry.extend(code,doc,result["explored"], history=valid)
-             if (args.discover or args.drive) and not result.get("blocked") else doc)
+    current = inherited or next((r for r in valid if digest(r["study"]) == digest(doc)),None)
+    diagnosis = inquiry.diagnosis(current)
+    scheduled = getattr(args, "scheduled", None)
+    space = (inquiry.extend(code,doc,result["explored"], history=valid, diagnostic=bool(diagnosis))
+             if not scheduled and (args.discover or args.drive) and not result.get("blocked") else doc)
     require(args.scale_by or args.tolerance == 0, "04 §4：须登记匹配尺度")
     if args.scale_by:
         result["pilots"] = levels.budget_design(doc,args.scale_by,valid,args.tolerance)
         space = dict(space,matching=dict(axis=args.scale_by,tolerance=args.tolerance))
     result["rejected"] = []
+    past = [r for r in history if r["evidence"] not in result["journal"]["excluded"]]
+    hints = inquiry.precedents(current, past) if current and not result.get("blocked") else []
+    result.update(precedents=hints, diagnosis=diagnosis)
 
     def propose(space):
         return strategies.propose(code, space, valid, strategy=args.strategy, limit=args.limit,
-                                  priorities=active, rejected=result["rejected"], parent=doc, inherited=inherited)
+                                  priorities=active, rejected=result["rejected"], parent=doc, inherited=inherited,
+                                  precedents=hints, diagnosis=diagnosis)
 
-    candidates = [] if result.get("blocked") else propose(space)
+    if scheduled:
+        from rsi import program
+        report, pending = scheduled
+        result["program_design"] = report.get("design")
+        result["program"] = report
+        if not pending:
+            result["blocked"] = report["status"]
+        candidates = [program.candidate(p,history[-1],report["design"]) for p in pending]
+    else:
+        candidates = [] if result.get("blocked") else propose(space)
     if not result.get("blocked") and not candidates and not (args.discover or args.drive) and strategies.disposition(doc, valid) in ("pivot", "explore"):
         space = inquiry.extend(code, space, result["explored"], history=valid)
         candidates = [] if result.get("blocked") else propose(space)
     result.update(search=space["search"], candidates=candidates)
 
-    current = next((r for r in valid if digest(r["study"]) == digest(doc)),None)
-    if current and not result.get("blocked"):
+    if not scheduled and current and not result.get("blocked"):
         retry = strategies.replicate(code, current, history, result["journal"]["cases"])
         if retry:
+            retry.update(diagnosis=diagnosis, precedents=hints)
             result["candidates"].insert(0, retry)
     choice = args.choose
     if chain:
-        if not result.get("blocked"):
-            pages = (read(p)["body"]["decision"] for p in args.memory.glob("*.json"))
-            issued = {h["ticket"]:h["recipient"] for h in pages if h.get("ticket") and h["evidence"] == last["evidence"]}
-            adopted = development.recover(code,chain,events,args.knowledge_sha256,history[-1],issued)
-            if adopted:
-                result["candidates"] = [adopted]
         require(result["knowledge_sha256"] == args.knowledge_sha256, "04 §4：知识库在读取期间变化")
         settings = dict(automatic=args.drive and not args.choose, strategy=args.strategy, limit=args.limit,
                         scale_by=args.scale_by, tolerance=args.tolerance)
         choice = select(result, code, chain, settings, events, choice)
+        if scheduled and not result.get("blocked") and not result["candidates"]:
+            result["blocked"] = "hold"
+        if not result.get("blocked") and not getattr(args, "replay", False):
+            pages = (read(p)["body"]["decision"] for p in args.memory.glob("*.json"))
+            issued = {h["ticket"]:h for h in pages if h.get("ticket") and h["evidence"] == last["evidence"]}
+            adopted = development.recover(code,chain,events,args.knowledge_sha256,history[-1],issued)
+            if adopted:
+                require(adopted["program"] == result.get("program_design")
+                        and (not scheduled or adopted["study_sha256"] == choice),
+                        "04 §4：开发返回不属于当前计划或待执行子图")
+                # 即使曾自动选择，也必须用当时的问题与本版策略复得原排名。仅忽略新增安装状态。
+                original = issued[adopted["ticket"]].get("selection")
+                def science(trace):
+                    return dict(trace, ranked=[{k:v for k,v in row.items() if k != "installed"}
+                                                for row in trace["ranked"]])
+                adopted["reproduced"] = bool(original and result.get("selection")
+                                              and science(original) == science(result["selection"]))
+                result.pop("selection",None)
+                result["candidates"] = [adopted]
+                choice = select(result, code, chain, settings, events, args.choose)
     return result, choice
 
 
-def main():
+def listen(argv, root):
+    """00 §5.3。独立事件只唤醒宿主。事件不得指定路径、配方或待发请求。"""
+    import sys
+    from rsi.recorded import valid_hash
+    for line in sys.stdin.buffer:
+        event = decode(line)
+        fields(event,"event id")
+        require(event["event"] in ("feedback","closing","installed","accepted","journal"),
+                "04 §4：未知研究唤醒事件")
+        folder = root/valid_hash(event["id"])
+        # 重复通知绝不再输出上次的请求。中断后需新事件重读原件。
+        if folder.exists():
+            continue
+        main([*argv, "--out",str(folder)])
+        sys.stdout.flush()
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--code", type=Path)
     parser.add_argument("--knowledge", type=Path)
@@ -299,6 +347,8 @@ def main():
     parser.add_argument("--trust", type=Path)
     parser.add_argument("--series", help="独立站点预算编号，按实际签收和清账恢复")
     parser.add_argument("--develop", type=Path, help="在独立开发目录编译原交接对应的返回件")
+    parser.add_argument("--replication-inbox", type=Path, action="append", default=[],
+                        help="经独立端签收清账的 L4 外域投递，仅补齐预登记覆盖")
     parser.add_argument("--program", action="store_true", help="依分级预登记和回传输出下一批单窗计划")
     parser.add_argument("--checks", type=Path, help="L0、L1 独立只读检查投递")
     parser.add_argument("--scaling", type=Path, help="固定预算、规模轴和匹配条件")
@@ -323,7 +373,23 @@ def main():
                         help="05 §3：与主研究共同绑定 L4 的单窗 L3 子计划，可重复指定")
     parser.add_argument("--strategy", choices=strategies.STRATEGIES, default="adaptive")
     parser.add_argument("--limit", type=int, default=8)
-    args = parser.parse_args()
+    parser.add_argument("--outbox", type=Path, help="把开发任务幂等投递到独立开发队列")
+    parser.add_argument("--listen",action="store_true",help="从标准输入逐行接收站点唤醒事件")
+    args = parser.parse_args(argv)
+    if args.listen:
+        import sys
+        require(args.drive and args.series and args.memory and not args.choose and not args.submit and not args.audit,
+                "04 §4：事件驱动只接受自动站点模式")
+        command = list(sys.argv[1:] if argv is None else argv)
+        command.remove("--listen")
+        return listen(command,plain(args.out))
+    scheduled = args.program or bool(args.scaling)
+    require(not args.replication_inbox or (args.program and args.series and args.drive),
+            "05 §3：外域投递只用于站点分级复验")
+    require(not args.outbox or args.drive, "04 §4：开发队列只接收站点交接")
+    require(not (scheduled and args.series) or
+            (args.drive and not args.choose and not args.scale_by and (args.program or not args.levels)),
+            "04 §4：站点只按预登记子图驱动，不允许手选或另换匹配轴")
     require(not args.replica or args.levels, "05 §3：跨域复验需要完整分级预登记")
     code = plain(args.code) if args.code else guard.SOURCE
     knowledge = plain(args.knowledge) if args.knowledge else code/"doc"/"research"
@@ -332,8 +398,8 @@ def main():
             "04 §4：知识库版本不符")
     require(sum([args.prepare is not None, bool(args.develop), args.program, bool(args.scaling)]) <= 1
             and (not args.checks or args.program)
-            and (not (args.program or args.scaling) or (args.study and not args.series and not args.replica)),
-            "04 §4：研究批量规划与站点请求必须分开")
+            and (not (args.program or args.scaling) or (args.study and not args.replica)),
+            "04 §4：研究规划模式冲突或缺少模板")
     if args.develop:
         require(args.study and not (args.series or args.memory or args.archive or args.feedback),
                 "00 §5：开发交接只读取任务与已实现的新题")
@@ -350,11 +416,13 @@ def main():
     if args.series:
         from rsi import handoff
         require(args.archive and args.code and args.knowledge and args.knowledge_sha256 and args.trust
-                and not args.feedback and not args.study and not args.reference and (args.memory or args.audit)
+                and not args.feedback and (scheduled or not args.study) and not args.reference and (args.memory or args.audit)
                 and sum(map(bool, (args.submit, args.audit, args.drive))) <= 1, "00 §5.3：需要独立站点的代码、可信副本、只读归档和知识版本")
         require(not handoff._external(code, args.trust)["test_only"]
                 and code == Path(__file__).resolve().parents[1], "00 §5.3：须从已发布的目标安装运行")
-        guard.disjoint(code, args.archive, knowledge, args.out, *([args.memory] if args.memory else []))
+        guard.disjoint(args.trust, args.out, *[p for p in (args.memory,args.outbox) if p])
+        guard.disjoint(code, args.archive, knowledge, args.out,
+                       *[p for p in (args.memory,args.outbox,args.checks) if p], *args.replication_inbox)
         chain = station.scan(args.archive, args.series, audit=args.audit)
         if chain["status"] != "closed":
             save(args.out/"station.json", chain)
@@ -375,17 +443,18 @@ def main():
     if chain:
         records = {r["evidence"]:r for r in history}
         history = [records[r["evidence"]] for r in chain["closed"]]
-    if args.program or args.scaling:
+    if scheduled:
         from rsi import program
-        program.run(code,doc,history,state["events"],args)
-        return
+        args.scheduled = program.run(code,read(args.study),history,state["events"],args,station=bool(chain))
+        if not chain:
+            return
     if args.audit:
         audit_decisions(args, code, chain, knowledge, state, history)
         return
     result, choice = recommend(args, code, doc, history, state["events"], knowledge, chain)
     if args.note:
         result["analysis"] = note(read(args.note), history)
-    if args.levels:
+    if args.levels and not scheduled:
         result["preregistration"] = levels.register(read(args.levels)["levels"])
         if args.replica:
             plans = [result["plan"]] + [research.compile_plan(code, read(path)) for path in args.replica]
@@ -394,6 +463,11 @@ def main():
         else:
             result["bound"] = levels.bind(result["preregistration"], doc)
     cycle.finish(result, state, args.memory, args.out, choice, code=code)
+    if args.outbox and result["continuation"].get("ticket"):
+        ticket = read(args.out/"development.json")
+        require(digest(ticket["body"]) == result["continuation"]["ticket"] == ticket["sha256"],
+                "04 §4：开发交接在投递前变化")
+        save(args.outbox/(ticket["sha256"]+".json"),ticket)
     if args.drive and result["continuation"].get("delivery") == "await_acceptance":
         args.submit = args.out
         checked_request(args, code, chain, knowledge)
