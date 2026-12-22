@@ -19,8 +19,9 @@ def export(study, target, feedback=()):
     reports = []
     for inbox in feedback:
         record = experience.load(inbox)
-        require(digest(record["study"]) == digest(study), "04 §4：消融与导出的研究不一致")
-        reports.append(dict(evidence=record["evidence"], findings=record["findings"], status="open"))
+        require(record["provenance"] and record["provenance"]["source"] == plan["frozen"]["source"]
+                and digest(record["study"]) == digest(study), "04 §4：消融与导出的研究不一致")
+        reports.append(dict(evidence=record["evidence"], provenance=record["provenance"], findings=record["findings"], status="open"))
     files = [code/"train.py", code/"predict.py"]
     for package in ("model", "panel_io", "ledger", "evaluator", "gbdt"):
         files.extend(sorted((code/package).glob("*.py")))

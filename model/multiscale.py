@@ -104,6 +104,7 @@ def validate(model, pre, ft):
 def multiscale(base):
     return replace(base, name="multiscale", routes=(), matched_rate=False,
                    validate_history=validate_history, config_schema=StateModel, transform=visible, pretrain_schema=Scales, finetune_schema=Readout, factory=build,
+                   signal_keys=lambda cfg: ("V1","mean","C") if cfg.horizon > 1 else ("V1","C"),
                    pretrain_step=step, behavior_probe=evaluate, totals=totals, pretrain_report=describe, validate=validate,
                    fixed_finetune=(("history_aux", 0.),), periods=(2, 64),
                    search_axes=("pretrain.horizon", "pretrain.objective", "model.tokenizer",

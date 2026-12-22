@@ -119,6 +119,7 @@ class EpochMetrics:
     n_val: int = 0
     seconds: float = 0.0
     ema_updates: int = 0
+    observed_steps: int | None = None
     history_pairs: int | None = None
     next_stage: dict[str, Any] | None = None
 
@@ -133,6 +134,7 @@ class EpochMetrics:
             "val_ap": None if self.val_ap is None else round(self.val_ap, 6),
             "n_val": self.n_val,
             "seconds": round(self.seconds, 3),
+            **({"observed_steps": self.observed_steps} if self.observed_steps is not None else {}),
             **({"ema_updates": self.ema_updates} if self.ema_updates else {}),
             **({"history_pairs": self.history_pairs} if self.history_pairs is not None else {}),
             **({"next_stage": self.next_stage} if self.next_stage is not None else {}),
@@ -503,6 +505,7 @@ def train_epochs(
         started = time.perf_counter()
         ctx = flow.epoch(model, optimizer, Stage.FINETUNE, epoch)
         extra_history = None
+        steps = 0
         prior_updates = ema.updates if ema is not None else 0
         total, main_total, n_total = 0.0, 0.0, 0.0
         history_pairs = None
@@ -520,6 +523,7 @@ def train_epochs(
                     history_pairs = pairs if history_pairs is None else history_pairs + pairs
                 if n > 0:
                     flow.update(optimizer, step, ctx)
+                    steps += 1
                     if ema is not None:
                         ema.record(n)
                 total += float(loss.item()) * n
@@ -535,6 +539,7 @@ def train_epochs(
             ema.finish()
         row = EpochMetrics(
             epoch=epoch, train_loss=total / n_total,
+            observed_steps=steps if flow.settings.staged and not flow.settings.legacy else None,
             ema_updates=ema.updates - prior_updates if ema is not None else 0,
             history_pairs=int(history_pairs.item()) if history_pairs is not None else None,
             train_main_bce=main_total / n_total, n_train=int(n_total),

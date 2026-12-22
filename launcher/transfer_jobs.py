@@ -214,7 +214,7 @@ def request(ctx, job, *, create=True):
     recipe = parent = None
     if job["model"]:
         parent, log = _parent(ctx, job["model"], registry, create=create)
-        require(log["task"] == (TASKS[0] if train else task), "03§1.1：上游任务不符")
+        require(log["task"] == (ctx.pair[job["arm"]]["checkpoint"]["source_task"] if train else task), "03§1.1：上游任务不符")
     if train:
         frozen = ctx.pair[job["arm"]]
         require(digest(frozen) == job["recipe_sha256"], "03§5：迁移配方与登记不符")
@@ -305,7 +305,13 @@ def publish(ctx, book):
     packet = dict(graph=graph["graph_sha256"], rows=rows, trials=trials, predictions=trials, queries=0,
                   card_hours=book["round_hours"], promoted=False, registrable=False)
     if "nodes" in book["proposal"]["classes"]:
-        packet["study_sha256"] = book["proposal"]["goal"]["study_sha256"]
+        from rsi import guard, research
+        goal = book["proposal"]["goal"]
+        doc = book["proposal"]["classes"]["study"]
+        packet["study_sha256"] = goal["study_sha256"]
+        packet["provenance"] = dict(source=guard.code_digest(ctx.paths["code"]), env=ctx.record.get("env_id"),
+                                    inputs=goal["inputs_sha256"], evidence=goal["evidence_sha256"],
+                                    registration=digest(research.registration(doc)))
     item = dict(graph=graph["graph_sha256"], proposal=book["proposal"], feedback=digest(packet),
                 own_trials=trials, own_hours=book["round_hours"], trials=book["trials"],
                 hours=book["hours"], queries=book["queries"])

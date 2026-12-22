@@ -34,6 +34,7 @@ def capabilities(spec):
                        pretrain_mode="matched" if nxt else None, pretrain_required=mandatory,
                        single_window=True, forbidden=["external_pretrain", "test_labels"])
     if nxt:
+        constraints["staged_layouts"] = list(spec.staged_layouts)
         if spec.matched_rate:
             # 03 §5.1。只声明配对搜索维度。实际执行仍由同版启动器独立检查每份配方。
             constraints["matched_rate"] = dict(axis="finetune.lr", source="pwm_next_joint",

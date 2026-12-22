@@ -3,32 +3,38 @@ from copy import deepcopy
 
 import pytest
 
-from rsi import experience, levels, research, schema, strategies
+from rsi import guard, experience, levels, research, schema, strategies
 from tools import research_agent
 from test_research_protocol import ROOT, STUDY
 
 
-def packet():
-    doc = deepcopy(STUDY)
+def packet(study=STUDY):
+    doc = deepcopy(study)
     pair, nodes = research.design(doc)
-    goal = dict(study_sha256=schema.digest(doc))
+    goal = dict(study_sha256=schema.digest(doc),inputs_sha256="2"*64,evidence_sha256="7"*64)
     proposal = dict(pair=pair, goal=goal, classes=dict(nodes=nodes,study=doc))
     rows = []
     for name, item in nodes.items():
         # 整体弱于随机初始化，但独立移除长视野后还会变差。
-        value = {"candidate":.61,"ablation":.56,"random":.66}[item["arm"]]
+        value = {"candidate":.61,"ablation":.56,"random":.66}.get(item["arm"],.6)
         job = schema.digest(name)
         behavior = None if not pair[name]["pretrain"]["enabled"] else dict(counts=dict(V1=8),losses=dict(V1=1-value))
-        rows.append(dict(job=job,arm=name,role="train",hours=.1,seed=17,task=item["task"],receipt=schema.digest([job]),
+        signals = dict(required=["V1"],counts={"V1":8},missing=[]) if behavior else None
+        rows.append(dict(parent=schema.digest(item["parent"]) if item["parent"] else None,
+                         epochs=pair[name]["finetune"]["epochs"],training="1"*64,signals=signals,
+                         pretrain_seconds=1 if behavior else 0,finetune_seconds=2,job=job,arm=name,role="train",hours=.1,seed=17,task=item["task"],receipt=schema.digest([job]),
                          validation="0"*64,population="1"*64,behavior=behavior,anchor=11,val_auc=value,val_ap=value,
                          parameters=1024,slots=3,users=8,steps=int(behavior is not None),supervised_steps=2,
                          device="synthetic",peak_bytes=1024,seconds=24))
         rows.append(dict(job=schema.digest([name]),arm=name,role="predict",hours=.1,parent=job,
                          receipt=schema.digest([name,job]),task=item["task"]))
-    body = dict(**goal, rows=rows, graph="3"*64, trials=9,predictions=9,queries=0,promoted=False,
-                registrable=False,card_hours=1.8)
+    count = len(nodes)
+    provenance = dict(source=guard.code_digest(ROOT),env="synthetic",inputs="2"*64,evidence="7"*64,
+                      registration=schema.digest(research.registration(doc)))
+    body = dict(**goal, provenance=provenance,rows=rows, graph="3"*64, trials=count,predictions=count,queries=0,promoted=False,
+                registrable=False,card_hours=.2*count)
     return dict(packet=body,summary=dict(proposal=proposal,feedback=schema.digest(body),graph=body["graph"],
-                own_hours=1.8,own_trials=9),budget_id="synthetic",promoted=False)
+                own_hours=.2*count,own_trials=count),budget_id="synthetic",promoted=False)
 
 
 def test_negative_still_teaches():

@@ -1,0 +1,7 @@
+{
+  "variants": [
+    {"task":"drop_75","finetune":{"strategy":"linear","freeze_epochs":2}},
+    {"task":"drop_75","finetune":{"strategy":"adapter","freeze_epochs":2}},
+    {"task":"drop_days_50","finetune":{"lr":0.0003,"label_fraction":0.5}}
+  ]
+}
