@@ -221,7 +221,9 @@ def observations(doc, packet, proof, pair, nodes):
                 tier=tier,
                 findings=findings, interactions=interactions(doc, table, findings),
                 # 04 §4：只报告相对随机初始化和相对预登记对照的收益与阶段性目标进展，不参与任何判定。
-                # 强树那一维不在回传里，由分析方按同口径另行提供（rsi/goals.py）。
+                # 四个维度里只有本轮消融和随机初始化在回传里。强树那一维由研究上下文从已核验的
+                # 公开基准报告自动取数（tools/research_agent.context），当前最佳可比工作要跨轮比，
+                # 两者都不在本批回传里，这里按未知留空（rsi/goals.py）。
                 goals=goals.from_findings(findings, factor=doc["factor"], tasks=doc["data"]["tasks"]),
                 retain_for_retest=keep, hours=packet["card_hours"],
                 confounders=["初始化和额外计算同时变化", "训练内留出不证明时间外迁移"],

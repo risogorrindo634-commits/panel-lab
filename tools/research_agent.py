@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 
-from rsi import cycle, development, experience, guard, inquiry, levels, memory, native_windows, priors, research, station, strategies
+from rsi import cycle, development, experience, goals, guard, inquiry, levels, memory, native_windows, priors, research, station, strategies
 from rsi.schema import canonical, decode, file_hash, plain, digest, fields, read, require, save
 from tools import research_benchmark, research_memory, research_records
 
@@ -45,6 +45,9 @@ def context(code, study, history, reference=None, events=(), *, knowledge=None):
                  anchor=p["anchor"], reference=k, remaining=.2-v["mean_d_auc"])
             for r in public["reports"] if r["dataset"] == scope["dataset"] and r["task"] == task
             for p in r["periods"] for k,v in p["contrasts"].items()]
+    # 04 §4：阶段性目标的进度直接从已核验的公开基准报告算，复用上面同一份 reports，
+    # 不另开流程、不要求任何人手填强树读数；取不到可靠匹配就按未知报。
+    progress = goals.from_reports(public["reports"], dataset=scope["dataset"], tasks=scope["tasks"])
     local = [dict(key=r["key"], direction=r["direction"], outcome=r["outcome"],
                   mechanisms=r["mechanisms"], action=r["action"], evidence=r["evidence"],
                   positive_controls=[p for p in r["pairs"] if p["auc"] == p["ap"] == "+++"])
@@ -55,6 +58,10 @@ def context(code, study, history, reference=None, events=(), *, knowledge=None):
                 cohort_references=best, journal=cases, usable=[r["evidence"] for r in valid],
                 challenge=dict(threshold=.2, comparison="strictly_greater", references=["same_input","frozen"],
                                gap=gaps or None, available_reports=public["reports"]),
+                goals=dict(target=goals.FOCUS, stages=goals.table(), judgement_unchanged=True,
+                           tasks={k: dict(tree_source=v, **goals.assess(
+                               {"tree": v["delta"]}, judged=bool(v.get("judged"))))
+                                  for k, v in progress.items()}),
                 hypothesis=study["question"], priors=priors.catalog(), observations=local,
                 recall=memory.recall(library, target),
                 unresolved=[r["key"] for r in local if r["outcome"] == "insufficient"],

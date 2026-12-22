@@ -9,20 +9,36 @@
 只是噪声」；这里的 G2 是研究目标，回答「下一步先把相对强树的差距打到多少」。两个数当前都等于
 0.004 是巧合：噪声地板改了不等于目标改了，反之亦然。两者都不是判定门槛。
 
-**三个维度分开记，不合成一个总分**（方案三）：
+**四个维度分开记，不合成一个总分**（方案三）：
 
 | 维度 | 参照 | 说明 |
 | --- | --- | --- |
 | `random_init` | 同配置随机初始化对照 | 预训练迁移到底值不值，G0 就看它 |
-| `transformer` | 当前可比的 Transformer 工作对照 | 本轮机制相对自家最好算法的增量，驱动持续迭代 |
+| `ablation` | 本轮匹配消融对照 | 本轮那一个因素自己的效应，来自同批同种子的配对 |
+| `transformer` | 当前最佳可比 Transformer 工作对照 | 相对自家最好算法的增量，驱动持续迭代 |
 | `tree` | 同输入强树基线 | 阶段性目标 G1–G5 和最终挑战的参照 |
+
+`ablation` 和 `transformer` 是两件事，不互相顶替：前者是本轮消融（候选减同批消融臂），后者要
+跨轮比到当前最好的可比工作。只有后者能回答「比自家最好的算法强没强」，所以 `from_findings`
+只填 `ablation`，`transformer` 要调用方按同口径给跨轮读数，给不了就是未知。
+
+**达成分两档记。** `reached` 是读数够到的那一层（可能只有单次观察），`established` 只记
+稳定复验或正式判定支持的那一层。G0 要的是「稳定优于」：单次 ΔAUC 为正只进 `reached`，
+进不了 `established`，而且 ΔAUC 恰为零不算达成（严格大于）。
+
+**最终挑战的达成只认正式评测结果。** 单一强树对照的 ΔAUC 再大也只进 `reached` 的下面几层，
+`final` 只在证据本身来自 `evaluator/` 的正式判定（`judged`）时才记。
 
 **低于目标不等于该放弃。** 收益低于 G2 的机制照样保留、组合、继续优化：
 `assess` 只在 `follow_up` 里给建议，不输出任何「拒绝」。阶段性目标也不是逐级晋级流程——
 越级达到更高一层照记，不要求先过前一层。
 
+**缺读数是未知，不是未达成。** 某个维度没有可比读数时 `meets` 给 `None`，进度按未知报，
+既不记达成，也不说「收益低于目标」。强树那一维优先从已核验的公开基准报告自动取数
+（`from_reports`，同输入强树对照 `same_input`），取不到就保持未知，不要求任何人手填。
+
 **达成情况只认可比的真实实验读数。** 零训练探针（`rsi/ceiling.py`）测的是某个信息源的预测力，
-不是任何算法的理论上界，也不计入目标达成：`assess` 的三个维度只接收回传里的配对读数。
+不是任何算法的理论上界，也不计入目标达成：`assess` 的四个维度只接收回传和正式评测里的配对读数。
 """
 
 from __future__ import annotations
@@ -33,7 +49,12 @@ from rsi.schema import number, require
 
 SCHEMA = "research-goals-v1"
 #: 参照系。阶段性目标按同输入强树算，G0 按同配置随机初始化对照算。
-REFERENCES = ("random_init", "transformer", "tree")
+REFERENCES = ("random_init", "ablation", "transformer", "tree")
+#: 公开基准报告里同输入强树那一档对照的键名（`tools/research_benchmark.py`）。
+SAME_INPUT = "same_input"
+#: 评测器认定「更高」的写法。只有它才算正式判定支持的方向。
+HIGHER = "更高"
+PASSED = "通过"
 
 
 @dataclass(frozen=True)
@@ -42,17 +63,19 @@ class Stage:
     reference: str
     threshold: float | None
     strict: bool
+    #: True 表示达成状态只能来自 evaluator/ 的正式判定，不能只凭一次对照读数。
+    formal: bool
     note: str
 
 
 STAGES = (
-    Stage("G0", "random_init", 0.0, False, "预训练模型稳定优于匹配的随机初始化对照"),
-    Stage("G1", "tree", 0.0, False, "追平同输入强树基线"),
-    Stage("G2", "tree", 0.004, False, "相对同输入强树 ΔAUC ≥ 0.004"),
-    Stage("G3", "tree", 0.010, False, "相对同输入强树 ΔAUC ≥ 0.010"),
-    Stage("G4", "tree", 0.020, False, "相对同输入强树 ΔAUC ≥ 0.020"),
-    Stage("G5", "tree", 0.050, False, "相对同输入强树 ΔAUC ≥ 0.050"),
-    Stage("final", "tree", 0.200, True, "最终挑战：ΔAUC > 0.200，沿用 04 的正式判定口径"),
+    Stage("G0", "random_init", 0.0, True, False, "预训练模型稳定优于匹配的随机初始化对照"),
+    Stage("G1", "tree", 0.0, False, False, "追平同输入强树基线"),
+    Stage("G2", "tree", 0.004, False, False, "相对同输入强树 ΔAUC ≥ 0.004"),
+    Stage("G3", "tree", 0.010, False, False, "相对同输入强树 ΔAUC ≥ 0.010"),
+    Stage("G4", "tree", 0.020, False, False, "相对同输入强树 ΔAUC ≥ 0.020"),
+    Stage("G5", "tree", 0.050, False, False, "相对同输入强树 ΔAUC ≥ 0.050"),
+    Stage("final", "tree", 0.200, True, True, "最终挑战：ΔAUC > 0.200，只认 04 的正式判定结果"),
 )
 #: 当前重点突破的那一层。改这里只改研究优先级，不改任何门槛。
 FOCUS = "G2"
@@ -72,22 +95,35 @@ def stage(key: str) -> Stage:
 def table() -> list[dict]:
     """给报告和交接用的目标表。顺序即层级顺序。"""
     return [dict(key=s.key, reference=s.reference, threshold=s.threshold,
-                 comparison=">" if s.strict else ">=", note=s.note) for s in STAGES]
+                 comparison=">" if s.strict else ">=", formal_only=s.formal, note=s.note) for s in STAGES]
 
 
-def meets(delta, item: Stage) -> bool:
-    """达成判断。G1–G5 用不小于，最终挑战按 04 的原文用严格大于。"""
+def meets(delta, item: Stage) -> bool | None:
+    """达成判断。G0 和最终挑战按原文用严格大于，G1–G5 用不小于。
+
+    没有可比读数时给 `None`——未知不是未达成，调用方不能把它当成「收益低于目标」。
+    """
     if delta is None:
-        return False
+        return None
     value = number(delta, minimum=-1)
     return value > item.threshold if item.strict else value >= item.threshold - 1e-12
 
 
-def reached(deltas: dict) -> str | None:
-    """三个维度各自的读数能达到的最高一层。缺的维度不猜，按未达成处理。"""
+def reached(deltas: dict, *, judged: bool = False) -> str | None:
+    """读数够到的最高一层。缺的维度按未知处理，不猜。
+
+    `formal` 那一层（最终挑战）只在 `judged` 为真时参与：没有正式判定结果，单一强树对照的
+    ΔAUC 再大也只记到下面几层。
+    """
     require(set(deltas) <= set(REFERENCES), f"04 §4：参照系只认 {REFERENCES}", "PREMISE_FAILED")
-    met = [s.key for s in STAGES if meets(deltas.get(s.reference), s)]
+    met = [s.key for s in STAGES if (judged or not s.formal) and meets(deltas.get(s.reference), s) is True]
     return met[-1] if met else None
+
+
+def established(deltas: dict, *, level: str, judged: bool = False) -> str | None:
+    """稳定复验或正式判定支持的最高一层。单次观察只进 `reached`，不进这里。"""
+    require(level in CONFIRMATIONS, f"04 §4：证据强度只认 {CONFIRMATIONS}", "PREMISE_FAILED")
+    return None if level == OBSERVED else reached(deltas, judged=judged)
 
 
 def gap(deltas: dict, target: str = FOCUS) -> float | None:
@@ -105,13 +141,13 @@ def confirmation(*, batches: int = 1, periods: int = 1, judged: bool = False) ->
     return REPLICATED if batches >= MIN_BATCHES and periods >= MIN_BATCHES else OBSERVED
 
 
-def follow_up(deltas: dict, *, level: str, target: str = FOCUS) -> list[str]:
+def follow_up(deltas: dict, *, level: str, target: str = FOCUS, judged: bool = False) -> list[str]:
     """下一步建议。只建议，不排队、不拒绝。"""
     advice = []
     item = stage(target)
-    hit = reached(deltas)
+    hit = reached(deltas, judged=judged)
     # 「达标」看的是当前重点目标那一层，不是「随便哪一层达到了」：G0 或 G1 达到但没到 G2
-    # 仍然按低于目标处理，照样保留和继续优化。
+    # 仍然按低于目标处理，照样保留和继续优化。None 是未知，既不算达标也不算低于目标。
     on_target = meets(deltas.get(item.reference), item)
     if on_target and level == OBSERVED:
         advice.append("已达阶段性目标但只有初步观察：优先安排多种子复验")
@@ -121,14 +157,25 @@ def follow_up(deltas: dict, *, level: str, target: str = FOCUS) -> list[str]:
     if on_target and level == REPLICATED:
         advice.append("已稳定复验：按 02 §6 走正式判定，判定口径不因阶段性目标改变")
     positive = {k: v for k, v in deltas.items() if v is not None and number(v, minimum=-1) > 0}
-    if not on_target and positive:
+    if on_target is False and positive:
         # 低于目标的有效机制照样留着。方案三：可保留、组合、继续优化。
         advice.append(f"收益低于 {target}（{item.threshold}）但方向为正：保留该机制，"
                       "可与其他机制组合或继续优化，不作放弃处理")
     if not positive:
         advice.append("当前没有方向为正的维度：先找混杂和泄漏，再换机制或换问题")
-    if deltas.get("tree") is None:
-        advice.append("没有同输入强树基线的可比读数，阶段性目标按未知处理，不据此排优先级")
+    if on_target is None:
+        # 进度未知时不能同时说「低于目标」：那是把缺读数当成了坏读数。
+        named = "同输入强树基线" if item.reference == "tree" else item.reference
+        advice.append(f"没有{named}的可比读数，{target} 的进度按未知处理，"
+                      "不据此排优先级，也不记为低于目标")
+    if deltas.get("random_init") is not None and level == OBSERVED and meets(deltas["random_init"],
+                                                                            stage("G0")) is True:
+        advice.append("G0 要的是稳定优于随机初始化：先复验再记达成，单次观察不写进 established")
+    if deltas.get("ablation") is not None and deltas.get("transformer") is None:
+        advice.append("只有本轮消融读数，缺当前最佳可比 Transformer 工作对照：两者不能互相顶替")
+    if not judged and meets(deltas.get("tree"), stage("final")) is True:
+        advice.append("强树对照已超过最终挑战的数值，但最终挑战只认正式评测结果："
+                      "按 02 §6 走正式判定前不记 final")
     return advice
 
 
@@ -137,30 +184,99 @@ def assess(deltas: dict, *, batches: int = 1, periods: int = 1, judged: bool = F
     """汇总一份只读的进展说明：当前读数、达到哪一层、离重点目标还差多少、下一步建议。"""
     require(set(deltas) <= set(REFERENCES), f"04 §4：参照系只认 {REFERENCES}", "PREMISE_FAILED")
     level = confirmation(batches=batches, periods=periods, judged=judged)
-    hit = reached(deltas)
-    return dict(dimensions={k: deltas.get(k) for k in REFERENCES}, reached=hit,
+    item = stage(target)
+    on_target = meets(deltas.get(item.reference), item)
+    return dict(dimensions={k: deltas.get(k) for k in REFERENCES},
+                reached=reached(deltas, judged=judged),
+                established=established(deltas, level=level, judged=judged),
+                on_target=on_target, progress_known=on_target is not None,
                 gap_to_target=gap(deltas, target), confirmation=level,
-                follow_up=follow_up(deltas, level=level, target=target))
+                follow_up=follow_up(deltas, level=level, target=target, judged=judged))
 
 
-def from_findings(findings, *, factor: str, tasks, tree=None, batches: int = 1,
-                  periods: int = 1, target: str = FOCUS) -> dict:
-    """把一批回传里已核验的配对读数整理成三个维度，逐任务给一份进展说明。
+def from_reports(reports, *, dataset: str, tasks) -> dict:
+    """从已核验的公开基准报告里自动取同输入强树对照的 ΔAUC（04 §4、07 §5.4）。
+
+    只读 `tools/research_benchmark.catalog` 已核验过的结构，本模块不算任何指标（护栏 3），
+    也不再要求任何人手填强树读数。取数口径：
+
+    - 只认同一数据集、同一任务的报告，其余窗口和数据集一概不取。
+    - 多个评测期取最小的那个 ΔAUC，口径同 `rsi/continuous.summarize`（偏保守）。
+    - 同一任务有多份报告且对照树不同或结论冲突时按未知处理，不挑一份当代表。
+    - `judged` 只有在该任务所有取到的评测期都给出「通过」且方向「更高」时才为真，
+      它是把 `final` 计入达成的唯一依据。
+    """
+    found = {}
+    for task in tasks:
+        rows = [r for r in reports if r["dataset"] == dataset and r["task"] == task]
+        if not rows:
+            found[task] = dict(delta=None, reason="公开基准报告里没有同数据集同任务的同输入强树对照")
+            continue
+        require(all(SAME_INPUT in period["contrasts"] for r in rows for period in r["periods"]),
+                f"04 §4、07 §5.4：基准报告缺 {SAME_INPUT} 对照，不是已核验的公开汇总", "PREMISE_FAILED")
+        parts = [(r, period["contrasts"][SAME_INPUT]) for r in rows for period in r["periods"]]
+        trees = {part["reference"] for _, part in parts}
+        if len(trees) > 1:
+            found[task] = dict(delta=None, reason=f"同一任务引用了多棵不同的对照树 {sorted(trees)}，"
+                                                  "无法确定可比基线")
+            continue
+        worst = min(parts, key=lambda item: number(item[1]["mean_d_auc"], minimum=-1))
+        decided = all(part["verdict"] == PASSED and part["direction"] == HIGHER for _, part in parts)
+        found[task] = dict(delta=number(worst[1]["mean_d_auc"], minimum=-1), reference=worst[1]["reference"],
+                           phase=worst[0]["phase"], candidate=worst[0]["candidate"],
+                           evidence=worst[0]["evidence"], verdict=worst[1]["verdict"],
+                           direction=worst[1]["direction"], periods=len(parts), judged=decided,
+                           reason=None)
+    return found
+
+
+def _initialization(findings, task):
+    """主候选对随机初始化的读数。
+
+    同一任务有多个 variant 时，`initialization` 这个因素会有多条（主候选一条、每个 variant 各
+    一条）。按比较左臂挑主候选那条，不能因为「条数不唯一」就把主候选的收益置空。
+    """
+    rows = [f for f in findings if f["task"] == task and f["factor"] == "initialization"]
+    primary = [f for f in rows if f["comparison"][0] == "candidate-" + task]
+    if primary:
+        return primary[0]
+    variants = [f for f in rows if f["comparison"][0].startswith("variant")]
+    # 没有主候选读数时，只有唯一一个 variant 才能代表本任务，多个就不挑代表。
+    return variants[0] if len(variants) == 1 else None
+
+
+def _paired(found):
+    """配对读数只在归因成立时算数，不可归因按没测到处理。"""
+    return found["val_auc"]["mean"] if found is not None and found["attributable"] else None
+
+
+def from_findings(findings, *, factor: str, tasks, tree=None, reports=None, dataset=None,
+                  transformer=None, batches: int = 1, periods: int = 1, target: str = FOCUS) -> dict:
+    """把一批回传里已核验的配对读数整理成四个维度，逐任务给一份进展说明。
 
     只搬运 `rsi.experience.analyze` 算好的配对均值，本模块不碰任何原始读数（护栏 3）。
     不可归因（`attributable=false`）的配对按没测到处理，不填进维度，也不充当达成证据。
-    强树基线的 ΔAUC 不在回传里：`tree` 由调用方按同口径提供（例如独立树训练的 `train_report.json`
-    与本批同留出人群的读数），没有就是 None，对应的阶段性目标按未知处理。
+
+    - `ablation` 来自本轮那个因素的消融配对（候选减同批消融臂）。
+    - `transformer` 只从 `transformer` 参数来：跨轮的当前最佳可比工作不在本批回传里。
+    - `tree` 优先从 `reports`（已核验的公开基准报告）自动取数；`tree` 参数是分析方的显式覆盖，
+      两者都没有就按未知处理，不要求手填。
     """
+    automatic = {} if reports is None else from_reports(reports, dataset=dataset, tasks=tasks)
     rows = []
     for task in tasks:
-        deltas = {"tree": None if tree is None else tree.get(task) if isinstance(tree, dict) else tree}
-        for key, want in (("random_init", "initialization"), ("transformer", factor)):
-            found = [f for f in findings if f["task"] == task and f["factor"] == want
-                     and f["comparison"][0].startswith(("candidate-", "variant"))]
-            deltas[key] = (found[0]["val_auc"]["mean"]
-                           if len(found) == 1 and found[0]["attributable"] else None)
-        rows.append(dict(task=task, **assess(deltas, batches=batches, periods=periods, target=target)))
+        picked = automatic.get(task) or {}
+        given = None if tree is None else tree.get(task) if isinstance(tree, dict) else tree
+        deltas = {"tree": picked.get("delta") if given is None else given,
+                  "ablation": _paired(next((f for f in findings if f["task"] == task and f["factor"] == factor
+                                            and f["comparison"][0] == "candidate-" + task), None)),
+                  "random_init": _paired(_initialization(findings, task)),
+                  "transformer": None if transformer is None
+                  else transformer.get(task) if isinstance(transformer, dict) else transformer}
+        # 正式判定只能来自公开基准报告那一路；分析方显式给的数覆盖读数，但不带来正式判定资格。
+        judged = bool(given is None and picked.get("judged"))
+        rows.append(dict(task=task, tree_source=picked or None,
+                         **assess(deltas, batches=batches, periods=periods, judged=judged, target=target)))
     return dict(schema=SCHEMA, target=target, focus_threshold=stage(target).threshold,
                 stages=table(), tasks=rows,
                 note="阶段性目标只指导探索和排优先级，不改变正式评测、晋级和最终验收规则",
