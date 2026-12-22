@@ -53,13 +53,13 @@ python3 -m rsi.workspace runs/research --archive "$inbox"
 | `stop`、`hold` | 预登记停止，或证据不全 | 换题，或补证 |
 | `not_comparable` | 有本题回执，但版本、输入或对照组不可比 | 指定 `--reference`，或回到生成版本复核 |
 | `failed`、`abandoned` | 本题无结果、被服务中止或已放弃 | 查明原因后重新登记，或选下一题 |
-| `basis_defective` | 当前题的回执有缺陷，由它提出的候选随之撤下 | 放弃原候选，复验当前题 |
+| `basis_defective` | 依据回执有缺陷或所在批次被中止，由它提出的候选随之撤下 | 放弃原候选，复验当前题 |
 
-`completed` 只来自回传件。批次判定次序与站点账本一致：`research-stopped.json` 优先于回传件，被中止批次的回执不算完成，也不作工作对照。站点批次有回传而没有清账时仍列在 `batches` 中并标 `await_closing`。简报只读研究归属和判定次序，签收、清账与回传的内容对账仍由 `research_agent --series` 执行。其余流程里，仅有清账件而没有 `round-1.json` 时，已记为提交的批次判为 `failed`。研究侧看不到执行端进程，"在跑"只能向执行端核实。
+`completed` 只来自回传件。批次判定次序与站点账本一致：`research-stopped.json` 优先于回传件，被中止批次的回执保留原件可追溯，研究轮次恢复时一律排除：不匹配提案、不作对照、不计票，引用它的复验不算数。站点批次有回传而没有清账时仍列在 `batches` 中并标 `await_closing`。简报只读研究归属和判定次序，签收、清账与回传的内容对账仍由 `research_agent --series` 执行。其余流程里，仅有清账件而没有 `round-1.json` 时，已记为提交的批次判为 `failed`。研究侧看不到执行端进程，"在跑"只能向执行端核实。
 
 `in_flight` 按批次列出记过提交或服务已签收、尚无结果的研究。历史回执、后来的采纳记录和新一轮提案都盖不住它，要等回传到达，或记 `failed`、`abandoned`。服务已签收的批次不因自报失败而移除。列表非空时，核实前不提交新训练。
 
-`handoff.json` 的 `status` 中，`receipt_not_comparable` 表示回执存在但不计票，`basis_defective` 表示本题回执全部标了缺陷。
+`handoff.json` 的 `status` 中，`receipt_not_comparable` 表示回执存在但不计票，`basis_defective` 表示本题回执全部被排除（缺陷或批次中止）。
 
 ### 记忆加载顺序
 

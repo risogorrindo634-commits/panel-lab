@@ -201,7 +201,7 @@ def open_batches(marks, runs):
     return [dict(study_sha256=key, batch=batch) for batch, key in found.items() if batch not in ended]
 
 
-def lifecycle(study, decision, unusable, history, runs, marks, waiting, adopted):
+def lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted):
     """返回当前题目的执行状态。独立回传优先于自报记录，自报记录优先于代码树里的采纳情况。"""
     key = digest(study)
     status = decision.get("status")
@@ -211,7 +211,7 @@ def lifecycle(study, decision, unusable, history, runs, marks, waiting, adopted)
     # 未结批次优先于历史回执。同一研究改代码后复跑，研究摘要不变。
     if any(b["study_sha256"] == key for b in waiting):
         return "submitted"
-    if any(digest(r["study"]) == key and r["evidence"] not in unusable for r in history):
+    if any(digest(r["study"]) == key and r["evidence"] not in excluded for r in history):
         if status in ("needs_hypothesis", "stop", "hold") and decision["parent"] == key:
             return status
         return "not_comparable" if status in ("receipt_not_comparable", "await_feedback") else "analyzed"
@@ -233,7 +233,8 @@ def lifecycle(study, decision, unusable, history, runs, marks, waiting, adopted)
             return "unknown"
         if halted - set(last["halted"]):
             return "failed"
-    if status in ("basis_defective", "withdrawn"):
+    # 依据回执可能在提出候选之后才被排除，不等下一轮研究改写处置。
+    if status in ("basis_defective", "withdrawn") or decision.get("evidence") in excluded:
         return "basis_defective"
     # 有说不清归属的批次时，任何"尚未提交"的推断都可能导致重复训练。
     claimed = {m["batch"] for m in marks if m["batch"]}
@@ -260,7 +261,7 @@ ADVICE = {
     "not_comparable": "有本题回执但与当前版本、输入或对照组不可比。指定 --reference，或在生成版本上复核。",
     "failed": "本题执行失败或被服务中止，没有可引用的结果。查明原因，在原授权范围内修正后重新登记，不重复投递同一批。",
     "abandoned": "本题已放弃。从本轮其他候选、历史反例或新假设里选下一题。",
-    "basis_defective": "依据回执已标记缺陷。不采纳原候选，换种子无缺陷复验当前研究。",
+    "basis_defective": "依据回执已标记缺陷或所在批次已中止。不采纳原候选，换种子复验当前研究。",
     "evidence_unverifiable": "记忆、回传件或安装配方核对失败，不能据此推断进度。先按 reason 修复。",
 }
 
@@ -286,19 +287,20 @@ def brief(root, code):
     except (Blocked, OSError) as exc:
         return dict(result, state="evidence_unverifiable", reason=str(exc),
                     advice=ADVICE["evidence_unverifiable"])
-    excluded = set(inquiry.journal(inquiry.agenda(history), state["events"])["excluded"])
+    log = inquiry.journal(inquiry.agenda(history), state["events"])
+    # 排除集含缺陷和中止批次两类。简报的 defects 只列处置记录标过缺陷的。
+    excluded = set(log["excluded"])
+    defects = sorted({t["event"]["evidence"] for t in log["trace"] if t["event"]["action"] == "defect"})
     decision = state.get("decision") or {}
     frozen = _frozen(code)
     current = state.get("pending") or (frozen and frozen["study"])
     # 研究记忆把待采纳提案单独存放，收到匹配回传前当前题目不变。要跟进的是提案。
     study = state.get("offer") or current
-    # 站点已中止批次的回传不算完成结果，也不能拿来作工作对照。
-    unusable = excluded | {r["evidence"] for r in runs if r["state"] == "stopped" and r.get("evidence")}
     waiting = open_batches(marks, runs)
     result.update(rounds=state["sequence"], archives=state["archives"],
                   # 已分析且结清的批次不再列出，避免简报随历史增长。
                   batches=[r for r in runs if r["state"] != "analyzed" or r.get("await_closing")],
-                  defects=sorted(excluded), in_flight=waiting,
+                  defects=defects, in_flight=waiting,
                   notes=state["notes"][-3:])
     if decision:
         result["decision"] = {k: decision[k] for k in ("status", "parent", "evidence", "recipient")}
@@ -311,7 +313,7 @@ def brief(root, code):
                                question=study["question"], scope=study["data"], seeds=study["seeds"],
                                adopted=adopted,
                                proposed_from=digest(current) if digest(current) != digest(study) else None)
-        result["state"] = lifecycle(study, decision, unusable, history, runs, marks, waiting, adopted)
+        result["state"] = lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted)
     else:
         result["state"] = "empty"
     if (last and last["stage"] == "developing" and result["state"] in IDLE
@@ -332,7 +334,7 @@ def brief(root, code):
         warnings.append("有已提交或已签收、尚无结果的批次（见 in_flight），核实前不提交新训练。")
     for run in runs:
         if run["state"] == "stopped" and run.get("returned"):
-            warnings.append(f"批次 {run['path']} 已被服务中止却带有回传件。站点账本按中止处理，该回执不能当完成结果引用。")
+            warnings.append(f"批次 {run['path']} 已被服务中止却带有回传件。该回执不匹配提案、不作对照、不计票。")
     if any(r.get("await_closing") for r in runs):
         warnings.append("有站点批次回传已到但尚未清账（见 batches），清账前站点不接收下一批。")
     result["warnings"] = warnings
@@ -344,7 +346,7 @@ def brief(root, code):
         elif _digest_of(draft) != digest(study):
             warnings.append("工作区草案 study.json 与当前题目不一致。--study 指向草案，运行前核对；"
                             "要改用当前题目，先挪走草案。")
-    result["command"], result["command_notes"] = command(root, where, state, known, bodies, history, unusable,
+    result["command"], result["command_notes"] = command(root, where, state, known, bodies, history, excluded,
                                                          study, current, marks, result["code"]["source"])
     return result
 
@@ -357,7 +359,7 @@ def _digest_of(path):
         return None
 
 
-def command(root, where, state, known, bodies, history, unusable, study, current, marks, source):
+def command(root, where, state, known, bodies, history, excluded, study, current, marks, source):
     """给出下一次研究轮次的参数。记住的对照要重新核验适用性，不适用就丢掉并说明。"""
     out, n = root / "rounds", state["sequence"] + 1
     while (out / f"{n:04}").exists():
@@ -370,7 +372,7 @@ def command(root, where, state, known, bodies, history, unusable, study, current
     if not state.get("pending"):
         args += ["--study", str(root / "study.json")]
         notes.append("尚无研究记忆。--study 指向工作区草案，运行前核对它就是要研究的问题")
-    reference, extra = remembered(bodies, history, unusable, study, current, marks, source)
+    reference, extra = remembered(bodies, history, excluded, study, current, marks, source)
     if reference:
         args += ["--reference", reference]
     elif reference == "":
@@ -378,7 +380,7 @@ def command(root, where, state, known, bodies, history, unusable, study, current
     return args + extra, notes
 
 
-def remembered(bodies, history, unusable, study, current, marks, source):
+def remembered(bodies, history, excluded, study, current, marks, source):
     """返回（仍适用的工作对照, 其他交接参数）。空字符串表示需要对照但没有可继承的。"""
     # 取本题最近一次带参数的记录。中间记一页不带参数的进度，不应丢掉已作的选择。
     # 研究轮次分析的是当前题目，跟踪的可能是由它提出的候选，两者的记录都算本题。
@@ -390,7 +392,7 @@ def remembered(bodies, history, unusable, study, current, marks, source):
         at = extra.index("--reference")
         chosen, extra = extra[at+1:at+2], extra[:at] + extra[at+2:]
     eligible = {r["evidence"]: digest(r["provenance"]) for r in history
-                if study and r["evidence"] not in unusable and r.get("provenance")
+                if study and r["evidence"] not in excluded and r.get("provenance")
                 and r["provenance"]["source"] == source and r["study"]["data"] == study["data"]
                 and r["study"]["recipe"]["algorithm"] == study["recipe"]["algorithm"]}
     # 只有一组输入版本时无须指定。多带一个参数，本轮标记缺陷时反而会指向已排除的回执。

@@ -71,8 +71,10 @@ def agenda(history):
                 [record["provenance"], study["data"], study["recipe"], study["ablation"], study.get("variants"),
                  study["feedback"]["metric"], decisions.rule(study)]
             )
+            halted = {"halted": True} if record.get("halted") else {}
             cases.append(
-                dict(case, key=digest(case), next_test=test, state="open", basis=basis, seeds=study["seeds"])
+                dict(case, **halted, key=digest(case), next_test=test, state="open", basis=basis,
+                     seeds=study["seeds"])
             )
     return cases
 
@@ -81,7 +83,9 @@ def journal(cases, events):
     """逐条回放研究者的解释。旧记录不可被覆盖，复验必须引用另一份同机制回执。"""
     index = {c["key"]: dict(c) for c in cases}
     # 缺陷属于原始回执。待复验和复核完成只改变线索状态，不能恢复旧回执。
-    excluded = set()
+    # 中止批次的回执从头排除。线索仍在，此前引用它的处置记录照样能回放。
+    halted = {c["evidence"] for c in cases if c.get("halted")}
+    excluded = set(halted)
     trace = []
     for event in events:
         fields(event, "case previous action evidence explanation")
@@ -107,7 +111,7 @@ def journal(cases, events):
             require(
                 any(
                     r["evidence"] != item["evidence"]
-                    and r["evidence"] not in excluded
+                    and r["evidence"] not in excluded - halted
                     and r["evidence"] == event["evidence"]
                     and r["task"] == item["task"]
                     and r["factor"] == item["factor"]
@@ -121,7 +125,9 @@ def journal(cases, events):
             )
         else:
             require(event["evidence"] == item["evidence"], "04 §4：处置与来源不符")
-        item.update(state=action, explanation=event["explanation"])
+        # 拿中止批次做的复验不算数，线索退回待复验。记录链不改写。
+        void = action == "reviewed" and event["evidence"] in halted
+        item.update(state="retest" if void else action, explanation=event["explanation"])
         trace.append(dict(event=event, sha256=digest(event)))
     return dict(cases=list(index.values()), trace=trace, excluded=sorted(excluded), registrable=False)
 

@@ -1,7 +1,7 @@
 """04 §4、00 §5.3。追加研究记录，重读服务原件。宿主只产生待采纳交接，不持有执行凭据。"""
 from pathlib import Path
 
-from rsi import experience, guard, handoff, research, strategies
+from rsi import experience, guard, handoff, research, station, strategies
 from rsi.schema import digest, fields, plain, read, require, save
 
 
@@ -43,6 +43,9 @@ def restore(memory, archive, folders, journal):
         require(state["receipts"].setdefault(str(path), key) == key,
                 "03 §1.1：独立回传与研究索引不一致")
         require(key not in history, "04 §4：同一回执不得多次计票")
+        # 03 §4.2。站点账本按中止处理本批。原件和索引保留可追溯，`inquiry.journal` 一律排除。
+        if station.phase(path) == "stopped":
+            record["halted"] = True
         history[key] = record
     if journal:
         events = read(journal)["events"]
@@ -50,7 +53,8 @@ def restore(memory, archive, folders, journal):
         require(isinstance(events, list) and events[:len(old)] == old, "04 §4：研究处置记录不得回退或改写")
         state["events"] = events
     # 兼容旧页。仅在精确匹配的独立回传出现后才能将待签收草案当成已执行研究。
-    if state.get("offer") and any(digest(r["study"]) == digest(state["offer"]) for r in history.values()):
+    if state.get("offer") and any(digest(r["study"]) == digest(state["offer"]) and not r.get("halted")
+                                  for r in history.values()):
         state["pending"] = state["offer"]
     return state, list(history.values())
 
@@ -71,7 +75,9 @@ def recall(study, history, usable, excluded, source):
         if r["evidence"] in usable or old["recipe"]["algorithm"] != study["recipe"]["algorithm"]:
             continue
         origin = r["provenance"]
-        if r["evidence"] in excluded:
+        if r.get("halted"):
+            reason = "halted"
+        elif r["evidence"] in excluded:
             reason = "defect"
         elif not origin:
             reason = "legacy"
@@ -81,7 +87,7 @@ def recall(study, history, usable, excluded, source):
             reason = "scope"
         rows.append(dict(evidence=r["evidence"], reason=reason, factor=old["factor"], scope=old["data"],
                          source=origin and origin["source"], outcome=r["primary"]["action"],
-                         retain=r["retain_for_retest"] if reason != "defect" else [],
+                         retain=r["retain_for_retest"] if reason not in ("defect", "halted") else [],
                          hypothesis=old["question"]["hypothesis"], voting=False))
     return rows
 
@@ -93,7 +99,7 @@ def unmatched(result, parent):
     if any(key not in excluded for key in own):
         # 实验做过，只是版本、输入或对照组不同。
         return "receipt_not_comparable"
-    # 06 §0。本题回执全部标了缺陷，依据它提出的候选随本轮撤下，须无缺陷复验。
+    # 06 §0。本题回执全部被排除（缺陷或批次中止），依据它提出的候选随本轮撤下，须另行复验。
     return "basis_defective" if own else "await_feedback"
 
 

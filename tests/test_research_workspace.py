@@ -6,10 +6,11 @@ import sys
 
 import pytest
 
-from rsi import cycle, handoff, research, schema, workspace
+from rsi import cycle, experience, handoff, inquiry, research, schema, strategies, workspace
 from rsi.schema import digest, read, save
 from tools import env_policy, research_agent
 from test_research_agent import ROOT, packet
+from test_research_learning import current, observed
 from test_research_protocol import STUDY
 from test_research_replication import observation
 from test_research_revision import refresh
@@ -176,7 +177,59 @@ def test_station_order_is_not_overridden_by_a_returned_file(lab):
     brief = lab.session()
     row, = [r for r in brief["batches"] if r["path"] == str(batch)]
     assert brief["state"] == "failed" and row["state"] == "stopped" and row["returned"]
-    assert any("中止" in w for w in brief["warnings"])
+    assert any("中止" in w for w in brief["warnings"]) and not brief["defects"]
+    # 照简报给出的命令继续，中止回执不进入决策；同目录下其他批次照常计票。
+    handed = lab.follow(brief)
+    first = read(lab.root/"rounds"/"0001"/"context.json"), read(lab.archive/"1"/"round-1.json")
+    assert row["evidence"] not in [*handed["used"], handed["evidence"]]
+    assert handed["used"] == [experience.analyze(first[1])["evidence"]]
+    assert lab.session()["state"] != "completed"
+
+
+def test_stop_after_analysis_withdraws_the_candidate(lab, tmp_path):
+    study, first = opening(lab)
+    case = read(lab.root/"rounds"/"0002"/"context.json")["journal"]["cases"][0]
+    issue = dict(case=case["key"], evidence=first["evidence"], action="defer", previous=None,
+                 explanation="合成处置：暂缓")
+    save(tmp_path/"journal.json", dict(events=[issue]))
+    lab.follow(lab.session(), "--journal", tmp_path/"journal.json")
+    # 已经分析过、也有处置记录的批次后来被中止。处置链仍可回放，依据它的候选撤下。
+    save(lab.archive/"1"/"research-stopped.json", dict(reason="合成中止"))
+    brief = lab.session()
+    assert brief["state"] == "basis_defective" and brief["study"]["sha256"] != digest(study)
+    handed = lab.follow(brief)
+    assert handed["status"] == "basis_defective" and handed["recipient"] is None and not handed["used"]
+    assert lab.session()["study"]["sha256"] == digest(study)
+    halted, = read(Path(brief["command"][brief["command"].index("--out")+1])/"context.json")["transfer_hints"]
+    assert halted["reason"] == "halted" and not halted["voting"] and not halted["retain"]
+
+
+def test_review_citing_a_halted_receipt_does_not_count():
+    original = research.register(STUDY)
+    first = observation(original)
+    second = observation(research.register(dict(original, seeds=[29])))
+    case = inquiry.agenda([first])[0]
+    retest = dict(case=case["key"], previous=None, action="retest", evidence=first["evidence"], explanation="复验")
+    review = dict(retest, previous=digest(retest), action="reviewed", evidence=second["evidence"])
+
+    def state():
+        log = inquiry.journal(inquiry.agenda([first, second]), [retest, review])
+        return next(c for c in log["cases"] if c["key"] == case["key"])["state"], log["excluded"]
+
+    assert state() == ("reviewed", [])
+    second["halted"] = True
+    assert state() == ("retest", [second["evidence"]])
+
+
+def test_halted_copy_does_not_stand_in_for_the_retest():
+    first = observed(current(), True)
+    case = inquiry.agenda([first])[0]
+    event = dict(case=case["key"], previous=None, action="retest", evidence=case["evidence"], explanation="复核")
+    log = inquiry.journal(inquiry.agenda([first]), [event])
+    again = observed(strategies.replicate(ROOT, first, [first], log["cases"])["proposal"], True)
+    again["halted"] = True
+    log = inquiry.journal(inquiry.agenda([first, again]), [event])
+    assert strategies.replicate(ROOT, first, [first, again], log["cases"])
 
 
 def test_station_closing_without_return_fails_closed(lab):
