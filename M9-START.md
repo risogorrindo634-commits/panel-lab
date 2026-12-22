@@ -82,30 +82,20 @@ python3 -m tools.power --code . --returns <回传目录> --seeds 3 --rule all_se
 `python3 -m rsi.cli plan`（或 `round`）加 `--mde <工作目录>/mde.json --expected-effect <预期差值>` 后，预期低于 MDE 的提案在冻结前被拒。
 这是提案准入，不改变评测判定。两项都不给时行为与原来相同。
 
-## 核对研究状态（接续先看工作区简报）
-
-新会话接续按 [AGENTS.md 第九节](AGENTS.md)先跑 `python3 -m rsi.workspace runs/research`，
-那份简报回答「上个会话做到哪一步」。下面这条命令做的是另一件事——**对账**：
-链、公开快照和开发账本三者对不对得上，不符就停。
-
-```bash
-python3 -m tools.research_state --code . --memory <处置链目录> --publication <公开快照.json> --archive <归档根目录> --record <重启记录目录> --out <工作目录>/state.json
-```
-
-缺页、跳号、摘要不符，或公开快照最新一批不在处置链里时退出码为 2，报错写明位置。只读，不写回处置链，不调用执行端。
-现在的公开页只载五窗研究批次，不含 NEXT 处置链的回传，后者不要带 `--publication`。
-处置链只丢了最后几页时链本身仍然自洽，这条命令发现不了。
-
 ## 研究产出与记忆有效性的六个数
 
 ```bash
-python3 -m tools.research_productivity --code . --ledger <账本目录> --returns <回传目录> --restarts <重启记录目录> --out <工作目录>/productivity.json
+python3 -m tools.research_productivity --code . --ledger <账本目录> --returns <回传目录> --out <工作目录>/productivity.json
 ```
 
 重复实验率、复验命中率、采用影响率、重启恢复率、每卡时可判定结论数、证据不足率。口径和读法见
 [`rsi/productivity.py`](rsi/productivity.py) 的模块说明。**只报告，不决策**：这六个数不接派发、
 判定、停发和晋级，测试里有一条扫描守着。缺项按缺项报告，分母为零给 `null`，不外推。
 账本有在途预留时整份报告标 `provisional`，此时的产出率只是下界。
+
+跨会话接续本身的状态恢复看 `python3 -m rsi.workspace runs/research` 的简报，那是唯一的接续入口。
+**重启恢复率现在一律是 `null`**：没有东西在记录跨会话接续的成败，将来要补这个数得按真实接续结果统计，
+不能把一条命令退出码为 0 当成科研恢复成功。
 
 ## 自动使用空闲设备
 

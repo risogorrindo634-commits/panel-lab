@@ -13,9 +13,14 @@
 | 重复实验率 `duplicates` | 同配置、同上游、同输入、同种子的训练里第二次起的卡时 | 本轮结算卡时 |
 | 复验命中率 `replication` | 登记采用的旧配对在本批同配置同方向重现的条数 | 登记的采用数里已核对的 |
 | 采用影响率 `influence` | 检索命中里提案主候选或机制键确实不同的条数 | 检索命中数 |
-| 重启恢复率 `restarts` | `rsi.state.rebuild` 无人干预即给出可执行状态的次数 | 重启次数 |
+| 重启恢复率 `restarts` | 无人干预即恢复出可执行状态的跨会话接续次数 | 跨会话接续次数 |
 | 每卡时可判定结论数 `conclusions` | 归因成立且方向为正或负的配对 | 本轮结算卡时 |
 | 证据不足率 `conclusions` | 归因不成立或方向混合的配对 | 本批全部配对 |
+
+**重启恢复率现在一律是 `null`。** 没有任何东西在产生它的记录：原本打算记录的那个独立重建命令
+已撤回，接续只走 `python3 -m rsi.workspace`（AGENTS.md 第九节）。将来要补这个数，必须按真实的
+跨会话自主科研接续结果统计——**一条命令退出码为 0 不等于科研恢复成功**，简报照样可能把状态记成
+`evidence_unverifiable` 或给出错的下一步。所以这里宁可留 `null`，也不拿命令是否跑通充数。
 
 读数时记住四件事：
 
@@ -177,8 +182,13 @@ def influence(briefs) -> dict:
     return dict(hits=len(rows), changed=changed, rate=_rate(changed, len(rows)), matches=rows)
 
 
-def restarts(records) -> dict:
-    """重启恢复率。一次重启一条记录，`rsi.state.rebuild` 抛错的那次也要在分母里。"""
+def restarts(records=()) -> dict:
+    """重启恢复率。一次跨会话接续一条记录，没恢复出可执行状态的那次也要在分母里。
+
+    目前没有生产者，`records` 一律是空的，这个数就是 `null`（见模块说明）。保留记录口径是为了
+    将来有真实接续结果时按同一套算：`status="ready"` 只能表示无人干预就恢复出了可执行状态，
+    不能用一条命令的退出码顶替。
+    """
     rows = []
     for item in records:
         require(item.get("schema") == "research-restart-v1" and item.get("status") in ("ready", "blocked"),
@@ -186,7 +196,9 @@ def restarts(records) -> dict:
         rows.append(dict(status=item["status"], sequence=item.get("sequence"), problem=item.get("problem")))
     recovered = sum(1 for row in rows if row["status"] == "ready")
     return dict(restarts=len(rows), recovered=recovered, rate=_rate(recovered, len(rows)),
-                blocked=[row for row in rows if row["status"] != "ready"])
+                blocked=[row for row in rows if row["status"] != "ready"],
+                reason=None if rows else "暂无跨会话接续记录：待按真实接续结果统计，"
+                                         "不把单条命令的退出码当成科研恢复成功")
 
 
 def check(result) -> None:

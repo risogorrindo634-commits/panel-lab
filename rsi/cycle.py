@@ -6,10 +6,7 @@ from rsi.schema import digest, fields, plain, read, require, save
 
 
 def restore(memory, archive, folders, journal):
-    """索引只保存位置和摘要。重启不能用研究者写入的副本冒充独立回传。
-
-    `archive` 可以是一个归档根目录，也可以是一列。
-    """
+    """索引只保存位置和摘要。重启不能用研究者写入的副本冒充独立回传。"""
     state = dict(receipts={}, events=[], notes=[], archives=[], previous=None, sequence=0)
     if memory and plain(memory).exists():
         for n, path in enumerate(sorted(memory.glob("*.json")), 1):
@@ -27,9 +24,8 @@ def restore(memory, archive, folders, journal):
                     and digest(body["pending"]) == expected and body["previous"] == state["previous"] and body["sequence"] == n,
                     "04 §4：研究处置链损坏或缺页")
             state = dict(body, previous=entry["sha256"])
-    for item in ([archive] if isinstance(archive, (str, Path)) else archive or []):
-        if str(plain(Path(item))) not in state["archives"]:
-            state["archives"].append(str(plain(Path(item))))
+    if archive and str(plain(archive)) not in state["archives"]:
+        state["archives"].append(str(plain(archive)))
     roots = {plain(p) for p in folders} | {plain(Path(p)) for p in state["receipts"]}
     for path in state["archives"]:
         root = plain(Path(path))

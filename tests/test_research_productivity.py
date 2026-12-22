@@ -10,8 +10,8 @@ import math
 
 import pytest
 
-from rsi import experience, handoff, policy, productivity, research, schema, state
-from rsi.dag_ledger import plan_hash
+from rsi import experience, handoff, policy, productivity, research, schema
+from rsi.dag_ledger import plan_hash, read_rows
 from tools import research_productivity as tool
 from test_m9_ledger import JOBS, _green, _journal
 from test_power import _inbox, delivered
@@ -82,7 +82,7 @@ def ledger(tmp_path, *, cost=0.1, parents=(), failed=(), cards=2, settle_second=
             _finish(journal, second, cost=cost)
         else:
             journal.reserve(second, JOBS)
-    return state.ledger_rows(tmp_path.resolve() / "records")
+    return read_rows(tmp_path.resolve() / "records")
 
 
 # —— 回传：方向逐种子一致，可判定 ——
@@ -111,6 +111,8 @@ def brief(key, *, primary, mechanisms, hits):
                 reminders=[dict(key=name, design=dict(primary=p, mechanisms=m)) for name, p, m in hits])
 
 
+# 跨会话接续记录目前没有生产者（见 rsi/productivity.py 模块说明）。这里只用来固定口径：
+# 将来真有接续结果时，失败那次也必须留在分母里。
 RESTARTS = [dict(schema="research-restart-v1", status="ready", sequence=2, head="a" * 64, problem=None),
             dict(schema="research-restart-v1", status="blocked", sequence=None, head=None, problem="缺页"),
             dict(schema="research-restart-v1", status="ready", sequence=3, head="b" * 64, problem=None)]
@@ -159,8 +161,7 @@ def test_six_numbers_are_hand_checkable(tmp_path):
         rows=rows, batches=[found], registrations=[registration(found, use=[["old", "a", "b"]])],
         history=[case("old", found, "candidate-drop_50", "ablation-drop_50")],
         briefs=[brief("r2", primary="p1", mechanisms=["m1"],
-                      hits=[("r1", "p1", ["m1"]), ("r0", "p0", ["m1"])])],
-        records=RESTARTS)
+                      hits=[("r1", "p1", ["m1"]), ("r0", "p0", ["m1"])])])
     assert report["schema"] == productivity.SCHEMA and not report["registrable"]
     # 两张卡配置相同：第二张的 6 条试验全是重复，各 0.1 卡时。
     assert report["ledger"]["card_hours"] == pytest.approx(1.2)
@@ -175,8 +176,8 @@ def test_six_numbers_are_hand_checkable(tmp_path):
                                          uses=report["replication"]["uses"])
     # 两次命中里只有一次换了主候选。
     assert report["influence"]["hits"] == 2 and report["influence"]["rate"] == pytest.approx(0.5)
-    # 三次重启恢复两次，失败那次也在分母里。
-    assert report["restarts"]["restarts"] == 3 and report["restarts"]["rate"] == pytest.approx(2 / 3)
+    # 重启恢复率现在没有生产者，一律 null，并写明原因。
+    assert report["restarts"]["rate"] is None and "退出码" in report["restarts"]["reason"]
     assert not report["provisional"]
 
 
@@ -281,7 +282,7 @@ def test_unsettled_receipt_alone_is_already_provisional(tmp_path):
     frozen = _card(journal, "C0")
     for trial in journal.reserve(frozen, JOBS)["trials"]:
         _charge(journal, frozen, trial, cost=0.1)
-    rows = state.ledger_rows(tmp_path.resolve() / "records")
+    rows = read_rows(tmp_path.resolve() / "records")
     report = productivity.report(rows=rows, batches=[])
     assert report["ledger"]["outstanding"] == ["C0"] and report["provisional"]
 
@@ -367,7 +368,16 @@ def test_influence_only_reports_a_difference_not_a_cause():
     assert not result["matches"][0]["changed_primary"]
 
 
+def test_restart_rate_is_null_until_real_continuations_are_measured():
+    """W1 的记录命令已撤回：没有生产者时给 null 并写明原因，不拿命令退出码充数。"""
+    empty = productivity.restarts()
+    assert empty["rate"] is None and empty["restarts"] == 0
+    assert "退出码" in empty["reason"] and "真实接续结果" in empty["reason"]
+
+
 def test_restart_records_keep_the_failed_attempt():
+    """口径不变：将来有真实接续记录时，没恢复出可执行状态的那次仍在分母里。"""
+    assert productivity.restarts(RESTARTS)["rate"] == pytest.approx(2 / 3)
     assert productivity.restarts(RESTARTS)["blocked"] == [dict(status="blocked", sequence=None, problem="缺页")]
     with pytest.raises(schema.Blocked, match="research-restart-v1"):
         productivity.restarts([dict(schema="other", status="ready")])
@@ -391,14 +401,10 @@ def _run(tmp_path, *args, out="work/productivity.json"):
 def test_tool_writes_one_report(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(handoff, "_immutable", lambda path: None)
     inbox = _inbox(tmp_path, "r1", delivered("a", 1))
-    records = tmp_path / "restarts"
-    for index, item in enumerate(RESTARTS, 1):
-        schema.save(records / f"{index:08}.json", item)
     ledger(tmp_path / "book")
-    assert _run(tmp_path, "--returns", inbox, "--ledger", tmp_path / "book/records",
-                "--restarts", records) == 0
+    assert _run(tmp_path, "--returns", inbox, "--ledger", tmp_path / "book/records") == 0
     shown = json.loads(capsys.readouterr().out)
-    assert shown["restart_rate"] == pytest.approx(2 / 3) and shown["provisional"] is False
+    assert shown["restart_rate"] is None and shown["provisional"] is False
     written = schema.read(tmp_path / "work/productivity.json")
     assert written["schema"] == productivity.SCHEMA and written["scope"]["batches"] == 1
     assert written["duplicates"]["rate"] == pytest.approx(0.5)
