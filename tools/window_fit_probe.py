@@ -18,7 +18,7 @@ from ledger.usage import UsageLedger
 from model.loop import _fit_groups, _fit_windows, fit_normalizer
 from model.norm import PerPositionNormalizer
 from panel_io.reader import UserFilter
-from panel_io.synth import SynthConfig, make_panel
+from data_tools.synth import SynthConfig, make_panel
 from train import _stage_training
 
 

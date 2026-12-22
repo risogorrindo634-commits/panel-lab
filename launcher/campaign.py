@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from launcher import checkpoint, core, device_pool, round_jobs, round_service as service, training_scope
+from launcher import checkpoint, core, device_pool, policy, round_jobs, round_service as service, training_scope
 from rsi import continuous, first_round, notes, study
 from rsi.schema import file_hash, canonical, decode, digest, fields, identifier, number, plain, read, require, save
 
@@ -301,7 +301,7 @@ def _publish_round(ctx, book):
         del book["registration"]
 
 
-def claim(ctx, book):
+def claim(ctx, book, *, reverse=False):
     """训练名额先扣，卡时按超时上界预留。失败、中断或失联均不退还未核销额度。"""
     b, pending = ctx.budget, book["pending"]
     if any(r["deadline"] < time.time() for r in pending.values()):
@@ -338,6 +338,9 @@ def claim(ctx, book):
             or any(r["worker"] == ctx.worker for r in pending.values())):
         return None
     # 预测只依赖本模型的成功结算。旧审批仍遵循原来的整批屏障。
+    # 只重排候选副本，冻结图、依赖和预留约束不变。
+    if reverse:
+        waiting.reverse()
     for job in waiting:
         if backend:
             if job["backend"] != backend or (job["model"] and job["model"] not in book["done"]):
@@ -420,6 +423,7 @@ def _status(book):
 
 
 def _drive(ctx):
+    delay = policy.loops()["legacy_idle"]
     try:
         service._check_site(ctx)
     except (Exception, SystemExit) as exc:
@@ -432,7 +436,7 @@ def _drive(ctx):
             if book["stop"]:
                 return _status(book)
         if not reservation:
-            time.sleep(2)
+            time.sleep(delay)
             continue
         try:
             job = reservation["job"]

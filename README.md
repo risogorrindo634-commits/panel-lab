@@ -28,7 +28,7 @@ python3 -m tools.check --full
 | --- | --- | --- |
 | [`contracts/`](./contracts/) | M0 | 契约集 1.9（00–05）及独立参考（06、07），运行时只读；各版本的变更记录在其 README |
 | [`tools/`](./tools/) | M0 | `doctor` 环境自检：依赖白名单、只读挂载、可写白名单、不写死路径、昇腾算子逐项 |
-| [`panel_io/`](./panel_io/) | M1 | meta 解析、面板读写、01 §10 的全部校验项、合成面板生成器、三套互不相同的哈希 |
+| [`panel_io/`](./panel_io/) | M1 | meta 解析、面板读写、01 §10 的全部校验项、三套互不相同的哈希 |
 | [`evaluator/`](./evaluator/) | M2 | AUC/AP/阈值/Top-k lift、配对 bootstrap、判定三前提（含读取记录的签名核对）、σ₀ 与 T、五种结局 |
 | [`ledger/`](./ledger/) | M3 | `UsageLedger`：所有面板读取都经过它，`data_usage`（03 §1）用于与启动器签名记录对账 |
 | [`adapters/`](./adapters/) | M5、M7 | Yambda 与 VK 周表、单任务面板、训练与推理视图 |
@@ -36,6 +36,9 @@ python3 -m tools.check --full
 | [`rsi/`](./rsi/) | M9 启动 | 受监督的合成闭环、正式预检、双期评测、谱系预算、回执与草稿核验 |
 | [`model/`](./model/) | M4 | 配置与 recipe、批转张量、按位置归一化、`PARAM_GROUPS` 按组继承、训练循环 |
 | `train.py` / `predict.py` | M3 | 03 §1 的两个入口；`train_report.json` 与 `predict_report.json` |
-| [`launcher/`](launcher/) | 执行 | [队列配置](launcher/queue.json)控制顺序和退避。受保护内核隔离输入、验签、登记和计费。 |
+| [`launcher/`](launcher/) | 执行 | 核验授权、依赖与租约，隔离输入，签名派发、登记和计费 |
+| [`scheduler/`](scheduler/) | M9 | [工作机顺序、任务顺序和忙卡退避](scheduler/queue.json) |
+| [`orchestration/`](orchestration/) | M9 | [轮询与续期](orchestration/loops.json)、[公开研究队列和进度交接](orchestration/research_queue.py) |
+| [`data_tools/`](data_tools/) | 开发 | [合成面板生成器](data_tools/synth.py)，保留原 `panel-io synth` 命令 |
 | [`recipes/`](./recipes/) | M3 | 超参数和训练流程（只有 JSON，白名单里没有 yaml）；`auto/` 留给 M9 |
 | [tests/](tests/) | 验收 | 契约样例、反例和端到端检查 |

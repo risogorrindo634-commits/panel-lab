@@ -18,7 +18,7 @@ from model.columns import ColumnPlan
 from model.config import parse_recipe
 from model.loop import fit_normalizer, iter_tensor_batches, seed_everything
 from model.net import PanelNet
-from panel_io.synth import SynthConfig, make_panel
+from data_tools.synth import SynthConfig, make_panel
 from panel_io.views import export_view
 from rsi import pwm_pilot as pilot
 

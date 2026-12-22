@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tools import research_pages as pages
-from tools import research_queue as queue
+from orchestration import research_queue as queue
 from tools import system_monitor as monitor
 
 SOURCE = Path(__file__).resolve().parents[1] / "doc" / "research"

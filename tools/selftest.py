@@ -73,7 +73,7 @@ class _Run:
 
 def _synth_panel(root: Path, *, seed: int = 0, n_users: int = 1200) -> Path:
     """造一个带标签信号的合法合成面板，落到磁盘（01 §4）。"""
-    from panel_io.synth import SynthConfig, make_panel
+    from data_tools.synth import SynthConfig, make_panel
     from panel_io.validate import validate_panel
 
     cfg = SynthConfig(

@@ -14,7 +14,12 @@ from tools import merge_scope
     ("recipes/smoke.json", "ordinary"),
     ("tests/test_vk.py", "ordinary"),
     ("README.md", "ordinary"),
-    ("launcher/queue.json", "ordinary"),
+    ("scheduler/queue.json", "ordinary"),
+    ("orchestration/loops.json", "ordinary"),
+    ("orchestration/research_queue.py", "ordinary"),
+    ("data_tools/synth.py", "ordinary"),
+    ("launcher/queue.json", "protected"),
+    ("launcher/policy.py", "protected"),
     ("launcher/dispatch.py", "protected"),
     ("launcher/core.py", "protected"),
     ("evaluator/cli.py", "protected"),
@@ -77,9 +82,10 @@ def repo(tmp_path, monkeypatch):
     (tmp_path / "adapters").mkdir()
     (tmp_path / "adapters/说明.md").write_text("旧说明")
     (tmp_path / "launcher").mkdir()
+    (tmp_path / "scheduler").mkdir()
     (tmp_path / "launcher" / "core.py").write_text("x = 1\n" * 20)
     (tmp_path / "PROTECTED_VERSION").write_text("2\n")
-    (tmp_path / "launcher/queue.json").write_text('{"order":"listed","backoff":30}')
+    (tmp_path / "scheduler/queue.json").write_text('{"order":"listed","backoff":30}')
     git("add", "-A")
     git("commit", "-qm", "base")
     return git
@@ -144,7 +150,7 @@ def test_versions_read_from_merge_base_and_head(repo, tmp_path):
     ("", True), ("adapters/说明.md", True), ("logic", False), ("mode", False), ("tests/test.py", True),
     ("model/new.py", True), ("rsi/order.py", True), ("doc/readme.md", True), ("recipes/arm.json", True),
     ("tools/publish.py", False), ("launcher/new.py", False), ("launcher/中文.py", False),
-    ("launcher/queue.json", True), ("AGENTS.md", False),
+    ("scheduler/queue.json", True), ("AGENTS.md", False),
 ])
 def test_equivalence_reviews_all_protected_changes(repo, tmp_path, extra, expected):
     path = tmp_path / "launcher/core.py"
@@ -155,7 +161,7 @@ def test_equivalence_reviews_all_protected_changes(repo, tmp_path, extra, expect
     elif extra and extra != "mode":
         other = tmp_path / extra
         other.parent.mkdir(exist_ok=True)
-        other.write_text('{"order":"reverse","backoff":5}' if extra == "launcher/queue.json" else "x=1\n")
+        other.write_text('{"order":"reverse","backoff":5}' if extra == "scheduler/queue.json" else "x=1\n")
     repo("add", "-A")
     if extra == "mode":
         repo("update-index", "--chmod=+x", "launcher/core.py")
@@ -166,7 +172,7 @@ def test_equivalence_reviews_all_protected_changes(repo, tmp_path, extra, expect
 
 
 def test_queue_only_regular_file(repo, tmp_path):
-    path = tmp_path / "launcher/queue.json"
+    path = tmp_path / "scheduler/queue.json"
     path.write_text('{"order":"reverse","backoff":5}')
     repo("commit", "-qam", "queue")
     result = merge_scope.review("HEAD~1", "HEAD")

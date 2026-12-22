@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import secrets
 
-from panel_io.synth import SynthConfig, make_panel
+from data_tools.synth import SynthConfig, make_panel
 from panel_io.views import export_view
 
 

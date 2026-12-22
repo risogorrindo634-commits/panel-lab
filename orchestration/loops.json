@@ -1,0 +1,8 @@
+{
+  "coordinator": 1,
+  "await_campaign": 1,
+  "await_dependency": 1,
+  "await_grant": 1,
+  "renew_after": 45,
+  "legacy_idle": 2
+}

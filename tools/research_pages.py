@@ -391,7 +391,7 @@ def build(source: Path, study: Path, progress: Path, out: Path, check: bool = Fa
     # 04 §4。不输出现场范围。分组标识与配方指纹均从已复核的提案取得。
     groups = encode(window_health.checked(source, definitions) if system else {}).rstrip()
     require(b"<" not in groups and b"&" not in groups, "窗口评测含非公开字段")
-    from tools import research_queue
+    from orchestration import research_queue
     work = encode(research_queue.catalog(source, definitions)).rstrip()
     require(b"<" not in work and b"&" not in work, "研究计划含非公开字段")
     resources = (b"const systemCatalog=" + encode(definitions).rstrip() + b";",

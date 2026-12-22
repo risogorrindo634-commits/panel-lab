@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 
 from launcher import core
 from model.config import recipe_payload
-from panel_io.synth import SynthConfig, make_panel
+from data_tools.synth import SynthConfig, make_panel
 from panel_io.views import export_view
 from rsi.schema import save
 from tools.algorithms import preview

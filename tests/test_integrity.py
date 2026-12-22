@@ -581,8 +581,14 @@ def test_cann_rejects_matching_placeholders(monkeypatch, invalid):
 
 def test_queue_boundary(repo):
     """00§5.1：普通策略只允许固定的数据文件，不能借同名模块加载代码。"""
-    _write(repo/"launcher/queue.json", '{"order":"listed","backoff":30}')
+    _write(repo/"scheduler/queue.json", '{"order":"listed","backoff":30}')
     assert check(repo).status == "verified"
+    _write(repo/"orchestration/loops.json", "{}")
+    assert check(repo).status == "verified"
+    _write(repo/"launcher/queue.json", "{}")
+    with pytest.raises(IntegrityError, match="未登记"):
+        check(repo)
+    (repo/"launcher/queue.json").unlink()
     _write(repo/"launcher/queue.py", "x=1")
     with pytest.raises(IntegrityError, match="未登记"):
         check(repo)

@@ -200,13 +200,64 @@ def test_disable_after_grant(pool):
     assert not a.logs
 
 
-@pytest.mark.parametrize("body", ['{"order":"listed","backoff":0}', '{"order":"listed","backoff":true}',
-                                  '{"order":"shell","backoff":2}', '{"order":"listed","backoff":3,"cards":8}'])
+@pytest.mark.parametrize("body", [
+    '{"workers":"listed","jobs":"listed","busy":[0]}',
+    '{"workers":"listed","jobs":"listed","busy":[true]}',
+    '{"workers":"listed","jobs":"listed","busy":[31]}',
+    '{"workers":"listed","jobs":"listed","busy":[]}',
+    '{"workers":"shell","jobs":"listed","busy":[2]}',
+    '{"workers":"listed","jobs":"shell","busy":[2]}',
+    '{"workers":"listed","jobs":"listed","busy":[3],"cards":8}',
+    '{"workers":"listed","jobs":"listed","busy":[1],"busy":[2]}',
+])
 def test_queue_limit(tmp_path, monkeypatch, body):
-    monkeypatch.setattr(d, "__file__", str(tmp_path/"dispatch.py"))
-    path = tmp_path/"queue.json"
-    path.write_text('{"order":"reverse","backoff":5}')
-    assert d._queue()["order"] == "reverse"
+    monkeypatch.setattr(d.policy, "__file__", str(tmp_path/"launcher/policy.py"))
+    path = tmp_path/"scheduler/queue.json"
+    path.parent.mkdir()
+    path.write_text('{"workers":"reverse","jobs":"listed","busy":[1,5]}')
+    assert d.policy.queue()["workers"] == "reverse"
     path.write_text(body)
     with pytest.raises(schema.Blocked):
-        d._queue()
+        d.policy.queue()
+
+
+@pytest.mark.parametrize("change", [dict(renew_after=60), dict(coordinator=True),
+                                    dict(await_grant=0), dict(legacy_idle=11), dict(execute=True)])
+def test_orchestration_limits(tmp_path, monkeypatch, change):
+    data = d.policy.loops()
+    monkeypatch.setattr(d.policy, "__file__", str(tmp_path/"launcher/policy.py"))
+    path = tmp_path/"orchestration/loops.json"
+    path.parent.mkdir()
+    path.write_bytes(schema.canonical({**data, **change}))
+    with pytest.raises(schema.Blocked):
+        d.policy.loops()
+
+
+def test_policy_cannot_follow_links(tmp_path, monkeypatch):
+    data = d.policy.queue()
+    monkeypatch.setattr(d.policy, "__file__", str(tmp_path/"launcher/policy.py"))
+    path = tmp_path/"scheduler/queue.json"
+    path.parent.mkdir()
+    target = tmp_path/"elsewhere"
+    target.write_bytes(schema.canonical(data))
+    path.symlink_to(target)
+    with pytest.raises(schema.Blocked):
+        d.policy.queue()
+
+
+def test_reverse_only_changes_priority(pool, monkeypatch):
+    cpu, a, b = pool
+    monkeypatch.setattr(d.policy, "queue", lambda: dict(workers="reverse", jobs="reverse", busy=[1]))
+    with c.ledger(cpu, single=True) as (book, commit):
+        # 与 _grant 相同，将合成调参图放到两张卡上竞争唯一名额。
+        book["graph"]["jobs"] = [dict(j, backend="npu") for j in book["graph"]["jobs"]]
+        graph = schema.digest(book["graph"])
+        jobs = [j for j in book["graph"]["jobs"] if j["backend"] == "npu" and not j["model"]]
+        for node in (a, b):
+            node.ticket = d._ready(node)
+        d._tick(cpu, book, commit)
+        assert not d._message(a, "grant-"+a.ticket)
+        grant = d._message(b, "grant-"+b.ticket)
+        assert grant["reservation"]["job"] == jobs[-1]
+        assert book["trials"] == len(book["pending"]) == 1
+        assert schema.digest(book["graph"]) == graph

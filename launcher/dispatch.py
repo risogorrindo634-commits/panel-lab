@@ -1,12 +1,10 @@
 """03§4.2：常设预算由一台调度主机记账。工作进程只交换签名的就绪、派发和结算记录。"""
 
 from copy import copy
-import json
-from pathlib import Path
 import os
 import time
 
-from launcher import campaign, checkpoint, core, device_pool, round_jobs, round_service as service
+from launcher import campaign, checkpoint, core, device_pool, policy, round_jobs, round_service as service
 from launcher.mandate import current, read_state
 from rsi.schema import digest, read, require, save
 
@@ -136,17 +134,6 @@ def _close(ctx):
         return dict(state="closed", receipt=name, training_authorized=False)
 
 
-def _queue():
-    """00§5.1：编排只提供有限枚举和等待秒数，绝不导入普通代码或接受任务、路径及额度。"""
-    path = Path(__file__).with_name("queue.json")
-    require(not path.is_symlink() and path.stat().st_size <= 512, "03§4：编排文件异常")
-    data = json.loads(path.read_bytes())
-    require(isinstance(data, dict) and set(data) == {"order", "backoff"}
-            and data["order"] in ("listed", "reverse")
-            and type(data["backoff"]) is int and 1 <= data["backoff"] <= 30, "03§4：编排参数越界")
-    return data
-
-
 def _tick(ctx, book, commit):
     _collect(ctx, book)
     if not book["stop"]:
@@ -161,7 +148,8 @@ def _tick(ctx, book, commit):
             del book["evaluating"]
             commit()
             return
-        workers = ctx.workers if _queue()["order"] == "listed" else reversed(ctx.workers)
+        queue = policy.queue()
+        workers = ctx.workers if queue["workers"] == "listed" else reversed(ctx.workers)
         for worker in workers:
             offer = _message(ctx, "ready-" + digest(worker))
             if not offer or offer["ticket"] in book.get("used", {}) or offer["until"] <= time.time():
@@ -170,7 +158,7 @@ def _tick(ctx, book, commit):
             node = copy(ctx)
             node.worker, node.ticket = worker, offer["ticket"]
             node.backend = "cpu" if worker["slot"] == "cpu" else "npu"
-            campaign.claim(node, book)
+            campaign.claim(node, book, reverse=queue["jobs"] == "reverse")
             if book["stop"]:
                 break
     commit()
@@ -182,6 +170,8 @@ def _tick(ctx, book, commit):
 
 
 def _schedule(ctx):
+    delay = policy.loops()["coordinator"]
+    policy.queue()
     with campaign.ledger(ctx, single=True) as (book, commit):
         require("evaluating" not in book, "03§4：评测中断，须独立核账")
         commit()
@@ -200,7 +190,7 @@ def _schedule(ctx):
                 if incident is not None:
                     status["closing"] = incident
                 return status
-            time.sleep(1)
+            time.sleep(delay)
 
 
 def _available(ctx):
@@ -245,6 +235,8 @@ def run(ctx, args):
         require(args.schedule, "03§4.2：结转仅供调度端")
         return _close(ctx)
     if args.preflight:
+        policy.queue()
+        policy.loops()
         if not _available(ctx):
             return dict(state="blocked", code="RESOURCE_LIMIT_EXCEEDED", training_authorized=False)
         service._check_site(ctx)
@@ -252,16 +244,17 @@ def run(ctx, args):
     if args.schedule:
         service._check_site(ctx)
         return _schedule(ctx)
-    backoff = _queue()["backoff"]
+    loops = policy.loops()
+    backoff = policy.queue()["busy"]
     ticket = None
     checked = False
-    retry = 1
+    retry = 0
     last = None
     while True:
         service._alive(ctx)
         path = ctx.paths["state"] / "campaign.json"
         if not path.exists():
-            time.sleep(1)
+            time.sleep(loops["await_campaign"])
             continue
         stamp = path.stat()
         revision = (stamp.st_ino, stamp.st_mtime_ns)
@@ -274,17 +267,17 @@ def run(ctx, args):
             current(ctx.pin, ctx.permit["authorization_sha256"])
             if not any(j["backend"] == ctx.backend and j["fingerprint"] not in book["done"]
                        and (not j["model"] or j["model"] in book["done"]) for j in book["graph"]["jobs"]):
-                time.sleep(1)
+                time.sleep(loops["await_dependency"])
                 continue
             if not _available(ctx):
-                time.sleep(retry)
-                retry = min(backoff, 2*retry)
+                time.sleep(backoff[retry])
+                retry = min(len(backoff) - 1, retry + 1)
                 continue
             if not checked:
                 service._check_site(ctx)
                 checked = True
-            ticket, retry = _ready(ctx), 1
-            refresh = time.monotonic()+45
+            ticket, retry = _ready(ctx), 0
+            refresh = time.monotonic() + loops["renew_after"]
         if ticket:
             grant = _message(ctx, "grant-" + ticket)
             if grant:
@@ -294,5 +287,5 @@ def run(ctx, args):
             if time.monotonic() >= refresh:
                 # 只能更新同一张就绪通知，避免错过已经在途的派发。
                 _renew(ctx, ticket)
-                refresh = time.monotonic()+45
-        time.sleep(1)
+                refresh = time.monotonic() + loops["renew_after"]
+        time.sleep(loops["await_grant"])
