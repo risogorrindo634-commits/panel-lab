@@ -77,13 +77,19 @@ def test_unsupported_scope_and_unregistered_algorithm(tmp_path):
         research_plan.check_capabilities([["drop_50", dict(STUDY["recipe"], algorithm=dict(name="fake",version=1))]])
 
 
-def test_signed_research_graph(tmp_path, monkeypatch):
-    """只模拟安装和设备。按独立端的十八个请求实跑，核验每条访问记录、末轮和配对。"""
+@pytest.mark.parametrize("fanout", [False, True])
+def test_signed_research_graph(tmp_path, monkeypatch, fanout):
+    """只模拟安装和设备。独立端逐请求实跑，核验访问记录、末轮和配对。"""
     from types import SimpleNamespace
     from launcher import core
     from rsi import experience, transfer_flow
     ctx, _ = prepare(tmp_path)
-    frozen = research.compile_plan(ROOT, STUDY)["frozen"]
+    study = deepcopy(STUDY)
+    if fanout:
+        study["data"]["tasks"] = ["drop_75"]
+        study.update(factor="finetune.lr", ablation={"finetune":{"lr":.0003}})
+        study = research.register(study, [{"task":"drop_75", "finetune":{"strategy":"linear","freeze_epochs":2}}])
+    frozen = research.compile_plan(ROOT, study)["frozen"]
     monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
     plan = transfer_jobs.proposal(ROOT, ctx.training_scope)
     ctx.tune = transfer_jobs.build(ROOT, "paired", device_pool.job_hours(plan,7200), ctx.paths["views"],
@@ -94,7 +100,7 @@ def test_signed_research_graph(tmp_path, monkeypatch):
     ctx.budget.update(goal_sha256=schema.digest(plan["goal"]), classes_sha256=schema.digest(plan["classes"]))
     monkeypatch.setattr(core.integrity, "require", lambda *a, **kw: SimpleNamespace(
         status="verified", env=SimpleNamespace(env_id="synthetic-test")))
-    logs = {}
+    logs, rows = {}, []
     for job in ctx.tune["jobs"]:
         req = transfer_jobs.request(ctx,job)
         req.extra_args = ["--quiet"]
@@ -103,11 +109,32 @@ def test_signed_research_graph(tmp_path, monkeypatch):
         ctx.record["env_id"] = log["env_id"]
         parent = req.init or req.model
         source = schema.file_hash(parent/"access_log.json") if parent else None
+        random_init = req.role == "train" and ctx.pair[job["arm"]]["finetune"]["initialization"] == "random"
         transfer_flow._verify(req.out, log, dict(task=req.task, role=req.role, seed=req.seed, source_sha256=source,
-                             random_init=job["arm"].startswith("random-")), req.recipe, logs.get(job["model"]))
+                             random_init=random_init), req.recipe, logs.get(job["model"]))
         logs[job["fingerprint"]] = log
+        row = dict(job=job["fingerprint"], arm=job["arm"], task=req.task, role=req.role, parent=job["model"],
+                   hours=.01, receipt=schema.digest(log))
+        rows.append(row)
         if req.role == "train":
             result = research_plan.measurements(ctx,job,log,plan)
             assert result["parameters"] > 0 and result["peak_bytes"] is None
-            assert bool(result["behavior"]) == (req.init is None and not job["arm"].startswith("random-"))
-    assert len(logs) == 18
+            assert bool(result["behavior"]) == (req.init is None and not random_init)
+            row.update(result)
+            # 仅模拟独立硬件计量，CPU 结果本身没有可用显存证据。
+            row.update(peak_bytes=1024, device="synthetic")
+    assert len(logs) == (12 if fanout else 18)
+    goal = plan["goal"]
+    provenance = dict(source=frozen["source"],env="synthetic",inputs=goal["inputs_sha256"],
+                      evidence=goal["evidence_sha256"],registration=schema.digest(research.registration(study)))
+    packet = dict(graph=ctx.tune["graph_sha256"],study_sha256=goal["study_sha256"], rows=rows, provenance=provenance,
+                  queries=0, promoted=False,registrable=False,trials=len(rows)//2,predictions=len(rows)//2,
+                  card_hours=len(rows)*.01)
+    summary = dict(graph=packet["graph"],proposal=plan,feedback=schema.digest(packet),own_trials=len(rows)//2,
+                   own_hours=packet["card_hours"])
+    result = experience.analyze(dict(packet=packet,summary=summary,budget_id="synthetic",promoted=False))
+    assert result["tier"]["promoted"] is False
+    if fanout:
+        assert sum(r["steps"] > 0 for r in rows if r["role"] == "train") == 1
+        assert result["findings"][0]["factor"] == "finetune.lr"
+        assert len({r["parent"] for r in rows if r["role"]=="train" and r["parent"]}) == 1

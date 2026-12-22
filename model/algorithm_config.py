@@ -201,7 +201,7 @@ def native(payload, path, tasks):
     if spec.validate:
         spec.validate(model, pre, ft)
     layout = model.layout(enabled)
-    staged = layout.get("pwm_backbone") in ("next_full", "next_sft_random")
+    staged = spec.staged(layout)
     if spec.checkpoint_family and ft.initialization == "upstream":
         raise ConfigError("01 §9：NEXT 禁止外部继承")
     if ft.body_lr_scale != 1 and ft.freeze_epochs == ft.epochs:
@@ -246,7 +246,7 @@ def legacy(model: ModelConfig, cfg: TrainConfig):
 
     nxt = model.pwm_backbone != "standard"
     spec = registry().get(dict(name="next" if nxt else "baseline", version=1))
-    staged = model.pwm_backbone in ("next_full", "next_sft_random")
+    staged = spec.staged(model.to_json())
     pre = Pretrain(epochs=cfg.pretrain_epochs, batch_size=cfg.batch_size, lr=cfg.pretrain_lr,
                    weight_decay=cfg.weight_decay) if cfg.pretrain_epochs else None
     ft = Finetune(epochs=cfg.epochs, batch_size=cfg.batch_size, lr=cfg.lr, weight_decay=cfg.weight_decay,

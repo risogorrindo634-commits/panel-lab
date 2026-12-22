@@ -1,6 +1,6 @@
 # 开发一个可复用的算法
 
-新增自监督目标先看[算法开发模板与科研操作指南](research.md)。对照 [multiscale 模块](../../model/multiscale.py)、[独立张量算子](../../model/multiscale_core.py)和[完整计划](multiscale-study.json)逐项实现。
+同一快照的多种微调、匹配随机对照和规模配对见 [v2 研究计划](research.md#v2-多路微调与预登记)。新增自监督目标先看[算法开发模板与科研操作指南](research.md)。对照 [multiscale 模块](../../model/multiscale.py)、[独立张量算子](../../model/multiscale_core.py)和[完整计划](multiscale-study.json)逐项实现。
 
 NEXT 是仓库已有的[用户状态演化模型（PWM）的一条研究路线](../pwm/next_transfer.md)。例如，给模型看 12 周历史，让它用前几周猜历史里随后一两周的特征，再用训练标签学习判断接下来四周活动量会不会减半。预训练只用观察窗内已可见的数据。也可以跳过预训练，直接做监督对照。这里用它检验两阶段训练能否拆开复用，其他算法不需要依赖它。
 

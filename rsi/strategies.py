@@ -5,7 +5,7 @@ from math import log, sqrt, prod
 from random import Random
 from statistics import fmean
 
-from rsi import memory, native, overlay, priors
+from rsi import guard, memory, native, overlay, priors, research
 from rsi.schema import Blocked, digest, number, require
 
 
@@ -39,12 +39,54 @@ def mutation(rows, rng):
 STRATEGIES = dict(grid=grid, random=random_order, local=local, adaptive=adaptive, mutation=mutation)
 
 
-def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None):
+def comparable(code, doc, history, reference=None):
+    """同一实现、输入与环境才可计票。多组来件没有指定参照时不替研究者混用。"""
+    source = guard.code_digest(code)
+    eligible = [r for r in history if r.get("provenance") and r["provenance"]["source"] == source
+                and r["study"]["data"] == doc["data"]
+                and r["study"]["recipe"]["algorithm"] == doc["recipe"]["algorithm"]]
+    if reference:
+        matching = [r["provenance"] for r in eligible if r["evidence"] == reference]
+        require(len(matching) == 1, "04 §4：工作对照不属于本版同范围历史")
+        eligible = [r for r in eligible if r["provenance"] == matching[0]]
+    if len({digest(r["provenance"]) for r in eligible}) > 1:
+        return []
+    return eligible
+
+
+def compatible_axes(code, doc, effective, factor):
+    """组合改变基点时缩小不兼容的轴，保留实际对照。完整图随后还需重新编译。"""
+    search = {}
+    source = guard.code_digest(code)
+    for key, values in doc["search"].items():
+        section, field = key.split(".")
+        valid = [effective[section][field]]
+        for value in values:
+            if value in valid:
+                continue
+            raw = overlay.merge(effective, {section:{field:value}})
+            try:
+                native.resolve(code, doc["data"]["tasks"][0], [raw], source=source,
+                               periods=doc["data"]["history"])
+            except Blocked as error:
+                if error.code != "SCHEMA_INVALID":
+                    raise
+                continue
+            valid.append(value)
+        if len(valid) > 1:
+            search[key] = valid
+    require(factor in search, "04 §4：组合中已无合法对照")
+    return search
+
+
+def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None, reference=None,
+            rejected=None, priorities=()):
     """同范围内的差异用于排序，跨范围只作检索。候选无论如何产生都由目标版本重解码。"""
     policies = STRATEGIES if policies is None else policies
     require(strategy in policies and number(limit, integer=True, minimum=1) <= 128, "04 §4：搜索策略或数量无效")
     base, axes = doc["recipe"], doc["search"]
     task = doc["data"]["tasks"][0]
+    history = comparable(code, doc, history, reference)
     observed = defaultdict(list)
     variants = defaultdict(list)
     seen = {memory.fingerprint(base)}
@@ -53,14 +95,14 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         old = item["study"]
         require(item["evidence"] not in evidence, "04 §4：回执不能重复计票")
         evidence.add(item["evidence"])
-        if old["data"] != doc["data"] or old["recipe"]["algorithm"] != base["algorithm"]:
+        if item["missing"] or item["unmatched"]:
             continue
         seen.update(memory.fingerprint(x) for x in (old["recipe"], overlay.merge(old["recipe"], old["ablation"])))
-        for row in item["findings"]:
-            if row["factor"] != old["factor"] or row["task"] != task:
-                continue
-            metric = row[doc["feedback"]["metric"]]
-            axis = row["factor"]
+        # 同批接收任务共用上游，保留最弱的逐任务改善，不当成独立重复。
+        comparisons = [r for r in item["findings"] if r["attributable"] and r["factor"] == old["factor"]]
+        if comparisons:
+            metric = min((r[doc["feedback"]["metric"]] for r in comparisons), key=lambda m:m["mean"])
+            axis = old["factor"]
             section, field = axis.split(".")
             sample = (metric["mean"], metric["spread"], item["hours"], item["evidence"])
             observed[axis].append(sample)
@@ -95,10 +137,12 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                 bonus = .005*sqrt(log(2+len(history))/(1+n))
                 focus = {"model":"native_model", "pretrain":"native_history", "finetune":"native_fit"}
                 prior = priors.profile(focus[factor.split(".")[0]])
-                score = gain-risk+bonus/sqrt(1+hours)
+                # 未决复核只调整同等探索次数的次序，不改写已观测的改善。
+                review = any(k in priorities for k in keys)
+                score = gain-risk+bonus*(1.5 if review else 1)/sqrt(1+hours)
                 rows.append(dict(recipe=raw, changes=list(keys), factor=factor, attempts=n,
                                  routine=prior["priority"] == "lower", prior=prior["evidence_sha256"],
-                                 gain=gain, instability=risk, hours=hours,
+                                 review=review, gain=gain, instability=risk, hours=hours,
                                  score=score, exploration=bonus, evidence=[x[3] for x in samples]))
     selected = []
     for row in policies[strategy](rows, Random(seed)):
@@ -107,6 +151,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         except Blocked as exc:
             if exc.code != "SCHEMA_INVALID":
                 raise
+            if rejected is not None:
+                rejected.append(dict(fingerprint=memory.fingerprint(row["recipe"]), reason=str(exc)))
             continue
         key = memory.fingerprint(effective)
         if key in seen:
@@ -115,21 +161,26 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         factor = row["factor"]
         section, field = factor.split(".")
         ablation = {section: {field: base[section][field]}}
-        control = overlay.merge(effective, ablation)
         try:
-            resolved, = native.resolve(code, task, [control], periods=doc["data"]["history"])
-        except Blocked:
+            search = compatible_axes(code, doc, effective, factor)
+            a,b = base[section][field], effective[section][field]
+            question = dict(doc["question"],
+                hypothesis=f"其余条件匹配时，{factor} 从 {a} 改为 {b} 可改善 {doc['feedback']['metric']}",
+                counterexample=f"匹配消融后 {doc['feedback']['metric']} 未改善，或复验方向相反")
+            draft = dict(doc, recipe=effective, ablation=ablation, factor=factor, search=search, question=question)
+            study = research.register(draft, doc.get("variants", []))
+            plan = research.compile_plan(code, study)
+        except Blocked as exc:
+            if exc.code != "SCHEMA_INVALID":
+                raise
+            if rejected is not None:
+                rejected.append(dict(fingerprint=key, reason=str(exc)))
             continue
-        overlay.freeze(resolved, effective, [factor])
         seen.add(key)
-        search = {k: [effective[k.split(".")[0]][k.split(".")[1]]] +
-                  [v for v in vs if v != effective[k.split(".")[0]][k.split(".")[1]]] for k,vs in axes.items()}
-        if factor.startswith("finetune."):
-            # 仅换微调条件时沿用原来的机制消融，不能把同一次预训练换名重复计票。
-            ablation, factor = doc["ablation"], doc["factor"]
-        study = dict(doc, recipe=effective, ablation=ablation, factor=factor, search=search)
         selected.append(dict(**row, fingerprint=key, diff=delta["changes"], proposal=study,
-                             needs_hypothesis=True, execution_authorized=False))
+                             study_sha256=plan["frozen"]["study_sha256"],
+                             requested_resources=study["resources"], needs_hypothesis=True,
+                             execution_authorized=False))
         if len(selected) == limit:
             break
     return selected

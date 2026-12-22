@@ -101,8 +101,14 @@ class AlgorithmSpec:
     matched_rate: bool = False
     fixed_finetune: tuple = ()
     search_axes: tuple = ()
+    staged_layouts: tuple = ()
+    signal_keys: Callable | None = None
+
     recipient: str = ""
     validate_history: Callable | None = None
+
+    def staged(self, layout):
+        return layout.get("pwm_backbone") in self.staged_layouts
 
     def check_history(self, settings, periods):
         low, high = self.periods
@@ -137,7 +143,7 @@ class AlgorithmRegistry:
                 raise ConfigError("00 §5.3：共享主干须提供预训练与阶段传递")
             for key in ("factory", "inference_factory", "transform", "fit", "pretrain_step", "finetune_step",
                         "prediction_step", "optimizer", "scheduler", "update", "loss", "totals", "transfer",
-                        "freeze", "panel_parts", "pretrain_report", "validate", "validate_history", "behavior_probe"):
+                        "freeze", "panel_parts", "pretrain_report", "validate", "validate_history", "behavior_probe", "signal_keys"):
                 hook = getattr(spec, key)
                 if hook is not None and not callable(hook):
                     raise ConfigError(f"03 §5：算法组件 {key} 必须是可调用对象")

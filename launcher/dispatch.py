@@ -230,6 +230,11 @@ def _execute(ctx, ticket, grant):
             expires = ctx.lease_end if getattr(ctx, "device_scope", False) else min(ctx.lease_end, ctx.record["expires"])
             ctx.record = dict(ctx.record, expires=expires)
         log = round_jobs.execute(ctx, r["job"], r["seconds"])
+        if ("nodes" in book["proposal"].get("classes", {}) and r["job"]["role"] == "train"
+                and log["exit_code"] == 0):
+            service._signed(ctx, "hardware-"+r["job"]["fingerprint"],
+                            dict(receipt=digest(log), device=getattr(ctx, "npu", None),
+                                 env=ctx.record.get("env_id")), exclusive=True)
         reply = dict(state="finished", reservation=digest(r), log=log)
         service._signed(ctx, "reply-" + ticket, reply, exclusive=True)
 

@@ -224,6 +224,15 @@ class Pipeline:
             info.update(model.component_cost(batch_size))
         return info
 
+    def signals(self, epochs):
+        """04 §4。保留空目标，整轮无有效信号的机制不得获得成败归因。"""
+        required = self.spec.signal_keys(self.settings.pretrain)
+        counts = {key: sum(row["counts"][key] for row in epochs) for key in epochs[0]["counts"]}
+        if not required or not set(required) <= counts.keys():
+            raise TrainError("04 §4：登记的自监督目标缺少有效数")
+        return dict(required=list(required), counts=counts,
+                    missing=[k for k in required if not counts[k]])
+
     def pretrain_description(self):
         cfg = self.settings.pretrain
         if self.spec.pretrain_report:
