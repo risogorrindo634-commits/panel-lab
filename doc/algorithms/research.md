@@ -23,7 +23,7 @@ python3 -m pytest tests/test_research_protocol.py tests/test_research_agent.py t
 
 - `observations` 汇集历史问题、证据和正向局部对照。检查 `recall.reminders` 的范围差异、`counterexamples`、`unresolved` 和 `priors`。旧任务的支持和排除结论只在原条件下解释。
 - `explored`、`unexplored` 描述本次提供的同范围反馈所覆盖的因素。未提供回执时为空历史，不能推断整个项目未试过。
-- `candidates[].proposal` 是待改写的提议。先读 `diff` 和证据，再写新假设、预期方向、反例、终止条件和下一轮判据。沿用的样例问题不能充当新问题的科学解释。保存为新的 JSON 并重新编译。代码和研究计划经采纳后才能由独立端按现有授权核验。
+- `candidates[].proposal` 是待改写的提议。先读 `diff` 和证据，再写新假设、预期方向、反例、终止条件和下一轮判据。自动生成的比较描述不能充当科学解释。保存为新的 JSON 并用 --register 重新登记和编译。代码和研究计划经采纳后才能由独立端按现有授权核验。
 
 ## 如何读一份计划
 
@@ -43,6 +43,41 @@ python3 -m pytest tests/test_research_protocol.py tests/test_research_agent.py t
 `plan/next_transfer.json` 是供采纳的冻结件，绑定交付 Python 实现摘要和研究声明摘要。需要启用时，在同一代码版本的独立分支以此文件更新 `recipes/next_transfer.json`，走原 PR、发布、安装和独立执行流程。变更任何交付实现都须重新生成。研究宿主和受保护端须配套安装。本次保留已安装配方的旧格式和旧摘要计算，不修改在途任务。不能将示例改名后直接放入运行目录。
 
 独立执行端当前只接受已登记 Yambda 5B 首窗、原 1% 训练投影及其 25% 训练内留出。标签只来自 train。推理视图只含对应留出用户特征和名单。预检能描述其他范围，但不会为它们生成执行权限。真实数据和当前站点能力不匹配时停止。
+
+## v2 多路微调与预登记
+
+沿用上面的 `work` 和 `study`。下面第一条生成新的实验草案，第二条按冻结摘要重检。v1 仍可复算。更改假设、窗口、资源或任意配方后需显式重新登记。研究端生成的预算是申请量，不会更改生效的授权或已结算账本。
+
+```bash
+python3 -m rsi.research --code . --plan "$study" --register \
+  --variants doc/algorithms/recipients.json --match parameters --out "$work/v2"
+python3 -m rsi.research --code . --plan "$work/v2/study.json" --out "$work/replay"
+cmp "$work/v2/next_transfer.json" "$work/replay/next_transfer.json"
+python3 -m tools.research_agent --study "$study" --levels doc/algorithms/levels.json \
+  --discover --scale-by updates --limit 4 --out "$work/next"
+```
+
+[额外接收配置](recipients.json) 在 drop_75 上分别训练线性探针和小型适配头，在 drop_days_50 上改变学习率和监督比例。第三项同时改变两个因素，只能解释联合效果。每个接收配置均另配相同监督条件的随机对照，初始化来源由系统指定。禁止更换留出、注入历史辅助或重复登记同一训练。
+
+| 主消融 | 每个任务的基础训练 | 共享范围 |
+| --- | --- | --- |
+| 预训练条件 | 候选、消融、随机 | 两种预训练各自导出一次，随机组共用同一结构和微调条件 |
+| 模型结构 | 两种结构分别预训练及随机初始化 | 每种结构独立导出，消融组也有匹配随机对照 |
+| 微调条件 | 两种微调各有匹配随机对照 | 两种微调使用同一份预训练快照，首任务也能再次接收 |
+| 追加接收配置 | 指定任务增加微调与随机各一次 | 只引用候选组监督更新前的主干 |
+
+每个物理窗口与种子独立展开。`matrix.json` 的 nodes 是逐窗模板，trials 是逐种子训练明细。首任务是导出任务。每个训练还有对应的无标签推理。示例每种子 15 次训练、15 次推理，单次 7200 秒时最坏预留约 60.0083 卡时，草案向上取整为 61 卡时。三个种子为 90 个节点，约 180.025 卡时。留出与标签必须在当前投影的合法范围内。执行端逐项对照冻结输入，当前可用范围仍为已核验的 W11 三个任务及其非空子集。跨窗计划只能在宿主展开，不能据此派发到首窗站点。
+
+`registration` 同时绑定当前级的条件和完整设计。指定 `--levels` 时外部分级表的当前级须与该方案完全相符。示例表对应原始九次训练，增加接收方后不能再沿用。L2/L3 的完整开发回传按实际每路配方、更新、预算、有效目标和匹配要求形成 `tier` 建议。L0/L1 仍由原合成与资源验收提供证据，L4 需要跨范围复验，L5 必须独立评测。建议没有启动或晋级权限。
+
+## 如何使用反馈
+
+- 先检查 `provenance`、`missing`、`unmatched` 和 `tier`。每个种子保留各目标的有效总数。h=1 主动关闭长窗，无须该项信号。启用长窗但整段训练没有有效目标时保留原始差异，方向记为 insufficient。接收任务通过已核验的父链关联上游探针，不把同一预训练当成多次独立重复。
+- `--match parameters`、`--match updates` 或 `--match card_hours` 把同口径配对写入新计划。`--tolerance` 为预登记相对容差，默认零，最大 0.1。匹配要求同任务、种子、时间、环境、实现、输入、训练与留出人群、设备型号。卡时和步数还要同阶段，接收方只计增量，整批成本以签名结算为准。没有工作节点设备证据时不能声称等成本。部分配对缺失时不能报告全图达标。固定训练轮数，不得按已消耗预算提前停训。
+- `--scale-by` 在下一批候选中登记匹配目标，并从历史试跑检索同尺度对照，输出到 pilots。匹配是待核验的研究条件，实际卡时取决于运行环境。预训练时间、微调时间、实测更新数、吞吐与每用户物理槽位分别记录，槽位含被屏蔽的物理期。
+- `--discover` 从当前算法声明发现新的参数邻域，并尝试引入在已有消融中获得双指标支持的局部取值。每个候选重新检验组合兼容性、各任务、随机对照和依赖。候选中的问题仅是草案，须结合反例补充科学解释。不要直接执行。超出当前算法能力的创新按下文新增模块。
+- 通过多个 `--feedback` 指定独立投递目录。研究端只把当前实现、范围、输入与环境相符的证据用于决策。有多个输入版本时用 `--reference` 指定参照回执摘要，否则不混合投票。缺少来源的旧档仅供阅读。同人群下各任务 AUC 和 AP 均稳定优于随机对照的候选，按最弱任务的种子平均表现、成本排序。没有唯一可比组时历史参照标为 historical_only。不同窗口的输入摘要不一致时保留分组，禁止强行合并。
+- `journal.cases` 按任务和机制列出局部支持、反证、争议或证据不足。用 `--journal events.json` 回放开放研究处置。顶层 events 是数组，每项填写 case、previous、action、evidence、explanation。case 与 evidence 取自线索，首条 previous 为 null，此后填前一条 trace 的 sha256。可先记 defect、defer 或 retest。复核 reviewed 必须引用同实现、同设计、同机制且新增种子的另一份证据。研究记录的摘要链用于检查顺序，不能替代独立签名。开放缺陷从本次决策中排除。任何处置都不能把开发结果写成正式定案。
 
 ## 目标和时间边界
 
@@ -135,3 +170,29 @@ sample="$work/test/test_multiscale_experiment0"
 行为探针分别有 658 个一步目标、231 个连续四期均值目标、128 个遮蔽目标。联合目标在这个种子上优于单步消融，同时低于随机初始化。线性探针还改变了监督量和读出，不能据此认定少样本学习有效。下一步应在相同监督子集分别比较随机与预训练的冻结主干，并补等计算预算对照。
 
 **验收边界**。合成面板的签名图测试模拟安装和设备环境，实际执行训练及推理。派发核账测试使用模拟工作节点。未部署新的执行包，未做真实 Yambda 训练、昇腾峰值与同种子验收、跨数据集复验、正式双树评测、锁定确认或生产迁移。
+
+## NEXT 预训练轮数研究
+
+当前 `recipes/next_transfer.json` 是 v2 冻结声明。用首个 12 周观测窗和后 4 周构造的三项标签，在 Yambda 训练用户固定 1% 投影内再留出 25%。只比较末轮，不查测试集。全量单任务周窗、跨期双树和锁定结果另列。
+
+|问题|处理组|对照组|决策|
+|---|---|---|---|
+|延长预训练是否有效|5 轮|2 轮|先看 drop_50 三个配对种子的末轮 ΔAUC，再看平均 ΔAP。另列 drop_75 和 drop_days_50|
+|初始化是否有用|5 轮后微调|相同学习率、随机初始化|报告各任务增益，预训练计算单列|
+|主任务是否对微调学习率敏感|3e-4|1e-4|复用 5 轮权重，另有对应随机初始化。只作诊断，不替换预登记主候选|
+
+全组固定微调 10 轮，首轮冻结核心，关闭历史辅助。按参数量匹配，预训练步数与卡时不等。种子 17、29、43 各有两个导出预训练快照的训练节点，各自对接同一种子的接收任务。每种子合计 11 个训练节点和 11 个独立推理节点，预训练包含在导出节点内。卡时字段为最坏预留，实际消耗只读结算。缺父链、结算不完整或证据不匹配时不作收益判断。
+
+仅当主任务三个种子 5 轮相对 2 轮的 AUC 都提高、平均 AP 不降且证据齐全时，才另行登记 7 轮对 5 轮。搜索空间中的 7 轮不会在本轮派发。否则停止延长，复盘学习率和随机对照。不同种子只平均指标，不平均预测。
+
+在仓库根目录复算交付摘要和节点，输出到仓库外的新目录。实现发生变化时须检查差异并重新冻结，不能把旧输出认作新版结果。
+
+```bash
+work=$(mktemp -d)
+python3 -c 'import json,sys; json.dump(json.load(open("recipes/next_transfer.json"))["study"],sys.stdout)' > "$work/study.json"
+python3 -m rsi.research --code . --plan "$work/study.json" --out "$work/compiled"
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1])) == json.load(open(sys.argv[2]))' recipes/next_transfer.json "$work/compiled/next_transfer.json"
+python3 -m pytest -q tests/test_next_duration.py tests/test_yambda_transfer.py tests/test_research_protocol.py
+```
+
+编译和合成验收都不产生执行授权。旧的三任务单种子回归配方保存在 `tests/fixtures/legacy/recipes/`。

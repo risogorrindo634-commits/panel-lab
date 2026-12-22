@@ -2,17 +2,20 @@
 import argparse
 from pathlib import Path
 
-from rsi import guard, native, overlay
+from rsi import guard, levels, native, overlay
 from rsi.schema import canonical, decode, digest, fields, identifier, number, read, require, save
 
 VERSION = "panel-research-v1"
+V2 = "panel-research-v2"
 STAGES = {"pretrain": [], "finetune": ["pretrain"], "inference": ["finetune"]}
 
 
 def design(doc):
     """不访问模型或数据。单因素消融与随机对照从同一份完整配置派生。"""
-    fields(doc, "schema question data seeds resources stages recipe baseline factor ablation search feedback level")
-    require(doc["schema"] == VERSION and doc["stages"] == STAGES and doc["baseline"] == "random",
+    current = doc.get("schema") == V2
+    fields(doc, "schema question data seeds resources stages recipe baseline factor ablation search feedback level"
+           + (" variants registration matching" if current else ""))
+    require(doc["schema"] in (VERSION, V2) and doc["stages"] == STAGES and doc["baseline"] == "random",
             "03 §5.1：研究版本、阶段依赖或初始化对照错误")
     fields(doc["question"], "hypothesis direction counterexample stop")
     fields(doc["feedback"], "metric follow_up reject")
@@ -41,7 +44,12 @@ def design(doc):
             "04 §4：实验级别或多种子复验不足")
     resources = doc["resources"]
     fields(resources, "seconds trials card_hours cards")
-    n = 3*len(tasks)*len(seeds)*len(anchors)
+    n = trial_count(doc)
+    if current:
+        if doc["matching"] is not None:
+            fields(doc["matching"], "axis tolerance")
+            levels.match([],doc["matching"]["axis"],doc["matching"]["tolerance"])
+        require(digest(doc["registration"]) == digest(registration(doc)), "04 §4：登记后研究条件或配方变化")
     seconds = number(resources["seconds"], minimum=1, integer=True)
     require(seconds <= 7200 and number(resources["trials"], integer=True) == n
             and number(resources["cards"], integer=True) == 1
@@ -60,7 +68,9 @@ def design(doc):
     factor = doc["factor"]
     other = overlay.merge(base, doc["ablation"])
     overlay.freeze(base, other, [factor])
-    require(factor.startswith(("model.", "pretrain.")) and factor != "pretrain.enabled"
+    prefixes = ("model.", "pretrain.", "finetune.") if current else ("model.", "pretrain.")
+    require(factor.startswith(prefixes) and factor not in ("pretrain.enabled", "finetune.initialization",
+            "finetune.val_fraction", "finetune.history_aux")
             and type(doc["search"]) is dict and factor in doc["search"], "04 §4：缺少匹配消融轴")
     for key, values in doc["search"].items():
         require(key.count(".") == 1 and key.split(".")[0] in ("model", "pretrain", "finetune")
@@ -70,22 +80,85 @@ def design(doc):
         require(field in base[section] and digest(base[section][field]) == digest(values[0])
                 and (key != factor or digest(other[section][field]) in set(map(digest, values))),
                 "04 §4：基线或消融未在空间登记")
-    random = dict(base, pretrain={"enabled": False}, finetune=dict(ft, initialization="random"))
+    return expand(doc, base, other)
+
+
+def trial_count(doc):
+    variants = doc.get("variants", [])
+    require(type(variants) is list, "04 §4：接收配置须逐项登记")
+    groups = 3 + int(doc["schema"] == V2 and doc["factor"].startswith(("model.", "finetune.")))
+    return (groups*len(doc["data"]["tasks"])+2*len(variants))*len(doc["seeds"])*len(doc["data"]["anchors"])
+
+
+def registration(doc):
+    """绑定分级、全部条件和独立节点预算。只描述研究意图，不能授予执行权限。"""
+    data = doc["data"]
+    row = dict(level=doc["level"], scope=levels.LEVELS[doc["level"]][0], dataset=[data["dataset"]],
+               tasks=data["tasks"], anchors=data["anchors"], seeds=doc["seeds"],
+               epochs=doc["recipe"]["finetune"]["epochs"], seconds=doc["resources"]["seconds"],
+               trials=doc["resources"]["trials"], stop=doc["question"]["stop"])
+    return dict(plan=row, sha256=digest(row), design=digest({k:v for k,v in doc.items() if k != "registration"}))
+
+
+def register(doc, variants=()):
+    """派生待预检的 v2 研究草案。重新列出所需预算，不修改原件、审批或已登记图。"""
+    from copy import deepcopy
+    from math import ceil
+    draft = deepcopy(dict(doc, schema=V2, variants=list(variants),matching=doc.get("matching")))
+    count = trial_count(draft)
+    limits = draft["resources"]
+    limits.update(trials=count, card_hours=ceil(2*count*(limits["seconds"]+1)/3600))
+    draft["registration"] = registration(draft)
+    design(draft)
+    return draft
+
+
+def expand(doc, base, other):
+    """同窗同种子按模型和预训练配置复用主干。微调变化不触发第二次预训练。"""
+    tasks, anchors = doc["data"]["tasks"], doc["data"]["anchors"]
     pair, nodes = {}, {}
-    for arm, raw in (("candidate", base), ("ablation", other), ("random", random)):
-        for i, task in enumerate(tasks):
-            name = arm + "-" + task
+    for anchor in anchors:
+        sources, seen = {}, set()
+
+        def add(arm, task, raw, random=False):
+            name = arm+"-"+task + (f"-w{anchor}" if len(anchors) > 1 else "")
+            ft = raw["finetune"]
+            require(ft["val_fraction"] == .25 and ft["history_aux"] == 0
+                    and ft["initialization"] == "pretrained", "01 §8：接收方不可更换留出、监督或初始化")
+            key = digest([raw["model"], raw["pretrain"]])
+            identity = digest([task, raw["model"], None if random else key, ft])
+            require(identity not in seen and name not in nodes, "03 §4：同任务重复训练或重名")
+            seen.add(identity)
             parent = None
-            if arm == "random":
-                recipe = raw
-            elif not i:
+            if random:
+                recipe = dict(raw, pretrain={"enabled":False}, finetune=dict(ft, initialization="random"))
+            elif key not in sources:
+                sources[key] = name
                 recipe = dict(raw, checkpoint=dict(export=True, source_task="", recipient="", source_sha256=""))
             else:
-                parent = arm + "-" + tasks[0]
-                recipe = dict(raw, pretrain={"enabled": False}, finetune=dict(ft, initialization="checkpoint"),
-                              checkpoint=dict(export=False, source_task=tasks[0], recipient=task))
+                parent = sources[key]
+                recipe = dict(raw, pretrain={"enabled":False}, finetune=dict(ft, initialization="checkpoint"),
+                              checkpoint=dict(export=False, source_task=nodes[parent]["task"], recipient=task))
             pair[name] = recipe
             nodes[name] = dict(task=task, arm=arm, parent=parent)
+            if len(anchors) > 1 or doc["schema"] == V2:
+                nodes[name]["anchor"] = anchor
+
+        for arm, raw in (("candidate",base),("ablation",other),("random",base)):
+            for task in tasks:
+                add(arm, task, raw, arm == "random")
+        if doc["schema"] == V2 and doc["factor"].startswith(("model.", "finetune.")):
+            for task in tasks:
+                add("untrained", task, other, True)
+        for i, row in enumerate(doc.get("variants", [])):
+            fields(row, "task finetune")
+            task = row["task"]
+            require(task in tasks and isinstance(row["finetune"],dict) and row["finetune"]
+                    and set(row["finetune"]) <= base["finetune"].keys(), "04 §4：接收任务或微调参数未登记")
+            raw = overlay.merge(base, {"finetune":row["finetune"]})
+            add(f"variant{i}", task, raw)
+            add(f"random{i}", task, raw, True)
+    require(len(pair)*len(doc["seeds"]) == doc["resources"]["trials"], "03 §4：预算与实际训练图不符")
     return pair, nodes
 
 
@@ -104,15 +177,25 @@ def compile_plan(code, doc):
                if entry["name"] == identity["name"] and entry["version"] == identity["version"]]
     require(len(entries) == 1 and set(doc["search"]) <= set(entries[0]["constraints"].get("search_axes", ())),
             "03 §5.1：算法或搜索因素未经目标版本声明")
+    constraints = entries[0]["constraints"]
+    require("checkpoint" in constraints and entries[0]["inputs"] == "numeric"
+            and constraints["checkpoint"]["recipient_algorithm"] == identity["name"],
+            "03 §5：目标算法不具备同窗训练及接收能力")
     for task in doc["data"]["tasks"]:
         arms = [placeholder(pair[k]) for k, v in nodes.items() if v["task"] == task]
         require(canonical(native.resolve(code, task, arms, source=source, periods=doc['data']['history'])) == canonical(arms),
                 "03 §5.1：需冻结所有生效字段，禁止隐式默认值或无效参数")
     axes = search_recipes(doc)
-    require(canonical(native.resolve(code, doc["data"]["tasks"][0], axes, source=source, periods=doc['data']['history'])) == canonical(axes)
-            and guard.code_digest(code) == source, "03 §5.1：搜索空间或代码版本不符")
-    frozen = dict(schema=VERSION, source=source, study=doc, study_sha256=digest(doc))
-    return dict(frozen=frozen, pair=pair, nodes=nodes, registrable=False, execution_authorized=False)
+    for task in doc["data"]["tasks"]:
+        require(canonical(native.resolve(code,task,axes,source=source,periods=doc["data"]["history"])) == canonical(axes),
+                "03 §5.1：搜索空间与目标版本不符")
+    require(guard.code_digest(code) == source, "03 §5.1：预检期间代码版本改变")
+    frozen = dict(schema=doc["schema"], source=source, study=doc, study_sha256=digest(doc))
+    # 展开真实训练次数，模板本身按种子复用。跨窗永不相互引用。
+    trials = [dict(node=k, seed=seed, parent=v["parent"], anchor=v.get("anchor", doc["data"]["anchors"][0]))
+              for seed in doc["seeds"] for k,v in nodes.items()]
+    return dict(frozen=frozen, pair=pair, nodes=nodes, trials=trials,
+                registrable=False, execution_authorized=False)
 
 
 def search_recipes(doc):
@@ -128,8 +211,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("code", "plan", "out"):
         parser.add_argument("--"+key, type=Path, required=True)
+    parser.add_argument("--register", action="store_true", help="以当前计划生成新的 v2 草案")
+    parser.add_argument("--variants", type=Path)
+    parser.add_argument("--match", choices=("parameters","updates","card_hours"))
+    parser.add_argument("--tolerance", type=float, default=0.)
     args = parser.parse_args()
-    plan = compile_plan(args.code.resolve(), read(args.plan))
+    doc = read(args.plan)
+    if args.register:
+        variants = read(args.variants)["variants"] if args.variants else doc.get("variants", [])
+        if args.match:
+            doc = dict(doc, matching=dict(axis=args.match,tolerance=args.tolerance))
+        doc = register(doc, variants)
+    require(not ((args.variants or args.match) and not args.register) and (not args.tolerance or args.match),
+            "04 §4：新接收任务和规模约束须显式重新登记")
+    plan = compile_plan(args.code.resolve(), doc)
+    save(args.out/"study.json",doc)
     save(args.out/"next_transfer.json", plan["frozen"])
     save(args.out/"matrix.json", plan)
 

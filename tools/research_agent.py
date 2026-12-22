@@ -2,23 +2,29 @@
 import argparse
 from pathlib import Path
 
-from rsi import experience, guard, levels, memory, native_windows, priors, research, strategies
+from rsi import experience, guard, inquiry, levels, memory, native_windows, priors, research, strategies
 from rsi.schema import digest, fields, read, require, save
 from tools import research_benchmark, research_memory, research_records
 
 
-def context(code, study, history):
+def context(code, study, history, reference=None, events=()):
     library, _ = research_memory.library(code)
     source = code/"doc"/"research"
     public = research_benchmark.catalog(source)
     previous = library[-1]
     goal = research_records._proposal(code, previous["key"])["goal"]
     scope = study["data"]
-    tried = sorted({r["study"]["factor"] for r in history if r["study"]["data"] == scope
+    eligible = strategies.comparable(code,study,history,reference)
+    cases = inquiry.journal(inquiry.agenda(eligible),events)
+    invalid = {c["evidence"] for c in cases["cases"] if c["state"] == "defect"}
+    valid = [r for r in eligible if r["evidence"] not in invalid]
+    best = inquiry.working(study,valid)
+    tried = sorted({r["study"]["factor"] for r in valid if r["study"]["data"] == scope
                     and r["study"]["recipe"]["algorithm"] == study["recipe"]["algorithm"]})
     arms, _ = research.design(study)
     task = scope["tasks"][0]
-    configs = {a:memory.fingerprint(arms[a+"-"+task]) for a in ("candidate","ablation","random")}
+    suffix = "-w"+str(scope["anchors"][0]) if len(scope["anchors"])>1 else ""
+    configs = {a:memory.fingerprint(arms[a+"-"+task+suffix]) for a in ("candidate","ablation","random")}
     target = dict(key="proposal", number=previous["number"]+1, proposal=digest(study),
                   direction="target" if study["factor"].startswith("pretrain.") else "time",
                   scope=dict(scope, task=task, seeds=study["seeds"]),
@@ -33,7 +39,9 @@ def context(code, study, history):
                   positive_controls=[p for p in r["pairs"] if p["auc"] == p["ap"] == "+++"])
              for r in library]
     return dict(schema="research-context-v1", goal="用用户历史周期状态预训练，复验下游收益及泛化",
-                working_reference=dict(name=goal["reference"], scope=previous["scope"], source=previous["study"]),
+                working_reference=best[0] if len(best)==1 else dict(name=goal["reference"], scope=previous["scope"],
+                    source=previous["study"], historical_only=True),
+                cohort_references=best, journal=cases, usable=[r["evidence"] for r in valid],
                 challenge=dict(threshold=.2, comparison="strictly_greater", references=["same_input","frozen"],
                                gap=gaps or None, available_reports=public["reports"]),
                 hypothesis=study["question"], priors=priors.catalog(), observations=local,
@@ -41,8 +49,8 @@ def context(code, study, history):
                 unresolved=[r["key"] for r in local if r["outcome"] == "insufficient"],
                 counterexamples=[r["key"] for r in local if r["outcome"] == "exclude"],
                 explored=tried, unexplored=sorted(set(study["search"])-set(tried)),
-                matched={k:levels.scaling(history, k) for k in ("parameters", "updates", "card_hours")},
-                feedback=history, windows=experience.across_windows(history),
+                matched={k:levels.scaling(valid, k) for k in ("parameters", "updates", "card_hours")},
+                feedback=history, windows=experience.across_windows(valid),
                 capabilities=native_windows.discover(code), execution_authorized=False, registrable=False)
 
 
@@ -59,19 +67,37 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--feedback", type=Path, action="append", default=[])
     parser.add_argument("--note", type=Path)
+    parser.add_argument("--journal", type=Path)
+    parser.add_argument("--reference", help="选定本版同范围的回执摘要")
+    parser.add_argument("--discover", action="store_true")
+    parser.add_argument("--scale-by", choices=("parameters","updates","card_hours"))
+    parser.add_argument("--tolerance", type=float, default=0.)
     parser.add_argument("--levels", type=Path)
     parser.add_argument("--strategy", choices=strategies.STRATEGIES, default="adaptive")
     parser.add_argument("--limit", type=int, default=8)
     args = parser.parse_args()
     code, doc = guard.SOURCE, read(args.study)
     history = [experience.load(folder) for folder in args.feedback]
-    result = context(code, doc, history)
+    events = read(args.journal)["events"] if args.journal else []
+    result = context(code,doc,history,args.reference,events)
     result["plan"] = research.compile_plan(code, doc)
-    result["candidates"] = strategies.propose(code, doc, history, strategy=args.strategy, limit=args.limit)
+    valid = [r for r in history if r["evidence"] in result["usable"]]
+    active = [c["factor"] for c in result["journal"]["cases"] if c["state"] in ("open","retest")
+              and c["result"] in ("retain","disputed","counterexample")]
+    space = inquiry.extend(code,doc,result["explored"], history=valid) if args.discover else doc
+    require(args.scale_by or args.tolerance == 0, "04 §4：须登记匹配尺度")
+    if args.scale_by:
+        result["pilots"] = levels.budget_design(doc,args.scale_by,valid,args.tolerance)
+        space = dict(space,matching=dict(axis=args.scale_by,tolerance=args.tolerance))
+    result["search"] = space["search"]
+    result["rejected"] = []
+    result["candidates"] = strategies.propose(code,space,valid,strategy=args.strategy, limit=args.limit,
+                                              priorities=active,rejected=result["rejected"])
     if args.note:
         result["analysis"] = note(read(args.note), history)
     if args.levels:
         result["preregistration"] = levels.register(read(args.levels)["levels"])
+        result["bound"] = levels.bind(result["preregistration"],doc)
     save(args.out/"context.json", result)
 
 

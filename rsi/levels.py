@@ -62,7 +62,13 @@ def match(rows, axis, tolerance=0.):
     pairs = []
     for i, left in enumerate(rows):
         for right in rows[i+1:]:
-            if (left["seed"], left["task"], left["device"]) != (right["seed"], right["task"], right["device"]):
+            keys = ("seed", "task", "device", "users", "training", "population", "validation",
+                    "anchor", "source", "inputs", "evidence", "env", "scope")
+            if (not isinstance(left.get("device"), str) or not left["device"].strip()
+                    or any(left.get(k) is None or left[k] != right.get(k) for k in keys)):
+                continue
+            # 复用者只比较本路增量，另列共享来源。禁止把上游总成本计入接收方。
+            if axis != "parameters" and left["phase"] != right["phase"]:
                 continue
             x, y = number(left[axis]), number(right[axis])
             if x and y and isclose(x, y, rel_tol=tolerance):
@@ -80,3 +86,52 @@ def scaling(history, axis, tolerance=0.):
             scope = digest([study["data"], row["task"], row["seed"], row["device"]])
             groups.setdefault(scope, []).append(dict(row, arm=record["evidence"]+"/"+row["arm"]))
     return [pair for rows in groups.values() for pair in match(rows, axis, tolerance)]
+
+
+def bind(program, study):
+    """04 §4。独立分级表必须与当前问题同一范围。其他级别不会继承本级执行权限。"""
+    from rsi.research import registration
+    current, = [r for r in program["levels"] if r["plan"]["level"] == study["level"]]
+    require(current["sha256"] == registration(study)["sha256"], "04 §4：阶段预登记与实际研究条件不一致")
+    return current
+
+
+def completion(study, trains, rows, enough):
+    """仅由已核账的完整图计算开发建议，不接受研究端提交的通过标记。"""
+    from rsi.research import registration
+    entry = registration(study)
+    level = study["level"]
+    require(level in ("L2","L3"), "04 §4：该训练内回执不能证明其他级别")
+    # 轮次逐节点按完整配方核验，主配方轮数用于分级表。单次预算取最长作业。
+    checks = dict(accounted=True)
+    if level == "L2":
+        checks.update(paired=enough)
+    else:
+        checks.update(multi_seed=len(study["seeds"]) >= 3, ablation=enough)
+    receipt = dict(plan_sha256=entry["sha256"], checks=checks, trials=len(trains),
+                   seconds=max(r["hours"] for r in rows)*3600, epochs=entry["plan"]["epochs"],
+                   pending=0, failures=0)
+    return dict(assess(entry, receipt), receipt=receipt, registration=entry)
+
+
+def budget_design(study, axis, candidates, tolerance=0.):
+    """04 §4。按已核验的试跑留存配对条件，固定下一轮目标，不用早停凑成本。"""
+    match([],axis,tolerance)
+    pairs = scaling(candidates, axis, tolerance)
+    index = {record["evidence"]:record for record in candidates}
+    result = []
+    for pair in pairs:
+        evidence = [part.split("/")[0] for part in (pair["left"],pair["right"])]
+        if evidence[0] == evidence[1]:
+            continue
+        a,b = (index[key]["study"] for key in evidence)
+        task = pair["task"]
+        if a["data"] != study["data"] or pair["seed"] not in study["seeds"]:
+            continue
+        if not all(pair[k].partition("/")[2] == "candidate-"+task for k in ("left","right")):
+            continue
+        if digest(a["recipe"]) == digest(b["recipe"]):
+            continue
+        result.append(dict(pair=pair, tolerance=tolerance, recipes=[a["recipe"],b["recipe"]],
+                           recheck_required=True, execution_authorized=False))
+    return result

@@ -102,9 +102,12 @@ def registry():
                                                         ("native-combined", "combined")))
     nxt = AlgorithmSpec("next", 1, Next, tuple(Stage), factory=build_next, fit=fit_next,
                         optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
+                        staged_layouts=("next_full", "next_sft_random"),
+                        signal_keys=lambda cfg: ("V1","V2","C"),
                         periods=(1, 64), fitted=("edges", "bin_count"), checkpoint_family="numeric-state-v1",
                         routes=(("native", "next"), ("native-matched", "matched")), matched_rate=True,
-                        search_axes=("model.tokenizer", "model.backbone", "pretrain.objective", "finetune.lr"),
+                        search_axes=("model.tokenizer", "model.backbone", "pretrain.objective",
+                                     "pretrain.epochs", "finetune.lr"),
                         pretrain_step=history, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,

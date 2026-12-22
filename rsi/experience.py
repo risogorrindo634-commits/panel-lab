@@ -3,7 +3,7 @@ from collections import defaultdict
 from math import fsum
 from statistics import fmean, pstdev
 
-from rsi import handoff, memory, research
+from rsi import handoff, levels, memory, overlay, research
 from rsi.recorded import bounded, valid_hash
 from rsi.schema import digest, fields, number, plain, require
 
@@ -19,7 +19,52 @@ def effects(values):
 def load(inbox):
     """部署端隔离写入。研究宿主只读固定名称；无独立投递时不从工作区补证。"""
     handoff._immutable(plain(inbox))
+    handoff._immutable(plain(inbox).parent)
     return analyze(handoff._input(plain(inbox), "round-1.json"))
+
+
+def lineage(packet, plan):
+    """旧版归档允许复读，缺少身份的材料只作历史提示。"""
+    p = packet.get("provenance")
+    if p is None:
+        require(plan["classes"]["study"]["schema"] == research.VERSION, "03 §1.1：缺研究版本证据")
+        return None
+    fields(p, "source env inputs evidence registration")
+    goal = plan["goal"]
+    require(valid_hash(p["source"]) == plan["classes"].get("source", p["source"])
+            and valid_hash(p["inputs"]) == goal["inputs_sha256"]
+            and valid_hash(p["evidence"]) == goal["evidence_sha256"]
+            and isinstance(p["env"], str) and p["env"].strip()
+            and p["registration"] == digest(research.registration(plan["classes"]["study"])),
+            "03 §1.1：版本、分级、环境或输入来源不符")
+    return {k:p[k] for k in ("source","inputs","evidence","env")}
+
+
+def comparisons(doc):
+    for task in doc["data"]["tasks"]:
+        left = "candidate-"+task
+        yield task, left, "ablation-"+task, doc["factor"]
+        yield task, left, "random-"+task, "initialization"
+        if doc["schema"] == research.V2 and doc["factor"].startswith(("model.", "finetune.")):
+            yield task, "ablation-"+task, "untrained-"+task, "control_initialization"
+    for i, variant in enumerate(doc.get("variants", [])):
+        task = variant["task"]
+        left = f"variant{i}-"+task
+        yield task, left, f"random{i}-"+task, "initialization"
+        yield task, left, "candidate-"+task, "variant"+str(i)
+
+
+def missing_signals(row):
+    signals = row.get("signals")
+    if not signals:
+        return ["unknown"]
+    fields(signals, "required counts missing")
+    required = signals["required"]
+    require(required and len(set(required)) == len(required) and set(required) <= signals["counts"].keys(),
+            "04 §4：预训练目标未登记或缺有效数")
+    missing = [k for k in required if not number(signals["counts"][k], integer=True)]
+    require(missing == signals["missing"], "04 §4：空目标标记与有效数冲突")
+    return missing
 
 
 def analyze(event):
@@ -28,6 +73,7 @@ def analyze(event):
     plan = summary["proposal"]
     doc = plan["classes"]["study"]
     pair, nodes = research.design(doc)
+    proof = lineage(packet, plan)
     count = doc["resources"]["trials"]
     require(len(doc["data"]["anchors"]) == 1 and packet["study_sha256"] == digest(doc) == plan["goal"]["study_sha256"]
             and digest(pair) == digest(plan["pair"]) and nodes == plan["classes"]["nodes"]
@@ -66,34 +112,73 @@ def analyze(event):
                 and row["supervised_steps"] == expected_steps and (row["steps"] or row["behavior"] is None),
                 "03 §4：优化步数与登记阶段不符")
         require(number(row["seconds"]) > 0, "03 §4：缺少实际耗时")
+        if proof:
+            require(number(row["epochs"],integer=True) == ft["epochs"]
+                    and valid_hash(row["training"]) and number(row["pretrain_seconds"]) >= 0
+                    and number(row["finetune_seconds"]) > 0, "04 §4：登记轮次、实际训练范围或计时不符")
         table[arm, seed] = row
+    missing = {}
+    for (arm, seed), row in table.items():
+        ft = pair[arm]["finetune"]
+        parent = nodes[arm]["parent"]
+        origin = table[parent,seed] if parent else row
+        if proof:
+            require(row["parent"] == (origin["job"] if parent else None)
+                    and origin["training"] == row["training"] and origin["validation"] == row["validation"],
+                    "03 §1.1：接收方父链、种子或留出不匹配")
+        absent = [] if ft["initialization"] == "random" else missing_signals(origin)
+        if absent:
+            missing[arm,seed] = absent
+        phase = "reuse" if parent else "joint" if row["steps"] else "random"
+        table[arm,seed] = dict(row, behavior=origin["behavior"])
         scale.append(dict(arm=arm, seed=seed, task=row["task"], device=row["device"], users=row["users"], parameters=row["parameters"],
-                          model=pair[arm]["model"], label_fraction=ft.get("label_fraction", 1.),
+                          **(proof or {}), phase=phase, scope=digest(doc["data"]), anchor=anchor,
+                          training=row.get("training"), population=row["population"], validation=row["validation"],
+                          parent=origin["job"] if parent else None, receipt=row["receipt"],
+                          pretrain_seconds=row.get("pretrain_seconds"), finetune_seconds=row.get("finetune_seconds"),
+                          signals=origin.get("signals"), model=pair[arm]["model"], label_fraction=ft.get("label_fraction", 1.),
                           history=doc["data"]["history"], tokens_per_user=row["slots"]*doc["data"]["history"],
+                          pretrain_updates=row["steps"], finetune_updates=row["supervised_steps"],
                           updates=row["steps"]+row["supervised_steps"], card_hours=row["hours"],
                           peak_bytes=row["peak_bytes"], seconds=row["seconds"],
-                          users_per_second=row["users"]*pair[arm]["finetune"]["epochs"]/row["seconds"],
-                          holdout=row["behavior"], val_auc=row["val_auc"], val_ap=row["val_ap"]))
+                          users_per_second=(row["users"]*ft["epochs"]/row["finetune_seconds"] if proof else None),
+                          holdout=origin["behavior"], val_auc=row["val_auc"], val_ap=row["val_ap"]))
+    constraint = doc.get("matching")
+    matched = levels.match(scale, **constraint) if constraint else []
+    def comparable(task, seed):
+        return not constraint or any(r["task"] == task and r["seed"] == seed and
+            {r["left"],r["right"]} == {"candidate-"+task,"ablation-"+task} for r in matched)
+
+    unmatched = [dict(task=t,seed=s) for t in doc["data"]["tasks"] for s in seeds if not comparable(t,s)]
     findings = []
-    for task in doc["data"]["tasks"]:
-        left = "candidate-"+task
-        for control, factor in (("ablation", doc["factor"]), ("random", "initialization")):
-            right = control+"-"+task
-            pairs = [(table[left, s], table[right, s]) for s in seeds]
-            require(all(a["population"] == b["population"] and a["validation"] == b["validation"]
-                        and a["users"] == b["users"] for a,b in pairs), "01 §8：配对人群不一致")
-            changes = {k: effects([a[k]-b[k] for a,b in pairs]) for k in ("val_auc", "val_ap")}
-            # 只比较共同评估的秩预测诊断，训练 Loss 不进入候选排序。
-            relation = []
-            for seed, (a, b) in zip(seeds, pairs, strict=True):
-                x, y = a["behavior"], b["behavior"]
-                if x and y and x["counts"] == y["counts"] and x["counts"]["V1"]:
-                    relation.append(dict(seed=seed, one_step_error_reduction=number(y["losses"]["V1"])-number(x["losses"]["V1"]),
-                                         downstream=a["val_auc"]-b["val_auc"]))
-            findings.append(dict(task=task, factor=factor, comparison=[left,right],
-                                 signs=memory.paired_signs(table,left,right,seeds), behavior_pairs=relation, **changes))
+    for task, left, right, factor in comparisons(doc):
+        pairs = [(table[left, s], table[right, s]) for s in seeds]
+        different_labels = pair[left]["finetune"].get("label_fraction") != pair[right]["finetune"].get("label_fraction")
+        require(all(a["validation"] == b["validation"] and a.get("training") == b.get("training")
+                    and (different_labels or (a["population"] == b["population"] and a["users"] == b["users"]))
+                    for a,b in pairs), "01 §8：配对人群不一致")
+        changes = {k: effects([a[k]-b[k] for a,b in pairs]) for k in ("val_auc", "val_ap")}
+        relation = []
+        insufficient = not proof or any((arm,s) in missing for arm in (left,right) for s in seeds)
+        if factor == doc["factor"] and any(not comparable(task,s) for s in seeds):
+            insufficient = True
+        for seed, (a,b) in zip(seeds, pairs, strict=True):
+            x, y = a["behavior"], b["behavior"]
+            if (not insufficient and x and y and x["counts"] == y["counts"] and x["counts"].get("V1")
+                    and pair[left]["model"].get("context") == pair[right]["model"].get("context")):
+                relation.append(dict(seed=seed, one_step_error_reduction=number(y["losses"]["V1"])-number(x["losses"]["V1"]),
+                                     downstream=a["val_auc"]-b["val_auc"]))
+        if insufficient:
+            for item in changes.values():
+                item["direction"] = "insufficient"
+        findings.append(dict(task=task, factor=factor, comparison=[left,right], attributable=not insufficient,
+                             differences=overlay.differences(pair[right]["finetune"], pair[left]["finetune"]),
+                             signs=memory.paired_signs(table,left,right,seeds), behavior_pairs=relation, **changes))
     keep = [f["comparison"] for f in findings if f["val_auc"]["direction"] == f["val_ap"]["direction"] == "positive"]
     return dict(schema="research-observation-v1", study=doc, evidence=digest(packet), scale=scale,
+                provenance=proof, missing=[dict(arm=k[0],seed=k[1],signals=v) for k,v in missing.items()],
+                unmatched=unmatched,
+                tier=levels.completion(doc,trains,rows,not missing and not unmatched) if proof else None,
                 findings=findings, retain_for_retest=keep, hours=packet["card_hours"],
                 confounders=["初始化和额外计算同时变化", "训练内留出不证明时间外迁移"],
                 next_test=doc["feedback"]["follow_up" if keep else "reject"],
@@ -108,7 +193,10 @@ def across_windows(history):
         data = doc["data"]
         scope = {k:v for k,v in data.items() if k not in ("anchors","available_at")}
         for f in record["findings"]:
-            key = digest([scope, doc["recipe"], doc["ablation"], doc["seeds"], f["task"], f["factor"]])
+            if not f["attributable"]:
+                continue
+            key = digest([record["provenance"], scope, doc["recipe"], doc["ablation"], doc["seeds"],
+                          doc.get("variants"), f["task"], f["factor"], f["comparison"]])
             windows = groups[key]
             anchor, = data["anchors"]
             require(anchor not in windows, "04 §4：重复的同窗实验不可追加计票")

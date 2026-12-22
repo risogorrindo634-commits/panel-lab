@@ -428,6 +428,8 @@ def _fit_and_train(args, out, panels, ledger, run):
                 **flow.pretrain_description(),
                 epochs=flow.pretrain(model, history_reader, device),
             )
+            if flow.spec.signal_keys and not settings.legacy:
+                pretraining["signals"] = flow.signals(pretraining["epochs"])
             if flow.spec.behavior_probe and val_reader.n_users:
                 pretraining["holdout"] = flow.probe(model, val_reader, device)
             # 快照在任何监督更新之前落盘，随本次训练产物一起封存签名。
