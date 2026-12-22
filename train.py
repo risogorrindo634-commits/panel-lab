@@ -40,6 +40,7 @@ from model.config import (
 from model.errors import TrainError
 from model.backend import resolve_device, train_epochs
 from panel_io.tables import canonical_user_digest
+from panel_io.taste import is_transfer
 from panel_io.bridge import training_order
 from panel_io.hashing import SALTS
 from panel_io.integrity import TARGET_CONTRACT_SET
@@ -207,6 +208,16 @@ def _stage_training(stack, out, readers, norm_readers, validation, *, npu):
                    for holder, ctx in zip(holders, stages, strict=True)]
         for future in futures:
             future.result()
+
+
+def _epoch_rows(history, primary):
+    """04 §4。只调整报告精度，不改变验证值、训练流程或末轮选择。"""
+    rows = [epoch.to_json() for epoch in history]
+    # 同窗迁移逐值核对汇总和末轮。常规周窗仍按原协议核对六位小数。
+    if is_transfer(primary):
+        last = history[-1]
+        rows[-1].update(val_auc=last.val_auc, val_ap=last.val_ap)
+    return rows
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -483,7 +494,7 @@ def main(argv: list[str] | None = None) -> int:
             "column_groups": list(plan.groups),
             "n_tokens": plan.n_tokens,
         },
-        "epochs": [row.to_json() for row in history],
+        "epochs": _epoch_rows(history, primary),
         "metrics": {
             "val_loss": last.val_loss,
             "val_auc": last.val_auc,
