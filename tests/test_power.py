@@ -166,8 +166,8 @@ def test_direction_matches_the_research_rule():
     """向量化的判定须与 rsi.experience.effects 的同向结论一致。"""
     for sample in np.random.default_rng(3).standard_normal((200, 3)):
         row = experience.effects(sample.tolist())
-        assert (row["direction"] == "positive") == bool(power._statistic(sample, "all_seeds") > 0)
-        assert (row["mean"] > 0) == bool(power._statistic(sample, "mean") > 0)
+        assert (row["direction"] == "positive") == bool(tool._statistic(sample, "all_seeds") > 0)
+        assert (row["mean"] > 0) == bool(tool._statistic(sample, "mean") > 0)
 
 
 def test_selection_over_parallel_configs():
