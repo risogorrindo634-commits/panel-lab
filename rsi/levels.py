@@ -128,7 +128,7 @@ def budget_design(study, axis, candidates, tolerance=0.):
         task = pair["task"]
         if a["data"] != study["data"] or pair["seed"] not in study["seeds"]:
             continue
-        if not all(pair[k].endswith("/candidate-"+task) for k in ("left","right")):
+        if not all(pair[k].partition("/")[2] == "candidate-"+task for k in ("left","right")):
             continue
         if digest(a["recipe"]) == digest(b["recipe"]):
             continue
