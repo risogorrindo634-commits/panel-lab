@@ -155,7 +155,7 @@ def discover(code, study, tried, *, diagnostic=False):
         old = base[section][field]
         options = list(info["choices"])
         if diagnostic and axis == "pretrain.objective" and "change" in options:
-            options.sort(key=lambda value: value != "change")
+            options.sort(key=lambda value: (value != "change", value != "window"))
         if not options and info["type"] in ("int", "float"):
             options = [old / 2, old * 2, old + 1]
             if info["type"] == "int":
