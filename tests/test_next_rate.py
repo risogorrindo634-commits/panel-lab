@@ -52,7 +52,12 @@ def test_rate_protocol_and_same_window_have_separate_identities(tmp_path, monkey
     plan["pair"][pilot.RATE_FULL]["train"]["lr"] = .0001
     with pytest.raises(ValueError):
         window_recall.training_protocol(ROOT, plan, "1.9")
-    doc["designs"].append(design)
+    # 在隔离副本中移出已登记问题，再检验缺少执行项和借用旧成绩的反例。
+    actual, = [s for s in doc["studies"] if s["key"] == "y11lr"]
+    assert actual["paired_with"] == parent["key"] and actual["prep"] == parent["prep"]
+    assert actual["design"] == design["key"] and design in doc["designs"]
+    doc["studies"].remove(actual)
+    design = doc["designs"][doc["designs"].index(design)]
     spec = dict(parent, key="synthetic", design=design["key"], primary=design["primary"],
                 paired_with=parent["key"], proposal=digest("合成提案"), study=digest("合成任务"), audit=None)
     del spec["time_check_of"], spec["after_failure"]

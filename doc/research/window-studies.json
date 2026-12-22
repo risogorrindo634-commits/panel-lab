@@ -466,6 +466,30 @@
       },
       "after_failure": "701fd22ec893b558a630c4088dcaeb59051fc4d7504e237a5da6ed1dbfc828d3",
       "time_check_of": "yf"
+    },
+    {
+      "key": "y11lr",
+      "prep": 9,
+      "version": "1.9",
+      "release": "23a475d9318ce17120cccca1bc673da5e065f280",
+      "study": "85c6fa916b4075ccf104c33618cbf3a7bd1bdc3f2f55e24e0de001db2b99ca18",
+      "proposal": "ee148b339fa5a06161b1f2270a7fbc0580b51a5712719b39689828f19507b171",
+      "pools": [
+        8,
+        8
+      ],
+      "interval": 300,
+      "task": "drop_50",
+      "design": "next_rate",
+      "primary": "pwm_next_full_lr",
+      "audit": null,
+      "diagnostic_until": 0,
+      "memory": {
+        "visible": 15,
+        "retrieval": "f703e1099da3df147c91fe99c7ea8a1c0665064b3eb20f1a1ad36a37300d32ef",
+        "use": []
+      },
+      "paired_with": "y11"
     }
   ],
   "selections": [
@@ -1168,6 +1192,103 @@
         [
           "QG",
           "E"
+        ]
+      ]
+    },
+    {
+      "key": "next_rate",
+      "primary": "pwm_next_full_lr",
+      "design": [
+        [
+          "joint_E",
+          "E",
+          "主力单网"
+        ],
+        [
+          "joint_J",
+          "J",
+          "工作对照"
+        ],
+        [
+          "pwm_next_full_lr",
+          "LX",
+          "完整预训练方案，只提高微调学习率"
+        ],
+        [
+          "pwm_next_full",
+          "NX",
+          "预训练并保留解冻辅助，原学习率"
+        ],
+        [
+          "pwm_next_joint",
+          "NJ",
+          "从零监督，提供学习率参照"
+        ],
+        [
+          "pwm_next_initialized",
+          "NI",
+          "预训练并关闭解冻辅助，原学习率"
+        ],
+        [
+          "pwm_next_random",
+          "NR",
+          "随机初始化，匹配冻结与原学习率"
+        ],
+        [
+          "pwm_next_initialized_lr",
+          "LI",
+          "关闭解冻辅助，只提高微调学习率"
+        ],
+        [
+          "pwm_next_random_lr",
+          "LR",
+          "随机初始化，只提高微调学习率"
+        ]
+      ],
+      "contrasts": [
+        [
+          "LX",
+          "NX"
+        ],
+        [
+          "LR",
+          "NR"
+        ],
+        [
+          "LI",
+          "NI"
+        ],
+        [
+          "LI",
+          "LR"
+        ],
+        [
+          "LX",
+          "LI"
+        ],
+        [
+          "LX",
+          "LR"
+        ],
+        [
+          "LX",
+          "NJ"
+        ],
+        [
+          "LX",
+          "E"
+        ],
+        [
+          "LX",
+          "J"
+        ],
+        [
+          "NI",
+          "NR"
+        ],
+        [
+          "NX",
+          "NI"
         ]
       ]
     }

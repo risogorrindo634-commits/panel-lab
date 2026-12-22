@@ -7,7 +7,7 @@ from pathlib import Path
 from tools import research_pages as pages
 from tools import system_monitor as monitor
 
-PLAN = "f252e7ab2b68998d3e17f32c8037fca073e0bc52e2e237b35e863d6b9605efd4"
+PLAN = "9d2d77772bdad2e4552a316651b73fe78c671713f3d74edb42947f1cc385a839"
 # 同一机制在两种人群、时间范围上的进度不能相互核销。末窗按实际周号核对。
 SCOPES = {"y9": ("yambda_5b", list(range(11, 20))), "v1": ("vk_lsvd", [20]),
           "y3": ("yambda_5b", [11, 15, 19]), "y4": ("yambda_5b", [16, 17, 18, 19]),
@@ -55,7 +55,8 @@ def catalog(source, definitions):
                       and (row["condition"] == "adapter") == (design == "next_supervised")
                       and (row["condition"] == "transfer") == (design == "next_full")
                       and (scope != "yprior" or (design == "next_full" and version in ("1.8", "1.9")))
-                      and (scope != "yfirst" or (design == "next_full" and version == "1.9"))
+                      and (scope != "yfirst" or (design in ("next_full", "next_rate") and version == "1.9"))
+                      and (design != "next_rate" or (scope, row["condition"]) == ("yfirst", "paired"))
                       and (design not in monitor.SINGLE_CANDIDATES or scope in ("y1", "yprior", "yfirst")),
                       "实验项重复或不合法")
         seen.add((design, scope))
@@ -92,6 +93,9 @@ def catalog(source, definitions):
     if {("next_full", "yprior"), ("next_full", "yfirst")} & seen:
         pages.require(any(e["work"] == "next_pretrain" and e["needs"] == "prior_transfer"
                           for e in doc["engineering"]), "前窗稳定性研究缺少独立交接")
+    # 04 §4。同窗干预沿用原视图，只能由新的问题、配方和执行回传核销。
+    if ("next_rate", "yfirst") in seen:
+        pages.require("next_schedule" in works, "学习率配对缺少独立交接")
     return doc
 
 
