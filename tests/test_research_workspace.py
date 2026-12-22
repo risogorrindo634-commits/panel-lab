@@ -1,0 +1,272 @@
+"""04 §4。模拟没有任何对话历史的新会话，只凭工作区路径接续研究。回传一律是合成件。"""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from rsi import cycle, handoff, research, schema, workspace
+from rsi.schema import digest, read, save
+from tools import env_policy, research_agent
+from test_research_agent import ROOT, packet
+from test_research_protocol import STUDY
+from test_research_replication import observation
+from test_research_revision import refresh
+
+DURATION = read(ROOT/"tests"/"fixtures"/"next"/"duration.json")
+
+
+@pytest.fixture
+def lab(tmp_path, monkeypatch):
+    """测试机没有独立站点账号，只模拟服务投递目录的只读身份检查。"""
+    monkeypatch.setattr(handoff, "_immutable", lambda path: None)
+    root, archive = tmp_path/"research", tmp_path/"archive"
+    archive.mkdir()
+    workspace.configure(root, archive=archive)
+
+    def session(code=ROOT):
+        return workspace.brief(root, code)
+
+    def follow(brief, *extra):
+        """照抄简报给出的命令执行，新会话不补任何记忆路径。"""
+        args = [*brief["command"][3:], *map(str, extra)]
+        monkeypatch.setattr(sys, "argv", ["research_agent", *args])
+        research_agent.main()
+        return read(Path(args[args.index("--out")+1])/"handoff.json")
+
+    def record(stage, **options):
+        options.setdefault("intent", "验证长视野目标是否带来下游收益")
+        options.setdefault("next_action", "核实执行端状态")
+        return workspace.checkpoint(root, options.pop("code", ROOT), stage=stage, **options)
+
+    return type("Lab", (), dict(root=root, archive=archive, session=staticmethod(session),
+                                follow=staticmethod(follow), record=staticmethod(record)))
+
+
+def negative(row):
+    value = .5 if row["arm"].startswith("candidate") else .6
+    row.update(val_auc=value, val_ap=value)
+
+
+def opening(lab):
+    """登记首题、运行首轮、投递负结果并分析，得到一个尚未提交的诊断候选。"""
+    study = research.register(DURATION, DURATION["variants"], cards=2)
+    lab.session()
+    save(lab.root/"study.json", study, replace=True)
+    lab.follow(lab.session())
+    save(lab.archive/"1"/"round-1.json", observation(study, configure=negative, raw_event=True))
+    return study, lab.follow(lab.session())
+
+
+def site(tmp_path):
+    """复制交付代码，用来模拟开发改动和代码树里的采纳，不碰本仓工作区。"""
+    target = tmp_path/"site"
+    target.mkdir()
+    for name in env_policy.ENTRY_MODULES:
+        shutil.copy(ROOT/name, target/name)
+    for name in env_policy.DELIVERED_DIRS:
+        if name not in env_policy.READONLY_DIRS:
+            shutil.copytree(ROOT/name, target/name, ignore=shutil.ignore_patterns("__pycache__"))
+    for command in (["init", "-q"], ["add", "-A"],
+                    ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"]):
+        subprocess.run(["git", "-C", str(target), *command], check=True)
+    return target
+
+
+def test_first_session_needs_only_the_workspace(lab):
+    brief = lab.session()
+    # 仓库里已采纳的研究可能早已交给执行端，空记忆不能推断它没有提交。
+    assert brief["state"] == "adopted" and brief["rounds"] == 0
+    assert read(lab.root/"study.json") == read(ROOT/"recipes"/"next_transfer.json")["study"]
+    assert lab.follow(brief)["status"] == "await_feedback"
+    again = lab.session()
+    assert again["rounds"] == 1 and "--study" not in again["command"] and "--archive" not in again["command"]
+
+
+def test_generated_candidate_is_not_waiting_for_results(lab, tmp_path):
+    _, first = opening(lab)
+    assert first["status"] == "proposed"
+    brief = lab.session()
+    assert brief["state"] == "generated" and not brief["study"]["adopted"] and not brief["batches"]
+    assert brief["study"]["sha256"] == first["recipient"]
+    for _ in range(2):
+        repeat = lab.follow(lab.session())
+        # 重跑没有新证据时保留候选与依据，不写成等回传。
+        assert repeat["status"] == "candidate_pending" and repeat["basis"] == first["evidence"]
+        assert repeat["parent"] == first["recipient"]
+    assert lab.session()["state"] == "generated"
+
+    code = site(tmp_path)
+    save(code/"recipes"/"next_transfer.json", read(lab.root/"rounds"/"0002"/"next"/"next_transfer.json"),
+         replace=True)
+    adopted = lab.session(code)
+    assert adopted["state"] == "adopted" and "核实" in adopted["advice"]
+
+
+def test_running_experiment_is_verified_not_resubmitted(lab):
+    opening(lab)
+    batch = lab.archive/"2"
+    batch.mkdir()
+    # 没有交接记录时，未结批次归属不明，不能断言候选没提交。
+    assert lab.session()["state"] == "unknown"
+    lab.record("submitted", batch=batch)
+    brief = lab.session()
+    assert brief["state"] == "submitted" and "不得重复提交" in brief["advice"]
+    assert brief["checkpoint"]["batch"] == str(batch) and brief["checkpoint"]["intent"]
+    assert [r["state"] for r in brief["batches"]] == ["unsettled"]
+    # 另一项研究的回传到了，不改变本题在途的判断，但要提醒先读入。
+    save(lab.archive/"3"/"round-1.json", observation(research.register(DURATION, DURATION["variants"], cards=4),
+                                                      raw_event=True))
+    brief = lab.session()
+    assert brief["state"] == "submitted" and any("尚未分析" in w for w in brief["warnings"])
+    save(batch/("closing-"+"0"*64+".json"), dict(closed=True))
+    assert lab.session()["state"] == "failed"
+
+
+def test_finished_experiment_is_analyzed_once(lab):
+    opening(lab)
+    candidate = lab.session()
+    study = read(lab.root/"rounds"/"0002"/"next"/"study.json")
+    lab.record("submitted", batch=lab.archive/"2")
+    save(lab.archive/"2"/"round-1.json", observation(study, raw_event=True))
+    brief = lab.session()
+    assert candidate["state"] == "generated" and brief["state"] == "completed"
+    assert [r["state"] for r in brief["batches"]] == ["completed"]
+    result = lab.follow(brief)
+    assert result["parent"] == digest(study) and result["evidence"]
+    after = lab.session()
+    assert after["state"] != "completed" and not after["batches"] and after["rounds"] == 3
+
+
+def test_defective_evidence_withdraws_the_candidate(lab, tmp_path):
+    study, first = opening(lab)
+    context = read(lab.root/"rounds"/"0002"/"context.json")
+    case = context["journal"]["cases"][0]
+    issue = dict(case=case["key"], evidence=first["evidence"], action="defect", previous=None,
+                 explanation="合成缺陷：留出人群混入训练")
+    save(tmp_path/"journal.json", dict(events=[issue]))
+    result = lab.follow(lab.session(), "--journal", tmp_path/"journal.json")
+    # 候选的依据失效，回到产生它的原题，原回执不再计票。
+    assert result["status"] == "basis_defective" and result["recipient"] == digest(study)
+    brief = lab.session()
+    assert brief["state"] == "basis_defective" and brief["defects"] == [first["evidence"]]
+    assert brief["study"]["sha256"] == digest(study) and "--reference" not in brief["command"]
+    assert lab.follow(brief)["status"] == "basis_defective"
+
+
+def test_exhausted_space_then_unfinished_development(lab, tmp_path, monkeypatch):
+    opening(lab)
+    second = read(lab.root/"rounds"/"0002"/"next"/"study.json")
+    save(lab.archive/"2"/"round-1.json", observation(second, configure=negative, raw_event=True))
+    # 只关掉从算法声明扩充邻域。登记空间里的两个因素由真实搜索逻辑依负例排除。
+    monkeypatch.setattr(research_agent.inquiry, "extend", lambda code, doc, *args, **kwargs: doc)
+    assert lab.follow(lab.session())["status"] == "needs_hypothesis"
+    brief = lab.session()
+    assert brief["state"] == "needs_hypothesis" and "新假设" in brief["advice"]
+
+    code = site(tmp_path)
+    with (code/"model"/"catalog.py").open("a") as stream:
+        stream.write("\n# 开发中的新时序组件\n")
+    lab.record("developing", code=code, intent="实现按周期间隔衰减的注意力偏置",
+               next_action="补反例测试后重新登记 L2 研究")
+    resumed = lab.session(code)
+    assert resumed["state"] == "developing"
+    assert resumed["checkpoint"]["next_action"] == "补反例测试后重新登记 L2 研究"
+    assert resumed["code"]["uncommitted"] == [" M model/catalog.py"]
+    assert resumed["code"]["changed_since_last_round"] and resumed["warnings"]
+
+
+def test_remembered_reference_is_rechecked(lab):
+    study = research.register(DURATION, DURATION["variants"], cards=2)
+    lab.session()
+    save(lab.root/"study.json", study, replace=True)
+    evidence = []
+    for n, inputs in enumerate(("1"*64, "2"*64)):
+        event = observation(study, configure=negative, raw_event=True)
+        event["packet"]["provenance"]["inputs"] = event["summary"]["proposal"]["goal"]["inputs_sha256"] = inputs
+        evidence.append(refresh(event)["evidence"])
+        save(lab.archive/str(n)/"round-1.json", event)
+    # 两组输入版本并存而未指定对照时，实验并不是还没回来。
+    assert lab.follow(lab.session())["status"] == "receipt_not_comparable"
+    stuck = lab.session()
+    assert stuck["state"] == "not_comparable" and "--reference" not in stuck["command"]
+    assert any("指定 --reference" in n for n in stuck["command_notes"])
+    lab.record("analyzing", arguments=["--reference", evidence[0]])
+    # 之后记一页不带参数的进度，不丢掉已作的选择。
+    lab.record("developing")
+    brief = lab.session()
+    assert brief["command"][brief["command"].index("--reference")+1] == evidence[0]
+    assert lab.follow(brief)["used"] == [evidence[0]]
+    # 之后的会话换了候选题目，对照从计票记录继承，不依赖交接日志。
+    inherited = lab.session()["command"]
+    assert inherited[inherited.index("--reference")+1] == evidence[0]
+
+
+@pytest.mark.parametrize("change, match", [
+    (dict(stage="completed"), "独立回传件"),
+    (dict(intent=" "), "研究意图"),
+    (dict(arguments=["--out", "x"]), "研究参数"),
+    (dict(arguments=["--arch=x"]), "研究参数"),
+    (dict(arguments=["local"]), "研究参数"),
+])
+def test_progress_cannot_claim_results_or_redirect_output(lab, change, match):
+    options = dict(stage="analyzing", intent="意图", next_action="下一步")
+    with pytest.raises(schema.Blocked, match=match):
+        workspace.checkpoint(lab.root, ROOT, **dict(options, **change))
+    assert not workspace.progress(lab.root)
+
+
+def test_damaged_records_and_unverified_delivery_fail_closed(lab, tmp_path, monkeypatch):
+    lab.record("developing")
+    lab.record("analyzing")
+    page = lab.root/"progress"/"00000001.json"
+    entry = read(page)
+    entry["body"]["intent"] = "改写"
+    save(page, entry, replace=True)
+    with pytest.raises(schema.Blocked, match="缺页"):
+        lab.session()
+    shutil.rmtree(lab.root/"progress")
+
+    save(lab.archive/"1"/"round-1.json", packet(STUDY))
+    monkeypatch.undo()
+    brief = workspace.brief(lab.root, ROOT)
+    # 投递目录不满足只读身份要求时不猜状态，也不给研究命令。
+    assert brief["state"] == "evidence_unverifiable" and "command" not in brief
+
+
+def test_workspace_cannot_be_silently_repointed(lab, tmp_path):
+    other = tmp_path/"other"
+    other.mkdir()
+    with pytest.raises(schema.Blocked, match="其他记忆"):
+        workspace.configure(lab.root, archive=other)
+    inside = tmp_path/"fresh"
+    (inside/"inbox").mkdir(parents=True)
+    with pytest.raises(schema.Blocked):
+        workspace.configure(inside, archive=inside/"inbox")
+
+
+def test_command_line_records_and_recovers(tmp_path):
+    """照 AGENTS.md 的写法走一遍真实命令行，不替换任何函数。"""
+    root = tmp_path/"research"
+
+    def run(*args):
+        return subprocess.run([sys.executable, "-B", "-m", "rsi.workspace", str(root), *args],
+                              cwd=ROOT, capture_output=True, text=True, timeout=120)
+
+    first = run("--stage", "developing", "--intent", "改时间编码", "--next", "补反例测试",
+                "--keep=--strategy", "--keep=local")
+    assert first.returncode == 0, first.stderr
+    later = run()
+    brief = schema.decode(later.stdout.encode())
+    assert brief["checkpoint"]["next_action"] == "补反例测试" and brief["state"] == "developing"
+    assert brief["command"][-2:] == ["--strategy", "local"]
+    assert run("--intent", "漏了阶段").returncode != 0
+    assert run("--stage", "completed", "--intent", "a", "--next", "b").returncode != 0
+    assert len(workspace.progress(root)) == 1
+
+
+def test_brief_keeps_execution_closed(lab):
+    brief = lab.session()
+    assert brief["execution_authorized"] is False
+    assert not (lab.root/"memory").exists() and not cycle.restore(lab.root/"memory", None, [], None)[0]["receipts"]

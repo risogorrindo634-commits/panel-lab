@@ -78,6 +78,30 @@ def recall(study, history, usable, excluded, source):
     return rows
 
 
+def unmatched(previous, result, parent):
+    """本题没有可计票回执时区分原因。返回（状态、下一轮题目、候选依据回执）。"""
+    study = result["plan"]["frozen"]["study"]
+    excluded = set(result["journal"]["excluded"])
+    own = [r["evidence"] for r in result["feedback"] if digest(r["study"]) == parent]
+    if any(key not in excluded for key in own):
+        # 实验做过，只是版本、输入或对照组不同。不能写成还在等结果。
+        return "receipt_not_comparable", study, None
+    if own:
+        return "basis_defective", study, None
+    basis = None
+    if previous and previous["status"] == "proposed" and previous["recipient"] == parent:
+        basis = previous["evidence"]
+    elif previous and previous["status"] == "candidate_pending" and previous["parent"] == parent:
+        basis = previous.get("basis")
+    if basis in excluded:
+        # 06 §0。依据失效的候选不再往下传，回到产生它的原题做无缺陷复验。
+        source = [r["study"] for r in result["feedback"] if r["evidence"] == basis]
+        return "basis_defective", source[0] if source else study, None
+    if basis:
+        return "candidate_pending", study, basis
+    return "await_feedback", study, None
+
+
 def finish(result, state, memory, out, choice=None):
     """先固化候选，再提交追加记录。交接只接受本次通过预检的候选。"""
     study = result["plan"]["frozen"]["study"]
@@ -87,8 +111,9 @@ def finish(result, state, memory, out, choice=None):
     matches = [r for r in history if digest(r["study"]) == parent]
     action = strategies.disposition(study, history)
     options = result["candidates"]
+    pending, basis = study, None
     if not matches:
-        status = "await_feedback"
+        status, pending, basis = unmatched(state.get("decision"), result, parent)
     elif action in ("stop", "hold"):
         status = action
     elif not options:
@@ -105,7 +130,9 @@ def finish(result, state, memory, out, choice=None):
                   retained=selected["retained"] if selected else [],
                   recipient=selected["study_sha256"] if selected else None,
                   source=result["plan"]["frozen"]["source"], scope=study["data"], seeds=study["seeds"],
-                  registrable=False, execution_authorized=False, promoted=False)
+                  basis=basis, registrable=False, execution_authorized=False, promoted=False)
+    if digest(pending) != parent:
+        record["recipient"] = digest(pending)
     if selected:
         # 单独目录保存下一题，绝不替换运行中或已安装的计划。
         plan = research.compile_plan(guard.SOURCE, selected["proposal"])
@@ -122,6 +149,6 @@ def finish(result, state, memory, out, choice=None):
     save(out/"context.json", result)
     if memory:
         body = dict(state, sequence=state["sequence"]+1, decision=record,
-                    pending=selected["proposal"] if selected else study)
+                    pending=selected["proposal"] if selected else pending)
         save(memory/f'{body["sequence"]:08}.json', dict(body=body, sha256=digest(body)))
     save(out/"handoff.json", record)
