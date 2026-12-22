@@ -299,3 +299,62 @@ def test_upgrading_does_not_restart_automatic_retest():
     after = mixed(retry["proposal"])
     assert strategies.replicate(ROOT,after,[after],inquiry.agenda([after]))
     assert strategies.replicate(ROOT,after,[first,after],inquiry.agenda([first,after])) is None
+
+
+def test_order_limit_and_discrete_neighbors(tmp_path):
+    """04 §4。控制完全相同，仅改变键序及已登记工作量。"""
+    doc = schema.read(ROOT/"recipes/research_next_objective_lr3e-4.json")["study"]
+    record = observed(doc,True)
+    args = args_at(tmp_path)
+    first, chosen = replay(args,[record])
+    reverse = deepcopy(record)
+    reverse["study"]["search"] = dict(reversed(list(doc["search"].items())))
+    assert schema.digest(reverse) == schema.digest(record)
+    again, key = replay(args,[reverse])
+    assert key == chosen and again["selection"] == first["selection"]
+    assert "sqrt" in first["search"]["model.tokenizer"]
+    one, two = first["candidates"][:2]
+    chain = dict(closed=[dict(accepted=dict(workload=one["workload"]), evidence=record["evidence"],
+                              provenance=record["provenance"],study=schema.digest(doc),closing={})])
+    args.limit = 1
+    result,key = agent.recommend(args,ROOT,doc,[record],[],ROOT/"doc/research",chain)
+    assert key == two["study_sha256"] and len(result["candidates"]) == 1
+    assert any(r.get("workload")==one["workload"] for r in result["rejected"])
+
+
+def test_pivot_uses_random_and_interaction(tmp_path):
+    doc = schema.read(ROOT/"recipes/research_next_tokenizer_lr3e-4.json")["study"]
+    def run(random):
+        def fill(row):
+            v = {"candidate":.66,"ablation":.70,"random":random,"untrained":.63}[row["arm"].split("-")[0]]
+            row.update(val_auc=v,val_ap=v)
+        record = observation(doc,configure=fill)
+        assert record["primary"]["action"] == "pivot"
+        return replay(args_at(tmp_path),[record])[0]
+    gain,loss = run(.5),run(.82)
+    assert gain["candidates"][0]["factor"] == "model.backbone"
+    assert loss["diagnosis"]["random_beats_ablation"] == doc["data"]["tasks"]
+    assert loss["candidates"][0]["factor"] == "pretrain.objective"
+    assert all(c["factor"] != doc["factor"] for r in (gain,loss) for c in r["candidates"])
+
+
+def test_stopped_is_neither_automatic_retest_nor_transfer(tmp_path,monkeypatch):
+    from rsi import strategies, handoff
+    from tools import algorithm_export
+
+    def mixed(row):
+        value = {"candidate":.75,"ablation":.65,"random":.83,"untrained":.6}[row["arm"].split("-")[0]]
+        row.update(val_auc=value,val_ap=.62 if value==.83 else value)
+    first = observation(current(), configure=mixed)
+    retry = strategies.replicate(ROOT,first,[first],inquiry.agenda([first]))
+    other = observation(retry["proposal"],configure=mixed)
+    other["halted"] = True
+    history = [first,other]
+    again = strategies.replicate(ROOT,first,history,inquiry.agenda(history))
+    assert set(again["proposal"]["seeds"]).isdisjoint(other["study"]["seeds"])
+    inbox = tmp_path/"inbox"
+    monkeypatch.setattr(handoff,"_immutable",lambda path:None)
+    schema.save(inbox/"round-1.json",observation(current(),raw_event=True))
+    schema.save(inbox/"research-stopped.json",dict(reason="模拟中止"))
+    with pytest.raises(schema.Blocked,match="中止"):
+        algorithm_export.export(current(),tmp_path/"export",[inbox])

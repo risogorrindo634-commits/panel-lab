@@ -132,8 +132,8 @@ def journal(cases, events):
     return dict(cases=list(index.values()), trace=trace, excluded=sorted(excluded), registrable=False)
 
 
-def discover(code, study, tried, *, diagnostic=False):
-    """只从受检版本取未登记轴。按字段声明邻域提议，由真实解析器验证组件兼容性。"""
+def capability(code, study):
+    """只从受检实现读取当前算法的声明和轴顺序。"""
     source = guard.code_digest(code)
     catalog = decode(guard._capture(guard.argv("tools.algorithms"), code))
     base = study["recipe"]
@@ -142,22 +142,32 @@ def discover(code, study, tried, *, diagnostic=False):
         for e in catalog["algorithms"]
         if (e["name"], e["version"]) == (base["algorithm"]["name"], base["algorithm"]["version"])
     ]
+    require(source == guard.code_digest(code), "00 §5：查询能力期间代码漂移")
+    return entry
+
+
+def discover(code, study, tried, *, diagnostic=False):
+    """04 §4。新轴与已有轴的未试离散取值都可进入邻域。"""
+    source = guard.code_digest(code)
+    entry = capability(code, study)
+    base = study["recipe"]
     axes = entry["constraints"]["search_axes"]
     if diagnostic:
         axes = sorted(axes, key=lambda k: not k.startswith("pretrain."))
     for axis in axes:
-        if axis in study["search"] or axis in tried:
-            continue
         section, field = axis.split(".")
         info = entry["parameters"][section][field]
         old = base[section][field]
         options = list(info["choices"])
+        values = list(study["search"].get(axis, [old]))
+        if not options and (axis in tried or len(values)>1):
+            continue
         if not options and info["type"] in ("int", "float"):
             options = [old / 2, old * 2, old + 1]
             if info["type"] == "int":
                 options = list(map(int, options))
         for value in options:
-            if old == value:
+            if value in values or len(values) >= 32:
                 continue
             candidate = overlay.merge(base, {section: {field: value}})
             try:
@@ -168,8 +178,11 @@ def discover(code, study, tried, *, diagnostic=False):
                 if error.code != "SCHEMA_INVALID":
                     raise
                 continue
-            yield axis, [old, value]
-            break
+            values.append(value)
+            if not info["choices"]:
+                break
+        if len(values) > len(study["search"].get(axis, [old])):
+            yield axis, values
     require(source == guard.code_digest(code), "00 §5：能力探索期间代码漂移")
 
 
@@ -202,9 +215,13 @@ def extend(code, study, tried, limit=2, history=(), *, diagnostic=False):
         if prod(map(len, enlarged.values())) <= 4096:
             axes = enlarged
     for key, values in discover(code, study, tried, diagnostic=diagnostic):
-        if len(axes) - len(study["search"]) >= limit or prod(map(len, axes.values())) * len(values) > 4096:
-            break
-        axes[key] = values
+        if key not in axes and len(axes) - len(study["search"]) >= limit:
+            continue
+        options = list(axes.get(key, []))
+        capacity = 4096 // prod(len(v) for k,v in axes.items() if k != key)
+        options.extend(v for v in values if v not in options)
+        if capacity >= 2:
+            axes[key] = options[:min(capacity,32)]
     draft = dict(study, search=axes)
     if study["schema"] == research.V2:
         draft = research.register(draft, study["variants"])
@@ -244,7 +261,7 @@ def precedents(parent, history):
 
 def diagnosis(record):
     """04 §4。主比较与初始化分开。只用同一配对内的变化，不把原始目标损失混排。"""
-    if not record or record["primary"]["action"] != "explore":
+    if not record or record["primary"]["action"] not in ("explore","pivot"):
         return None
     tasks = record["primary"]["rule"]["tasks"]
     metric = record["primary"]["metric"]
@@ -260,6 +277,13 @@ def diagnosis(record):
     if not (weak or conflict or interaction):
         return None
     reason = "initialization_loss" if weak else "probe_conflict" if conflict else "negative_interaction"
+    # 转向时先恢复主消融。若随机臂逐种子仍强于恢复点，单换失败因素解释不了差距。
+    baseline = {f["task"]:f[metric]["deltas"] for f in main}
+    stronger = [f["task"] for f in init if f["task"] in weak and f["task"] in baseline
+                and all(a < b for a,b in zip(f[metric]["deltas"],baseline[f["task"]],strict=True))]
+    priority = record["primary"]["action"] == "explore" or bool(stronger or conflict)
     return dict(evidence=record["evidence"], reason=reason, initialization_loss=weak,
+                prioritize_objective=priority, random_beats_ablation=stronger,
                 probe_conflict=conflict, negative_interaction=interaction,
-                question="固定下游配方，改变预训练目标，复核相对随机初始化的差值及留出行为误差")
+                question=("固定下游配方，改变预训练目标，复核相对随机初始化的差值及留出行为误差"
+                          if priority else "回退失败因素，固定已有目标，复核随机对照与新机制的交互"))

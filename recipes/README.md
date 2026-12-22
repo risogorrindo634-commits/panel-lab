@@ -31,8 +31,9 @@
 | 主干结构 | [backbone · lr1e-4](research_next_backbone_lr1e-4.json) | [backbone · lr3e-4](research_next_backbone_lr3e-4.json) |
 | 预训练目标 | [objective · lr1e-4](research_next_objective_lr1e-4.json) | [objective · lr3e-4](research_next_objective_lr3e-4.json) |
 
-另有四份学习率 0.0003 的匹配计划。按保留条件选用，不能按文件出现顺序派发。
+另有五份学习率 0.0003 的匹配计划。按保留条件选用，不能按文件出现顺序派发。
 
+- [平方根编码消融](research_next_tokenizer_lr3e-4_3b06008d4c.json)固定 block 主干和 distribution 目标，与 threshold 比较。
 - [复验微调学习率](research_next_finetune_lr3e-4.json)使用独立种子 128、129、130。
 - [分段编码下的主干消融](research_next_backbone_lr3e-4_1a0524383e.json)保留 distribution 目标。
 - [阈值编码下的主干消融](research_next_backbone_lr3e-4_8741f29b9e.json)保留 distribution 目标。

@@ -81,7 +81,7 @@ def workload(plan, inputs, seeds):
                                      pair=plan["pair"], classes=dict(nodes=plan["nodes"])))
 
 
-def precheck(code, result, chain):
+def known_workloads(result, chain):
     last = chain["closed"][-1]
     inputs = last["provenance"]["inputs"]
     known = {r["accepted"]["workload"] for r in chain["closed"] if r["accepted"]}
@@ -90,6 +90,12 @@ def precheck(code, result, chain):
         if item["provenance"]["inputs"] == inputs:
             pair, nodes = research.design(item["study"])
             known.add(workload(dict(pair=pair, nodes=nodes), inputs, item["study"]["seeds"]))
+    return known
+
+
+def precheck(code, result, chain):
+    inputs = chain["closed"][-1]["provenance"]["inputs"]
+    known = known_workloads(result,chain)
     eligible = []
     installed = research.installed_recipes(code)
     for candidate in result["candidates"]:
@@ -157,7 +163,8 @@ def prepare(code, study, rounds, out):
 def select(result, code, chain, settings, events, choice):
     """04 §4。安装只影响能否送审与执行，不改变选题顺序。"""
     precheck(code, result, chain)
-    options = result["candidates"]
+    # 优先复验也占一个候选名额，不能因为插入复验而超过上限。
+    options = result["candidates"] = result["candidates"][:settings["limit"]]
     if not options:
         return choice
     top = options[0]
@@ -257,7 +264,7 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     current = inherited or next((r for r in valid if digest(r["study"]) == digest(doc)),None)
     diagnosis = inquiry.diagnosis(current)
     scheduled = getattr(args, "scheduled", None)
-    space = (inquiry.extend(code,doc,result["explored"], history=valid, diagnostic=bool(diagnosis))
+    space = (inquiry.extend(code,doc,result["explored"], history=valid, diagnostic=bool(diagnosis and diagnosis["prioritize_objective"]))
              if not scheduled and (args.discover or args.drive) and not result.get("blocked") else doc)
     require(args.scale_by or args.tolerance == 0, "04 §4：须登记匹配尺度")
     if args.scale_by:
@@ -266,12 +273,25 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     result["rejected"] = []
     past = [r for r in history if r["evidence"] not in result["journal"]["excluded"]]
     hints = inquiry.precedents(current, past) if current and not result.get("blocked") else []
-    result.update(precedents=hints, diagnosis=diagnosis)
+    result.update(precedents=hints, diagnosis=diagnosis,
+                  historical_axes=sorted({h["factor"] for h in hints}))
+
+    known = known_workloads(result,chain) if chain and not scheduled else set()
+
+    def eligible(study):
+        pair, nodes = research.design(study)
+        key = workload(dict(pair=pair,nodes=nodes),last["provenance"]["inputs"],study["seeds"])
+        if key in known:
+            result["rejected"].append(dict(workload=key, reason="03 §4.2：同一输入已登记相同训练"))
+            return False
+        known.add(key)
+        return True
 
     def propose(space):
+        # 先按执行端的实际工作量过滤，再计入候选上限。最终选题仍复核整份清单。
         return strategies.propose(code, space, valid, strategy=args.strategy, limit=args.limit,
                                   priorities=active, rejected=result["rejected"], parent=doc, inherited=inherited,
-                                  precedents=hints, diagnosis=diagnosis)
+                                  precedents=hints, diagnosis=diagnosis, eligible=eligible if chain else None)
 
     if scheduled:
         from rsi import program
@@ -287,6 +307,7 @@ def recommend(args, code, doc, history, events, knowledge, chain):
         space = inquiry.extend(code, space, result["explored"], history=valid)
         candidates = [] if result.get("blocked") else propose(space)
     result.update(search=space["search"], candidates=candidates)
+    result["unexplored"] = sorted(set(space["search"])-set(result["explored"])-set(result["historical_axes"]))
 
     if not scheduled and current and not result.get("blocked"):
         retry = strategies.replicate(code, current, history, result["journal"]["cases"])

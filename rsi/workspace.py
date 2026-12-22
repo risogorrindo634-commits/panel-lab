@@ -22,7 +22,7 @@ ARGUMENTS = ("--reference", "--strategy", "--limit", "--discover", "--scale-by",
              "--levels", "--replica")
 FROZEN = Path("recipes") / "next_transfer.json"
 # 批次到了这些状态就不再等结果。后两种结束了但没有可引用的结果。
-ENDED = ("completed", "analyzed", "stopped", "closed_without_result")
+ENDED = ("completed", "indexed", "analyzed", "stopped", "closed_without_result")
 HALTED = ("stopped", "closed_without_result")
 
 
@@ -143,7 +143,7 @@ def _frozen(code):
     return doc if isinstance(doc.get("study"), dict) else None
 
 
-def batches(archives, receipts):
+def batches(archives, receipts, decisions=()):
     """逐批按服务投递的文件归类。目录存在本身不代表在跑，更不代表成功。
 
     判定次序用 `station.phase`，与站点账本一致。这里只读研究归属，签收、清账与回传之间的内容对账
@@ -172,7 +172,11 @@ def batches(archives, receipts):
                 handoff._input(child, "research-stopped.json")
                 row["state"] = "stopped"
             elif returned:
-                row["state"] = "analyzed" if receipts.get(str(child)) == record["evidence"] else "completed"
+                # 04 §4。一次读取可以入库多批，但只有处置页引用的原件才完成分析。
+                indexed = receipts.get(str(child)) == record["evidence"]
+                row["state"] = "completed"
+                if indexed:
+                    row["state"] = "analyzed" if record["evidence"] in decisions else "indexed"
                 if signed and phase == "await_closing":
                     row["await_closing"] = True
             elif any(child.glob("closing-*.json")):
@@ -282,7 +286,8 @@ def brief(root, code):
         # 首次登记的回传根目录记忆里还没有，须一并交给恢复流程核验。
         state, history = cycle.restore(where["memory"], where["archive"], [], None)
         # 恢复时会把新到的回执一并读入，是否分析过须看最后一页记忆里的登记。
-        runs = batches(state["archives"], bodies[-1]["receipts"] if bodies else {})
+        decisions = {b["decision"]["evidence"] for b in bodies if b["decision"].get("decision")}
+        runs = batches(state["archives"], bodies[-1]["receipts"] if bodies else {}, decisions)
         installed = research.installed_recipes(code)
     except (Blocked, OSError) as exc:
         return dict(result, state="evidence_unverifiable", reason=str(exc),
@@ -302,6 +307,20 @@ def brief(root, code):
                   batches=[r for r in runs if r["state"] != "analyzed" or r.get("await_closing")],
                   defects=defects, in_flight=waiting,
                   notes=state["notes"][-3:])
+    # 多批同时到达时逐件列出可复核依据，不按目录顺序猜测真实末批。
+    review = []
+    for batch in runs:
+        if batch["state"] != "indexed" or batch["evidence"] in excluded:
+            continue
+        record = next(r for r in history if r["evidence"] == batch["evidence"])
+        proof = record["provenance"]
+        same = bool(proof and proof["source"] == result["code"]["source"])
+        review.append(dict(study=batch["study_sha256"], evidence=batch["evidence"],
+                           source=proof and proof["source"], same_version=same,
+                           action=record["primary"]["action"], diagnosis=inquiry.diagnosis(record),
+                           conditions=inquiry.precedents(record,[record]) if proof else [],
+                           factor=record["study"]["factor"], execution_authorized=False))
+    result["pending_review"] = review
     if decision:
         result["decision"] = {k: decision[k] for k in ("status", "parent", "evidence", "recipient")}
         if "delivery" in decision:
@@ -323,6 +342,8 @@ def brief(root, code):
     changed = decision.get("source") not in (None, result["code"]["source"])
     result["code"]["changed_since_last_round"] = changed
     warnings = []
+    if review:
+        warnings.append("有已读取但未逐题处置的回执，见 pending_review。按原实现复核异版证据，禁止重复提交。")
     if changed:
         warnings.append("交付代码与上一轮不同：旧回执在当前版本只作线索。开发完成后重新登记；"
                         "要复核旧结论，请在生成它的提交上运行研究轮次。")
@@ -348,6 +369,15 @@ def brief(root, code):
                             "要改用当前题目，先挪走草案。")
     result["command"], result["command_notes"] = command(root, where, state, known, bodies, history, excluded,
                                                          study, current, marks, result["code"]["source"])
+    for item in review:
+        # 为同版待办生成显式参照命令。多来源不能借用上一题的对照，也不覆盖当前草案。
+        if item["same_version"]:
+            target = root/"review"/(item["study"]+".json")
+            record = next(r for r in history if r["evidence"] == item["evidence"])
+            save(target,record["study"])
+            item["command"] = ["python3","-m","tools.research_agent","--memory",str(where["memory"]),
+                               "--out",result["command"][result["command"].index("--out")+1],
+                               "--study",str(target),"--reference",item["evidence"]]
     return result
 
 

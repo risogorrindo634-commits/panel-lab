@@ -458,3 +458,21 @@ def test_brief_keeps_execution_closed(lab):
     brief = lab.session()
     assert brief["execution_authorized"] is False
     assert not (lab.root/"memory").exists() and not cycle.restore(lab.root/"memory", None, [], None)[0]["receipts"]
+
+
+def test_receipt_index_is_not_a_decision(lab):
+    """三份回传同时到达，只有逐题引用的证据能离开待办。"""
+    for n,doc in enumerate((current(),read(ROOT/"recipes/research_next_tokenizer_lr3e-4.json")["study"],
+                            read(ROOT/"recipes/research_next_objective_lr3e-4.json")["study"])):
+        event = observation(doc,raw_event=True)
+        if n != 1:
+            event["packet"]["provenance"]["source"]="b"*64
+            refresh(event)
+        save(lab.archive/str(n)/"round-1.json",event)
+    assert lab.follow(lab.session())["status"]=="receipt_not_comparable"
+    brief = lab.session()
+    assert len(brief["pending_review"]) == len(brief["batches"]) == 3
+    item, = [r for r in brief["pending_review"] if "command" in r]
+    assert lab.follow(item)["evidence"] == item["evidence"]
+    pending = lab.session()["pending_review"]
+    assert len(pending)==2 and all(not r["same_version"] for r in pending)

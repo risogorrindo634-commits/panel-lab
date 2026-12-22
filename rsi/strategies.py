@@ -144,7 +144,7 @@ def origin(parent, history):
 
 
 def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None, reference=None,
-            rejected=None, priorities=(), parent=None, inherited=None, precedents=(), diagnosis=None):
+            rejected=None, priorities=(), parent=None, inherited=None, precedents=(), diagnosis=None, eligible=None):
     """同范围内的差异用于排序，跨范围只作检索。候选无论如何产生都由目标版本重解码。"""
     policies = STRATEGIES if policies is None else policies
     require(strategy in policies and number(limit, integer=True, minimum=1) <= 128, "04 §4：搜索策略或数量无效")
@@ -156,6 +156,12 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     if inherited:
         require(not any(digest(r["study"]) == digest(parent) for r in history)
                 and digest(inherited["study"]) == digest(parent), "04 §4：跨版续题来源冲突")
+    # 04 §4。已登记轴按规范键序，新轴按能力声明顺序。对象的写入顺序不属于实验设计。
+    additional = set(axes) - set(parent["search"])
+    declared = inquiry.capability(code, doc)["constraints"]["search_axes"] if additional else ()
+    order_axes = sorted(parent["search"].keys() & axes.keys()) + [k for k in declared if k in additional]
+    require(set(order_axes) == set(axes), "04 §4：未登记的搜索轴")
+    axes = {k:axes[k] for k in order_axes}
     action = disposition(parent, [inherited] if inherited else history)
     anchor = origin(parent, [inherited] if inherited else history)
     if inherited and anchor and anchor["basis"] == "working":
@@ -277,7 +283,7 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     if strategy == "adaptive" and action != "advance":
         # 保持同分时的单因素对照。已经明确的诊断优先于一般探索。
         def order(r):
-            diagnostic = diagnosis and r["factor"].startswith("pretrain.") and len(r["changes"]) == 1
+            diagnostic = diagnosis and diagnosis["prioritize_objective"] and r["factor"].startswith("pretrain.") and len(r["changes"]) == 1
             return (not diagnostic if diagnosis else False, len(r["conflicts"]),
                     any(p["factor"] in r["changes"] for p in precedents), len(r["changes"]))
         ranked.sort(key=order)
@@ -300,7 +306,14 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         section, field = factor.split(".")
         ablation = {section: {field: base[section][field]}}
         try:
-            search = compatible_axes(code, doc, effective, factor)
+            # 探索空间可比下一张冻结图更宽。未选中的新增取值留在宿主，不改变旧图身份。
+            subset = {}
+            for axis, options in axes.items():
+                group, name = axis.split(".")
+                registered = parent["search"].get(axis, options[:2])
+                subset[axis] = [v for v in options if v in registered or v == effective[group][name]
+                                or v == base[group][name]]
+            search = compatible_axes(code, dict(doc,search=subset), effective, factor)
             a,b = base[section][field], effective[section][field]
             question = dict(doc["question"],
                 hypothesis=f"其余条件匹配时，{factor} 从 {a} 改为 {b} 可改善 {doc['feedback']['metric']}",
@@ -315,6 +328,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                 raise
             if rejected is not None:
                 rejected.append(dict(fingerprint=key, reason=str(exc)))
+            continue
+        if eligible and not eligible(study):
             continue
         seen.add(key)
         selected.append(dict(**row, fingerprint=key, diff=delta["changes"], proposal=study,
@@ -334,6 +349,9 @@ def replicate(code, record, history, cases):
     parent = record["study"]
     if parent["schema"] != research.V2 or record["primary"]["action"] != "explore":
         return None
+    excluded = {c["evidence"] for c in cases if c.get("halted") or c["state"] == "defect"}
+    if record["evidence"] in excluded:
+        return None
     relevant = [c for c in cases if c["evidence"] == record["evidence"]
                 and c["state"] in ("open", "retest") and c["result"] != "insufficient"]
     requested = [c for c in relevant if c["state"] == "retest"]
@@ -345,13 +363,13 @@ def replicate(code, record, history, cases):
         return None
     basis = {c["basis"] for c in requested or disputed}
     # 中止批次不算已经复验过。
-    if any(c["basis"] in basis and c["evidence"] != record["evidence"] and not c.get("halted") for c in cases):
+    if any(c["basis"] in basis and c["evidence"] != record["evidence"] and c["evidence"] not in excluded for c in cases):
         return None
     # 旧版不能投票，但同一输入已经补过一组独立种子时，升级不能重启自动复验。
     if not requested and record["provenance"]:
         def controls(study):
             return {k:v for k,v in study.items() if k not in ("registration","seeds")}
-        if any(r["provenance"] and r["tier"]["consider_next"]
+        if any(not r.get("halted") and r["evidence"] not in excluded and r["provenance"] and r["tier"]["consider_next"]
                and all(r["provenance"][k] == record["provenance"][k] for k in ("inputs","evidence","env"))
                and controls(r["study"]) == controls(parent)
                and set(r["study"]["seeds"]).isdisjoint(parent["seeds"])
