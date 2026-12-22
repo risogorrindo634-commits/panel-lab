@@ -3,7 +3,7 @@ from collections import defaultdict
 from math import fsum
 from statistics import fmean, pstdev
 
-from rsi import handoff, levels, memory, overlay, research
+from rsi import decisions, handoff, levels, memory, overlay, research
 from rsi.recorded import bounded, valid_hash
 from rsi.schema import digest, fields, number, plain, require
 
@@ -177,17 +177,16 @@ def analyze(event):
                              signs=memory.paired_signs(table,left,right,seeds), behavior_pairs=relation, **changes))
     keep = [f["comparison"] for f in findings if f["val_auc"]["direction"] == f["val_ap"]["direction"] == "positive"]
     # 04 §4。主假设只看预登记消融。初始化或局部任务有收益仍单列复验。
-    metric = doc["feedback"]["metric"]
-    directions = {f["task"]: f[metric]["direction"] for f in findings if f["factor"] == doc["factor"]}
-    supported = all(directions[t] == "positive" for t in doc["data"]["tasks"])
-    primary = dict(factor=doc["factor"], metric=metric, directions=directions, supported=supported)
+    tier = levels.completion(doc, trains, rows, not missing and not unmatched) if proof else None
+    primary = decisions.evaluate(doc, findings, bool(tier and tier["consider_next"]))
     return dict(primary=primary, schema="research-observation-v1", study=doc, evidence=digest(packet), scale=scale,
                 provenance=proof, missing=[dict(arm=k[0],seed=k[1],signals=v) for k,v in missing.items()],
                 unmatched=unmatched,
-                tier=levels.completion(doc,trains,rows,not missing and not unmatched) if proof else None,
+                tier=tier,
                 findings=findings, retain_for_retest=keep, hours=packet["card_hours"],
                 confounders=["初始化和额外计算同时变化", "训练内留出不证明时间外迁移"],
-                next_test=doc["feedback"]["follow_up" if supported else "reject"],
+                next_test=("缺少完整归因证据，暂停推进" if primary["action"] == "hold"
+                           else doc["feedback"]["follow_up" if primary["supported"] else "reject"]),
                 status="open", registrable=False, promoted=False)
 
 
@@ -210,7 +209,7 @@ def across_windows(history):
             if not f["attributable"]:
                 continue
             key = digest([proof["source"], proof["env"], scope, doc["recipe"], doc["ablation"],
-                          doc["seeds"], doc.get("matching"), doc.get("variants"), metric,
+                          doc["seeds"], doc.get("matching"), doc.get("variants"), decisions.rule(doc), metric,
                           f["task"], f["factor"], f["comparison"]])
             windows = groups[key]
             anchor, = doc["data"]["anchors"]

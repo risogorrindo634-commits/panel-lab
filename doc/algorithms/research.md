@@ -79,8 +79,43 @@ python3 -m tools.research_agent --study "$study" --levels doc/algorithms/levels.
 - `--scale-by` 在下一批候选中登记匹配目标，并从历史试跑检索同尺度对照，输出到 pilots。匹配是待核验的研究条件，实际卡时取决于运行环境。预训练时间、微调时间、实测更新数、吞吐与每用户物理槽位分别记录，槽位含被屏蔽的物理期。
 - `--discover` 从当前算法声明发现新的参数邻域，并尝试引入在已有消融中获得双指标支持的局部取值。每个候选重新检验组合兼容性、各任务、随机对照和依赖。候选中的问题仅是草案，须结合反例补充科学解释。不要直接执行。超出当前算法能力的创新按下文新增模块。
 - 通过多个 `--feedback` 指定独立投递目录。研究端只把当前实现、范围、输入与环境相符的证据用于决策。有多个输入版本时用 `--reference` 指定参照回执摘要，否则不混合投票。缺少来源的旧档仅供阅读。主假设获得支持、主指标与当前问题一致，且同人群下各任务 AUC 和 AP 均稳定优于随机对照的候选，按最弱任务的种子平均表现、成本排序。没有唯一可比组时历史参照标为 historical_only。跨窗诊断 windows 按登记指标逐窗保留输入和证据摘要。要求相同实现、环境、数据定义、标签发布时延、种子、配方和比较条件。其他窗口不会进入当前窗口的候选计票。
-- `journal.cases` 按任务和机制列出局部支持、反证、争议或证据不足。用 `--journal events.json` 回放开放研究处置。顶层 events 是数组，每项填写 case、previous、action、evidence、explanation。case 与 evidence 取自线索，首条 previous 为 null，此后填前一条 trace 的 sha256。可先记 defect、defer 或 retest。复核 reviewed 必须引用同实现、同设计、同机制且新增种子的另一份证据。研究记录的摘要链用于检查顺序，不能替代独立签名。回放时一旦标记 defect，原回执就列入 journal.excluded。retest 或 reviewed 不能恢复旧记录。请在后续运行中持续传入完整处置记录和相关回执。任何处置都不能把开发结果写成正式定案。
-- 先看反馈的 `primary`。仅当预登记主因素相对消融在每个任务、每个种子的主指标上均为正，才选 follow_up。负向、平局、方向不一或证据不足均按 reject 路径分析。初始化和局部组件的双指标正向证据仍保存在 `retain_for_retest`。分级检查反映图和证据的完整性，不能代替假设检验。
+- `journal.cases` 按任务和机制列出局部支持、反证、争议或证据不足。用 `--journal events.json` 回放开放研究处置。顶层 events 是数组，每项填写 case、previous、action、evidence、explanation。case 与 evidence 取自线索，首条 previous 为 null，此后填前一条 trace 的 sha256。可先记 defect、defer 或 retest。复核 reviewed 必须引用同实现、同设计、同机制且新增种子的另一份证据。研究记录的摘要链用于检查顺序，不能替代独立签名。回放时一旦标记 defect，原回执就列入 journal.excluded。retest 或 reviewed 不能恢复旧记录。未使用 `--memory` 时，每次传入完整处置记录和相关回执。任何处置都不能把开发结果写成正式定案。
+- 先看 `primary.checks` 的逐任务判断和 `primary.action` 的下一步，再读初始化与局部组件的 `retain_for_retest`。分级检查只说明证据是否齐全。
+
+## 连续研究与版本交接
+
+v2 可在 `feedback.rule` 登记 `paired-v1`。比较固定为候选减单因素消融，主指标沿用 `feedback.metric`。仅 `tasks` 中的任务参与主判断，其他任务分别报告。每个主任务按 `all_seeds` 要求每个种子严格改善，或按 `mean` 要求平均严格改善。若指定 `noninferior`，还要检查该任务另一指标的平均配对差不小于零。缺少必要证据一律暂停。无规则的旧计划沿用全部任务逐种子判断，唯有原先已明确登记的 NEXT 轮数问题按完整研究摘要识别原判据，原件保持不变。
+
+| 动作 | 宿主处理 |
+| --- | --- |
+| advance | 只提出预登记的同因素 target，用本轮候选作下一轮消融 |
+| pivot | 在原失败取值上停止沿该因素变更，组合搜索也遵守。优先在现有空间改题 |
+| explore | 继续尝试其他可证伪的配对。新题不继承原题的数值目标 |
+| stop、hold | 前者按预登记结束，后者等待补齐证据。都没有下一题交接 |
+
+当学习率诊断被新主比较覆盖，`absorbed` 记录已合并的配置。重建后仍须包含独立随机对照。已有空间没有合适候选时，默认再从算法声明扩充一次邻域。查看 `rejected`、`retained` 和候选的实际预算。局部保留只说明哪些任务支持复核该取值，不表示整体获胜。反向替换的收益先逐任务反向，再取最弱任务及其波动。
+
+独立服务每图发布一个完整的 `round-1.json`。将各图投递目录以只读方式放在同一专用根目录下，每图一个一级子目录。由部署端保证根目录、子目录及文件属于独立身份，宿主不可写。单独的 `feedback.json` 投影、复制的分析结论和自建摘要均不能代替原件。单个旧目录也可以使用 `--feedback`。以下示例中，`archive` 指向服务投递根目录，`study` 是本轮研究 JSON，`work` 是仓库外独立工作区，均使用规范路径。
+
+```bash
+python3 -m tools.research_agent --study "$study" --archive "$archive" \
+  --memory "$work/memory" --out "$work/first"
+# 等待独立服务完成本图后，在新进程恢复。每次使用新输出目录。
+python3 -m tools.research_agent --memory "$work/memory" --out "$work/second"
+```
+
+阅读每次输出的 `handoff.json`。尚无同版可比完整回传时为 `await_feedback`。候选耗尽时为 `needs_hypothesis`，此时结合反例提出新机制或实现新算法。只有 `proposed` 产生 `next/`。默认选排序第一项，可显式传入当前题 `--study` 和 `--choose` 指定候选的 study_sha256。后续不传 `--study` 时恢复上次选定的问题。若 Agent 修改假设、预算或判据，重新登记并在下一次显式传入该新题。
+
+```bash
+# offer 指向状态为 proposed 的那次输出。复算通过后，checked 中的冻结件可走原采纳流程。
+python3 -m rsi.research --code . --handoff "$offer" --out "$work/checked"
+# 切换交付版本后，检查差异并单独重新登记。不能沿用旧版已核验标记。
+python3 -m rsi.research --code . --plan "$offer/next/study.json" --register --out "$work/rebuilt"
+```
+
+`--memory` 每次追加一页，恢复时复读原件、重放处置和研究解释。更新 `--journal` 时提交完整前缀和新增记录。旧版、缺陷或异范围记录通过 `transfer_hints` 提示原因，不参与收益、排名或自动推进。索引仅用于恢复和查错，需妥善保留原始只读来件。索引没有签发能力，也无法独立证明末尾未被整体回滚。
+
+用 `python3 -m pytest -s tests/test_research_cycle.py --require-full-suite` 重跑。连续三轮在隔离副本上训练、推理、验签、发布和恢复，中途切换工具版本。站点安装、身份、授权、租约和硬件计量使用夹具。另用受控回传验证否定、改题、保留局部收益、组合和停止。两组都不能证明真实收益。未部署新版本，未做真实三轮排队、昇腾验收或正式判定。
 
 ## 绑定 L4 跨范围复验
 

@@ -10,7 +10,7 @@ from test_research_agent import ROOT, STUDY, packet
 from test_research_revision import refresh
 
 
-def observation(doc):
+def observation(doc, *, configure=None, raw_event=False):
     """为各窗口和种子分配独立的合成输入、作业与回执。"""
     event = packet(doc)
     body, summary = event["packet"], event["summary"]
@@ -25,12 +25,15 @@ def observation(doc):
             if raw["parent"]:
                 row["parent"] = schema.digest([inputs, seed, raw["parent"]])
             if raw["role"] == "train":
-                row.update(seed=seed, anchor=scope["anchors"][0])
+                row.update(seed=seed, anchor=scope["anchors"][0], supervised_steps=row["epochs"])
+                if configure:
+                    configure(row)
             rows.append(row)
     body["rows"] = rows
     body["trials"] = body["predictions"] = summary["own_trials"] = len(rows)//2
     body["card_hours"] = summary["own_hours"] = len(rows)*.1
-    return refresh(event)
+    record = refresh(event)
+    return event if raw_event else record
 
 
 def test_defect_is_not_rehabilitated_by_retest_or_review():

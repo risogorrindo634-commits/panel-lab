@@ -80,17 +80,34 @@ def test_unsupported_scope_and_unregistered_algorithm(tmp_path):
 @pytest.mark.parametrize("fanout", [False, True])
 def test_signed_research_graph(tmp_path, monkeypatch, fanout):
     """只模拟安装和设备。独立端逐请求实跑，核验访问记录、末轮和配对。"""
-    from types import SimpleNamespace
-    from launcher import core
-    from rsi import experience, transfer_flow
-    ctx, _ = prepare(tmp_path)
+    from rsi import experience
     study = deepcopy(STUDY)
     if fanout:
         study["data"]["tasks"] = ["drop_75"]
         study.update(factor="finetune.lr", ablation={"finetune":{"lr":.0003}})
         study = research.register(study, [{"task":"drop_75", "finetune":{"strategy":"linear","freeze_epochs":2}}])
+    event = signed_graph(tmp_path, monkeypatch, study)
+    rows = event["packet"]["rows"]
+    assert len(rows) == (12 if fanout else 18)
+    result = experience.analyze(event)
+    assert result["tier"]["promoted"] is False
+    if fanout:
+        assert sum(r["steps"] > 0 for r in rows if r["role"] == "train") == 1
+        assert result["findings"][0]["factor"] == "finetune.lr"
+        assert len({r["parent"] for r in rows if r["role"]=="train" and r["parent"]}) == 1
+
+
+def signed_graph(tmp_path, monkeypatch, study, *, inbox=None):
+    """复用合成签名图，允许另外在隔离副本验证已安装的交接文件。"""
+    from types import SimpleNamespace
+    from launcher import core, round_service
+    ctx, _ = prepare(tmp_path)
     frozen = research.compile_plan(ROOT, study)["frozen"]
-    monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
+    if inbox:
+        assert transfer_jobs._recipe(ROOT) == frozen
+    else:
+        monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
+        inbox = tmp_path/"inbox"
     plan = transfer_jobs.proposal(ROOT, ctx.training_scope)
     ctx.tune = transfer_jobs.build(ROOT, "paired", device_pool.job_hours(plan,7200), ctx.paths["views"],
                                   schema.read(ctx.paths["views"].parent/"catalog.json"), ctx.training_scope)
@@ -100,44 +117,62 @@ def test_signed_research_graph(tmp_path, monkeypatch, fanout):
     ctx.budget.update(goal_sha256=schema.digest(plan["goal"]), classes_sha256=schema.digest(plan["classes"]))
     monkeypatch.setattr(core.integrity, "require", lambda *a, **kw: SimpleNamespace(
         status="verified", env=SimpleNamespace(env_id="synthetic-test")))
-    logs, rows = {}, []
+    inbox.mkdir(parents=True)
+    ctx.paths["inbox"] = inbox
+    ctx.record["memory_bytes"] = 4096
+    ctx.budget.update(budget_id="synthetic", prior_card_hours=0)
+    ctx.permit["authorization_sha256"] = schema.digest(ctx.budget)
+    registered = dict(graph=ctx.tune, proposal=plan, budget=ctx.budget)
+    name = "register-" + ctx.tune["graph_sha256"]
+    signature = round_service._signed(ctx, name, registered, exclusive=True)
+    with pytest.raises(schema.Blocked, match="禁止重试"):
+        round_service._signed(ctx, name, registered, exclusive=True)
+    done = {}
     for job in ctx.tune["jobs"]:
         req = transfer_jobs.request(ctx,job)
         req.extra_args = ["--quiet"]
         assert core.launch(req)["exit_code"] == 0
         log = core.verify_access_log(req.out, core.read_key(req.key), req.registry)
         ctx.record["env_id"] = log["env_id"]
-        parent = req.init or req.model
-        source = schema.file_hash(parent/"access_log.json") if parent else None
-        random_init = req.role == "train" and ctx.pair[job["arm"]]["finetune"]["initialization"] == "random"
-        transfer_flow._verify(req.out, log, dict(task=req.task, role=req.role, seed=req.seed, source_sha256=source,
-                             random_init=random_init), req.recipe, logs.get(job["model"]))
-        logs[job["fingerprint"]] = log
-        row = dict(job=job["fingerprint"], arm=job["arm"], task=req.task, role=req.role, parent=job["model"],
-                   hours=.01, receipt=schema.digest(log))
-        rows.append(row)
-        if req.role == "train":
-            result = research_plan.measurements(ctx,job,log,plan)
-            assert result["parameters"] > 0 and result["peak_bytes"] is None
-            assert bool(result["behavior"]) == (req.init is None and not random_init)
-            row.update(result)
-            # 仅模拟独立硬件计量，CPU 结果本身没有可用显存证据。
-            row.update(peak_bytes=1024, device="synthetic")
-    assert len(logs) == (12 if fanout else 18)
-    goal = plan["goal"]
-    provenance = dict(source=frozen["source"],env="synthetic",inputs=goal["inputs_sha256"],
-                      evidence=goal["evidence_sha256"],registration=schema.digest(research.registration(study)))
-    packet = dict(graph=ctx.tune["graph_sha256"],study_sha256=goal["study_sha256"], rows=rows, provenance=provenance,
-                  queries=0, promoted=False,registrable=False,trials=len(rows)//2,predictions=len(rows)//2,
-                  card_hours=len(rows)*.01)
-    summary = dict(graph=packet["graph"],proposal=plan,feedback=schema.digest(packet),own_trials=len(rows)//2,
-                   own_hours=packet["card_hours"])
-    result = experience.analyze(dict(packet=packet,summary=summary,budget_id="synthetic",promoted=False))
-    assert result["tier"]["promoted"] is False
-    if fanout:
-        assert sum(r["steps"] > 0 for r in rows if r["role"] == "train") == 1
-        assert result["findings"][0]["factor"] == "finetune.lr"
-        assert len({r["parent"] for r in rows if r["role"]=="train" and r["parent"]}) == 1
+        key = job["fingerprint"]
+        done[key] = dict(receipt=schema.digest(log), exit_code=0, cost=log["card_hours"])
+        round_service._signed(ctx, "settled-"+key, log, exclusive=True)
+
+    # 仅在站点核验设备时模拟单卡。访问签名和测量仍读取原始 CPU 报告。
+    def device_report(path):
+        data = schema.read(path)
+        if path.name in ("predict_report.json", "train_report.json"):
+            return dict(data, device="npu", memory=dict(peak_bytes=1024))
+        return data
+
+    measure = research_plan.measurements
+
+    def measured(ctx, job, log, plan):
+        result = measure(ctx, job, log, plan)
+        assert result["parameters"] > 0 and result["peak_bytes"] is None
+        assert bool(result["behavior"]) == ctx.pair[job["arm"]]["pretrain"]["enabled"]
+        return dict(result, peak_bytes=1024, device="synthetic")
+
+    monkeypatch.setattr(transfer_jobs, "read", device_report)
+    monkeypatch.setattr(research_plan, "measurements", measured)
+    monkeypatch.setattr(round_service, "_alive", lambda ctx: None)
+    hours = sum(r["cost"] for r in done.values())
+    book = dict(phase="pwm_train", history=[], pending={}, done=done, graph=ctx.tune, proposal=plan,
+                registration=signature, hours=hours, round_hours=hours, queries=0,
+                trials=ctx.budget["prior_trials"]+len(done)//2)
+    with pytest.raises(schema.Blocked, match="费用"):
+        transfer_jobs.publish(ctx, dict(book, hours=hours+1))
+    key = next(iter(done))
+    receipt = ctx.paths["state"]/("settled-"+key+".json")
+    original = schema.read(receipt)
+    schema.save(receipt, dict(original, signature="0"*64), replace=True)
+    with pytest.raises(schema.Blocked, match="签名"):
+        transfer_jobs.publish(ctx, book)
+    assert not (inbox/"round-1.json").exists()
+    schema.save(receipt, original, replace=True)
+    transfer_jobs.publish(ctx, book)
+    assert book["stop"] == "space_exhausted"
+    return schema.read(inbox/"round-1.json")
 
 
 def test_concurrency_requires_new_design(tmp_path, monkeypatch):
