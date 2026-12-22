@@ -358,3 +358,62 @@ def test_stopped_is_neither_automatic_retest_nor_transfer(tmp_path,monkeypatch):
     schema.save(inbox/"research-stopped.json",dict(reason="模拟中止"))
     with pytest.raises(schema.Blocked,match="中止"):
         algorithm_export.export(current(),tmp_path/"export",[inbox])
+
+
+def test_retest_requires_independent_clean_evidence(tmp_path):
+    """04 §4。题目和主比较照旧，第二组胜出不能覆盖第一组的初始化反例。"""
+    from rsi import strategies
+
+    def fill(row):
+        v = {"candidate":.75,"ablation":.65,"random":.83,"untrained":.6}[row["arm"].split("-")[0]]
+        row.update(val_auc=v,val_ap=.62 if v==.83 else v)
+    first = observation(current(), configure=fill)
+    retry = strategies.replicate(ROOT,first,[first],inquiry.agenda([first]))
+    second = observed(retry["proposal"],True)
+    history = [first,second]
+    result,_ = replay(args_at(tmp_path),history)
+    assert second["primary"]["supported"] and first["primary"]["supported"]
+    assert result["diagnosis"]["reason"] == "initialization_dispute"
+    assert result["candidates"][0]["factor"] == "pretrain.objective"
+    for review in result["initialization_review"]:
+        assert review["result"] == "disputed" and not review["registrable"]
+        assert {c["evidence"] for c in review["comparisons"]} == {r["evidence"] for r in history}
+    retained = inquiry.initialization_review(second,[observed(current(),True)])
+    assert retained and all(r["result"] == "retain" for r in retained)
+
+    cases = inquiry.agenda(history)
+    case = next(c for c in cases if c["evidence"] == second["evidence"])
+    issue = dict(case=case["key"], previous=None, action="defect", evidence=second["evidence"], explanation="实现缺陷")
+    action = dict(issue, previous=schema.digest(issue), action="retest")
+    log = inquiry.journal(cases,[issue,action])
+    new = strategies.replicate(ROOT,first,history,log["cases"],excluded=log["excluded"])
+    assert set(new["proposal"]["seeds"]).isdisjoint(second["study"]["seeds"])
+    for flaw in ("source","population","overlap","halted"):
+        wrong = deepcopy(second)
+        if flaw == "source":
+            wrong["provenance"]["source"] = "c"*64
+        elif flaw == "population":
+            wrong["scale"][0]["population"] = "e"*64
+        elif flaw == "overlap":
+            wrong["study"]["seeds"][0] = first["study"]["seeds"][0]
+        else:
+            wrong["halted"] = True
+        assert not inquiry.initialization_review(first,[wrong])
+        if flaw != "source":
+            assert strategies.replicate(ROOT,first,[first,wrong],inquiry.agenda([first,wrong]))
+
+
+def test_diagnosis_uses_only_paired_signals():
+    record = observed(current(),True)
+    main = record["findings"][0]
+    for pair in main["behavior_pairs"]:
+        pair["error_reduction"].update(V2=-.1,C=.1)
+    assert inquiry.diagnosis(record)["probe_details"] == [dict(task=main["task"],signal="V2",issue="probe_loss")]
+    del main["behavior_pairs"][0]["error_reduction"]["V2"]
+    assert inquiry.diagnosis(record) is None
+    failed = observed(current(),False)
+    main = failed["findings"][0]
+    for pair in main["behavior_pairs"]:
+        pair["error_reduction"].update(V1=-.1,C=.1)
+    details = inquiry.diagnosis(failed)["probe_details"]
+    assert [d for d in details if d["task"] == main["task"]] == [dict(task=main["task"],signal="C",issue="no_transfer")]

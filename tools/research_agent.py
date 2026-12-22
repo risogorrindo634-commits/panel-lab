@@ -263,6 +263,13 @@ def recommend(args, code, doc, history, events, knowledge, chain):
               and c["result"] in ("retain","disputed","counterexample")]
     current = inherited or next((r for r in valid if digest(r["study"]) == digest(doc)),None)
     diagnosis = inquiry.diagnosis(current)
+    reviews = inquiry.initialization_review(current, valid)
+    result["initialization_review"] = reviews
+    if reviews and current["primary"]["action"] == "explore" and any(r["result"] != "retain" for r in reviews):
+        # 不能用最后一组种子的改善抹掉前一组的反例。先检查目标，不更改主判据或重复换种子。
+        diagnosis = dict(diagnosis or dict(evidence=current["evidence"], reason="initialization_dispute"),
+                         reviews=reviews, prioritize_objective=True,
+                         question="固定下游配方，改变预训练目标，分任务复核独立种子组的初始化争议")
     scheduled = getattr(args, "scheduled", None)
     space = (inquiry.extend(code,doc,result["explored"], history=valid, diagnostic=bool(diagnosis and diagnosis["prioritize_objective"]))
              if not scheduled and (args.discover or args.drive) and not result.get("blocked") else doc)
@@ -274,7 +281,8 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     past = [r for r in history if r["evidence"] not in result["journal"]["excluded"]]
     hints = inquiry.precedents(current, past) if current and not result.get("blocked") else []
     result.update(precedents=hints, diagnosis=diagnosis,
-                  historical_axes=sorted({h["factor"] for h in hints}))
+                  historical_axes=sorted({h["factor"] for h in hints
+                                          if h["source"] != result["plan"]["frozen"]["source"]}))
 
     known = known_workloads(result,chain) if chain and not scheduled else set()
 
@@ -310,10 +318,13 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     result["unexplored"] = sorted(set(space["search"])-set(result["explored"])-set(result["historical_axes"]))
 
     if not scheduled and current and not result.get("blocked"):
-        retry = strategies.replicate(code, current, history, result["journal"]["cases"])
+        retry = strategies.replicate(code, current, history, result["journal"]["cases"],
+                                     excluded=result["journal"]["excluded"])
         if retry:
             retry.update(diagnosis=diagnosis, precedents=hints)
             result["candidates"].insert(0, retry)
+    if not chain:
+        result["candidates"] = result["candidates"][:args.limit]
     choice = args.choose
     if chain:
         require(result["knowledge_sha256"] == args.knowledge_sha256, "04 §4：知识库在读取期间变化")

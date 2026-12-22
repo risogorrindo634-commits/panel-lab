@@ -344,12 +344,13 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     return selected
 
 
-def replicate(code, record, history, cases):
+def replicate(code, record, history, cases, *, excluded=()):
     """04 §4。只复核当前可探索题，保留精确配方和判据，仅更换完整种子组。"""
     parent = record["study"]
     if parent["schema"] != research.V2 or record["primary"]["action"] != "explore":
         return None
-    excluded = {c["evidence"] for c in cases if c.get("halted") or c["state"] == "defect"}
+    # 线索可以从缺陷转入复验，原回执仍永久排除。所有消耗过的种子在下方照常去重。
+    excluded = set(excluded) | {c["evidence"] for c in cases if c.get("halted") or c["state"] == "defect"}
     if record["evidence"] in excluded:
         return None
     relevant = [c for c in cases if c["evidence"] == record["evidence"]
@@ -361,20 +362,10 @@ def replicate(code, record, history, cases):
     # 一致落后时直接做目标消融。跨任务有争议时先更换种子复验。
     if not requested and not disputed:
         return None
-    basis = {c["basis"] for c in requested or disputed}
-    # 中止批次不算已经复验过。
-    if any(c["basis"] in basis and c["evidence"] != record["evidence"] and c["evidence"] not in excluded for c in cases):
+    clean = [r for r in history if r["evidence"] not in excluded]
+    if any(not requested or r["provenance"] == record["provenance"]
+           for r in inquiry.independent_repeats(record, clean)):
         return None
-    # 旧版不能投票，但同一输入已经补过一组独立种子时，升级不能重启自动复验。
-    if not requested and record["provenance"]:
-        def controls(study):
-            return {k:v for k,v in study.items() if k not in ("registration","seeds")}
-        if any(not r.get("halted") and r["evidence"] not in excluded and r["provenance"] and r["tier"]["consider_next"]
-               and all(r["provenance"][k] == record["provenance"][k] for k in ("inputs","evidence","env"))
-               and controls(r["study"]) == controls(parent)
-               and set(r["study"]["seeds"]).isdisjoint(parent["seeds"])
-               and len(r["study"]["seeds"]) == len(parent["seeds"]) for r in history):
-            return None
     used = {seed for r in history for seed in r["study"]["seeds"]}
     seeds = []
     for index in range(len(used)+len(parent["seeds"])):

@@ -259,6 +259,50 @@ def precedents(parent, history):
     return rows
 
 
+def independent_repeats(record, history):
+    """04 §4。除种子外冻结条件一致，实际人群一致。异版仅用于避免重复消耗，不能合票。"""
+    def controls(r):
+        return {k:v for k,v in r["study"].items() if k not in ("registration", "seeds")}
+
+    def population(r):
+        return sorted((x["arm"], x["training"], x["population"], x["validation"]) for x in r["scale"])
+
+    if not record["provenance"] or not record["tier"]["consider_next"] or record.get("halted"):
+        return
+    for other in history:
+        if (other["evidence"] != record["evidence"] and not other.get("halted")
+                and other["provenance"] and other["tier"]["consider_next"]
+                and all(other["provenance"][k] == record["provenance"][k] for k in ("inputs","evidence","env"))
+                and controls(other) == controls(record)
+                and len(other["study"]["seeds"]) == len(record["study"]["seeds"])
+                and set(other["study"]["seeds"]).isdisjoint(record["study"]["seeds"])
+                and population(other) == population(record)):
+            yield other
+
+
+def initialization_review(record, history):
+    """04 §4。按任务复核独立种子组的随机对照。只影响后续选题，不覆盖原题处置。"""
+    if not record or record["study"]["schema"] != research.V2:
+        return []
+    groups = [record] + [r for r in independent_repeats(record, history)
+                         if r["provenance"] == record["provenance"]]
+    rows = []
+    for task in record["primary"]["rule"]["tasks"]:
+        evidence = []
+        for r in groups:
+            for f in r["findings"]:
+                if (f["task"] == task and f["factor"] == "initialization" and f["attributable"]
+                        and f["comparison"][0] == "candidate-"+task):
+                    evidence.append(dict(evidence=r["evidence"], seeds=r["study"]["seeds"],
+                                         auc=f["val_auc"]["direction"], ap=f["val_ap"]["direction"]))
+        if len(evidence) != len(groups) or len(groups) < 2:
+            continue
+        signs = {v[k] for v in evidence for k in ("auc", "ap")}
+        outcome = "retain" if signs == {"positive"} else "counterexample" if signs == {"negative"} else "disputed"
+        rows.append(dict(task=task, result=outcome, comparisons=evidence, registrable=False))
+    return rows
+
+
 def diagnosis(record):
     """04 §4。主比较与初始化分开。只用同一配对内的变化，不把原始目标损失混排。"""
     if not record or record["primary"]["action"] not in ("explore","pivot"):
@@ -270,13 +314,30 @@ def diagnosis(record):
     main = [f for f in rows if f["factor"] == record["study"]["factor"]]
     weak = [f["task"] for f in init if f[metric]["direction"] == "negative"]
     # 留出诊断只比较观测坐标一致的逐种子误差差值；空探针不作反证。
-    conflict = [f["task"] for f in main if len(f["behavior_pairs"]) == len(record["study"]["seeds"])
-                and all(p["one_step_error_reduction"] < 0 for p in f["behavior_pairs"])]
+    # 同一信号必须覆盖整组种子。只在配对内判断方向，禁止混加不同尺度的原始损失。
+    conflict, details = [], []
+    for f in main:
+        pairs = f["behavior_pairs"]
+        if len(pairs) != len(record["study"]["seeds"]):
+            continue
+        errors = [p.get("error_reduction") or {"V1": p["one_step_error_reduction"]} for p in pairs]
+        for signal in sorted(set.intersection(*(set(row) for row in errors))):
+            direction = f[metric]["direction"]
+            if direction == "positive" and all(row[signal] < 0 for row in errors):
+                if f["task"] not in conflict:
+                    conflict.append(f["task"])
+                issue = "probe_loss"
+            elif direction == "negative" and all(row[signal] > 0 for row in errors):
+                # 探针改善没有迁移时先回退失败因素，不把它当成更换预训练目标的理由。
+                issue = "no_transfer"
+            else:
+                continue
+            details.append(dict(task=f["task"], signal=signal, issue=issue))
     interaction = [r["task"] for r in record.get("interactions",[]) if r["task"] in tasks
                    and r[metric]["interaction"]["direction"] == "negative"]
-    if not (weak or conflict or interaction):
+    if not (weak or details or interaction):
         return None
-    reason = "initialization_loss" if weak else "probe_conflict" if conflict else "negative_interaction"
+    reason = "initialization_loss" if weak else "probe_conflict" if details else "negative_interaction"
     # 转向时先恢复主消融。若随机臂逐种子仍强于恢复点，单换失败因素解释不了差距。
     baseline = {f["task"]:f[metric]["deltas"] for f in main}
     stronger = [f["task"] for f in init if f["task"] in weak and f["task"] in baseline
@@ -284,6 +345,6 @@ def diagnosis(record):
     priority = record["primary"]["action"] == "explore" or bool(stronger or conflict)
     return dict(evidence=record["evidence"], reason=reason, initialization_loss=weak,
                 prioritize_objective=priority, random_beats_ablation=stronger,
-                probe_conflict=conflict, negative_interaction=interaction,
+                probe_conflict=sorted({d["task"] for d in details}), probe_details=details, negative_interaction=interaction,
                 question=("固定下游配方，改变预训练目标，复核相对随机初始化的差值及留出行为误差"
                           if priority else "回退失败因素，固定已有目标，复核随机对照与新机制的交互"))
