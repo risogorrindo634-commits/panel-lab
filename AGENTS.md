@@ -166,7 +166,7 @@ Agent 在研究范围内自主设计、排队和发起试验。所有公开数�
 
 主干已有 M4 的列编码与时间编码、两个桥数据适配器、M8 的独立复核及部分 M9 工具。
 模型有多条输入路径，先查配方和 [Yambda 适配器](adapters/yambda.py)，不要只按里程碑推断启用的机制。
-[交叉评审回复](cross-review/2026-12-15-response.md) 逐项记录版本差异和未闭合的限制。
+早期的[交叉评审回复](https://github.com/risogorrindo634-commits/panel-lab/blob/ae41691/cross-review/2026-12-15-response.md)（目录已删，链接固定在提交 `ae41691`）逐项记录当时的版本差异和未闭合的限制。
 
 - `ledger/` 只是代码包（`UsageLedger`），已移出可写白名单。白名单由 `tools/env_policy.py` 的
   `WRITABLE_DIRS` 定义（`out`、`runs`、`recipes/auto`、`tmp`）。M9 的 `rsi/` 把账本写在代码目录之外，见 [启动说明](M9-START.md)。
