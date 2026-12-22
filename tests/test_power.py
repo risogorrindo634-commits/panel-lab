@@ -1,4 +1,4 @@
-"""W4：最小可检测效应与提案准入（04 §4、06 §1#1）。"""
+"""W4：最小可检测效应（只报告，04 §4、06 §1#1）。"""
 import ast
 from copy import deepcopy
 import json
@@ -54,7 +54,7 @@ def _imports_power(source: str) -> bool:
 
 
 def test_judgement_never_reads_mde():
-    """04 §4：准入只能挡提案，不能放宽或收紧判定。"""
+    """04 §4：MDE 只是提案阶段的参考，不能放宽或收紧判定。"""
     files = [*sorted((ROOT / "evaluator").rglob("*.py")), ROOT / "rsi/decisions.py", ROOT / "rsi/levels.py",
              ROOT / "rsi/judge.py"]
     assert len(files) > 5
@@ -172,7 +172,7 @@ def test_fewer_than_three_seeds(seeds):
         power.estimate(records(), seeds=seeds)
 
 
-# —— 只报告：记录，不准入 ——
+# —— 只报告：记录，不挡任何提案 ——
 
 def _bound(**kwargs):
     return report(groups=40, sigma=0.0009, **kwargs)["entries"][0]["metrics"]["auc"]["mde"]
@@ -192,8 +192,7 @@ def test_undetectable_effect_is_recorded_not_refused():
     low = power.assess(policy(), expected_effect=0.0005, report=evidence)
     assert low["detectable"] is False and low["advisory"] is True
     assert low["expected_effect"] == 0.0005 and low["mde"] > 0.0005
-    assert any("判不出方向" in n and "不拦排队" in n for n in low["notes"])
-    assert any("初步观察" in n for n in low["notes"])
+    assert any("检测概率" in n and "不拦排队" in n for n in low["notes"])
     record = power.assess(policy(), expected_effect=0.01, report=evidence)
     assert record["detectable"] is True and record["notes"] == []
     assert record["mde"] == evidence["entries"][0]["metrics"]["auc"]["mde"]
@@ -232,7 +231,9 @@ def test_half_the_material_is_still_recorded():
 @pytest.mark.parametrize("evidence,note", [
     (dict(seeds=5), "不可比"),
     (dict(device="npu"), INSUFFICIENT), (dict(task="drop_50"), INSUFFICIENT),
-    (dict(panel="other/A01"), INSUFFICIENT)])
+    (dict(panel="other/A01"), INSUFFICIENT),
+    # 同数据域但不是本提案的判定期：只作历史参考，不当 MDE（修复四）。
+    (dict(panel="synth/A09"), "其他窗口")])
 def test_a_report_that_does_not_cover_this_proposal_gives_no_mde(evidence, note):
     """取不到适用的分列时给 None 和原因，不拿别的分列顶替，也不抛错。"""
     result = power.assess(policy(), expected_effect=0.01, report=report(**evidence))
@@ -376,3 +377,55 @@ def test_tool_does_not_write_into_the_code_tree(tmp_path, monkeypatch, capsys):
     target = ROOT / "doc/mde-should-not-exist.json"
     assert tool.main(["--code", str(ROOT), "--returns", str(first), str(second), "--out", str(target)]) == 2
     assert not target.exists() and "可写白名单" in capsys.readouterr().err
+
+
+# —— 合入前的修复：措辞、窗口、无效证据 ——
+
+def test_below_mde_states_the_detection_probability_only():
+    """修复三：低于 MDE 只说预估检测概率低于目标水平，不说判不出来，也不限制证据等级。"""
+    low = power.assess(policy(), expected_effect=0.0005, report=report(groups=40))
+    notes = " ".join(low["notes"])
+    assert f"检测概率 {power.TARGET_POWER}" in notes
+    assert "这不表示本次实验判不出方向" in notes and "不降低真实结果的证据等级" in notes
+    # 不得用阶段性目标的证据档位给结论封顶。
+    assert "初步观察" not in notes and "稳定复验" not in notes
+
+
+def test_power_never_imports_the_goal_tiers():
+    """修复三：证据等级归 evaluator/ 和 rsi/levels.py，MDE 模块不碰阶段性目标的档位。"""
+    source = (ROOT / "rsi" / "power.py").read_text(encoding="utf-8")
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            assert not [a for a in node.names if "goals" in a.name]
+        elif isinstance(node, ast.ImportFrom):
+            assert "goals" not in (node.module or "")
+
+
+def test_mde_prefers_the_applicable_window():
+    """修复四：适用窗口和其他窗口同时成列时，只取适用窗口那一列。"""
+    here = records(groups=40, panel="synth/A01")
+    old = records(groups=40, panel="synth/A09", tag="o", sigma=4 * SIGMA)
+    evidence = power.estimate(here + old, seeds=3)
+    result = power.assess(policy(), expected_effect=0.01, report=evidence)
+    applicable = [e for e in evidence["entries"] if e["panel"] == "synth/A01"]
+    assert result["mde"] == max(e["metrics"]["auc"]["mde"] for e in applicable)
+    assert result["history_windows"] == ["synth/A09"]
+    assert any("仅作历史参考" in n for n in result["notes"])
+    # 噪声更大的历史窗口没有被当成更严的上界顶替掉。
+    assert result["mde"] < max(e["metrics"]["auc"]["mde"] for e in evidence["entries"])
+
+
+def test_other_windows_alone_give_no_mde():
+    """修复四：只有其他窗口时按未知处理，窗口列进 history_windows。"""
+    result = power.assess(policy(), expected_effect=0.01, report=report(groups=40, panel="synth/A09"))
+    assert result["mde"] is None and result["detectable"] is None
+    assert result["history_windows"] == ["synth/A09"]
+    assert any("其他窗口" in n and "仅作历史参考" in n for n in result["notes"])
+    assert result["windows"] == ["synth/A01", "synth/A02"]
+
+
+def test_excluded_batches_do_not_enter_the_noise_estimate():
+    """修复二：中止或已判缺陷的回执不进零效应配对分布。"""
+    analysis = dict(evidence="9" * 64, scale=[], study=dict(data=dict(dataset="synth")))
+    assert power.runs(analysis, excluded=["9" * 64]) == []
+    assert power.runs(dict(analysis, scale=[]), excluded=[]) == []

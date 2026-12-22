@@ -1,6 +1,6 @@
 """04 §4、03 §4.2：研究产出与记忆有效性的六个数。只报告，不决策。
 
-**这六个数不接任何闸门。** 派发与停机看 `rsi/dag_ledger.halt_reason` 和 `rsi/plan.admit`，
+**这六个数不接任何闸门。** 派发与停机看 `rsi/dag_ledger.halt_reason` 和 `launcher/` 的租约核验，
 判定看 `evaluator/`，晋级看 00 §8.1。一旦产出率能影响派发或判定，被度量的一方就同时在
 出题和打分，这些数立刻不再可信（方案 W2「不要做」）。`tests/test_research_productivity.py`
 有一条静态扫描，保证 `evaluator/`、`rsi/decisions.py`、`rsi/levels.py`、`rsi/judge.py`、
@@ -22,25 +22,32 @@
 跨会话自主科研接续结果统计——**一条命令退出码为 0 不等于科研恢复成功**，简报照样可能把状态记成
 `evidence_unverifiable` 或给出错的下一步。所以这里宁可留 `null`，也不拿命令是否跑通充数。
 
-读数时记住四件事：
+读数时记住五件事：
 
 1. **分母为零不给数。** 0/0 不是 0，给 `null` 并写明原因，不外推（验收 3）。
-2. **失败的试验照计。** 失败也占卡时，也可能是重复，两边都不剔除（AGENTS.md 第七节）。
-   把失败从分母里去掉能凭空抬高产出率，所以这里没有任何按 `code` 过滤的分支。
-3. **账本有在途预留时整份报告标 `provisional`。** 预留的卡时还不知道花在什么上，
+2. **分子和分母必须是同一批实验。** 回传先按回执摘要去重（口径同 `rsi/cycle.restore` 的
+   「同一回执不得多次计票」），再核对合计卡时与账本范围内的结算卡时；对不上、没有账本、
+   或有批次被中止/缺陷排除规则剔掉时，`decidable_per_card_hour` 一律给 `null`，
+   原因写在 `decidable_per_card_hour_reason`。宁可不给数，也不拿两个范围相除。
+3. **失败的试验照计，无效的实验不计。** 失败也占卡时，也可能是重复，两边都不剔除
+   （AGENTS.md 第七节）；把失败从分母里去掉能凭空抬高产出率，所以这里没有任何按 `code`
+   过滤的分支。但中止批次和已判缺陷的回执不是「失败的试验」而是无效证据，照
+   `rsi.inquiry.journal(...)["excluded"]` 这一份现成的排除集剔出分子，它们的卡时仍在账本里，
+   于是产出率转 `null` 并点名是哪几份——这正是上面第 2 条要的效果。
+4. **账本有在途预留时整份报告标 `provisional`。** 预留的卡时还不知道花在什么上，
    此时的产出率只是下界（03 §4.2）。
-4. **「采用影响率」只说提案与那一轮的设计不同，不证明是检索导致的改变。** 名字里的「影响」
+5. **「采用影响率」只说提案与那一轮的设计不同，不证明是检索导致的改变。** 名字里的「影响」
    是相关，不是因果；要因果得做对照回放，本模块不做。
 
 方向一律照抄 `rsi.experience.analyze` 和公开索引里已核验的符号，本模块不算任何指标（护栏 3）。
-以 AUC 为准的那几个数另列 AP，口径同 `rsi/power.py` 的提案准入。
+以 AUC 为准的那几个数另列 AP。
 """
 
 from __future__ import annotations
 
 from rsi import memory
 from rsi.dag_ledger import outstanding, totals
-from rsi.schema import digest, require
+from rsi.schema import digest, number, require
 
 SCHEMA = "research-productivity-v1"
 #: `rsi.experience.effects` 的方向里只有这两个算可判定结论。
@@ -55,6 +62,42 @@ HEADLINE = "val_auc"
 def _rate(part, whole):
     """分母为零时不给数。"""
     return None if not whole else round(part / whole, 9)
+
+
+def unique_batches(batches) -> tuple[list, list]:
+    """按回执摘要去重。
+
+    同一摘要出现两次只计一次（口径同 `rsi/cycle.restore` 的「同一回执不得多次计票」）；
+    同一摘要却有两份不同的内容时直接拒收，不挑一份用。
+    """
+    kept, repeats = [], []
+    for batch in batches:
+        same = next((b for b in kept if b["evidence"] == batch["evidence"]), None)
+        if same is None:
+            kept.append(batch)
+        else:
+            require(digest(same) == digest(batch),
+                    f"04 §4：回执 {batch['evidence']} 有两份内容不同的记录，无法确定统计范围",
+                    "PREMISE_FAILED")
+            repeats.append(batch["evidence"])
+    return kept, repeats
+
+
+def attribution(batches, book, *, dropped=()) -> str | None:
+    """核对分子分母是不是同一批实验。对不上就给原因，调用方据此把产出率压成 `null`。"""
+    if book is None:
+        return "没有账本（未给 rows），卡时分母无从核对"
+    if dropped:
+        return (f"已按中止和缺陷排除规则剔除 {sorted(dropped)}：这些批次的卡时仍在账本范围内，"
+                "分子分母不是同一批实验")
+    counted = round(sum(number(b["card_hours"]) for b in batches), 9)
+    settled = book["card_hours"]
+    if not settled:
+        return None if not counted else f"账本范围内结算卡时为零，却有 {counted} 卡时的回传"
+    if abs(counted - settled) > 1e-6:
+        return (f"回传合计 {counted} 卡时与账本范围内已结算的 {settled} 卡时不一致，"
+                "分子分母不是同一统计范围")
+    return None
 
 
 def direction(signs: str) -> str:
@@ -202,7 +245,9 @@ def restarts(records=()) -> dict:
 
 
 def check(result) -> None:
-    """发布前自检：在途预留必须标暂定，结论数必须与逐项方向一致。"""
+    """发布前自检：在途预留必须标暂定，结论数必须与逐项方向一致，归属不明时产出率必须为空。"""
+    require((result["decidable_per_card_hour"] is None) or not result["decidable_per_card_hour_reason"],
+            "04 §4：分子分母归属无法核对时产出率必须为 null", "PREMISE_FAILED")
     book = result["ledger"]
     pending = bool(book and (book["reserved_trials"] or book["reserved_hours"] or book["outstanding"]))
     require(result["provisional"] == pending,
@@ -233,19 +278,27 @@ def observed(event, analysis) -> dict:
 
 
 def report(*, rows=None, batches=(), registrations=(), briefs=(), records=(),
-           history=(), round_id=None, budget_id=None) -> dict:
+           history=(), excluded=(), round_id=None, budget_id=None) -> dict:
     """汇总六个数。只报告：返回值里没有任何动作、门槛或建议。
 
     卡时按给定范围算，在途按整个账本算（`dag_ledger.outstanding` 不分轮次）：
     宁可多报一次在途，也不让别轮的未结算预留把本轮的产出率算成定稿。
+
+    `excluded` 接 `rsi.inquiry.journal(...)["excluded"]`：中止批次和已判缺陷的回执不进结论。
     """
-    batches = list(batches)
+    batches, repeated = unique_batches(list(batches))
+    drop = set(excluded)
+    dropped = [b["evidence"] for b in batches if b["evidence"] in drop]
+    batches = [b for b in batches if b["evidence"] not in drop]
     book = None if rows is None else dict(outstanding=sorted(outstanding(rows)),
                                           **totals(rows, round_id=round_id, budget_id=budget_id))
     output = conclusions(batches)
     hours = book and book["card_hours"]
+    unverifiable = attribution(batches, book, dropped=dropped)
     result = dict(
-        schema=SCHEMA, scope=dict(round_id=round_id, budget_id=budget_id, batches=len(batches)),
+        schema=SCHEMA, scope=dict(round_id=round_id, budget_id=budget_id, batches=len(batches),
+                                  evidence=[b["evidence"] for b in batches], duplicate_receipts=repeated,
+                                  excluded=sorted(dropped)),
         provisional=bool(book and (book["reserved_trials"] or book["reserved_hours"] or book["outstanding"])),
         ledger=book,
         duplicates=None if rows is None else duplicates(rows, round_id=round_id, budget_id=budget_id),
@@ -253,7 +306,8 @@ def report(*, rows=None, batches=(), registrations=(), briefs=(), records=(),
         influence=influence(briefs),
         restarts=restarts(records),
         output=output,
-        decidable_per_card_hour=_rate(output["decidable"], hours),
+        decidable_per_card_hour=None if unverifiable else _rate(output["decidable"], hours),
+        decidable_per_card_hour_reason=unverifiable,
         card_hours=hours,
         registrable=False, promoted=False)
     check(result)

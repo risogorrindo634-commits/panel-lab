@@ -5,7 +5,9 @@ python3 -m tools.research_productivity --code . --ledger <账本目录> \\
     --out <工作目录>/productivity.json
 
 缺项按缺项报告：没给账本就没有卡时类的数，没给回传就不核对复验，分母为零一律给 null，
-不外推也不补默认值。只写 --out，不调用执行端，不接任何闸门（方案 W2「不要做」）。
+不外推也不补默认值。中止批次按 rsi.station.phase 整份跳过，已判缺陷的回执用 --exclude 传摘要；
+分子分母不是同一批实验时产出率给 null 并写明原因。只写 --out，不调用执行端，
+不接任何闸门（方案 W2「不要做」）。
 """
 from __future__ import annotations
 
@@ -63,6 +65,8 @@ def main(argv=None):
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--round-id", help="只算这一轮的卡时")
     scope.add_argument("--budget-id", help="只算这个预算编号的卡时")
+    parser.add_argument("--exclude", action="append", default=[],
+                        help="按回执摘要排除无效批次，取 rsi.inquiry.journal 的 excluded；中止件自动跳过")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
@@ -72,7 +76,9 @@ def main(argv=None):
         rounds = history(code)
         batches = [productivity.observed(event, experience.analyze(event))
                    for event in packets(args.returns)]
-        result = productivity.report(
+        # 04 §4：中止批次由 tools.power.packets 按 rsi.station.phase 整份跳过；已判缺陷的回执
+        # 由 --exclude 传摘要进来（取 rsi.inquiry.journal 的 excluded），这里不另立一套判断。
+        result = productivity.report(excluded=args.exclude,
             rows=None if args.ledger is None else dag_ledger.read_rows(args.ledger),
             batches=batches, registrations=registrations(code / "doc/research"),
             briefs=briefs(code, rounds),
@@ -81,7 +87,8 @@ def main(argv=None):
     except (OSError, KeyError, IndexError, TypeError, ValueError, RuntimeError) as exc:
         print(f"研究产出度量失败：{exc}", file=sys.stderr)
         return 2
-    print(json.dumps({k: result[k] for k in ("provisional", "card_hours", "decidable_per_card_hour")}
+    print(json.dumps({k: result[k] for k in ("provisional", "card_hours", "decidable_per_card_hour",
+                                             "decidable_per_card_hour_reason")}
                      | dict(duplicate_rate=result["duplicates"] and result["duplicates"]["rate"],
                             replication_rate=result["replication"]["rate"],
                             influence_rate=result["influence"]["rate"],

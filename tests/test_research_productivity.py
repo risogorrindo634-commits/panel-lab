@@ -155,7 +155,9 @@ def test_scan_catches_an_inserted_import(line):
 # —— 验收 1：六个数都算得出，且与手工核对一致 ——
 
 def test_six_numbers_are_hand_checkable(tmp_path):
-    rows = ledger(tmp_path)
+    # 卡时取 0.15：12 次试验合计 1.8 卡时，与这一批回传自报的 1.8 卡时同范围，
+    # 分子分母归属核得上，产出率才给数（修复一）。
+    rows = ledger(tmp_path, cost=0.15)
     found = batch()
     report = productivity.report(
         rows=rows, batches=[found], registrations=[registration(found, use=[["old", "a", "b"]])],
@@ -163,14 +165,15 @@ def test_six_numbers_are_hand_checkable(tmp_path):
         briefs=[brief("r2", primary="p1", mechanisms=["m1"],
                       hits=[("r1", "p1", ["m1"]), ("r0", "p0", ["m1"])])])
     assert report["schema"] == productivity.SCHEMA and not report["registrable"]
-    # 两张卡配置相同：第二张的 6 条试验全是重复，各 0.1 卡时。
-    assert report["ledger"]["card_hours"] == pytest.approx(1.2)
+    # 两张卡配置相同：第二张的 6 条试验全是重复，各 0.15 卡时。
+    assert report["ledger"]["card_hours"] == pytest.approx(1.8)
     assert report["duplicates"]["distinct_trainings"] == 6 and report["duplicates"]["repeated"] == 6
     assert report["duplicates"]["rate"] == pytest.approx(0.5)
     # 6 个配对全部归因成立、方向为正或负。
     assert report["output"]["comparisons"] == 6 and report["output"]["decidable"] == 6
     assert report["output"]["insufficient_rate"] == 0.0
-    assert report["decidable_per_card_hour"] == pytest.approx(5.0)
+    assert report["decidable_per_card_hour"] == pytest.approx(6 / 1.8)
+    assert report["decidable_per_card_hour_reason"] is None
     # 登记采用 1 条，本批同配置同方向重现。
     assert report["replication"] == dict(registered=1, checked=1, unchecked=0, reproduced=1, rate=1.0,
                                          uses=report["replication"]["uses"])
@@ -264,11 +267,12 @@ def test_check_rejects_a_doctored_conclusion_count():
 # —— 验收 4：在途预留必须标暂定 ——
 
 def test_reservation_must_be_marked_provisional(tmp_path):
-    rows = ledger(tmp_path, settle_second=False)
+    rows = ledger(tmp_path, cost=0.3, settle_second=False)
     report = productivity.report(rows=rows, batches=[batch()])
     assert report["provisional"] and report["ledger"]["reserved_trials"] == 6
     # 在途的卡时不外推：产出率仍只按已结算的卡时算，并把预留另列出来。
     assert report["ledger"]["reserved_hours"] > 0
+    # 第一张卡结算 6 × 0.3 = 1.8 卡时，与这一批回传同范围，所以仍给数，只是标暂定。
     assert report["decidable_per_card_hour"] == pytest.approx(6 / report["ledger"]["card_hours"])
     report["provisional"] = False
     with pytest.raises(schema.Blocked, match="暂定"):
@@ -299,9 +303,26 @@ def test_zero_denominator_gives_null():
 
 
 def test_no_conclusion_is_not_zero_productivity(tmp_path):
-    """账本有卡时但一条结论都没有：产出率是 0，不是没有数；两者不能混。"""
-    report = productivity.report(rows=ledger(tmp_path), batches=[])
-    assert report["decidable_per_card_hour"] == 0.0 and report["output"]["insufficient_rate"] is None
+    """回传里一条结论都没有：产出率是 0，不是没有数；两者不能混。
+
+    这一批自报的 1.8 卡时与账本范围内结算的 1.8 卡时同范围，只是六个配对全都缺归因证据。
+    """
+    found = batch()
+    blank = dict(found, pairs=[dict(pair, attributable=False,
+                                    direction={metric: "insufficient" for metric in productivity.METRICS})
+                               for pair in found["pairs"]])
+    report = productivity.report(rows=ledger(tmp_path, cost=0.15), batches=[blank])
+    assert report["output"]["decidable"] == 0 and report["output"]["insufficient_rate"] == 1.0
+    assert report["decidable_per_card_hour"] == 0.0
+    assert report["decidable_per_card_hour_reason"] is None
+
+
+def test_hours_without_any_return_cannot_be_attributed(tmp_path):
+    """花了卡时却没有任何回传可归属：给 null 并写明原因，不当成「产出为零」（修复一）。"""
+    report = productivity.report(rows=ledger(tmp_path, cost=0.15), batches=[])
+    assert report["decidable_per_card_hour"] is None
+    assert "不一致" in report["decidable_per_card_hour_reason"]
+    assert report["ledger"]["card_hours"] == pytest.approx(1.8)
 
 
 # —— 复验命中率 ——
@@ -435,3 +456,73 @@ def test_tool_scopes_by_round(tmp_path):
     assert _run(tmp_path, "--ledger", tmp_path / "book/records", "--round-id", "other",
                 out="work/other.json") == 0
     assert schema.read(tmp_path / "work/other.json")["duplicates"]["total_card_hours"] == 0
+
+
+# —— 合入前的修复：去重、同范围、排除无效证据 ——
+
+def test_the_same_receipt_is_counted_once(tmp_path):
+    """修复一：同一份回传传两次只按一批算，口径同「同一回执不得多次计票」。"""
+    found, rows = batch(), ledger(tmp_path, cost=0.15)
+    once = productivity.report(rows=rows, batches=[found])
+    twice = productivity.report(rows=rows, batches=[found, deepcopy(found)])
+    assert twice["scope"]["batches"] == 1 and twice["scope"]["duplicate_receipts"] == [found["evidence"]]
+    assert twice["output"]["comparisons"] == once["output"]["comparisons"] == 6
+    assert twice["decidable_per_card_hour"] == once["decidable_per_card_hour"] == pytest.approx(6 / 1.8)
+
+
+def test_the_same_receipt_with_different_content_is_refused(tmp_path):
+    """修复一：同一回执摘要却有两份不同内容时拒收，不挑一份用。"""
+    found = batch()
+    edited = deepcopy(found)
+    edited["pairs"] = edited["pairs"][:3]
+    with pytest.raises(schema.Blocked, match="两份内容不同的记录"):
+        productivity.report(rows=ledger(tmp_path, cost=0.15), batches=[found, edited])
+
+
+def test_output_rate_is_null_when_the_two_scopes_differ(tmp_path):
+    """修复一：结论与卡时不是同一批实验时产出率给 null 并写明原因。"""
+    report = productivity.report(rows=ledger(tmp_path), batches=[batch()])
+    assert report["ledger"]["card_hours"] == pytest.approx(1.2)
+    assert report["decidable_per_card_hour"] is None
+    reason = report["decidable_per_card_hour_reason"]
+    assert "1.8" in reason and "不是同一统计范围" in reason
+    # 结论本身照常报，只有相除那一步不给数。
+    assert report["output"]["decidable"] == 6
+
+
+def test_output_rate_needs_a_ledger():
+    """修复一：没有账本就没有可核对的分母。"""
+    report = productivity.report(batches=[batch()])
+    assert report["decidable_per_card_hour"] is None
+    assert "没有账本" in report["decidable_per_card_hour_reason"]
+
+
+def test_halted_or_defective_receipts_leave_the_numerator(tmp_path):
+    """修复二：中止和缺陷的回执不计入科研结论，并且产出率随之转 null 并点名。"""
+    found = batch()
+    report = productivity.report(rows=ledger(tmp_path, cost=0.15), batches=[found],
+                                 excluded=[found["evidence"]])
+    assert report["scope"]["batches"] == 0 and report["scope"]["excluded"] == [found["evidence"]]
+    assert report["output"]["comparisons"] == 0 and report["output"]["decidable"] == 0
+    assert report["decidable_per_card_hour"] is None
+    reason = report["decidable_per_card_hour_reason"]
+    assert "中止和缺陷排除规则" in reason and found["evidence"] in reason
+
+
+def test_a_null_rate_must_carry_its_reason(tmp_path):
+    """修复一：自检挡住「产出率有数却说归属核不上」这种自相矛盾的报告。"""
+    report = productivity.report(rows=ledger(tmp_path), batches=[batch()])
+    report["decidable_per_card_hour"] = 3.0
+    with pytest.raises(schema.Blocked, match="归属无法核对"):
+        productivity.check(report)
+
+
+def test_halted_batches_are_skipped_by_the_shared_reader(tmp_path, capsys):
+    """修复二：中止件由 tools.power.packets 按 rsi.station.phase 整份跳过，两个工具共用。"""
+    from tools.power import packets
+    folder = tmp_path / "round"
+    folder.mkdir()
+    schema.save(folder / "round-1.json", {"any": 1})
+    (folder / "research-stopped.json").write_text("{}", encoding="utf-8")
+    assert list(packets([folder])) == []
+    assert "跳过中止批次" in capsys.readouterr().err

@@ -87,14 +87,18 @@ python3 -m tools.power --code . --returns <回传目录> --seeds 3 --rule all_se
 
 `python3 -m rsi.cli plan`（或 `round`）可加 `--mde <工作目录>/mde.json --expected-effect <预期差值>`，
 两项随计划冻结进账本的 `manifest.power`，**只备查，不构成准入**：预期效应低于 MDE 时照常排队，记录里写
-`detectable=false` 和一句说明（结论最多算初步观察，可换信息源、加锚点，或明知可判定性低仍要做）。
-两项都不给时计划里就没有这一项，也照常排队。
+`detectable=false` 和一句说明。那句说明只讲一件事——按这份报告估计，达到目标检测概率 0.8 所需的效应比
+预期大。**它不表示这次实验判不出方向，也不降低真实结果的证据等级**（证据等级归 `evaluator/` 和
+`rsi/levels.py`）。两项都不给时计划里就没有这一项，也照常排队。
 
 读数注意：`all_seeds` 规则下加种子只会抬高 MDE（要过的关更多），压低 MDE 要靠换信息源；
 均值规则的 MDE 比逐种子判据低，记录里会注明。MDE 只反映种子噪声，不含跨期波动（06 §1#1 的 0.004），
 也不含判定器「更高」另要的 `max(2σ₀, 0.003)` 均值门槛——高于 MDE 不等于判得出「更高」。
-取不到适用分列（换了种子数、数据域、任务或设备）时 `mde` 给 `null` 并写明原因，不拿别的分列顶替。
-评测判定与晋级门槛一概不变。
+
+取数按实际数据域、任务、设备和**适用时间窗口**（本提案的判定锚点）四项匹配。同数据域但别的窗口
+只作历史参考，列在 `history_windows` 里，不当本提案的 MDE；四项里任何一项取不到适用分列时
+`mde` 给 `null` 并写明原因，不拿别的分列顶替。中止的批次整份不进噪声分布
+（`rsi.station.phase`），已判缺陷的回执用 `--exclude` 传摘要排除。评测判定与晋级门槛一概不变。
 
 ## 研究产出与记忆有效性的六个数
 
@@ -106,6 +110,12 @@ python3 -m tools.research_productivity --code . --ledger <账本目录> --return
 [`rsi/productivity.py`](rsi/productivity.py) 的模块说明。**只报告，不决策**：这六个数不接派发、
 判定、停发和晋级，测试里有一条扫描守着。缺项按缺项报告，分母为零给 `null`，不外推。
 账本有在途预留时整份报告标 `provisional`，此时的产出率只是下界。
+
+回传先按回执摘要去重（同一摘要只计一次，内容不同直接拒收），再核对分子分母是不是同一批实验：
+回传合计卡时与账本范围内已结算的卡时对不上、没给账本、或有批次被排除时，
+`decidable_per_card_hour` 给 `null`，原因写在 `decidable_per_card_hour_reason`。
+中止的批次整份跳过（`rsi.station.phase`），已判缺陷的回执用 `--exclude <回执摘要>` 排除
+（取 `rsi.inquiry.journal` 的 `excluded`）——**失败的试验照计，无效的实验不计**。
 
 跨会话接续本身的状态恢复看 `python3 -m rsi.workspace runs/research` 的简报，那是唯一的接续入口。
 **重启恢复率现在一律是 `null`**：没有东西在记录跨会话接续的成败，将来要补这个数得按真实接续结果统计，

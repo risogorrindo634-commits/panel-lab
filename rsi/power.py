@@ -18,8 +18,9 @@
 
 **它不是闸门。** `assess` 只把预期效应和当前 MDE 写进冻结计划，低于 MDE 照常排队，由研究者自己
 决定换信息源、加锚点还是接受低可判定性。判定门槛不在这里：`evaluator/`、`rsi/decisions.py`、
-`rsi/levels.py` 一律不读本模块（tests/test_power.py 扫描）。阶段性科研目标见 `rsi/goals.py`，
-低于 MDE 的机制照样可以保留、组合和继续优化。
+`rsi/levels.py` 一律不读本模块（tests/test_power.py 扫描）。反过来本模块也不读 `rsi/goals.py`：
+低于 MDE 只说估计的检测概率不到 0.8，既不表示实验判不出方向，也不限制真实结果的证据等级，
+那是 `evaluator/` 和 `rsi/levels.py` 的事。低于 MDE 的机制照样可以保留、组合和继续优化。
 """
 
 from __future__ import annotations
@@ -27,7 +28,6 @@ from __future__ import annotations
 import numpy as np
 
 from evaluator.verdict import MIN_SEEDS, T_FLOOR
-from rsi.goals import OBSERVED
 from rsi.schema import Blocked, digest, fields, identifier, number, require
 
 SCHEMA = "mde-v1"
@@ -53,8 +53,14 @@ def device_class(value) -> str:
     return "synthetic" if value == "synthetic" else "npu"
 
 
-def runs(analysis: dict) -> list[dict]:
-    """从 `rsi.experience.analyze` 核验过的回传里取逐种子读数。"""
+def runs(analysis: dict, *, excluded=()) -> list[dict]:
+    """从 `rsi.experience.analyze` 核验过的回传里取逐种子读数。
+
+    `excluded` 用 `rsi.inquiry.journal(...)["excluded"]` 那一份现成的排除集（中止批次和已判缺陷
+    的回执，03 §4.2、04 §4）。无效实验的读数不能进零效应配对分布：那会把故障当成种子噪声。
+    """
+    if analysis["evidence"] in set(excluded):
+        return []
     data = analysis["study"]["data"]
     return [dict(device=device_class(r["device"]), panel=f"{data['dataset']}/{r['anchor']}", task=r["task"],
                  config=f"{analysis['evidence']}/{r['arm']}", seed=r["seed"], auc=r["val_auc"], ap=r["val_ap"],
@@ -195,19 +201,30 @@ def detectable(expected_effect: float, mde: float) -> bool:
     return float(expected_effect) >= float(mde)
 
 
-def bound(policy: dict, report: dict) -> tuple[float | None, str | None]:
-    """取本提案适用的那个 MDE。取不到就给 None 和原因，不外推、不拿别的分列顶替。"""
+def bound(policy: dict, report: dict) -> tuple[float | None, str | None, list[str]]:
+    """取本提案适用的那个 MDE。取不到就给 None 和原因，不外推、不拿别的分列顶替。
+
+    按实际数据域、任务、设备和**适用时间窗口**四项匹配：窗口就是本提案的判定锚点
+    （`policy["judge_anchors"]`，02 §5）。同数据域但别的窗口只作历史参考——那些窗口的种子噪声
+    不一定是这几期的噪声，拿来当本提案的 MDE 等于偷换对照期。第三个返回值是那些历史窗口。
+    """
     if report["seeds"] != len(policy["seeds"]):
         return None, (f"MDE 报告按 {report['seeds']} 个种子估计，本提案 {len(policy['seeds'])} 个种子，"
-                      "两者不可比，这里不填 MDE")
+                      "两者不可比，这里不填 MDE"), []
     domain = policy["judge_anchors"][0].split("/")[0]
     matched = [e for e in report["entries"] if e["metrics"] is not None and e["task"] == policy["task"]
                and e["device"] == policy["backend"] and e["panel"].split("/")[0] == domain]
     if not matched:
         return None, (f"{INSUFFICIENT}：报告里没有数据域 {domain}、任务 {policy['task']}、"
-                      f"设备 {policy['backend']} 的分列")
-    # 多个锚点各自成列时取最严的一个。
-    return max(e["metrics"]["auc"]["mde"] for e in matched), None
+                      f"设备 {policy['backend']} 的分列"), []
+    windows = set(policy["judge_anchors"])
+    applicable = [e for e in matched if e["panel"] in windows]
+    history = sorted({e["panel"] for e in matched if e["panel"] not in windows})
+    if not applicable:
+        return None, (f"{INSUFFICIENT}：报告里没有适用窗口 {sorted(windows)} 的分列，"
+                      f"只有 {history} 这些其他窗口，仅作历史参考，不当本提案的 MDE"), history
+    # 多个适用锚点各自成列时取最严的一个。
+    return max(e["metrics"]["auc"]["mde"] for e in applicable), None, history
 
 
 def assess(policy: dict, *, expected_effect=None, report=None) -> dict | None:
@@ -221,11 +238,14 @@ def assess(policy: dict, *, expected_effect=None, report=None) -> dict | None:
         return None
     notes = []
     limit = None
+    history = []
     if report is not None:
         validate(report)
-        limit, missing = bound(policy, report)
+        limit, missing, history = bound(policy, report)
         if missing:
             notes.append(missing)
+        elif history:
+            notes.append(f"报告里另有 {history} 这些窗口的分列，与本提案的判定期不同，仅作历史参考")
         if report["rule"] != "all_seeds":
             # 冻结的问题按评测器的方向结论判定，逐种子都要成立；均值规则下的 MDE 比它低。
             notes.append(f"MDE 用 {report['rule']} 规则估计，而冻结问题按逐种子同向判定（02 §6.1），"
@@ -235,9 +255,12 @@ def assess(policy: dict, *, expected_effect=None, report=None) -> dict | None:
     elif limit is None:
         notes.append("没有可比的 MDE，判不判得出方向属未知，不据此排优先级")
     elif not detectable(expected_effect, limit):
+        # 低于 MDE 只说「按这份经验分布估出来的检测概率不到 0.8」。实验照样可能判出方向，
+        # 真实结果的证据等级由 evaluator/ 和 rsi/levels.py 定，不受这一项影响。
         notes.append(f"预登记预期效应 {expected_effect} 低于 MDE {limit:.6f}："
-                     f"当前种子与锚点数下判不出方向，结论最多算{OBSERVED}。"
-                     "可换信息源、加锚点，或明知可判定性低仍要做——本项只报告，不拦排队"
+                     f"按本报告估计，达到目标检测概率 {TARGET_POWER} 所需的效应比预期大，"
+                     "这不表示本次实验判不出方向，也不降低真实结果的证据等级。"
+                     "可换信息源、加锚点，或明知估计检测概率低仍要做——本项只报告，不拦排队"
                      "（all_seeds 要求每个种子同向，加种子只会抬高 MDE）")
     return dict(expected_effect=None if expected_effect is None else float(expected_effect), mde=limit,
                 mde_sha256=None if report is None else digest(report),
@@ -245,4 +268,5 @@ def assess(policy: dict, *, expected_effect=None, report=None) -> dict | None:
                 rule=None if report is None else report["rule"],
                 detectable=None if expected_effect is None or limit is None
                 else detectable(expected_effect, limit),
-                notes=notes, advisory=True)
+                windows=None if report is None else sorted(set(policy["judge_anchors"])),
+                history_windows=history, notes=notes, advisory=True)
