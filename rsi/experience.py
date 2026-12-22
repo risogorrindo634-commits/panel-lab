@@ -102,12 +102,19 @@ def analyze(event):
             and summary["feedback"] == digest(packet) and summary["graph"] == valid_hash(packet["graph"])
             and packet["trials"] == packet["predictions"] == summary["own_trials"] == count,
             "04 §4：计划、配方、配对或反馈身份不符")
+    require(summary["own_hours"] == packet["card_hours"], "03 §4：本批计量与结算不一致")
+    return observations(doc, packet, proof, pair, nodes)
+
+
+def observations(doc, packet, proof, pair, nodes):
+    """04 §4。只计算机制观测。站点调用必须先经 analyze 核验独立投递、方案与结算。"""
+    count = doc["resources"]["trials"]
     rows = packet["rows"]
     require(len(rows) == 2*count == len({valid_hash(r["receipt"]) for r in rows})
             == len({valid_hash(r["job"]) for r in rows})
             and all(0 < number(r["hours"]) <= min(2, (doc["resources"]["seconds"]+1)/3600) for r in rows)
             and abs(fsum(r["hours"] for r in rows)-packet["card_hours"]) < 1e-8
-            and summary["own_hours"] == packet["card_hours"] <= doc["resources"]["card_hours"],
+            and packet["card_hours"] <= doc["resources"]["card_hours"],
             "03 §4：缺少独立回执或成本不平")
     trains = {r["job"]: r for r in rows if r["role"] == "train"}
     predictions = [r for r in rows if r["role"] == "predict"]

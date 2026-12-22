@@ -181,7 +181,7 @@ def test_return_requires_original_issue_and_adoption(tmp_path):
     new = research.register(new)
     delivery = tmp_path/"delivery"
     development.build(code,task,new,delivery)
-    issued = {hand["ticket"]:None}
+    issued = {hand["ticket"]:hand}
     args = (code,chain,[],result["knowledge_sha256"],record)
     assert development.recover(*args,issued) is None
     for file in delivery.iterdir():
@@ -224,6 +224,8 @@ def test_drive_retest_and_choice_provenance(tmp_path, monkeypatch):
     from tools import research_agent as agent
     from test_research_station import install
     code = install(tmp_path)
+    # 模拟该站尚未采纳新版独立种子复验图。
+    (code/"recipes/research_next_finetune_lr3e-4.json").unlink()
     doc = current()
     def values(row):
         scores = {"candidate":.75, "ablation":.6, "random":.8 if row["seed"]==101 else .55, "untrained":.5}
