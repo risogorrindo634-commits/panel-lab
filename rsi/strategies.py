@@ -5,7 +5,7 @@ from math import log, sqrt, prod
 from random import Random
 from statistics import fmean
 
-from rsi import memory, native, overlay
+from rsi import memory, native, overlay, priors
 from rsi.schema import Blocked, digest, number, require
 
 
@@ -46,6 +46,7 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     base, axes = doc["recipe"], doc["search"]
     task = doc["data"]["tasks"][0]
     observed = defaultdict(list)
+    variants = defaultdict(list)
     seen = {memory.fingerprint(base)}
     evidence = set()
     for item in history:
@@ -59,7 +60,15 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
             if row["factor"] != old["factor"] or row["task"] != task:
                 continue
             metric = row[doc["feedback"]["metric"]]
-            observed[row["factor"]].append((metric["mean"], metric["spread"], item["hours"], item["evidence"]))
+            axis = row["factor"]
+            section, field = axis.split(".")
+            sample = (metric["mean"], metric["spread"], item["hours"], item["evidence"])
+            observed[axis].append(sample)
+            # 只能把改善归到具体取值。反向替换同一对照时，增益符号必须一起翻转。
+            a = digest(old["recipe"][section][field])
+            b = digest(old["ablation"][section][field])
+            variants[axis, a, b].append(sample)
+            variants[axis, b, a].append((-sample[0], *sample[1:]))
     require(prod(map(len, axes.values())) <= 4096, "03 §4：搜索笛卡尔积过大，请拆分问题")
     rows = []
     sizes = range(1, len(axes)+1) if strategy in ("grid","random") else (1,2)
@@ -75,15 +84,21 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                     continue
                 # 多因素候选只将新增的一个机制归因，其他变化保留在匹配消融中。
                 factor = next((k for k in keys if not k.startswith("finetune.")), keys[0])
-                samples = observed[factor]
-                n = len(samples)
-                gain = fmean(x[0] for x in samples) if n else 0
-                risk = fmean(x[1] for x in samples) if n else 0
-                hours = fmean(x[2] for x in samples) if n else 0
+                n = len(observed[factor])
+                samples = []
+                for axis in keys:
+                    section, field = axis.split(".")
+                    samples.extend(variants[axis, digest(raw[section][field]), digest(base[section][field])])
+                gain = fmean(x[0] for x in samples) if samples else 0
+                risk = fmean(x[1] for x in samples) if samples else 0
+                hours = fmean(x[2] for x in samples) if samples else 0
                 bonus = .005*sqrt(log(2+len(history))/(1+n))
-                score = (gain-risk+bonus)/sqrt(1+hours)
+                focus = {"model":"native_model", "pretrain":"native_history", "finetune":"native_fit"}
+                prior = priors.profile(focus[factor.split(".")[0]])
+                score = gain-risk+bonus/sqrt(1+hours)
                 rows.append(dict(recipe=raw, changes=list(keys), factor=factor, attempts=n,
-                                 routine=all(k.startswith("finetune.") for k in keys),
+                                 routine=prior["priority"] == "lower", prior=prior["evidence_sha256"],
+                                 gain=gain, instability=risk, hours=hours,
                                  score=score, exploration=bonus, evidence=[x[3] for x in samples]))
     selected = []
     for row in policies[strategy](rows, Random(seed)):

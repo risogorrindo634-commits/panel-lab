@@ -84,7 +84,14 @@ def _closing(ctx, book, control):
         if "transfer" in book.get("proposal", {}).get("goal", {}):
             from launcher import pwm_training
             trials = pwm_training.trial_count(book, set(book["done"]))
-            require(trials == 3 and len(book["done"]) == 6, "03§4：迁移图结算不全")
+            plan = book["proposal"]
+            expected = 3
+            if "nodes" in plan["classes"]:
+                expected = len(plan["classes"]["nodes"]) * len(plan["goal"]["seeds"])
+                require(expected == plan["goal"]["resources"]["trials"]
+                        and book["graph"]["study_sha256"] == ctx.permit["study_sha256"]
+                        and digest(book["graph"]) == digest(ctx.tune), "03§4：迁移清账须绑定批准的整图")
+            require(trials == expected and len(book["done"]) == 2*expected, "03§4：迁移图结算不全")
         require(book["phase"] == "pwm_train" and len(book["history"]) == 1
                 and book["history"][0]["graph"] == book["graph"]["graph_sha256"]
                 and set(book["done"]) == {j["fingerprint"] for j in book["graph"]["jobs"]}

@@ -18,7 +18,7 @@ def packet():
         # 整体弱于随机初始化，但独立移除长视野后还会变差。
         value = {"candidate":.61,"ablation":.56,"random":.66}[item["arm"]]
         job = schema.digest(name)
-        behavior = None if item["arm"]=="random" else dict(counts=dict(V1=8),losses=dict(V1=1-value))
+        behavior = None if not pair[name]["pretrain"]["enabled"] else dict(counts=dict(V1=8),losses=dict(V1=1-value))
         rows.append(dict(job=job,arm=name,role="train",hours=.1,seed=17,task=item["task"],receipt=schema.digest([job]),
                          validation="0"*64,population="1"*64,behavior=behavior,anchor=11,val_auc=value,val_ap=value,
                          parameters=1024,slots=3,users=8,steps=int(behavior is not None),supervised_steps=2,
@@ -55,7 +55,8 @@ def test_negative_still_teaches():
 
 
 @pytest.mark.parametrize("change", [dict(hours=-1),dict(seed=18),dict(val_auc=1.1),dict(validation="4"*64),
-                                    dict(anchor=10),dict(role="predict"),dict(task="missing"),dict(peak_bytes=None)])
+                                    dict(anchor=10),dict(role="predict"),dict(task="missing"),dict(peak_bytes=None),
+                                    dict(steps=0),dict(supervised_steps=9)])
 def test_reject_bad_feedback(change):
     event = packet()
     event["packet"]["rows"][0].update(change)
@@ -117,3 +118,14 @@ def test_reject_unobservable_horizon():
     study["search"]["pretrain.horizon"].append(12)
     with pytest.raises(schema.Blocked, match="训练历史"):
         research.compile_plan(ROOT, study)
+
+
+def test_reverse_variant():
+    record = experience.analyze(packet())
+    doc = deepcopy(STUDY)
+    doc["recipe"]["pretrain"]["horizon"] = 1
+    doc["ablation"]["pretrain"]["horizon"] = 4
+    doc["search"] = {"pretrain.horizon":[1,4],"model.layers":[6,3]}
+    combined, = strategies.propose(ROOT, doc, [record], strategy="mutation")
+    assert combined["gain"] == pytest.approx(-.05)
+    assert combined["evidence"] == [record["evidence"]]

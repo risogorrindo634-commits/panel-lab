@@ -38,7 +38,7 @@ def analyze(event):
     rows = packet["rows"]
     require(len(rows) == 2*count == len({valid_hash(r["receipt"]) for r in rows})
             == len({valid_hash(r["job"]) for r in rows})
-            and all(0 < number(r["hours"]) <= 2 for r in rows)
+            and all(0 < number(r["hours"]) <= min(2, (doc["resources"]["seconds"]+1)/3600) for r in rows)
             and abs(fsum(r["hours"] for r in rows)-packet["card_hours"]) < 1e-8
             and summary["own_hours"] == packet["card_hours"] <= doc["resources"]["card_hours"],
             "03 §4：缺少独立回执或成本不平")
@@ -60,10 +60,15 @@ def analyze(event):
             valid_hash(row[key])
         for key in ("parameters", "slots", "users", "supervised_steps", "peak_bytes"):
             number(row[key], minimum=1, integer=True)
-        number(row["steps"], integer=True)
+        ft = pair[arm]["finetune"]
+        expected_steps = ((row["users"]+ft["batch_size"]-1)//ft["batch_size"])*ft["epochs"]
+        require((number(row["steps"], integer=True) > 0) == pair[arm]["pretrain"]["enabled"]
+                and row["supervised_steps"] == expected_steps and (row["steps"] or row["behavior"] is None),
+                "03 §4：优化步数与登记阶段不符")
         require(number(row["seconds"]) > 0, "03 §4：缺少实际耗时")
         table[arm, seed] = row
         scale.append(dict(arm=arm, seed=seed, task=row["task"], device=row["device"], users=row["users"], parameters=row["parameters"],
+                          model=pair[arm]["model"], label_fraction=ft.get("label_fraction", 1.),
                           history=doc["data"]["history"], tokens_per_user=row["slots"]*doc["data"]["history"],
                           updates=row["steps"]+row["supervised_steps"], card_hours=row["hours"],
                           peak_bytes=row["peak_bytes"], seconds=row["seconds"],

@@ -13,7 +13,21 @@ def context(code, study, history):
     public = research_benchmark.catalog(source)
     previous = library[-1]
     goal = research_records._proposal(code, previous["key"])["goal"]
-    tried = sorted({r["study"]["factor"] for r in history})
+    scope = study["data"]
+    tried = sorted({r["study"]["factor"] for r in history if r["study"]["data"] == scope
+                    and r["study"]["recipe"]["algorithm"] == study["recipe"]["algorithm"]})
+    arms, _ = research.design(study)
+    task = scope["tasks"][0]
+    configs = {a:memory.fingerprint(arms[a+"-"+task]) for a in ("candidate","ablation","random")}
+    target = dict(key="proposal", number=previous["number"]+1, proposal=digest(study),
+                  direction="target" if study["factor"].startswith("pretrain.") else "time",
+                  scope=dict(scope, task=task, seeds=study["seeds"]),
+                  design=memory.design("candidate", "random", configs, configs["random"],
+                                       [study["factor"]], [("candidate","random"),("candidate","ablation")]))
+    gaps = [dict(candidate=r["candidate"], evidence=r["evidence"], phase=r["phase"],
+                 anchor=p["anchor"], reference=k, remaining=.2-v["mean_d_auc"])
+            for r in public["reports"] if r["dataset"] == scope["dataset"] and r["task"] == task
+            for p in r["periods"] for k,v in p["contrasts"].items()]
     local = [dict(key=r["key"], direction=r["direction"], outcome=r["outcome"],
                   mechanisms=r["mechanisms"], action=r["action"], evidence=r["evidence"],
                   positive_controls=[p for p in r["pairs"] if p["auc"] == p["ap"] == "+++"])
@@ -21,9 +35,9 @@ def context(code, study, history):
     return dict(schema="research-context-v1", goal="用用户历史周期状态预训练，复验下游收益及泛化",
                 working_reference=dict(name=goal["reference"], scope=previous["scope"], source=previous["study"]),
                 challenge=dict(threshold=.2, comparison="strictly_greater", references=["same_input","frozen"],
-                               gap=None, available_reports=public["reports"]),
+                               gap=gaps or None, available_reports=public["reports"]),
                 hypothesis=study["question"], priors=priors.catalog(), observations=local,
-                recall=memory.recall(library[:-1], dict(previous, proposal=previous["study"])),
+                recall=memory.recall(library, target),
                 unresolved=[r["key"] for r in local if r["outcome"] == "insufficient"],
                 counterexamples=[r["key"] for r in local if r["outcome"] == "exclude"],
                 explored=tried, unexplored=sorted(set(study["search"])-set(tried)),

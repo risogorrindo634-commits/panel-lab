@@ -16,7 +16,7 @@ def register(rows):
     require(isinstance(rows, list) and [r["level"] for r in rows] == list(LEVELS), "04 §4：分级顺序不完整")
     for row in rows:
         fields(row, "level scope dataset tasks anchors seeds epochs seconds trials stop")
-        scope, checks = LEVELS[row["level"]]
+        scope, _ = LEVELS[row["level"]]
         require(row["scope"] == scope and isinstance(row["stop"], str) and row["stop"].strip(),
                 "04 §4：分级范围或停止条件缺失")
         for key in ("dataset", "tasks", "anchors", "seeds"):
