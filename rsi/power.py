@@ -30,8 +30,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from evaluator.verdict import MIN_SEEDS, T_FLOOR
 from rsi.schema import Blocked, digest, fields, identifier, number, require
+
+# 02 §6.1：宿主只用这两项做设计估算与报告。由跨包测试核对，判定仍只在评测器。
+MIN_SEEDS = 3
+T_FLOOR = 0.003
+
 
 SCHEMA = "mde-v1"
 #: rsi/decisions.py 的两种聚合方式。

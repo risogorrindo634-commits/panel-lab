@@ -34,7 +34,6 @@ from pathlib import Path
 
 import numpy as np
 
-from evaluator.metrics import weighted_ap, weighted_auc
 from panel_io.hashing import SALTS, keep_fraction
 from panel_io.reader import UserFilter
 from panel_io.repertoire import EXTRA
@@ -118,13 +117,6 @@ def scope(meta, task: str, source: str, columns, holdout, baseline) -> dict:
     )
 
 
-def _oriented(y, score):
-    forward, backward = weighted_auc(y, score), weighted_auc(y, -score)
-    flipped = backward > forward
-    chosen = -score if flipped else score
-    return dict(auc=max(forward, backward), ap=weighted_ap(y, chosen), flipped=bool(flipped))
-
-
 def read_baseline(folders, *, task: str, panel: str, users_sha256: str) -> dict | None:
     """04 §3：同批强树基线取自独立树训练的产物，探针自己不训练。
 
@@ -161,10 +153,11 @@ def read_baseline(folders, *, task: str, panel: str, users_sha256: str) -> dict 
                 selection="各方案三种子均值里取最好，含挑选偏倚")
 
 
-def probe(ledger, meta, *, task: str, source: str, fraction: float = HOLDOUT_FRACTION,
+def probe(ledger, meta, *, measure, task: str, source: str, fraction: float = HOLDOUT_FRACTION,
           baselines=()) -> dict:
     """返回一份探针报告。缺细档列时报告 unsupported，不用二值标签伪造上界。
 
+    02 §8：仅由工具层传入唯一评测器的双向测量函数，宿主不依赖评测包。
     `ledger` 须已登记 `meta`（`UsageLedger.register`）。探针不训练，也不产生任何判定。
     """
     require(source in SOURCES, f"04 §4：未知信息源，只接受 {sorted(SOURCES)}")
@@ -191,7 +184,7 @@ def probe(ledger, meta, *, task: str, source: str, fraction: float = HOLDOUT_FRA
     y, scores = table[:, 0], table[:, 1:]
     require(not np.isnan(table).any(), "01 §8：细档列与主任务的应评人群不一致，不能补值")
 
-    measured = _oriented(y, scores.sum(axis=1))
+    measured = measure(y, scores.sum(axis=1))
     digest = canonical_user_digest(users)
     baseline = read_baseline(baselines, task=task, panel=meta.panel_id, users_sha256=digest)
     headroom = None if baseline is None else measured["auc"] - baseline["auc"]

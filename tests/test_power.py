@@ -495,3 +495,10 @@ def test_partial_coverage_still_queues(tmp_path, capsys, checkout):
     assert frozen["manifest"]["power"]["partial_coverage"] is True
     assert frozen["manifest"]["power"]["detectable"] is None
     assert frozen["manifest"]["power"]["missing_windows"] == ["synth/A02"]
+
+
+def test_design_references_match_evaluator():
+    from evaluator import verdict
+
+    assert power.MIN_SEEDS == verdict.MIN_SEEDS
+    assert power.T_FLOOR == verdict.T_FLOOR

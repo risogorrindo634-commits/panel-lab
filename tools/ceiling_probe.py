@@ -15,9 +15,22 @@ import json
 from pathlib import Path
 import sys
 
+from evaluator.metrics import weighted_ap, weighted_auc
 from ledger.usage import UsageLedger
 from rsi import ceiling
 from rsi.schema import plain, require, save
+
+
+def _oriented(y, score):
+    forward, backward = weighted_auc(y, score), weighted_auc(y, -score)
+    flipped = backward > forward
+    chosen = -score if flipped else score
+    return dict(auc=max(forward, backward), ap=weighted_ap(y, chosen), flipped=bool(flipped))
+
+
+def probe(ledger, meta, **kwargs):
+    """02 §8：在工具入口绑定唯一评测器，不改变探针的取数和口径。"""
+    return ceiling.probe(ledger, meta, measure=_oriented, **kwargs)
 
 
 def _output(out: Path, panel: Path, task: str, source: str) -> Path:
@@ -37,7 +50,7 @@ def run(panel: Path, task: str, source: str, out: Path, *, baselines=(),
     path = _output(out, panel, task, source)
     ledger = UsageLedger()
     meta = ledger.register(plain(panel), role="--panel")
-    report = ceiling.probe(ledger, meta, task=task, source=source, fraction=fraction, baselines=baselines)
+    report = probe(ledger, meta, task=task, source=source, fraction=fraction, baselines=baselines)
     ceiling.validate_report(report)
     save(path, report)
     return report
