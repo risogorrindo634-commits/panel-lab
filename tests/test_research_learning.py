@@ -216,3 +216,72 @@ def test_next_probe_keeps_training_rng_and_rejects_labels():
         assert torch.equal(before, torch.get_rng_state())
         with pytest.raises(ConfigError):
             flow.spec.behavior_probe(net,batch._replace(label=torch.ones(8)),ctx)
+
+
+def test_drive_retest_and_choice_provenance(tmp_path, monkeypatch):
+    """使用真实提案及处置索引。仅替换隔离安装、档案查账和请求出口。"""
+    from rsi import handoff,station
+    from tools import research_agent as agent
+    from test_research_station import install
+    code = install(tmp_path)
+    doc = current()
+    def values(row):
+        scores = {"candidate":.75, "ablation":.6, "random":.8 if row["seed"]==101 else .55, "untrained":.5}
+        score = scores[row["arm"].split("-")[0]]
+        row.update(val_auc=score,val_ap=score)
+    event = observation(doc,configure=values,raw_event=True)
+    record = experience.analyze(event)
+    archive = tmp_path/"archive"
+    schema.save(archive/"one/round-1.json",event)
+    last = dict(accepted=None,study=schema.digest(doc),provenance=record["provenance"],
+                evidence=record["evidence"], closing={"closed":True})
+    chain = dict(budget_id="synthetic",closed=[last],status="closed")
+    monkeypatch.setattr(station,"scan",lambda *a,**kw:chain)
+    monkeypatch.setattr(agent,"__file__",str(code/"tools/research_agent.py"))
+    monkeypatch.setattr(handoff,"_immutable",lambda path:None)
+    monkeypatch.setattr(handoff,"_external",lambda *a:dict(test_only=False))
+    knowledge = ROOT/"doc/research"
+    def drive(name,*opts):
+        out=tmp_path/name
+        args=["agent","--drive","--archive",archive,"--memory",tmp_path/"mem","--code",code,
+              "--knowledge",knowledge,"--knowledge-sha256",agent.knowledge_hash(knowledge),
+              "--trust",tmp_path/"trust","--series","synthetic","--out",out,"--limit","1",*opts]
+        monkeypatch.setattr(sys,"argv",list(map(str,args)))
+        agent.main()
+        return schema.read(out/"handoff.json")
+    first=drive("pick")
+    assert first["delivery"]=="await_adoption"
+    assert first["selection"]["ranked"][0]["basis"]=="retest"
+    second=drive("manual","--choose",first["recipient"])
+    assert not second["selection"]["policy"]["automatic"]
+    assert schema.digest(second["selection"])!=schema.digest(first["selection"])
+
+
+def test_installed_choices_diverge_over_three_rounds(tmp_path):
+    """04 §4。入口、排序、预检和实际安装图都参与，防止只切换动作或提案。"""
+    import argparse
+    from launcher import research_link
+    from tools import research_agent as agent
+
+    knowledge = ROOT/"doc/research"
+    args = argparse.Namespace(memory=tmp_path, drive=True, choose=None, limit=8, reference=None,
+                              strategy="adaptive", discover=True, knowledge_sha256=agent.knowledge_hash(knowledge),
+                              scale_by=None, tolerance=0.)
+    paths = []
+    for win in (False, True):
+        doc = current()
+        history, closed, designs = [], [], []
+        for _ in range(3):
+            record = observed(doc, win)
+            history.append(record)
+            closed.append(dict(closing={}, study=schema.digest(doc), provenance=record["provenance"],
+                               evidence=record["evidence"], accepted=None))
+            result, chosen = agent.recommend(args, ROOT, doc, history, [], knowledge,
+                                             dict(budget_id="synthetic", closed=closed))
+            assert chosen == result["selection"]["chosen"]
+            assert any(c["installed"] and c["study_sha256"] == chosen for c in result["candidates"])
+            doc = research_link.select(ROOT, chosen)["study"]
+            assert doc["recipe"]["finetune"]["lr"] == (.0003 if win else .0001)
+            designs.append(schema.digest(research.design(doc)[0]))
+        paths.append(designs)
+    assert len(set(paths[0] + paths[1])) == 6

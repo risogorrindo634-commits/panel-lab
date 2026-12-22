@@ -345,4 +345,4 @@ def replicate(code, record, history, cases):
                 study_sha256=plan["frozen"]["study_sha256"], parent_study=digest(parent),
                 action="explore", evidence=[record["evidence"]], base_evidence=record["evidence"],
                 basis="retest", review=True, retained=[], diagnostic_retests=[c["key"] for c in requested or disputed],
-                score=0, gain=0, attempts=1, routine=False, execution_authorized=False)
+                score=0, gain=None, instability=None, attempts=1, routine=False, execution_authorized=False)

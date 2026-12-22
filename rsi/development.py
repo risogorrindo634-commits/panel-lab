@@ -75,5 +75,5 @@ def recover(code, chain, events, knowledge, record, issued):
     return dict(factor=study["factor"], recipe=study["recipe"], changes=["development"], proposal=study,
                 study_sha256=recipient, parent_study=result["link"]["parent"], action=action,
                 evidence=[key], base_evidence=key, basis="adopted", review=True, retained=[],
-                diagnostic_retests=[], ticket=result["ticket"], score=0, gain=0, attempts=1,
+                diagnostic_retests=[], ticket=result["ticket"], score=0, gain=None, instability=None, attempts=1,
                 routine=False, execution_authorized=False)

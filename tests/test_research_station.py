@@ -148,6 +148,11 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
                 research_link.follow(site, scope, previous, dict(request, evidence="0"*64))
             current = research_link.follow(site, scope, previous, request)
             with pytest.raises(core.LaunchError):
+                training_scope.public(dict(current,continuation=dict(request,decision="invalid")))
+            old = dict(request, schema="research-request-v1")
+            del old["decision"]
+            assert research_link.follow(site,scope,previous,old)["continuation"] == old
+            with pytest.raises(core.LaunchError):
                 training_scope.public(dict(current,continuation=dict(request,code="other")))
         plan = pwm_training.proposal(code,scope=current)
         release = dict(version="synthetic",env_id="b"*64,protected_version=str(19+min(n,1)),
@@ -187,6 +192,14 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
             with pytest.raises(schema.Blocked,match="尚未采纳"):
                 host(tmp_path/"blocked","--submit",out)
             # 只在升级时统一安装三个预检图。后两次派发之间不再替换配方。
+            # 只在合成版本目录模拟开发、采纳和安装。宿主从交接任务复得原选择。
+            assert read(out/"development.json")["sha256"] == result["continuation"]["ticket"]
+            dev = tmp_path/"dev"
+            monkeypatch.setattr(sys,"argv",list(map(str,["agent","--code",code,"--study",out/"next/study.json",
+                                                        "--develop",out/"development.json","--out",dev])))
+            research_agent.main()
+            for file in dev.glob("*.json"):
+                shutil.copyfile(file,code/"recipes"/file.name)
             research_agent.prepare(code,study,3,tmp_path/"proposals")
             for file in (tmp_path/"proposals").glob("research_*.json"):
                 shutil.copyfile(file,code/"recipes"/file.name)
@@ -196,6 +209,10 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
         assert hand["delivery"] == "await_acceptance", read(live/"context.json")["search"]
         request = read(live/"request.json")
         assert request["recipient"] == hand["recipient"]
+        assert request["decision"] == digest(hand["selection"])
+        if n == 0:
+            assert hand["selection"]["ranked"][0]["basis"] == "adopted"
+            assert request["recipient"] == result["continuation"]["recipient"]
         if n == 1:
             case = next(c for c in read(live/"context.json")["journal"]["cases"] if c["evidence"]==hand["evidence"])
             save(tmp_path/"journal",dict(events=[dict(case=case["key"],evidence=hand["evidence"],
