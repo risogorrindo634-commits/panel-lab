@@ -175,38 +175,21 @@ def discover(code, study, tried, *, diagnostic=False):
     if diagnostic:
         axes = sorted(axes, key=lambda k: not k.startswith("pretrain."))
     for axis in axes:
-        # 04 §4。先登记变化目标再扩展逐层调度，避免改写早期分布预测的既定邻域。
-        if (axis == "finetune.scheduler" and base["algorithm"]["name"] == "next"
-                and "change" not in study["search"].get("pretrain.objective", ())):
-            continue
         section, field = axis.split(".")
         info = entry["parameters"][section][field]
         old = base[section][field]
         options = list(info["choices"])
         if base["algorithm"]["name"] == "next":
-            # 04 §4。扩展用单因素消融。完整周目标只面向已核定覆盖的训练投影。
-            extended = "change" in study["search"].get("pretrain.objective", ())
-            if axis == "finetune.freeze_epochs":
-                if not extended:
-                    continue
-                options = [0, 1]
+            # 04 §4、01 §8。只保留匹配消融与完整周覆盖要求。
             if axis == "finetune.history_aux":
-                if not extended or study.get("variants") or old != 0:
+                if study.get("variants") or old != 0:
                     continue
                 options = [.1]
             if axis == "model.backbone":
-                family = old.rstrip("48")
-                # 只比较相同层数换注意力或相同注意力换层数。
-                options = [v for v in options if (v in ("block", "factored") if not extended else
-                           v.rstrip("48") == family or v[len(v.rstrip("48")):] == old[len(family):])]
-            if axis == "pretrain.objective":
-                if not extended:
-                    options = [v for v in options if v in ("distribution", "huber", "change", "window")]
-                if study["data"]["dataset"] != "yambda_5b" or study["data"]["history"] != 12:
-                    options = [v for v in options if v not in ("occurrence", "volume4")]
-        # 04 §4。迁移诊断优先补足主干声明的变化目标，其余离散机制仍可进入邻域。
-        if diagnostic and axis == "pretrain.objective":
-            options.sort(key=lambda value: (value != "change", value != "window"))
+                options = [v for v in options if research.matched_backbone(old, v)]
+            if axis == "pretrain.objective" and (
+                    study["data"]["dataset"] != "yambda_5b" or study["data"]["history"] != 12):
+                options = [v for v in options if v not in ("occurrence", "volume4")]
         values = list(study["search"].get(axis, [old]))
         if not options and (axis in tried or len(values)>1):
             continue
@@ -396,18 +379,18 @@ def diagnosis(record):
             if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (init, control)):
                 return None
             if all(f[metric]["mean"] < 0 for f in init + control):
-                transfer = dict(reason="matched_transfer_gap", preferred_objective="change",
+                transfer = dict(reason="matched_transfer_gap",
                                 initialization_loss=list(tasks),
-                                question="两档学习率均有匹配初始化差距，固定微调条件检验行为变化目标")
+                                question="两档学习率均有匹配初始化差距，固定微调条件比较预训练目标")
         if record["study"]["factor"] == "model.backbone" and metric == "val_auc":
             if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (main, init)):
                 return None
             stable = {f["task"] for f in main if f[metric]["direction"] == "positive"}
             gap = [f["task"] for f in init if f["task"] in stable and f["val_ap"]["mean"] < 0]
             if gap:
-                transfer = dict(reason="transfer_ap_gap", preferred_objective="window", ap_gap=gap,
+                transfer = dict(reason="transfer_ap_gap", ap_gap=gap,
                                 initialization_loss=[f["task"] for f in init if f[metric]["mean"] < 0],
-                                question="结构改善排序但迁移精度下降，检验多期变化幅度监督")
+                                question="结构改善排序但迁移精度下降，复核目标对迁移的影响")
     weak = [f["task"] for f in init if f[metric].get("direction") == "negative"]
     # 留出诊断只比较观测坐标一致的逐种子误差差值；空探针不作反证。
     # 同一信号必须覆盖整组种子。只在配对内判断方向，禁止混加不同尺度的原始损失。

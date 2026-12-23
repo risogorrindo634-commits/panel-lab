@@ -172,10 +172,7 @@ def selected_test(result, selected, *, manual=False):
     doc = selected["proposal"]
     diagnosis = result.get("diagnosis")
     fallback = None
-    preferred = diagnosis and diagnosis.get("preferred_objective")
-    if diagnosis and diagnosis["prioritize_objective"] and (
-            doc["factor"] != "pretrain.objective" or
-            (preferred and doc["recipe"]["pretrain"]["objective"] != preferred)):
+    if diagnosis and diagnosis["prioritize_objective"] and doc["factor"] != "pretrain.objective":
         parent = result["plan"]["frozen"]["study"]
         if manual:
             fallback = "人工选题，另保留原诊断"
@@ -187,9 +184,7 @@ def selected_test(result, selected, *, manual=False):
             fallback = "本轮目标已被否定，须转向其他因素"
         else:
             fallback = "按策略与约束选中其他比较，目标诊断仍待检验"
-    if selected["basis"] == "local_control":
-        interpretation = "转向解冻策略。另以新种子复核原局部配方相对匹配随机组的增益，不翻转上轮结论。"
-    elif selected["basis"] == "retest":
+    if selected["basis"] == "retest":
         interpretation = "原配方和主判据固定，按任务复核新种子组与原组的指定比较，分别报告主效应和初始化效应。"
     elif doc["factor"].startswith(("model.", "finetune.")):
         interpretation = "分别报告预训练与随机臂相对各自消融的差值。两者同时改善不能单独归功于预训练。"

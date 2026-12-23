@@ -186,19 +186,6 @@ def restore_controls(base, axes, precedents, matching):
                           control=hint["control"], voting=False))
 
 
-def transfer_priority(parent, row, precedents, action):
-    """04 §4。两种单因素都有历史对照后才提组合。其后只在变化目标上做匹配调度消融。"""
-    recipe = row["recipe"]
-    if recipe["algorithm"]["name"] != "next" or recipe["pretrain"]["objective"] != "change":
-        return False
-    if parent["factor"] == "finetune.lr" and action == "pivot":
-        pair = {"model.backbone": "factored", "pretrain.objective": "change"}
-        return (set(row["changes"]) == set(pair) and recipe["model"]["backbone"] == "factored"
-                and all(any(p["factor"] == k and p["value"] == v for p in precedents) for k, v in pair.items()))
-    return (row["changes"] == ["finetune.scheduler"]
-            and recipe["finetune"]["scheduler"] in ("layerwise", "progressive"))
-
-
 def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None, reference=None,
             rejected=None, priorities=(), parent=None, inherited=None, precedents=(), diagnosis=None, eligible=None):
     """同范围内的差异用于排序，跨范围只作检索。候选无论如何产生都由目标版本重解码。"""
@@ -381,15 +368,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         def order(r):
             diagnostic = (diagnosis and diagnosis["prioritize_objective"]
                           and r["factor"] == "pretrain.objective" and len(r["changes"]) == 1)
-            # 04 §4。迁移诊断优先新目标。改变轮数不能代替目标消融。
-            new_target = (diagnostic and r["recipe"]["pretrain"]["objective"]
-                          not in parent["search"].get("pretrain.objective", ()))
-            preferred = (diagnostic and diagnosis.get("preferred_objective")
-                         == r["recipe"]["pretrain"]["objective"])
-            # 单因素历史可提出新的交互检验，不将不同配方的观测当作组合效应。
-            return (not preferred, not transfer_priority(parent, r, scoped, action),
-                    not new_target, not diagnostic if diagnosis else False, len(r["conflicts"]),
-                    bool(r["related"]), len(r["changes"]), r["routine"])
+            # 诊断只提示待检验的因素。具体取值沿用策略顺序，实测反例优先降权。
+            return (len(r["conflicts"]), not diagnostic, bool(r["related"]), len(r["changes"]), r["routine"])
         ranked.sort(key=order)
     if action == "pivot":
         ranked = [r for r in rows if r["diagnostic_retests"]] + [r for r in ranked if not r["diagnostic_retests"]]
@@ -450,37 +430,10 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     return selected
 
 
-def local_leads(record, history):
-    """04 §4。只为部分任务相对随机组稳定改善的机制追加一次独立种子复验。"""
-    doc = record["study"]
-    if (not inquiry.repeat_basis(record) or record.get("halted") or record.get("missing")
-            or record.get("unmatched") or len(doc["seeds"]) < 3):
-        return set()
-    leads = set()
-    for factor, prefix in (("control_initialization", "ablation-"), ("initialization", "candidate-")):
-        def recipe(study):
-            raw = study["recipe"]
-            return overlay.merge(raw, study["ablation"]) if prefix == "ablation-" else raw
-        good = {f["task"] for f in record["findings"] if f["factor"] == factor and f["attributable"]
-                and f["comparison"][0] == prefix + f["task"] and f["val_auc"]["direction"] == "positive"
-                and f["val_ap"]["mean"] >= 0}
-        if not good or good == set(doc["data"]["tasks"]):
-            continue
-        # 共享对照已获得第二组种子时，不借新主候选重复申请同一验证。
-        for other in history:
-            if (other["study"]["data"] == doc["data"] and other["provenance"] == record["provenance"]
-                    and set(other["study"]["seeds"]).isdisjoint(doc["seeds"])
-                    and not other.get("halted") and recipe(other["study"]) == recipe(doc)):
-                good -= {f["task"] for f in other["findings"] if f["factor"] == factor and f["attributable"]}
-        leads.update((factor, task) for task in good)
-    return leads
-
-
 def replicate(code, record, history, cases, *, excluded=()):
     """04 §4。只复核当前可探索题，保留精确配方和判据，仅更换完整种子组。"""
     parent = record["study"]
-    action = record["primary"]["action"]
-    if parent["schema"] != research.V2 or action not in ("explore", "pivot"):
+    if parent["schema"] != research.V2 or record["primary"]["action"] != "explore":
         return None
     # 线索可以从缺陷转入复验，原回执仍永久排除。所有消耗过的种子在下方照常去重。
     excluded = set(excluded) | {c["evidence"] for c in cases if c.get("halted") or c["state"] == "defect"}
@@ -493,20 +446,17 @@ def replicate(code, record, history, cases, *, excluded=()):
     disputed = [c for c in relevant if c["result"] == "disputed" and c["factor"] == "initialization"
                 and c["comparison"][0].startswith("candidate-")]
     # 一致落后时直接做目标消融。跨任务有争议时先更换种子复验。
-    clean = [r for r in history if r["evidence"] not in excluded]
-    leads = local_leads(record, clean)
-    local = [c for c in relevant if (c["factor"], c["task"]) in leads]
-    if (action == "pivot" and not local) or not (requested or disputed or local):
+    if not requested and not disputed:
         return None
+    clean = [r for r in history if r["evidence"] not in excluded]
     if any(not requested or r["provenance"] == record["provenance"]
            for r in inquiry.independent_repeats(record, clean)):
         return None
-    return _repeat(code, record, history, local if action == "pivot" else requested or disputed or local,
-                   action=action)
+    return _repeat(code, record, history, requested or disputed)
 
 
-def _repeat(code, record, history, cases, *, action="explore"):
-    """复验只替换种子。当前必须转向时另立解冻假设，局部线索仅作对照。"""
+def _repeat(code, record, history, cases):
+    """复验只替换种子，保留原任务、主比较、判据与预算。"""
     parent = record["study"]
     used = {seed for r in history for seed in r["study"]["seeds"]}
     seeds = []
@@ -516,34 +466,14 @@ def _repeat(code, record, history, cases, *, action="explore"):
             seeds.append(seed)
         if len(seeds) == len(parent["seeds"]):
             break
-    if action == "pivot":
-        # 04 §4。不能换种子继续被否定的轴。把有局部证据的配方固定为消融臂，
-        # 另问从第一轮解冻是否改善迁移。新主比较和原局部线索分别回传。
-        axis = "finetune.freeze_epochs"
-        if parent["factor"] == axis or parent["variants"] or parent["recipe"]["algorithm"]["name"] != "next":
-            return None
-        control = any(c["factor"] == "control_initialization" for c in cases)
-        base = overlay.merge(parent["recipe"], parent["ablation"]) if control else parent["recipe"]
-        ft = base["finetune"]
-        if not ft["freeze_epochs"] or ft["history_aux"] or ft["scheduler"] == "progressive":
-            return None
-        recipe = overlay.merge(base, {"finetune":{"freeze_epochs":0}})
-        question = dict(parent["question"], hypothesis="对局部正向的配方，从首轮解冻能改善迁移",
-                        counterexample="配对主判据未通过则不支持，原配方对随机组的收益另行复核")
-        doc = research.register(dict(parent, seeds=seeds, recipe=recipe, factor=axis, question=question,
-            feedback=decisions.successor(parent), search={axis:[0,ft["freeze_epochs"]]},
-            ablation={"finetune":{"freeze_epochs":ft["freeze_epochs"]}}))
-        if not research.respects_pivot(parent, doc):
-            return None
-    else:
-        doc = dict(parent, seeds=seeds)
-        doc["registration"] = research.registration(doc)
-        require(decisions.rule(doc) == decisions.rule(parent), "04 §4：更换种子改变了旧版主判据")
+    doc = dict(parent, seeds=seeds)
+    doc["registration"] = research.registration(doc)
+    require(decisions.rule(doc) == decisions.rule(parent), "04 §4：更换种子改变了旧版主判据")
     plan = research.compile_plan(code, doc)
-    return dict(factor=doc["factor"], recipe=doc["recipe"], changes=["seeds"] if action == "explore" else [axis, "seeds"], proposal=doc,
+    return dict(factor=doc["factor"], recipe=doc["recipe"], changes=["seeds"], proposal=doc,
                 study_sha256=plan["frozen"]["study_sha256"], parent_study=digest(parent),
-                action=action, evidence=[record["evidence"]], base_evidence=record["evidence"],
-                basis="retest" if action == "explore" else "local_control", review=True, retained=[], diagnostic_retests=[c["key"] for c in cases],
+                action="explore", evidence=[record["evidence"]], base_evidence=record["evidence"],
+                basis="retest", review=True, retained=[], diagnostic_retests=[c["key"] for c in cases],
                 score=0, gain=None, instability=None,
                 attempts=int(record["provenance"]["source"] == plan["frozen"]["source"]),
                 routine=False, execution_authorized=False)
@@ -569,8 +499,13 @@ def follow_up(code, current, history, journal, *, eligible=None):
         doc = r["study"]
         key = r["evidence"]
         requested = [c for c in cases[key] if c["state"] == "retest" and c["result"] != "insufficient"]
-        local = [c for c in cases[key] if c["result"] == "retain" and c["factor"] == doc["factor"]
-                 and r["primary"]["action"] == "pivot"]
+        # 04 §4。转向当轮不重复原轴。部分任务的双指标初始化收益与主效应共用复验队列。
+        retained = [c for c in cases[key] if c["result"] == "retain" and r["primary"]["action"] == "pivot"]
+        factors = {doc["factor"]}
+        for factor in ("initialization", "control_initialization"):
+            if {c["task"] for c in retained if c["factor"] == factor} < set(doc["data"]["tasks"]):
+                factors.add(factor)
+        local = [c for c in retained if c["factor"] in factors]
         if not (requested or local):
             continue
         leads = requested or [c for c in local if c["state"] == "open"]
