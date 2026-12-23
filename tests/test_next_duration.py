@@ -68,9 +68,11 @@ def test_duration_registration():
         research_plan.bind(ROOT, dict(scope, train_ends=[13]), frozen, "family", transfer_jobs.TASKS)
 
 
-def test_learning_rate_retest(tmp_path):
+def test_learning_rate_retest(tmp_path, monkeypatch):
     """04 §4。两档学习率共用预训练快照，各自具有相同学习率的随机初始化对照。"""
-    frozen = transfer_jobs._recipe(ROOT)
+    # 04 §4：从历史安装索引复核原图，不依赖当前入口所选的研究方向。
+    frozen = schema.read(ROOT/"recipes/transfer/next/finetune/research_next_finetune_lr3e-4_6837d195c7.json")
+    monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
     study = frozen["study"]
     assert research.compile_plan(ROOT, study)["frozen"] == frozen
     assert study["factor"] == "finetune.lr" and not study["variants"]
