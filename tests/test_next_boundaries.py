@@ -208,3 +208,28 @@ def test_discovery_and_single_factor_compilation():
                  ablation={"model": {"backbone": "block8"}})
     with pytest.raises(schema.Blocked, match="容量"):
         research.register(mixed)
+
+
+@pytest.mark.parametrize("factor,section,field,value", [
+    ("finetune.history_aux", "finetune", "history_aux", .1),
+    ("model.backbone", "model", "backbone", "block8"),
+])
+def test_working_control_must_be_inheritable(factor, section, field, value):
+    """04 §4。历史上表现出色的专项配方不能导致转向后所有方案被拒。"""
+    from test_research_learning import observed
+    parent = current()
+    parent["recipe"]["model"]["backbone"] = "factored"
+    parent.update(factor="model.backbone", ablation={"model": {"backbone": "block"}},
+                  search={"model.backbone": ["factored", "block"]})
+    parent = research.register(parent)
+    old = current()
+    initial = old["recipe"][section][field]
+    old["recipe"][section][field] = value
+    old.update(factor=factor, ablation={section: {field: initial}}, search={factor: [value, initial]})
+    win = observed(research.register(old), True)
+    lost = observed(parent, False)
+    assert inquiry.working(parent, [win])
+    chosen = strategies.origin(parent, [win, lost])
+    assert chosen["basis"] == "ablation" and chosen["source"] == lost["evidence"]
+    assert chosen["recipe"]["model"]["backbone"] == "block"
+    assert chosen["recipe"]["finetune"]["history_aux"] == 0

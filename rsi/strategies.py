@@ -130,7 +130,14 @@ def origin(parent, history):
         return None
     comparable_rows = [r for r in history if inquiry.cohort(r) == inquiry.cohort(current)
                        and decisions.rule(r["study"])["tasks"] == decisions.rule(parent)["tasks"]]
-    best = inquiry.working(parent, comparable_rows)
+    # 04 §4。工作对照会成为下一题的实际输入，先检查能否继承再按结果排序。
+    # 不能从别题带入转向轴的第三个值，也不能把专项四臂的辅助训练带入普通消融。
+    group, field = parent["factor"].split(".")
+    permitted = {digest(parent["recipe"][group][field]), digest(parent["ablation"][group][field])}
+    compatible = [r for r in comparable_rows
+                  if not r["study"]["recipe"]["finetune"].get("history_aux", 0)
+                  and digest(r["study"]["recipe"][group].get(field)) in permitted]
+    best = inquiry.working(parent, compatible)
     if len(best) == 1:
         return dict(best[0], basis="working")
     # 04 §4。未获支持不能直接升级为下一题基点。平局没有方向，不把平局写成反证。
