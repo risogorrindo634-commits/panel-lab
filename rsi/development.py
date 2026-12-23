@@ -39,6 +39,8 @@ def issue(out, result, events):
                 study=result["plan"]["frozen"]["study"], recipient=hand["recipient"],
                 required=["causal", "mask", "gradient", "signals", "controls", "preflight"],
                 issues=result["journal"]["cases"], rejected=result["rejected"], execution_authorized=False)
+    if hand.get("selection",{}).get("alternative"):
+        body["alternative"] = hand["selection"]["alternative"]
     hand["ticket"] = digest(body)
     save(out/"development.json", dict(body=body, sha256=hand["ticket"]))
 
@@ -105,3 +107,36 @@ def recover(code, chain, events, knowledge, record, issued):
                 diagnostic_retests=[], ticket=result["ticket"], origin=result["origin"],
                 program=result["program"], score=0, gain=None, instability=None, attempts=1,
                 routine=False, execution_authorized=False)
+
+
+def alternative(code, request, previous, current, trace):
+    """04 §4。另立竞争假设，引用已经落页且本轮可复算的选择。不得借此修改旧票据。"""
+    fields(request,"selection reason study" + (" development_only" if "development_only" in request else ""))
+    pending = request.get("development_only",False)
+    require(type(pending) is bool,"04 §4：开发标志须为布尔值")
+    require(trace and trace == previous.get("selection") and trace["policy"]["automatic"]
+            and request["selection"] == digest(trace) and not trace["program"]
+            and previous["recipient"] == trace["chosen"] and previous["evidence"] == current["evidence"]
+            and isinstance(request["reason"],str) and request["reason"].strip(),
+            "04 §4：替代提议缺少可复算的当前自动选择或研究理由")
+    action = current["primary"]["action"]
+    parent, study = current["study"], request["study"]
+    require(action in ("explore","pivot"), "04 §4：停止、待核验或预登记推进不能另换提议")
+    # 尚未实现的算法可以交给独立开发端，但不能伪造编译成功或生成执行请求。
+    if pending:
+        research.design(study)
+    else:
+        research.compile_plan(code,study)
+    compatible(parent,study,action)
+    require(study["seeds"] == parent["seeds"] and study["matching"] == parent.get("matching")
+            and study["feedback"]["metric"] == parent["feedback"]["metric"]
+            and all(decisions.rule(study)[k] == decisions.rule(parent)[k]
+                    for k in ("tasks","aggregation","noninferior"))
+            and study["resources"]["seconds"] <= parent["resources"]["seconds"]
+            and study["resources"]["cards"] <= parent["resources"]["cards"],
+            "04 §4、03 §4：替代提议不得换种子、放宽主判据或扩大单次资源范围")
+    return dict(factor=study["factor"],recipe=study["recipe"],changes=["alternative"],proposal=study,
+                study_sha256=digest(study),parent_study=digest(parent),action=action,development_only=pending,
+                evidence=[current["evidence"]],base_evidence=current["evidence"],basis="alternative",
+                review=True,retained=[],diagnostic_retests=[],score=0,gain=None,instability=None,
+                attempts=0,routine=False,execution_authorized=False)

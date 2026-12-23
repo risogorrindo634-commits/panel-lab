@@ -188,7 +188,7 @@ def selected_test(result, selected, *, manual=False):
         else:
             fallback = "按策略与约束选中其他比较，目标诊断仍待检验"
     if selected["basis"] == "retest":
-        interpretation = "原配方和主判据固定，按任务复核新种子组与原组相对随机初始化的方向。"
+        interpretation = "原配方和主判据固定，按任务复核新种子组与原组的指定比较，分别报告主效应和初始化效应。"
     elif doc["factor"].startswith(("model.", "finetune.")):
         interpretation = "分别报告预训练与随机臂相对各自消融的差值。两者同时改善不能单独归功于预训练。"
     else:
@@ -228,6 +228,13 @@ def select(result, code, chain, settings, events, choice):
         ticket=top.get("ticket"), origin=top.get("origin"), program=result.get("program_design"), precedents=result.get("precedents",[]), diagnosis=result.get("diagnosis"),
         chosen=chosen, rejected=digest(result["rejected"]), recovery=selected.get("recovery",[]),
         test=selected_test(result,selected,manual=manual))
+    if selected.get("basis") == "retest":
+        result["selection"]["test"]["cases"] = selected["diagnostic_retests"]
+    if "follow_up" in result:
+        for row in result["follow_up"]:
+            if row["status"] == "proposed" and row["study"] != chosen:
+                row["status"] = "pending"
+        result["selection"]["follow_up"] = result["follow_up"]
     return choice
 
 
@@ -356,18 +363,27 @@ def recommend(args, code, doc, history, events, knowledge, chain):
         candidates = [program.candidate(p,history[-1],report["design"]) for p in pending]
     else:
         candidates = [] if result.get("blocked") else propose(space)
-    if not result.get("blocked") and not candidates and not (args.discover or args.drive) and strategies.disposition(doc, valid) in ("pivot", "explore"):
+    # 普通研究入口也要发现新机制。已试过的调参轴有剩余取值，不能因此阻止扩轴。
+    if (not scheduled and not result.get("blocked") and not (args.discover or args.drive)
+            and (not candidates or all(c["factor"] in result["explored"] for c in candidates))
+            and strategies.disposition(doc, valid) in ("pivot", "explore")):
         space = inquiry.extend(code, space, result["explored"], history=valid)
-        candidates = [] if result.get("blocked") else propose(space)
+        if chain:
+            known = known_workloads(result,chain)
+        candidates = propose(space)
     result.update(search=space["search"], candidates=candidates)
     result["unexplored"] = sorted(set(space["search"])-set(result["explored"])-set(result["historical_axes"]))
 
     if not scheduled and current and not result.get("blocked"):
-        retry = strategies.replicate(code, current, history, result["journal"]["cases"],
-                                     excluded=result["journal"]["excluded"])
+        retry, result["follow_up"] = strategies.follow_up(code,current,history,result["journal"],
+                                                         eligible=eligible if chain else None)
         if retry:
             retry.update(diagnosis=diagnosis, precedents=hints)
-            result["candidates"].insert(0, retry)
+            # 旧题的局部信号不能挤掉当轮已有的明确机制诊断。明确要求的复验仍优先。
+            local = any(row.get("study") == retry["study_sha256"] and not row["requested"]
+                        for row in result["follow_up"])
+            position = int(bool(local and diagnosis and diagnosis["prioritize_objective"]))
+            result["candidates"].insert(position, retry)
     if not chain:
         result["candidates"] = result["candidates"][:args.limit]
     choice = args.choose
@@ -376,12 +392,33 @@ def recommend(args, code, doc, history, events, knowledge, chain):
         settings = dict(automatic=args.drive and not args.choose, strategy=args.strategy, limit=args.limit,
                         scale_by=args.scale_by, tolerance=args.tolerance)
         choice = select(result, code, chain, settings, events, choice)
+        if getattr(args,"alternative",None):
+            require(current and not result.get("blocked") and not scheduled and not args.choose,
+                    "04 §4：本轮不允许替代提议")
+            previous = cycle.restore(args.memory,None,[],None)[0].get("decision",{})
+            request = read(args.alternative)
+            trace = result.get("selection")
+            proposal = development.alternative(code,request,previous,current,trace)
+            # 竞争假设有自己的登记和选择摘要。再次检查实际训练图，不能只换标题。
+            result["candidates"] = [proposal]
+            choice = select(result,code,chain,dict(settings,automatic=False),events,proposal["study_sha256"])
+            require(proposal.get("workload") and proposal["workload"] != trace["ranked"][0]["workload"],
+                    "03 §4.2：替代提议与已登记或原推荐的训练相同")
+            result["selection"]["alternative"] = dict(selection=request["selection"], reason=request["reason"],
+                                                       original=trace["chosen"],
+                                                       development_only=proposal["development_only"])
         if scheduled and not result.get("blocked") and not result["candidates"]:
             result["blocked"] = "hold"
-        if not result.get("blocked") and not getattr(args, "replay", False):
-            pages = (read(p)["body"]["decision"] for p in args.memory.glob("*.json"))
+        if not result.get("blocked") and not getattr(args, "replay", False) and not getattr(args,"alternative",None):
+            pages = (read(p)["body"]["decision"] for p in sorted(args.memory.glob("*.json")))
             issued = {h["ticket"]:h for h in pages if h.get("ticket") and h["evidence"] == last["evidence"]}
             adopted = development.recover(code,chain,events,args.knowledge_sha256,history[-1],issued)
+            latest = getattr(args, "previous_decision", None)
+            # 自动唤醒不能把尚未采纳的竞争假设悄悄改回原题。显式另选仍走原检查。
+            if (args.drive and not args.choose and latest and latest.get("ticket") in issued
+                    and latest.get("selection",{}).get("alternative")):
+                require(adopted and adopted["ticket"] == latest["ticket"],
+                        "04 §4：竞争假设仍待原开发票据采纳，本次不派发")
             if adopted:
                 require(adopted["program"] == result.get("program_design")
                         and (not scheduled or adopted["study_sha256"] == choice),
@@ -399,6 +436,8 @@ def recommend(args, code, doc, history, events, knowledge, chain):
                 result.pop("selection",None)
                 result["candidates"] = [adopted]
                 choice = select(result, code, chain, settings, events, args.choose)
+                if original and original.get("alternative"):
+                    result["selection"]["alternative"] = original["alternative"]
     if result.get("selection"):
         result["selected_test"] = result["selection"]["test"]
     elif result["candidates"]:
@@ -449,6 +488,7 @@ def main(argv=None):
     parser.add_argument("--memory", type=Path, help="研究宿主追加索引目录，重启时继续指定同一目录")
     parser.add_argument("--archive", type=Path, help="服务只读回传根目录，每个子目录一轮")
     parser.add_argument("--choose", help="按本轮候选研究摘要选择下一题草案")
+    parser.add_argument("--alternative", type=Path, help="引用已落页的自动选择，以独立登记的竞争假设替代")
     parser.add_argument("--note", type=Path)
     parser.add_argument("--journal", type=Path)
     parser.add_argument("--reference", help="选定本版同范围的回执摘要")
@@ -463,6 +503,9 @@ def main(argv=None):
     parser.add_argument("--outbox", type=Path, help="把开发任务幂等投递到独立开发队列")
     parser.add_argument("--listen",action="store_true",help="从标准输入逐行接收站点唤醒事件")
     args = parser.parse_args(argv)
+    require(not args.alternative or (args.drive and args.series and args.memory and not any((
+            args.listen,args.choose,args.program,args.scaling,args.submit,args.audit,args.scale_by))),
+            "04 §4：竞争假设只在单次站点选题中另行登记")
     if args.listen:
         import sys
         require(args.drive and args.series and args.memory and not args.choose and not args.submit and not args.audit,
@@ -538,6 +581,7 @@ def main(argv=None):
     if args.audit:
         audit_decisions(args, code, chain, knowledge, state, history)
         return
+    args.previous_decision = state.get("decision")
     result, choice = recommend(args, code, doc, history, state["events"], knowledge, chain)
     if scheduled:
         program.write_pending(code, args.out, *args.scheduled, station=True, choice=choice)

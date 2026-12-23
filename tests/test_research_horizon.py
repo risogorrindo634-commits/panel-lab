@@ -75,6 +75,7 @@ def test_partial_survives_pivot_and_upgrade(tmp_path,old):
     assert item["proposal"]["ablation"] == first["study"]["ablation"]
     assert set(item["proposal"]["seeds"]).isdisjoint(second["study"]["seeds"])
     assert item["gain"] is None
+    assert item["attempts"] == int(not old)
     assert (first["evidence"] in result["usable"]) != old
     assert item["diagnostic_retests"] == [c["key"] for c in result["journal"]["cases"]
         if c["evidence"] == first["evidence"] and c["factor"] == first["study"]["factor"]
@@ -137,3 +138,84 @@ def test_long_search(tmp_path):
         assert len(research.design(doc)[0])*len(doc["seeds"]) == doc["resources"]["trials"]
         print(n+1,record["primary"]["action"],item["basis"],doc["factor"],key[:12],flush=True)
     assert {"model.tokenizer","model.backbone","pretrain.objective"} <= factors
+
+
+def test_requested_older_comparison_and_quarantine(tmp_path):
+    old = observed(objective(),True)
+    old["provenance"]["source"] = "d"*64
+    record = observed(current(),True)
+    history = [old,record]
+    cases = inquiry.agenda(history)
+    issue = dict(case=cases[0]["key"], action="retest", previous=None,
+                 evidence=old["evidence"], explanation="复核原任务的消融")
+    journal = inquiry.journal(cases,[issue])
+    item, report = strategies.follow_up(ROOT,record,history,journal)
+    assert item["base_evidence"] == old["evidence"] and report[0]["requested"]
+    assert item["proposal"]["recipe"] == old["study"]["recipe"]
+    assert not item["gain"] and report[0]["voting"] is False
+    for key in ("inputs","evidence","env"):
+        other = deepcopy(old)
+        other["provenance"][key] = "f"*64
+        item, report = strategies.follow_up(ROOT,record,[other,record],journal)
+        assert not item and report[0]["status"] == "scope"
+    issue["action"] = "defect"
+    journal = inquiry.journal(cases,[issue,dict(issue,previous=schema.digest(issue),action="retest")])
+    item, report = strategies.follow_up(ROOT,record,history,journal)
+    assert not item and report[0]["status"] == "excluded"
+
+
+def test_unimplemented_alternative_only_goes_to_development(tmp_path):
+    from rsi import development
+
+    args = args_at(tmp_path)
+    args.limit = 1
+    record = observed(current(),True)
+    state,_ = cycle.restore(None,None,[],None)
+    first,key = replay(args,[record])
+    cycle.finish(first,state,args.memory,tmp_path/"initial",key)
+    state,_ = cycle.restore(args.memory,None,[],None)
+    study = objective()
+    study["recipe"]["algorithm"]["name"] = "novel_state"
+    study = research.register(study)
+    request = dict(reason="检验新的状态编码",selection=schema.digest(first["selection"]),
+                   study=study,development_only=True)
+    args.alternative = tmp_path/"idea.json"
+    schema.save(args.alternative,request)
+    result,key = replay(args,[record])
+    folder = tmp_path/"fork"
+    cycle.finish(result,state,args.memory,folder,key)
+    hand = schema.read(folder/"handoff.json")
+    assert hand["status"] == "needs_implementation" and hand["delivery"] == "await_adoption"
+    assert not hand["execution_authorized"] and not (folder/"next").exists()
+    ticket = schema.read(folder/"development.json")
+    assert ticket["body"]["proposal"] == study and ticket["body"]["origin"]["kind"] == "manual"
+    assert ticket["body"]["alternative"]["selection"] == request["selection"]
+    with pytest.raises(schema.Blocked):
+        research.receive(ROOT,folder)
+    args.alternative = None
+    args.previous_decision = hand
+    with pytest.raises(schema.Blocked,match="待原开发票据"):
+        replay(args,[record])
+    for bad in (study,objective()):
+        with pytest.raises(schema.Blocked):
+            development.build(ROOT,ticket,bad,tmp_path/"unauthorized")
+
+
+def test_explicit_pivot_and_stop_apply_to_alternatives(tmp_path):
+    from rsi import development
+
+    args = args_at(tmp_path)
+    args.limit = 1
+    parent = current()
+    fail = observed(parent,False)
+    result,key = replay(args,[fail])
+    state,_ = cycle.restore(None,None,[],None)
+    cycle.finish(result,state,args.memory,tmp_path/"initial",key)
+    trace = result["selection"]
+    request = dict(selection=schema.digest(trace),reason="检验第三个学习率",study=parent)
+    with pytest.raises(schema.Blocked,match="转向|原轴"):
+        development.alternative(ROOT,request,result["continuation"],fail,trace)
+    changed = deepcopy(fail)
+    changed["primary"]["action"] = "stop"
+    with pytest.raises(schema.Blocked,match="停止"):
+        development.alternative(ROOT,request,result["continuation"],changed,trace)

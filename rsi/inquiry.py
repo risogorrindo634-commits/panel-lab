@@ -252,6 +252,13 @@ def extend(code, study, tried, limit=2, history=(), *, diagnostic=False):
     return draft
 
 
+def conditions(study, factor, recipe):
+    """04 §4。去掉被比较的字段，保留其余模型、训练预算和监督条件。"""
+    group, field = factor.split(".")
+    return digest([study["level"], study.get("matching"), study["resources"]["seconds"],
+                   overlay.merge(recipe, {group: {field: None}})])
+
+
 def precedents(parent, history):
     """04 §4。保留同输入、同任务及同人群的旧条件，仅作复验线索，不估计跨版收益。"""
     doc = parent["study"]
@@ -259,7 +266,7 @@ def precedents(parent, history):
     rows = []
     for record in history:
         old, proof = record["study"], record["provenance"]
-        if (not proof or not parent["provenance"] or not record["tier"]["consider_next"]
+        if (record.get("halted") or not proof or not parent["provenance"] or not record["tier"]["consider_next"]
                 or record["missing"] or record["unmatched"]
                 or old["data"] != doc["data"] or old["recipe"]["algorithm"] != doc["recipe"]["algorithm"]
                 or old["feedback"]["metric"] != doc["feedback"]["metric"]
@@ -279,7 +286,9 @@ def precedents(parent, history):
         rows.append(dict(evidence=record["evidence"], source=proof["source"], factor=factor,
                          value=old["recipe"][section][field], keep=accepted if accepted or negative else None,
                          recipe=digest(old["recipe"]), control=old["ablation"][section][field],
-                         matching=old.get("matching"), voting=False))
+                         control_recipe=digest(overlay.merge(old["recipe"],old["ablation"])),
+                         conditions=conditions(old,factor,old["recipe"]), level=old["level"],
+                         seconds=old["resources"]["seconds"], matching=old.get("matching"), voting=False))
     return rows
 
 
