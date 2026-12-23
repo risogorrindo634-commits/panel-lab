@@ -57,6 +57,13 @@ def installed_recipes(code):
     return recipes
 
 
+def matched_backbone(left, right):
+    """04 §4。NEXT 单因素消融只变注意力或只变层数。探索和冻结采用同一口径。"""
+    return (isinstance(left, str) and isinstance(right, str)
+            and (left.rstrip("48") == right.rstrip("48")
+                 or left[len(left.rstrip("48")):] == right[len(right.rstrip("48")):]))
+
+
 def design(doc):
     """不访问模型或数据。单因素消融与随机对照从同一份完整配置派生。"""
     current = doc.get("schema") == V2
@@ -124,9 +131,7 @@ def design(doc):
     if factor == "model.backbone" and base["algorithm"]["name"] == "next":
         # 04 §4。不能在同一消融中把层数改变解释为注意力收益。
         left, right = base["model"]["backbone"], other["model"]["backbone"]
-        require(isinstance(left, str) and isinstance(right, str)
-                and (left.rstrip("48") == right.rstrip("48")
-                     or left[len(left.rstrip("48")):] == right[len(right.rstrip("48")):]),
+        require(matched_backbone(left, right),
                 "04 §4：容量和注意力须分开比较")
     overlay.freeze(base, other, [factor])
     prefixes = ("model.", "pretrain.", "finetune.") if current else ("model.", "pretrain.")

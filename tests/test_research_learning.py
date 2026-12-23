@@ -326,18 +326,18 @@ def test_duplicate_or_misnamed_recipe_is_rejected(tmp_path):
         research.installed_recipes(tmp_path)
 
 
-def test_transfer_priority_requires_two_prior_conditions():
-    from rsi.strategies import transfer_priority
-    old = {"factor": "finetune.lr"}
-    hints = [dict(factor="model.backbone", value="factored"),
-             dict(factor="pretrain.objective", value="change")]
-    row = dict(changes=[p["factor"] for p in hints],
-               recipe=dict(algorithm=dict(name="next"), model=dict(backbone="factored"),
-                           pretrain=dict(objective="change"), finetune=dict(scheduler="layerwise")))
-    assert transfer_priority(old, row, hints, "pivot")
-    assert not transfer_priority(old, row, hints[:1], "pivot")
-    assert not transfer_priority(old, row, hints, "advance")
-    row["changes"] = ["finetune.scheduler"]
-    assert transfer_priority({"factor": "model.backbone"}, row, hints, "pivot")
-    row["recipe"]["pretrain"]["objective"] = "distribution"
-    assert not transfer_priority({"factor": "model.backbone"}, row, hints, "pivot")
+def test_discovery_independent_of_unrelated_objective():
+    """04 §4。已登记的目标不能充当其他合法机制的开关。"""
+    doc = current()
+    spaces = []
+    for extra in ([], ["change"]):
+        doc["search"]["pretrain.objective"] = ["distribution", "huber", *extra]
+        study = research.register(doc)
+        research.compile_plan(ROOT, study)
+        space = dict(inquiry.discover(ROOT, study, set()))
+        assert "layerwise" in space["finetune.scheduler"]
+        assert 0 in space["finetune.freeze_epochs"]
+        assert "block4" in space["model.backbone"]
+        assert "period_mask" in space["pretrain.objective"]
+        spaces.append({k:set(v) for k,v in space.items()})
+    assert spaces[0] == spaces[1]

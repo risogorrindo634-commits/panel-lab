@@ -483,7 +483,10 @@ def test_recover_control_without_repeating_failed_factor(tmp_path,upgraded):
     args.limit = 1
     result,key = replay(args,history)
     pick, = result["candidates"]
-    assert key.startswith("1a0524383e") and pick["installed"] and not pick["conflicts"]
+    from launcher import research_link
+    assert pick["installed"] and not pick["conflicts"]
+    assert research_link.select(ROOT, key)["study"] == pick["proposal"]
+    assert pick["changes"] == ["model.backbone"]
     assert pick["factor"] != history[-1]["study"]["factor"]
     assert pick["recipe"]["model"]["tokenizer"] == "piecewise"
     assert pick["recipe"]["pretrain"]["objective"] == "distribution"
@@ -531,11 +534,11 @@ def test_station_checks_whole_eligible_stage_before_truncation(tmp_path):
     assert keys[0] == keys[1]
 
 
-@pytest.mark.parametrize("factor,reason,objective", [
-    ("finetune.lr", "matched_transfer_gap", "change"),
-    ("model.backbone", "transfer_ap_gap", "window"),
+@pytest.mark.parametrize("factor,reason", [
+    ("finetune.lr", "matched_transfer_gap"),
+    ("model.backbone", "transfer_ap_gap"),
 ])
-def test_pivot_selects_matched_objective_after_merge(tmp_path, factor, reason, objective):
+def test_pivot_selects_matched_objective_after_merge(tmp_path, factor, reason):
     """04 §4。主干的专项诊断要能穿过排序、查重和交接，不能只改变诊断文字。"""
     doc = (current() if factor == "finetune.lr" else
            schema.read(ROOT/"recipes/research_next_backbone_lr3e-4_1a0524383e.json")["study"])
@@ -555,13 +558,15 @@ def test_pivot_selects_matched_objective_after_merge(tmp_path, factor, reason, o
     assert result["diagnosis"]["reason"] == reason
     assert result["diagnosis"]["negative_interaction"]
     assert chosen["factor"] == "pretrain.objective"
-    assert chosen["recipe"]["pretrain"]["objective"] == objective
+    assert "preferred_objective" not in result["diagnosis"]
     assert result["selection"]["test"]["selected"] == key
     assert not result["selected_test"]["fallback"]
-    # 站点已做过同工作量时，即使同一轴上还有别的目标，也要说明原诊断仍待检验。
+    # 站点已做过同工作量时，允许同轴其他目标，换轴时才报告诊断仍待检验。
     chain = dict(closed=[dict(accepted=dict(workload=chosen["workload"]), closing={},
                               provenance=record["provenance"], study=schema.digest(doc),
                               evidence=record["evidence"])])
     other, next_key = agent.recommend(args,ROOT,doc,[record],[],ROOT/"doc/research",chain)
-    assert next_key and next_key != key and other["selected_test"]["fallback"]
+    assert next_key and next_key != key
+    test = other["selected_test"]
+    assert bool(test["fallback"]) == (test["factor"] != "pretrain.objective")
     assert other["selected_test"]["selected"] == next_key
