@@ -154,9 +154,36 @@ test('键盘可以到达导航并切换页面',async()=>{
   }finally{await context.close()}
 })
 
+const showResults=page=>page.locator('#home-results>summary').click()
+const resultsOpen=page=>page.evaluate(()=>document.querySelector('#home-results').open)
+
+// 07§3.5：首页默认不露出任何实测差值，读者点开后才有，离开再回来保持展开。
+test('首页实测结果默认收起，点开后保持展开',async()=>{
+  const {context,page,errors}=await open()
+  try{
+    const measured=/[+−-]0\.\d{3}|\+\d\.\d{2}(?!\d)/
+    const visible=()=>page.locator('#paper').innerText()
+    const first=await visible()
+    assert.doesNotMatch(first,measured)
+    assert.match(first,/查看实测结果/)
+    assert.match(first,/ΔAUC ≥ 0\.004/)
+    assert.match(first,/ΔAUC > 0\.200/)
+    assert.strictEqual(await resultsOpen(page),false)
+    await page.locator('#home-results>summary').focus()
+    await page.keyboard.press('Enter')
+    assert.strictEqual(await resultsOpen(page),true)
+    assert.match(await visible(),measured)
+    await visit(page,'routes')
+    await visit(page,'home')
+    assert.strictEqual(await resultsOpen(page),true)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
 test('首页可用键盘切换轮次，右侧明细随之更新',async()=>{
   const {context,page,errors}=await open()
   try{
+    await showResults(page)
     const button=page.locator('[data-home-round="3"]')
     await button.focus()
     await page.keyboard.press('Enter')
@@ -166,13 +193,16 @@ test('首页可用键盘切换轮次，右侧明细随之更新',async()=>{
   }finally{await context.close()}
 })
 
-test('手机宽度下首页的表格不裁切',async()=>{
-  const {context,page}=await open({viewport:{width:390,height:844}})
-  try{
-    const clipped=await page.evaluate(()=>[...document.querySelectorAll('#paper table')]
-      .filter(t=>t.getBoundingClientRect().right>document.documentElement.clientWidth+1).length)
-    assert.strictEqual(clipped,0)
-  }finally{await context.close()}
+test('首页展开后的表格在手机和桌面宽度下都不超出所在栏',async()=>{
+  for(const viewport of [{width:390,height:844},{width:1280,height:900}]){
+    const {context,page}=await open({viewport})
+    try{
+      await showResults(page)
+      const clipped=await page.evaluate(()=>[...document.querySelectorAll('#home-results table')]
+        .filter(t=>t.getBoundingClientRect().right>t.closest('#home-results .hm-two>div, .hm-side').getBoundingClientRect().right+1).length)
+      assert.strictEqual(clipped,0,viewport.width+' 宽度下表格超出所在栏')
+    }finally{await context.close()}
+  }
 })
 
 // 07§3.5：formal 单独变化时，首页的跨期判定和最好一期必须跟着变。
@@ -187,6 +217,7 @@ test('只有跨期判定数据变化时首页也重画',async()=>{
   }}
   const {context,page,errors}=await open({patch})
   try{
+    await showResults(page)
     const stats=page.locator('.hm-stats')
     assert.doesNotMatch(await stats.innerText(),/0\.0123/)
     await page.locator('[data-home-round="3"]').focus()
@@ -198,6 +229,7 @@ test('只有跨期判定数据变化时首页也重画',async()=>{
     assert.match(text,/反例判定/)
     assert.doesNotMatch(text,/两期都与对照持平/)
     assert.strictEqual(await page.evaluate(()=>document.activeElement.dataset.homeRound),'3')
+    assert.strictEqual(await resultsOpen(page),true)
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
 })
@@ -257,6 +289,7 @@ test('数据不变但快照过期时，首页当前实验随刷新改口',async(
 test('各轮 E 一致时画一条共用基线，不一致时改为同轮配对',async()=>{
   const {context,page,errors}=await open()
   try{
+    await showResults(page)
     const look=()=>page.evaluate(()=>({
       lines:[...document.querySelectorAll('.hm-plot .hm-eline')].map(p=>p.getAttribute('d')),
       card:document.querySelector('.hm-card').innerText,stats:document.querySelector('.hm-stats').innerText,
