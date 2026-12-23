@@ -346,3 +346,35 @@ def test_preview_does_not_displace_pending_alternative(tmp_path):
     args.choose = None
     after,chosen = replay(args,[record])
     assert chosen == first["selection"]["chosen"] and "supersedes" not in after["selection"]
+
+
+def test_late_return_cannot_restore_superseded_choice(tmp_path):
+    """手选已替代待办，迟到的旧开发返回不能把下一题切回去。"""
+    from rsi import development
+    from test_research_station import install
+    code = install(tmp_path)
+    args = args_at(tmp_path)
+    args.limit = 1
+    record = observed(current(),True)
+
+    def propose(folder):
+        state,_ = cycle.restore(args.memory,None,[],None)
+        result,key = replay(args,[record],code)
+        cycle.finish(result,state,args.memory,tmp_path/folder,key,code=code)
+        return result["selection"]
+
+    auto = propose("initial")
+    study = objective()
+    args.alternative = tmp_path/"idea.json"
+    schema.save(args.alternative,dict(selection=schema.digest(auto),reason="比较训练目标",study=study,
+                                      development_only=True))
+    proposal = propose("idea")
+    ticket = schema.read(tmp_path/"idea"/"development.json")
+    args.alternative = None
+    args.choose = auto["chosen"]
+    assert propose("manual")["supersedes"] == ticket["sha256"]
+    development.build(code,ticket,study,code/"recipes")
+    args.choose = None
+    next_choice = propose("after")
+    assert next_choice["chosen"] == auto["chosen"] != proposal["chosen"]
+    assert next_choice["ticket"] is None
