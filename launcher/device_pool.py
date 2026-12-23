@@ -151,6 +151,8 @@ def plan_family(plan):
         from panel_io import integrity
         scope = {k: plan["goal"][k] for k in ("dataset", "route", "inputs_sha256", "task", "train_ends",
                                              "evidence_sha256", "transfer")}
+        if "tree_reference" in plan["goal"]:
+            scope["tree_reference"] = plan["goal"]["tree_reference"]
         if "continuation" in plan["goal"]:
             scope["continuation"] = plan["goal"]["continuation"]
         expected = transfer_jobs.proposal(integrity.repo_root(), scope)
@@ -187,7 +189,9 @@ def workload(plan):
     # 只比较可执行的模型和训练入口。忽略注释、文档与排版，保留同配方下真正的模型实现变化。
     root = integrity.repo_root()
     code = {}
-    for path in [root/"train.py", *sorted((root/"model").rglob("*.py"))]:
+    # 03§4.2：独立树的谱系只绑定实际训练入口与树实现，网络换版不重开相同树网格。
+    backend = "gbdt" if "tree_reference" in plan["goal"] else "model"
+    for path in [root/"train.py", *sorted((root/backend).rglob("*.py"))]:
         tree = ast.parse(path.read_bytes())
         for node in ast.walk(tree):
             if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -212,6 +216,9 @@ def job_hours(plan, seconds):
     """既有任务图格式保留本批最坏预留值，只用于核验计划，不是累计上限。"""
     _check(type(seconds) is int and 0 < seconds <= 7200, "周模型单次用时越界")
     nodes = len(plan["pair"]) * len(plan["goal"]["seeds"])
+    if "tree_reference" in plan["goal"]:
+        # 与单阶段批次一致的保守图上限。CPU 的实际卡时、领单预留均为零。
+        return nodes * (seconds+1) / 3600
     if "resources" in plan["goal"]:
         limits = plan["goal"]["resources"]
         _check(seconds <= limits["seconds"] and nodes == limits["trials"]
@@ -337,13 +344,16 @@ def verify_delivery(spec, draft, directory, frozen):
     _check(core.canonical(draft) == core.canonical(expected), "部署配置、清账或训练范围与冻结结果不符")
 
 
-def assemble(site, nodes, *, request=None):
+def assemble(site, nodes, *, request=None, tree_reference=None):
     """00§5.3：由无密钥的部署进程把现场事实整理为两端共用的只读配置。"""
     from pathlib import Path
 
     from launcher import service
 
     site = dict(site)
+    if tree_reference is not None:
+        _check(request is None and site["template"]["training_only"] == training_scope.PUBLIC,
+               "独立树不能与网络续接或旧范围混用")
     previous = site.pop("previous_inbox", None)
     _check((previous is None) == (request is None) and (request is None or
            site["template"]["training_only"] == training_scope.PUBLIC), "续接需要部署指定的独立前批来件")
@@ -365,6 +375,9 @@ def assemble(site, nodes, *, request=None):
         # 只消费系统指定投影的覆盖摘要。交给签发端的是精确的有序窗口和摘要。
         scope = training_scope.for_catalog(read(export/"coverage.json"), catalog)
         names = training_scope.validate_rows(scope, catalog)
+        if tree_reference is not None:
+            scope = dict(scope, tree_reference=tree_reference)
+            training_scope.public(scope)
         if request is not None:
             from launcher import research_link
             scope = research_link.follow(site, scope, previous, request)
@@ -390,7 +403,10 @@ def main():
     parser.add_argument("--site", type=Path)
     parser.add_argument("--nodes", nargs="+", type=Path)
     parser.add_argument("--follow", action="store_true", help="从标准输入读取小型研究摘要请求")
+    parser.add_argument("--tree-reference", help="04§3：按已安装研究摘要另立同窗训练内强树批次")
     args = parser.parse_args()
+    if args.tree_reference is not None and (args.follow or not args.site):
+        parser.error("04§3：同输入树只接受独立的设备批次")
     if bool(args.site) != bool(args.nodes) or (args.follow and not args.site):
         parser.error("03§4.2：部署端需要站点和实际探测结果")
     service.start_isolated(0)
@@ -402,7 +418,7 @@ def main():
             _check(len(raw) <= 4096 and type(request := json.loads(raw)) is dict
                    and raw == core.canonical(request)+b"\n", "续接只接受规范的小型摘要请求")
         result = assemble(json.loads(intake._trusted(args.site)), [json.loads(intake._trusted(p)) for p in args.nodes],
-                          request=request)
+                          request=request, tree_reference=args.tree_reference)
     else:
         result = discover()
     print(core.canonical(result).decode())

@@ -107,6 +107,8 @@ def _draft(spec, out, *, deadline=0):
             from launcher import pwm_training
             plan = pwm_training.proposal(paths["code"])
             budget = dict(budget, goal_sha256=digest(plan["goal"]), classes_sha256=digest(plan["classes"]))
+    if devices and "tree_reference" in template["training_only"]:
+        settings["tree_reference"] = template["training_only"]["tree_reference"]
     if devices and "continuation" in template["training_only"]:
         settings["continuation"] = template["training_only"]["continuation"]
     frozen = freeze.freeze(source, root, spec["anchors"], settings, training_only=pilot)

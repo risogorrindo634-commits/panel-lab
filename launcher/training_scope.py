@@ -39,6 +39,10 @@ def public(scope):
                and scope["train_ends"][0] in taste.TRANSFER_ENDS
                and scope.get("dataset") == "yambda_5b", "未知迁移范围")
         required.add("transfer")
+        if "tree_reference" in scope:
+            _check("continuation" not in scope and type(scope["tree_reference"]) is str
+                   and re.fullmatch("[0-9a-f]{64}", scope["tree_reference"]), "独立树要求已安装研究的完整摘要，不能混用续接")
+            required.add("tree_reference")
         if "continuation" in scope:
             # 00 §5.3。续接只附加身份，不得替换任何输入字段。
             link = scope["continuation"]

@@ -30,6 +30,12 @@ def _charge(ctx, job, reservation, reply, settled, row):
         _training(ctx, job, settled, recipe, key, row)
     cost = number(row["cost"])
     seconds = number(reservation["seconds"], integer=True, minimum=1)
+    if job.get("backend") == "cpu":
+        require("tree_reference" in ctx.training_scope and job["role"] == "train"
+                and settled["devices"] == 0 and cost == settled["card_hours"] == reservation["reserve"] == 0
+                and 0 < number(settled["wall_seconds"]) <= seconds+1 <= ctx.record["site"]["seconds"]+1,
+                "03§4.2：独立树预留、耗时或结算不符")
+        return cost
     require(0 < cost == number(settled["card_hours"]) <= reservation["reserve"] == (seconds + 1) / 3600
             and seconds <= ctx.record["site"]["seconds"]
             and abs(number(settled["wall_seconds"]) - cost * 3600) <= .003,
@@ -83,7 +89,8 @@ def _balance(ctx, book):
         reply = dispatch._message(ctx, "reply-" + ticket)
         require(grant and decision, "03§4.2：缺派单或启动决定")
         r = grant["reservation"]
-        require(r["ticket"] == ticket and r["job"] == jobs[key] and r["worker"] in ctx.workers[1:]
+        allowed = ctx.workers[:1] if "tree_reference" in book["proposal"]["goal"] else ctx.workers[1:]
+        require(r["ticket"] == ticket and r["job"] == jobs[key] and r["worker"] in allowed
                 and r["registration"] == book["registration"] and grant["pair"] == book["proposal"]["pair"]
                 and decision["reservation"] == digest(r), "03§4.2：派单、设备或启动决定不匹配")
         if ticket in declined:

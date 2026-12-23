@@ -25,7 +25,7 @@ def phase(folder):
     return "closed" if any(folder.glob("closing-*.json")) else "await_closing"
 
 
-def inspect(folder, series):
+def inspect(folder, series, *, tree_code=None):
     folder = plain(folder)
     handoff._immutable(folder)
     read = lambda name: handoff._input(folder, name)
@@ -55,7 +55,11 @@ def inspect(folder, series):
             return dict(status="accepted", accepted=accepted)
         return None
     event = read("round-1.json")
-    record = experience.analyze(event)
+    if tree_code is None:
+        record = experience.analyze(event)
+    else:
+        from rsi import same_input
+        record = same_input.verify(tree_code, event)
     proof = record["provenance"]
     packet, summary = event["packet"], event["summary"]
     require(event["budget_id"] == series and proof and summary["queries"] == 0,
