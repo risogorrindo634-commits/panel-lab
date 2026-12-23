@@ -103,12 +103,12 @@ function healthAdvice(risk){
 }
 function healthSummary(){
  const {analysis:d}=healthSelection()
- if(!d)return '<div class="rh-short">'+a('research-health','RSI 研究评测 · 暂无可比轮次 →')+'</div>'
+ if(!d)return '<div class="rh-short">'+a('research-health','RSI 科研评测 · 暂无可比轮次 →')+'</div>'
  const top=d.directions.find(x=>x.key!==researchHealth.unknown&&x.cardHours>0)
  const {risk,ledger:l,decisions:o}=d
  const text=top?safe(top.title)+'占 '+healthPct(top.fraction):'方向证据不足'
  const claim=o.covered?'复核到 '+o.findings.length+' 条新结论':'结论待核验'
- return '<a class="rh-short" href="#research-health"><span><b>RSI 研究评测</b> '+safe(d.scope.dataset)+' · '+d.scope.anchors.length+' 窗 · '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
+ return '<a class="rh-short" href="#research-health"><span><b>RSI 科研评测</b> '+safe(d.scope.dataset)+' · '+d.scope.anchors.length+' 窗 · '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
    '</span><span>'+text+' · '+hoursText(l.cardHours)+' · '+claim+'</span><strong>'+riskText(risk)+' ↗</strong></a>'
 }
 function healthPanelTitle(index,title,aside=''){
@@ -170,7 +170,8 @@ function healthOverview(d){
 }
 function healthLinks(r){
  return '<div class="rh-links">'+healthLink(r,'pwm','假设与方案')+healthLink(r,'timeline','实验')+healthLink(r,'decisions','决策')+
-   (r.window?windowOrigin(r.window):r.release?ext(repo+'/blob/'+r.release+'/doc/pwm/'+r.key+'.md','原方案'):'')+'</div>'
+   (r.window?windowOrigin(r.window):r.release?ext(repo+'/blob/'+r.release+'/doc/pwm/'+r.key+'.md','原方案'):'')+
+   a('routes/evolution/'+r.key,'演进与算法节点')+'</div>'
 }
 function healthSignals(d){
  const risk=d.risk,p=healthCatalog.policy
@@ -219,7 +220,9 @@ function healthDirections(d){
     '　共登记 '+g.topics.length+' 题。关联问题仅列引用，费用归属本轮主题。'
    const cols=g.list.map(r=>[healthLink(r,'decisions',healthTitle(r)),r.billed.length,hoursText(r.cost),
      deltaText(r.scores.fixedAuc),deltaText(r.scores.treeAuc),stamp(r.date).slice(5,16)])
+   const touched=[...new Set(g.list.flatMap(r=>[...(healthTrail.get(r.key)??[])].filter(([,basis])=>basis!=='context').map(([id])=>id)))].sort()
    return '<details class="rh-direction"><summary>'+row+'</summary><div><p>'+links+'</p>'+
+     (touched.length?'<div class="rh-touched"><span>涉及的算法节点</span>'+healthNodes(touched,16)+'</div>':'')+
      (warning?'<p class="rh-caution">该方向耗时集中，窗口末次对 E 的增益未高于首轮。建议复盘。</p>':'')+
      (cols.length?table(['轮次与决策','训练','结算','对 E ΔAUC','对树 ΔAUC','核对时间'],cols,'rh-grid'):
        '<p>本范围没有归入该方向的已执行轮次。</p>')+'</div></details>'
@@ -289,7 +292,7 @@ function healthTrends(d){
    num(r.scores.auc),num(r.scores.ap),deltaText(r.scores.fixedAuc),deltaText(r.scores.fixedAp),
    deltaText(r.scores.treeAuc),deltaText(r.scores.treeAp),num(hours,2),healthScore(value,d.metric),healthScore(best,d.metric)])
  const metric=pick('rh-metric','曲线指标',healthMetrics,d.metric)
- return '<section class="paper rh-section" id="rh-trends">'+healthPanelTitle('02','主候选的收益趋势',metric)+
+ return '<section class="paper rh-section" id="rh-trends">'+healthPanelTitle('03','主候选的收益趋势',metric)+
    '<div class="rh-legend"><span>当轮成绩</span><span>历史最佳</span><strong>'+history+'</strong></div>'+
    '<div class="rh-plots">'+healthPlot(d.curve,d.metric,false)+healthPlot(d.curve,d.metric,true)+'</div>'+
    '<p class="rh-foot">只取原定主候选，按相同种子取指标均值。最佳成绩和累计费用均从本范围首轮算起。点击数据点查看实验。缺失处不连线。</p>'+
@@ -317,7 +320,7 @@ function healthCosts(d){
  const basis=d.rounds.flatMap(r=>r.billed.filter(t=>t.repeat||t.repeat===null).map(t=>[
    healthLink(r,'timeline'),safe(healthLabels(r)[t.arm]),t.seed,healthReasons[t.why],
    t.prior?a('timeline/'+t.prior,'前次记录'):'—',num(t.card_hours,6),t.config?code(t.config.slice(0,12)):'未提供']))
- return '<section class="paper rh-section">'+healthPanelTitle('03','训练费用与重复实验',badge('含失败尝试'))+
+ return '<section class="paper rh-section">'+healthPanelTitle('02','训练费用与重复实验',badge('含失败尝试'))+
    '<dl class="rh-statline">'+bill+'</dl><p class="rh-foot">同一范围内，完整配方摘要、训练步数和种子都相同才计重复。'+
    '额外种子单列，跨期复验另计。参考窗口外的前次记录。'+(unknown?unknown+' 次缺少配置身份，重复计数仅为下限。':'')+
    '所有非主臂共 '+hoursText(l.controls)+'，已计入总额。</p>'+
@@ -472,28 +475,200 @@ function healthWindows(series=[]){
 function healthPage(key,range){
  if(key==='memory')return memoryPage(range)
  const {analysis:d,span,series}=healthSelection(key,range)
- const title='RSI 研究评测'
+ const title='RSI 科研评测'
  if(!d)return intro('Panel Lab / 研究方法',title,'尚无可用的训练内研究记录。')+healthFormal(series)
  d.span=span
+ healthTrail=trailIndex()
+ const map=healthMap()
  const latest=series.at(-1)
  const other=latest[0].scope.id!==d.scope.id?
    '<p class="rh-alt">另有 '+a('research-health/'+healthIndex(latest)+'/5',healthScopeLabel(latest[0])+' · '+healthRange(latest))+
      '，分开统计。默认展示最近达到风险样本量的范围。</p>':''
  const sub='训练内留出 · '+healthScopeLabel(d)+' · '+healthRange(d.rounds)
- const brief=healthCorrection(d)
- const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / '+sub,title,'',healthControls(series,d,span))+
-   other+healthWindows(series)+healthStatusList(d,series)+healthOverview(d)+
-   (d.history[0]?.window?'<p class="rh-foot">同一留出范围内核对主候选，整批对照计入方向投入。方向按原方案补录。机制比较与选窗决定分别回放，未引入旧五窗强树。</p>':'')+
-   '<a class="rm-entry" href="#'+(d.history.at(-1)?.window?memoryPath(d.history.at(-1).key):'research-health/memory')+'"><b>研究记忆</b><span>回看一轮提案能参考哪些旧证据，之后怎样取舍</span><strong>按轮追溯 →</strong></a>'+
-   healthSignals(d)+
-   '<div class="rh-correction">'+brief+'</div>'+healthDirections(d)+healthTrends(d)+healthCosts(d)+
-   healthMethods(d)+healthAuditTrail(d)+healthFormal(series)+
+ const nav='<div class="rh-nav" role="navigation" aria-label="评测分节">'+healthSections.map(([k,name])=>healthJump(k,name)).join('')+'</div>'
+ const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / '+sub,title,'AI 的科研能力和效率怎么样。先看四项速览，再点指标追到算法节点和实验记录。',healthControls(series,d,span))+
+   other+nav+healthBrief(d,map)+
+   healthBand('health','一　科研健康度','方向是否过度集中，收益和证据是否停滞，有没有无效重复，需要负责人做什么。',
+     healthWellness(d,series)+healthStatusList(d,series)+healthOverview(d)+healthSignals(d)+
+     '<div class="rh-correction" id="rh-sec-correction">'+healthCorrection(d)+'</div>'+healthDirections(d)+
+     '<div id="rh-sec-costs">'+healthCosts(d)+'</div>')+
+   healthBand('explore','二　科研探索能力','算法地图覆盖到哪里，本范围新看了什么，还有哪些高价值空白。',healthExplore(d,map))+
+   healthBand('discover','三　算法发现能力','有效机制、历史最佳、复验与产出效率。训练内证据不能代替跨期判定。',
+     healthDiscover(d,map)+'<div id="rh-sec-trends">'+healthTrends(d)+'</div>'+healthMethods(d))+
+   healthBand('improve','四　科研自我改进能力','保留演进空间。',healthImprove(d))+
+   healthBand('evidence','证据明细','逐批窗口、逐轮假设与行动、分阶段费用。',
+     healthWindows(series)+
+     (d.history[0]?.window?'<p class="rh-foot">同一留出范围内核对主候选，整批对照计入方向投入。方向按原方案补录。机制比较与选窗决定分别回放，未引入旧五窗强树。</p>':'')+
+     healthAuditTrail(d)+healthFormal(series))+
    '<div class="rh-end">'+a('method','口径与公开证据')+' · '+ext(repo+'/blob/main/doc/research/health.md','指标、限制与登记方式')+
    '<p>只读观察，不给 RSI 打总分。研究趋势本身不能证明系统具备自我进化能力。</p></div></div>'
  return page
 }
 
+// 07§5.4。按科研导师的四个问题组织评测页。读数全部来自上面的风险核对和算法地图推导，
+// 没有登记口径或证据不足的项标「待评测」，不另造指标，也不打总分。
+const healthSections=[['health','科研健康度'],['explore','探索能力'],['discover','发现能力'],['improve','自我改进'],['evidence','证据明细']]
+let healthTrail=new Map()
+
+const healthBand=(key,title,lead,body)=>'<section class="rh-band" id="rh-sec-'+key+'" aria-labelledby="rh-h-'+key+'">'+
+ '<header><h2 id="rh-h-'+key+'">'+title+'</h2><p>'+lead+'</p></header>'+body+'</section>'
+const healthJump=(key,label)=>'<button type="button" class="rh-jump" data-rh-jump="'+key+'">'+label+'</button>'
+// 指向研究历程：演进图会同时列出该轮的记录、决策和算法节点。
+const healthRounds=list=>list.length?'<span class="rh-rounds">'+list.map(r=>'<a href="#routes/evolution/'+safe(r.key)+'" title="'+safe(healthTitle(r))+'">'+healthID(r)+'</a>').join('')+'</span>':''
+const healthTile=(title,value,state,info,foot,tone='')=>'<article class="rh-tile'+(tone?' rh-'+tone:'')+'"><h3>'+title+(state?'<em>'+state+'</em>':'')+
+ '</h3><strong>'+value+'</strong><p>'+info+'</p>'+(foot?'<div>'+foot+'</div>':'')+'</article>'
+const healthNodes=(ids,limit=10)=>'<div class="am-chips">'+ids.slice(0,limit).map(id=>{
+   const status=amEntry(id).status
+   return '<a class="am-chip st-'+status+'" href="#algorithm-map/'+safe(id)+'" title="'+safe(amLabel(status))+'"><i aria-hidden="true">'+amGlyph[status]+'</i>'+safe(algorithmIndex[id].item.name)+'</a>'
+ }).join('')+(ids.length>limit?'<small>另有 '+(ids.length-limit)+' 个</small>':'')+'</div>'
+
+function healthMap(){
+ const nodes=algorithmCatalog.nodes
+ const readings=nodes.filter(n=>{const c=amEntry(n.id).counts;return c.pos+c.neg+c.mix>0})
+ const effective=nodes.filter(n=>['stable','early'].includes(amEntry(n.id).status))
+ // 两个节点若依据完全相同的读数，只算一个独立机制。
+ const independent=new Set(effective.map(n=>amEntry(n.id).primary.filter(o=>!o.duplicateOf&&o.verdict!=='incomplete')
+   .map(o=>o.signature).sort().join('|')||n.id)).size
+ const gaps=nodes.map(n=>[amGap(n.id),n]).filter(x=>x[0]).sort((x,y)=>y[0]-x[0]||x[1].id.localeCompare(y[1].id)).map(x=>x[1])
+ return {totals:algorithmResult.totals,readings,effective,independent,gaps,
+   stable:effective.filter(n=>amEntry(n.id).status==='stable').length}
+}
+
+// 本范围首次触达的节点：它最早一次有批次读数就在所选轮次里。早期探索和跨期判定排在各轮之前。
+function healthFresh(d){
+ const order=new Map(Object.keys(B).map(n=>['early:'+n,Number(n)-1000]))
+ order.set('formal',-500)
+ const rounds=trailRounds(),main=rounds.filter(n=>!n.external)
+ for(const n of rounds)order.set(n.key,n.external?main.filter(m=>Date.parse(m.r.date)<=Date.parse(n.r.date)).length+.5:n.r.number)
+ const first=new Map()
+ for(const [key,links] of healthTrail)for(const [id,basis] of links){
+   if(basis!=='evidence'||!order.has(key))continue
+   if(!first.has(id)||order.get(key)<order.get(first.get(id)))first.set(id,key)
+ }
+ const range=new Set(d.rounds.map(r=>r.key))
+ return [...first].filter(([,key])=>range.has(key)).map(([id])=>id).sort()
+}
+
+function healthBrief(d,map){
+ const {risk,decisions:o}=d
+ const card=(key,title,question,value,info,tone='')=>'<button type="button" class="rh-brief-card'+(tone?' rh-'+tone:'')+'" data-rh-jump="'+key+'">'+
+   '<span>'+title+'</span><small>'+question+'</small><strong>'+value+'</strong><em>'+info+'</em></button>'
+ const tone=risk.insufficient||risk.unknowns?'na':{normal:'ok',review:'warn',pause:'hit'}[risk.level]
+ return '<div class="rh-briefs" aria-label="导师速览">'+
+   card('health','科研健康度','有没有走偏、停滞或空转？',riskText(risk),'三项预警触发 '+risk.fired+' 项 · 未知 '+risk.unknowns+' 项',tone)+
+   card('explore','科研探索能力','看过多大的地方，还漏了什么？',healthPct(map.totals.explored/map.totals.total),
+     '算法地图已探索 '+map.totals.explored+' / '+map.totals.total+' · 高价值空白 '+map.gaps.length+' 个')+
+   card('discover','算法发现能力','找到了多少站得住的东西？',map.independent+' 个机制',
+     '独立有效（稳定 '+map.stable+'）· 百卡时产出 '+(Number.isFinite(o.yieldRate)?num(o.yieldRate,2)+' 条':'证据不足'))+
+   card('improve','科研自我改进','研究方法本身在变好吗？','待评测','本阶段保留演进空间，暂不建设评测体系','na')+
+   '</div>'
+}
+
+function healthWellness(d,series){
+ const {risk,ledger:l,decisions:o}=d
+ const [A,Bs,C]=risk.signals
+ const flag=s=>s.hit===null?['na',risk.insufficient?'样本不足':'证据不足']:s.hit?['hit','已触发']:['ok','未触发']
+ const inWindow=healthRounds(risk.window)
+ const best=d.curve.filter(t=>t.r.complete).at(-1)
+ const stale=Number.isInteger(best?.stale)?best.stale?'最佳成绩（'+healthMetrics.find(([k])=>k===d.metric)[1]+'）已连续 '+best.stale+' 轮未刷新。':'最近一轮刷新或首次建立最佳。':'历史最佳证据不足。'
+ const open=series.flatMap(s=>s.filter(r=>!r.complete))
+ const stopped=open.filter(r=>r.stop)
+ const todo=[stopped.length?'先核对 '+stopped.length+' 个中止批次的原因和账目':'',
+   open.length-stopped.length?open.length-stopped.length+' 个批次仍在途或待核验':'',
+   o.pending?o.pending+' 次停止条件触发后的行动待核实':''].filter(Boolean)
+ const [at,av]=flag(A),[bt,bv]=flag(Bs),[ct,cv]=flag(C)
+ return '<div class="rh-tiles">'+
+   healthTile('方向集中',healthPct(A.value),av,'投入最高的方向：'+(risk.leader?safe(familyName(risk.leader)):'未确定')+'。提醒线 '+healthPct(A.threshold)+'。',
+     (risk.leader?a('routes/branches/'+risk.leader,'查看该方向 →'):'')+inWindow,at)+
+   healthTile('收益停滞',Bs.value===null||Bs.hit===null?'—':Bs.value+' 轮胜出',bv,'近 '+risk.window.length+' 轮中主候选六项全正的轮数。'+stale,inWindow,bt)+
+   healthTile('证据停滞',C.value===null||C.hit===null?'—':C.value+' 条新增',cv,'近 '+risk.window.length+' 轮新增的可复核支持或排除结论。',
+     healthRounds(risk.window.filter(r=>r.conclusion.fresh))||'<small>本窗口没有新增结论的轮次</small>',ct)+
+   healthTile('无效重复',healthPct(o.suspectRate),Number.isFinite(o.suspectRate)?o.suspected?'需核对':'未发现':'证据不足',
+     '疑似 '+o.suspected+' / 可判断 '+o.measurable+' 次。同配置复训 '+(l.repeated??0)+' 次（含必要对照），占卡时 '+healthPct(l.repeatShare)+'。',
+     healthJump('costs','查看复训用途 ↓'),Number.isFinite(o.suspectRate)?o.suspected?'warn':'ok':'na')+
+   healthTile('人工介入建议',riskText(risk),todo.length?todo.length+' 类待办':'',healthAdvice(risk)+(todo.length?'另外：'+todo.join('；')+'。':''),
+     healthRounds(stopped)+healthJump('correction','整理纠偏意见 ↓'),risk.level==='pause'?'hit':risk.level==='review'||stopped.length?'warn':'ok')+
+   '</div>'
+}
+
+function healthExplore(d,map){
+ const fresh=healthFresh(d)
+ const freshDims=new Set(fresh.map(amDimOf)).size
+ const order=algorithmCore.statusOrder
+ const rows=algorithmCatalog.dimensions.map(dim=>{
+   const g=algorithmResult.groups[dim.id]
+   let x=0
+   const bar=order.map(s=>{
+     const w=320*(g.counts[s]??0)/g.total,at=x
+     x+=w
+     return w?'<rect class="st-'+s+'" x="'+at+'" width="'+w+'" height="11"><title>'+amLabel(s)+' '+g.counts[s]+'</title></rect>':''
+   }).join('')
+   return '<li>'+a('algorithm-map/'+dim.id,dim.name)+'<svg viewBox="0 0 320 11" preserveAspectRatio="none" aria-hidden="true">'+bar+'</svg>'+
+     '<b>'+g.explored+' / '+g.total+'</b></li>'
+ }).join('')
+ const legend=order.map(s=>amStatusBadge(s)+'<small>'+map.totals.counts[s]+'</small>').join('')
+ const families=new Set(d.rounds.map(r=>r.direction).filter(x=>x!==researchHealth.unknown)).size
+ const top=d.directions.find(x=>x.key!==researchHealth.unknown&&x.cardHours>0)
+ const gaps=map.gaps.slice(0,8).map(n=>'<li>'+a('algorithm-map/'+n.id,n.name)+'<small>'+safe(amLabel(amEntry(n.id).status)+
+   (amPriority(n.id)?' · '+amPriority(n.id)+' 假设部件':'')+(n.goals.includes('G0')?' · 面向 G0':''))+'</small></li>').join('')
+ return '<div class="rh-tiles rh-three">'+
+   healthTile('算法地图覆盖率',healthPct(map.totals.explored/map.totals.total),'全历史',
+     map.totals.explored+' / '+map.totals.total+' 个机制节点有实验或在研记录。仅有代码不计。',a('algorithm-map','打开算法地图 →'))+
+   healthTile('新方向探索数',fresh.length+' 个节点','本范围','首次有批次读数落在 '+healthRange(d.rounds)+' 的算法节点，分布在 '+freshDims+' 个研究维度。',
+     fresh.length?healthNodes(fresh,6):'<small>本范围没有首次触达的节点</small>')+
+   healthTile('方向多样性',families+' / '+branchFamilies.length+' 个方向',  '本范围',
+     top?'投入最高的方向占 '+healthPct(top.fraction)+'。':'缺少可归类的结算。',healthStrip(d)+healthRounds(d.rounds))+
+   '</div>'+
+   '<div class="rh-split"><article><h3>各研究维度的覆盖与证据状态</h3><ol class="rh-dims">'+rows+'</ol><div class="rh-dim-legend">'+legend+'</div></article>'+
+   '<article><h3>高价值研究空白　'+map.gaps.length+' 个</h3><p>尚无实验，且是 P0/P1 假设部件或调研标注高价值。排序与算法地图一致。</p>'+
+   '<ol class="rh-gaps">'+gaps+'</ol>'+a('algorithm-map','在算法地图中查看全部空白 →')+'</article></div>'
+}
+
+function healthDiscover(d,map){
+ const o=d.decisions
+ const rate=map.readings.length?map.effective.length/map.readings.length:null
+ const curve=d.curve.filter(t=>t.r.complete)
+ const best=curve.at(-1),breaks=curve.filter(t=>t.record===t.r.number)
+ const measure=healthMetrics.find(([k])=>k===d.metric)[1]
+ const replicated=Number.isFinite(o.replicationRate)
+ return '<div class="rh-tiles rh-three">'+
+   healthTile('有效创新率',rate===null?'待评测':healthPct(rate),'全历史 · 训练内',
+     '有已核验配对读数的 '+map.readings.length+' 个机制节点中，'+map.effective.length+' 个判为初步或稳定有效。',
+     a('algorithm-map','查看节点状态 →'),rate===null?'na':'')+
+   healthTile('历史最佳突破',breaks.length+' 次','本范围',
+     best?.record?'最佳 R'+String(best.record).padStart(2,'0')+' · '+measure+' '+healthScore(best.best,d.metric)+'。最佳记录从该训练范围首轮算起。':'没有可追溯的历史最佳。',
+     healthRounds(breaks.map(t=>t.r))+healthJump('trends','查看收益趋势 ↓'),best?.record?'':'na')+
+   healthTile('独立有效机制',map.independent+' 个','全历史 · 训练内',
+     '稳定有效 '+map.stable+' 个。依据完全相同读数的节点只算一个。',healthNodes(map.effective.map(n=>n.id),6))+
+   healthTile('跨期复验',replicated?healthPct(o.replicationRate):'待评测','本范围',
+     '通过 '+o.passes+' / 可判 '+o.judged+' 条，本范围新增结论 '+o.findings.length+' 条。',
+     healthRounds(o.findings)+a('round','跨期验证记录 →'),replicated?'':'na')+
+   healthTile('迁移成功率','待评测','','还没有按预登记口径完成的跨数据集迁移评测。VK-LSVD 批次是独立范围，结果不能折算成迁移成功率。',
+     a('timeline/window-study/vt','VK-LSVD 批次记录 →'),'na')+
+   healthTile('百卡时有效产出',Number.isFinite(o.yieldRate)?num(o.yieldRate,2)+' 条':'证据不足','本范围',
+     '新增可复核结论 '+o.findings.length+' 条 ÷ 全部结算卡时 × 100。负结果计入，技术失败只计成本。',
+     healthRounds(o.findings),Number.isFinite(o.yieldRate)?'':'na')+
+   '</div>'
+}
+
+function healthImprove(d){
+ const last=d.history.at(-1)
+ return '<article class="rh-pending"><strong>待评测</strong><p>系统能否改进自己的研究方法，目前没有登记过可复核的评测口径，也没有足够的对照记录。本阶段只保留位置，不用趋势图代替结论。</p>'+
+   '<a class="rm-entry" href="#'+(last?.window?memoryPath(last.key):'research-health/memory')+'"><b>研究记忆</b><span>回看一轮提案能参考哪些旧证据，之后怎样取舍。这是将来评测自我改进的原始材料。</span><strong>按轮追溯 →</strong></a></article>'
+}
+
+function healthScroll(key){
+ const target=$('rh-sec-'+key)
+ if(!target)return
+ // 整理纠偏意见默认收起，跳过去时顺手打开。
+ if(key==='correction')target.querySelector('details').open=true
+ target.scrollIntoView({block:'start'})
+}
 function healthEvents(main){
+ main.addEventListener('click',e=>{
+   const jump=e.target.closest?.('[data-rh-jump]')
+   if(jump)healthScroll(jump.dataset.rhJump)
+ })
  main.addEventListener('change',e=>{
    if(e.target.id==='rh-version'){
      const span=main.querySelector('.rh').dataset.span

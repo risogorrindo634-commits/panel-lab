@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id)
 const localCopy = !!$('embedded')
 const pinnedStudy = document.currentScript.dataset.study
 const shellId = document.currentScript.dataset.release
-const pages = {home:'研究总览','algorithm-map':'算法地图','research-health':'RSI 研究评测',benchmark:'基准评测','system-monitor':'系统监控',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
+const pages = {home:'研究总览','algorithm-map':'算法地图','research-health':'RSI 科研评测',benchmark:'基准评测','system-monitor':'系统监控',routes:'研究历程',process:'任务计划',timeline:'实验时间线',decisions:'决策回放'}
 const seeds = [17,29,43]
 const repo = 'https://github.com/risogorrindo634-commits/panel-lab'
 const safe = v => String(v).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
@@ -1834,18 +1834,23 @@ function selectSeries(tab,current='explore',batchId=null){
    options.push([tab+'/window-study/'+spec.key,'窗口复验 · '+windowTitle(spec)])
  }
  const suffix=current==='explore'?(batchId?'/'+batchId:''):'/'+current
- const modes=[['process','任务计划'],['timeline','实验时间线'],['decisions','决策回放']].map(([name,label])=>
-   `<a href="#${safe(name==='process'?name:publicPath(name+suffix))}"${tab===name?' aria-current="page"':''}>${label}</a>`).join('')
- return `<div class="area-switch"><div class="process-tabs" role="group" aria-label="研究过程视图">${modes}</div>${tab==='process'?'':pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)}</div>`
+ // 07§5。研究历程的四个视图共用一条切换栏；路线与任务计划不按研究记录分页。
+ const modes=[['routes','研究路线'],['process','任务计划'],['timeline','实验时间线'],['decisions','决策回放']].map(([name,label])=>
+   `<a href="#${safe(name==='routes'||name==='process'?name:publicPath(name+suffix))}"${tab===name?' aria-current="page"':''}>${label}</a>`).join('')
+ const picker=tab==='routes'||tab==='process'?'':pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)
+ return `<div class="area-switch"><div class="process-tabs" role="group" aria-label="研究历程视图">${modes}</div>${picker}</div>`
 }
 const way=(url,name,desc,state='')=>`<a class="way" href="#${publicPath(url)}">
  <span><strong>${safe(name)}</strong>${state}</span><p>${safe(desc)}</p>${arrow}</a>`
 const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py'
-function routesPage(){
+function routesPage(focus){
  const currentNext=nextAttempt()
  const s=statusInfo
- return intro('Panel Lab   /   RSI','研究路线','两条建模路线分别检验直接预测的神经网络模型和用户状态演化模型。可预测性诊断单独分析现有数据能给出哪些证据。')+
- `<div class="links fork-nav">${a('routes/map','打开研究路径图 →')}</div>
+ return selectSeries('routes')+intro('研究历程   /   研究路线','研究路线','研究方向、分支与演进。节点是已执行的研究轮次，连线只来自研究登记。点选节点查看记录、决策和对应的算法节点。')+
+ `<div class="links fork-nav">${a('routes/map','打开研究路径图 →')}${a('routes/branches','按方向回看 →')}${a('routes/predictability','任务可预测性 →')}${a('algorithm-map','算法地图 →')}</div>
+ ${evoSection(focus)}
+ <h2 class="evo-sub">两条建模路线</h2>
+ <p class="note">两条建模路线分别检验直接预测的神经网络模型和用户状态演化模型。可预测性诊断单独分析现有数据能给出哪些证据。</p>
  <div class="path-grid">
   <article class="paper path-card">
    <header><span class="path-id">01</span>${badge('真实数据 · Yambda 5B','good')}</header>
@@ -1865,7 +1870,7 @@ function routesPage(){
    ${routeProgress(true)}${agendaLink()}
    ${sysItem()?'<h3>五窗历史和合成验证</h3>':''}
    ${groupingInfo?branchNav():''}
-   <div class="ways">
+   <details class="evo-list"><summary>逐轮清单与合成对照</summary><div class="ways">
     ${[...followups].reverse().map(r=>way('pwm/'+r.key,roundName(r),r.question,roundBadge(r))).join('')}
     ${groupingInfo?way('pwm/grouping','第三轮 · 字段分组','把 346 列按语义、均衡或单组聚合，用三个配对种子比较。',groupingBadge()):''}
     ${pilotInfo?.verified?way('pwm/bridge','第二轮 · 组均值与跨周传递','拆开同期令牌、消息来源和每周读出，查看五个问题的配对设计。',bridgeBadge()):''}
@@ -1874,7 +1879,7 @@ function routesPage(){
     ${way('pwm/bundle','合成对照 · 整体替换','保持训练方法一致，把原有逐列网络换成多组状态模型。在两个合成时期都落后。',badge(pwmDirection(0),'bad'))}
     ${way('pwm/groups','合成对照 · 分组消融','保持参数量一致，比较单组与多组。两期都没有足够证据支持多组更好。',badge(pwmDirection(1)))}
     ${pilotInfo?'':way('decisions/pwm','下一步怎样选','为什么先查末期捷径，再查状态写入？哪项观察能否定这些解释？',badge('待检验'))}
-   </div>
+   </div></details>
    ${sub('五窗训练各轮分别核验。只有训练内结果，尚未做跨期强树比较。')}
    <div class="links">${sysItem()?a('timeline/window-study/'+sysItem().spec.key,'最新批次记录')+a('decisions/window-study/'+sysItem().spec.key,'本批决策'):currentRound()?roundLinks(currentRound()):groupingInfo?a('timeline/grouping','第三轮逐次记录')+a('decisions/grouping','决策规则'):bridgeInfo?a('timeline/bridge','第二轮逐次记录')+a('decisions/bridge','决策规则'):pilotInfo?a('timeline/pilot','逐次记录')+a('decisions/pilot','决策规则'):a('timeline/pwm','执行过程')}${a('pwm/bundle','合成证据')}${a('decisions/pwm','合成回放')}</div>
   </article>
@@ -2435,7 +2440,7 @@ function render(initial=false){
  const extra=lookupRound(k)
  const scoped=!!extra||k==='round'||k==='pwm'||k==='pilot'||(k==='bridge'&&!!bridgeInfo)||(k==='grouping'&&!!groupingInfo)
  if(here==='process'){
-   nav='process';title='研究过程 · 任务计划'
+   nav='process';title='研究历程 · 任务计划'
    content=selectSeries('process',sysItem()?'window-study/'+sysItem().spec.key:'explore')+processPage()
  }
  else if(route==='research-health'){nav=route;content=healthPage(k,p)}
@@ -2447,7 +2452,7 @@ function render(initial=false){
  else if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
  else if(route==='routes'&&k==='map'){nav='routes';title='研究路径图';content=researchMap(false,p)}
  else if(route==='routes'&&k==='branches'&&groupingInfo){nav='routes';title='按方向回看实验';content=branchesPage(p)}
- else if(route==='routes'){nav='routes';content=routesPage()}
+ else if(route==='routes'){nav='routes';title='研究历程 · 研究路线';content=routesPage(k==='evolution'||k==='node'?[k,p]:null)}
  else if((route==='timeline'||route==='decisions')&&k==='window-study'&&sysItem(p)){
    nav=route
    const spec=sysItem(p).spec
@@ -2481,20 +2486,29 @@ function render(initial=false){
  else if(route==='models'){title='配置索引';failedOnly=k==='failed';lookup='';content=modelIndex()}
  else if(route==='method'){title='口径与证据';content=method()}
  else {if(q)selected=k;content=k?exploreHome():home()}
+ // 路线类子页面同样挂研究历程的二级视图切换。路线首页自己带。
+ if(route==='routes'&&['map','branches','predictability'].includes(k))content=selectSeries('routes')+content
  if(currentPath&&currentPath!==here)scrollPositions.set(currentPath,scrollY)
  const same=currentPath&&currentPath.split('/')[0]==='home'&&route==='home'&&q
  currentPath=here
  document.title=(title||pages[nav])+' · Panel Lab'
  document.querySelectorAll('nav a').forEach(el=>{
-    const active=nav==='timeline'||nav==='decisions'
-    if(el.dataset.page==='process')el.href='#process'
-    if((active?'process':nav)===el.dataset.page)el.setAttribute('aria-current','page')
+    // 任务计划、时间线和决策回放都归在「研究历程」下。
+    const area=['process','timeline','decisions'].includes(nav)?'routes':nav
+    if(area===el.dataset.page)el.setAttribute('aria-current','page')
     else el.removeAttribute('aria-current')
  })
  const root=$('paper')
- if(!same||!$('focus'))root.innerHTML=content
+ if(!same||!$('focus')){
+   root.innerHTML=content
+   const strip=trailStrip(trailKey(route,k,p))
+   const after=root.querySelector('.area-switch')??root.querySelector('.crumb')
+   if(strip&&after)after.insertAdjacentHTML('afterend',strip)
+   else if(strip)root.insertAdjacentHTML('afterbegin',strip)
+ }
  else focusTopic()
  if(!initial&&!same)root.focus({preventScroll:true})
+ if(route==='routes'&&(k==='evolution'||k==='node'))evoReveal()
  let pos=scrollPositions.get(here)??0
  if(route==='home'&&k&&$('grid'))pos=Math.max(0,$('grid').getBoundingClientRect().top+scrollY-24)
  if(route==='lineage'&&q)pos=Math.max(0,$('line-'+k).getBoundingClientRect().top+scrollY-28)
@@ -2502,6 +2516,8 @@ function render(initial=false){
  if(route==='pwm'&&k==='bridge'&&p&&$('bridge-answer')){
    pos=Math.max(0,$('bridge-answer').closest('.bridge-study').getBoundingClientRect().top+scrollY-88)
  }
+ // 其他页面用 research-health/explore 这类链接直达分节。
+ if(route==='research-health'&&healthSections.some(([key])=>key===k)&&$('rh-sec-'+k))pos=Math.max(0,$('rh-sec-'+k).getBoundingClientRect().top+scrollY-16)
  if(route==='pwm'&&k==='agenda'&&p&&$('hypothesis-'+p)){
    const item=$('hypothesis-'+p)
    pos=Math.max(0,item.getBoundingClientRect().top+scrollY-46)
@@ -2860,6 +2876,7 @@ function amOverview() {
    ${stat('gaps', gaps, '高价值空白', 'gap')}
   </div>
   <div class="am-legend" role="group" aria-label="状态图例与筛选">${legend}</div>
+  <p class="am-jumps">${a('routes', '实际探索过哪些方向：研究历程 →')}${a('research-health/explore', '覆盖与研究空白：RSI 科研评测 →')}</p>
  </section>`
 }
 function amToolbar() {
@@ -2988,6 +3005,7 @@ function amNodeDetail(n) {
   `<p class="am-lead">${safe(n.summary)}</p>` +
   amSection('状态依据', amReason(entry)) +
   amSection('实验记录与消融', amEvidence(n, entry)) +
+  amSection('研究历程与科研评测', `<div class="am-links">${a('routes/node/' + n.id, '在研究路线中定位实验轮次 →')}${a('research-health/explore', '覆盖与空白统计 →')}</div>`) +
   amSection('待解决问题', amList(n.notes)) +
   amSection('下一步与关联假设', next.length ? `<ul>${next.map(x => `<li>${x}</li>`).join('')}</ul>` : '') +
   amSection('路线原理', amFacts([['核心思想', route.idea], ['优点', route.pros], ['缺点', route.cons], ['创新空间', route.innovation], ['代表工作', route.works]])) +
@@ -3363,10 +3381,257 @@ function algorithmEvents(main) {
  })
 }
 // ——— 算法地图结束 ———
+// ——— 研究历程：演进图与三页联动（07§5、02§8）———
+// 只画已经登记的事实：研究轮次、方向归类、现有结论状态，以及研究登记里的引用、历史对照采纳和
+// 技术中止后的续跑。批次与算法节点的对应从算法地图的证据推导，不另立映射表，也不算任何指标。
+const evoStatus = {
+ support: ['支持假设', 'stable'], exclude: ['排除假设', 'negative'], insufficient: ['证据不足', 'mixed'],
+ running: ['在途或待核验', 'active'], stopped: ['技术中止', 'untried'], technical: ['技术失败', 'untried'],
+ unknown: ['未核齐证据', 'coded'], pending: ['待复验', 'coded']
+}
+const evoEdge = { cite: '研究登记引用', adopt: '采纳历史对照', retry: '技术中止后续跑' }
+const evoState = { filter: '', selected: '' }
+
+function trailRounds() {
+ return healthData().concat(healthWindowSeries()).flat().map(r => {
+  const status = r.stop ? 'stopped' : !r.complete ? 'running' : r.conclusion?.status ?? 'unknown'
+  const external = !!r.window && r.scope.dataset !== 'Yambda 5B'
+  const lane = external ? 'external' : r.direction === researchHealth.unknown ? 'base' : r.direction
+  return { r, key: r.key, status, lane, external }
+ }).sort((x, y) => x.external - y.external || x.r.number - y.r.number)
+}
+
+function trailIndex(rounds = trailRounds()) {
+ amDerive()
+ const byBatch = new Map()
+ // 同一节点的多种对应只留最强的一种：主证据 > 对照参考 > 仅按实验臂。
+ const rank = { evidence: 3, context: 2, design: 1 }
+ const put = (key, id, basis) => {
+  if (!key) return
+  if (!byBatch.has(key)) byBatch.set(key, new Map())
+  const got = byBatch.get(key)
+  if (!(rank[got.get(id)] >= rank[basis])) got.set(id, basis)
+ }
+ for (const node of algorithmCatalog.nodes) {
+  const entry = amEntry(node.id)
+  for (const [list, basis] of [[entry.primary, 'evidence'], [entry.context, 'context']])
+   for (const o of list) { put(o.batch, node.id, basis); put(o.against, node.id, basis) }
+ }
+ // 停发、在途和排除计分的批次没有可采信读数，只按实验臂指出关联节点，不改变节点颜色。
+ const designs = new Map(rounds.map(n => [n.key, n.r.arms]))
+ for (const b of monitorData?.batches.map((_, i) => systemCatalog.studies[i]) ?? [])
+  if (!designs.has(b.key)) designs.set(b.key, windowPlan(b).design.map(([arm]) => arm))
+ for (const [key, arms] of designs) {
+  if (byBatch.has(key)) continue
+  for (const node of algorithmCatalog.nodes)
+   if ((node.evidence ?? []).some(e => e.type === 'contrast' && arms.includes(e.candidate))) put(key, node.id, 'design')
+ }
+ return byBatch
+}
+
+const trailBasis = { design: '按实验臂', context: '对照' }
+function trailChips(links) {
+ if (!links?.size) return '<p class="evo-none">算法地图还没有登记与这一批对应的节点。</p>'
+ return `<div class="am-chips">${[...links].sort(([x], [y]) => x.localeCompare(y)).map(([id, basis]) => {
+  const status = amEntry(id).status
+  return `<a class="am-chip st-${status}" href="#algorithm-map/${safe(id)}" title="${safe(amLabel(status))}">` +
+   `<i aria-hidden="true">${amGlyph[status]}</i>${safe(algorithmIndex[id].item.name)}${trailBasis[basis] ? `<small>${trailBasis[basis]}</small>` : ''}</a>`
+ }).join('')}</div>`
+}
+
+function evoEdges(rounds) {
+ const known = new Set(rounds.map(n => n.key)), edges = []
+ const add = (from, to, kind) => { if (known.has(from) && known.has(to)) edges.push({ from, to, kind }) }
+ for (const n of rounds) {
+  for (const p of n.r.note?.previous ?? []) add(p, n.key, 'cite')
+  const spec = n.r.window
+  if (!spec) continue
+  for (const p of new Set((spec.memory?.use ?? []).map(u => u[0]))) add(p, n.key, 'adopt')
+  if (Object.hasOwn(spec, 'after_failure'))
+   add(systemCatalog.studies[systemCatalog.studies.indexOf(spec) - 1]?.key, n.key, 'retry')
+ }
+ return edges
+}
+
+const evoTitle = n => (n.external ? 'VK-LSVD 第 ' : '第 ') + n.r.number + ' 轮 · ' + n.r.tag + ' · ' + n.r.title
+
+function evoGraph(rounds, edges, lit) {
+ const col = 38, left = 84, row = 58, top = 24
+ const main = rounds.filter(n => !n.external)
+ const last = Math.max(1, ...main.map(n => n.r.number))
+ const lanes = [['base', '结构基础'], ...branchFamilies.map(([k, t]) => [k, t]), ['external', 'VK-LSVD']]
+  .filter(([k]) => rounds.some(n => n.lane === k))
+ const laneY = Object.fromEntries(lanes.map(([k], i) => [k, top + i * row + row / 2]))
+ // 另一数据集单独编号，横向位置按核对时间插在同期轮次之间。
+ const x = n => n.external
+  ? left + col * main.filter(m => Date.parse(m.r.date) <= Date.parse(n.r.date)).length
+  : left + col * (n.r.number - .5)
+ const at = Object.fromEntries(rounds.map(n => [n.key, [x(n), laneY[n.lane]]]))
+ const bars = top + lanes.length * row + 4
+ const width = left + col * last + 6, height = bars + 52
+ const bands = []
+ for (const n of main) {
+  const v = n.r.scope.contract
+  if (bands.at(-1)?.[0] === v) bands.at(-1)[2] = x(n)
+  else bands.push([v, x(n), x(n)])
+ }
+ const grid = lanes.map(([k, title], i) => `<g class="evo-lane rh-${k === 'base' || k === 'external' ? 'unclassified' : k}">` +
+  `<rect class="evo-band" x="0" y="${top + i * row + 2}" width="${width}" height="${row - 4}" rx="9"/>` +
+  `<rect class="evo-mark" x="0" y="${top + i * row + 13}" width="3" height="${row - 26}"/>` +
+  `<text x="11" y="${laneY[k] + 4}">${safe(title)}</text></g>`).join('')
+ const versions = bands.map(([v, a, b]) => `<g class="evo-version"><path d="M${a - 13} 17H${b + 13}"/><text x="${(a + b) / 2}" y="12">${safe(b - a > 20 ? '契约 ' + v : v)}</text></g>`).join('')
+ const paths = edges.map(e => {
+  const [x1, y1] = at[e.from], [x2, y2] = at[e.to]
+  const dx = Math.max(14, Math.abs(x2 - x1) / 2)
+  const lift = y1 === y2 && Math.abs(x2 - x1) > col * 1.5 ? -27 : 0
+  const faded = lit && !(lit.has(e.from) && lit.has(e.to)) ? ' evo-off' : ''
+  return `<path class="evo-edge evo-${e.kind}${faded}" data-from="${safe(e.from)}" data-to="${safe(e.to)}" d="M${x1} ${y1}C${x1 + dx} ${y1 + lift} ${x2 - dx} ${y2 + lift} ${x2} ${y2}"><title>${evoEdge[e.kind]}</title></path>`
+ }).join('')
+ // 另一数据集的卡时在节点详情里看。柱图只排 Yambda 轮次，免得两根柱叠在一起。
+ const peak = Math.max(1e-9, ...main.map(n => n.r.cost).filter(Number.isFinite))
+ const cost = main.map(n => {
+  if (!Number.isFinite(n.r.cost)) return ''
+  const h = Math.max(2, 32 * n.r.cost / peak)
+  return `<rect class="evo-cost" data-cost="${safe(n.key)}" x="${x(n) - 7}" y="${bars + 40 - h}" width="14" height="${h}" rx="2"><title>${safe(evoTitle(n))} · ${hoursText(n.r.cost)}</title></rect>`
+ }).join('')
+ const dots = rounds.map(n => {
+  const [cx, cy] = at[n.key], [label, tone] = evoStatus[n.status]
+  const square = !!n.r.window
+  const off = (lit && !lit.has(n.key)) || (evoState.filter && evoState.filter !== n.status)
+  const tag = String(n.r.tag)
+  return `<a class="evo-node st-${tone} evo-is-${n.status}${off ? ' evo-off' : ''}${evoState.selected === n.key ? ' evo-on' : ''}" ` +
+   `href="#routes/evolution/${safe(n.key)}" data-evo="${safe(n.key)}" data-status="${n.status}" aria-label="${safe(evoTitle(n) + ' · ' + label)}">` +
+   `<title>${safe(evoTitle(n) + ' · ' + label)}</title>` +
+   `<rect x="${cx - 13}" y="${cy - 13}" width="26" height="26" rx="${square ? 6 : 13}"/>` +
+   `<text class="evo-no" x="${cx}" y="${cy + 4}">${n.external ? 'V' + n.r.number : n.r.number}</text>` +
+   `<text class="evo-tag" x="${cx}" y="${cy + 24}">${safe(tag.length > 5 ? tag.slice(0, 4) + '…' : tag)}</text></a>`
+ }).join('')
+ return `<svg class="evo-svg" viewBox="0 0 ${width} ${height}" data-width="${width}" role="group" aria-label="研究方向与轮次演进图">` +
+  `${grid}${versions}<g class="evo-edges">${paths}</g>${dots}<text class="evo-axis" x="11" y="${bars + 34}">结算卡时</text>${cost}</svg>`
+}
+
+function evoPanel(key, rounds, edges, index) {
+ const n = rounds.find(x => x.key === key)
+ if (!n) return '<p class="evo-none">点选图中的轮次查看假设、记录和关联的算法节点。</p>'
+ const r = n.r, [label, tone] = evoStatus[n.status]
+ const lane = n.lane === 'base' ? '结构基础' : n.external ? familyName(r.direction) + ' · VK-LSVD' : familyName(r.direction)
+ const jump = k => {
+  const other = rounds.find(x => x.key === k)
+  return `<a class="evo-ref st-${evoStatus[other.status][1]}" href="#routes/evolution/${safe(k)}" data-evo="${safe(k)}">${safe((other.external ? 'V' : 'R') + other.r.number + ' ' + other.r.tag)}</a>`
+ }
+ const related = (side, other, title) => {
+  const list = edges.filter(e => e[side] === key)
+  return list.length ? `<p><span>${title}</span>${list.map(e => `<span class="evo-rel">${jump(e[other])}<small>${evoEdge[e.kind]}</small></span>`).join('')}</p>` : ''
+ }
+ return `<header><div><small>${safe(lane)} · ${safe(healthScopeLabel(r))} · ${hoursText(r.cost)}</small>` +
+  `<h3>${safe(evoTitle(n))}</h3></div><span class="am-status st-${tone}">${label}</span></header>` +
+  `<div class="evo-cols"><section><h4>问题与取舍</h4><p>${safe(r.question ?? '')}</p>` +
+  `<p>${safe(r.decision ?? (n.status === 'stopped' ? '批次已中止，费用保留，不计模型结论。' : '还没有已核对的决策记录。'))}</p>` +
+  `${related('to', 'from', '依据')}${related('from', 'to', '后续')}</section>` +
+  `<section><h4>记录与证据</h4><div class="links">${healthLink(r, 'pwm', '假设与方案')}${healthLink(r, 'timeline', '实验记录')}${healthLink(r, 'decisions', '决策回放')}${a('research-health/' + r.scope.id + '/all', '评测范围')}</div>` +
+  `<h4>关联算法节点</h4>${trailChips(index.get(key))}</section></div>`
+}
+
+function evoEarly(index, node) {
+ const list = Object.keys(B).map(Number).sort((x, y) => x - y)
+ const lit = n => node && index.get('early:' + n)?.has(node)
+ return `<div class="evo-early"><b>神经网络早期探索</b><div>${list.map(n =>
+  `<a href="#${publicPath('decisions/' + n)}" class="${node && !lit(n) ? 'evo-off' : ''}" title="${safe(B[n].title)}">B${String(n).padStart(2, '0')}</a>`).join('')}</div>` +
+  `<a class="evo-formal${node && !index.get('formal')?.has(node) ? ' evo-off' : ''}" href="#round">跨期验证 W23 / W27 →</a></div>`
+}
+
+function evoSection(focus) {
+ const rounds = trailRounds()
+ if (!rounds.length) return '<p class="evo-none">当前快照里还没有可展示的研究轮次。</p>'
+ const index = trailIndex(rounds), edges = evoEdges(rounds)
+ const [kind, id] = focus ?? []
+ const node = kind === 'node' && algorithmIndex[id]?.kind === 'node' ? id : ''
+ const lit = node ? new Set(rounds.filter(n => index.get(n.key)?.has(node)).map(n => n.key)) : null
+ if (kind === 'evolution' && rounds.some(n => n.key === id)) evoState.selected = id
+ else if (lit && !lit.has(evoState.selected)) evoState.selected = [...lit].at(-1) ?? ''
+ else if (!rounds.some(n => n.key === evoState.selected)) evoState.selected = rounds.filter(n => !n.external).at(-1).key
+ if (node) evoState.filter = ''
+ const count = s => rounds.filter(n => n.status === s).length
+ const filters = ['support', 'exclude', 'insufficient', 'running', 'stopped', 'unknown'].filter(count).map(s =>
+  `<button type="button" data-evo-filter="${s}" aria-pressed="${evoState.filter === s}"><span class="am-status st-${evoStatus[s][1]}">${evoStatus[s][0]}</span><b>${count(s)}</b></button>`).join('')
+ const lanes = new Set(rounds.filter(n => n.lane !== 'base').map(n => n.r.direction)).size
+ const touched = new Set([...index.values()].flatMap(m => [...m].filter(([, basis]) => basis === 'evidence').map(([k]) => k))).size
+ const stat = (value, label) => `<div><strong>${value}</strong><span>${label}</span></div>`
+ const banner = node ? `<p class="evo-banner"><span>正在查看算法节点 <b>${safe(algorithmIndex[node].item.name)}</b>：出现在 ${lit.size} 个研究轮次${index.get('formal')?.has(node) ? '和跨期验证' : ''}中。</span>` +
+  `${a('algorithm-map/' + node, '回到算法地图')}${a('routes', '清除定位')}</p>` : ''
+ return `<section class="evo" aria-label="研究演进">
+  <div class="evo-stats">${stat(rounds.length, '已执行轮次')}${stat(lanes, '研究方向')}${stat(edges.length, '演进连线')}${stat(touched, '有批次读数的算法节点')}${stat(count('stopped'), '技术中止')}</div>
+  ${banner}
+  <div class="evo-tools" role="group" aria-label="按结论状态筛选">${filters}</div>
+  <div class="evo-scroll" tabindex="0" role="region" aria-label="演进图，可横向滚动">${evoGraph(rounds, edges, lit)}</div>
+  <p class="evo-legend"><span><i class="evo-round"></i>五窗轮次</span><span><i class="evo-window"></i>独立窗口批次</span><span><i class="evo-l-cite"></i>研究登记引用</span><span><i class="evo-l-adopt"></i>采纳历史对照</span><span><i class="evo-l-retry"></i>技术中止后续跑</span></p>
+  <article class="paper evo-panel" id="evo-panel" aria-live="polite">${evoPanel(evoState.selected, rounds, edges, index)}</article>
+  ${evoEarly(index, node)}
+  <p class="note">结论状态沿用 ${a('research-health', 'RSI 科研评测')} 的逐轮核对，均为训练内留出证据，不是跨期判定。卡时含失败尝试，各轮分别结算，不跨契约版本合计。</p>
+ </section>`
+}
+
+// 窄屏上演进图需要横向滚动。从别处定位过来时，把目标节点滚进可见范围。
+function evoReveal() {
+ const box = document.querySelector('.evo-scroll'), dot = box?.querySelector('.evo-on rect')
+ if (!dot || box.scrollWidth <= box.clientWidth) return
+ box.scrollLeft += dot.getBoundingClientRect().left - box.getBoundingClientRect().left - box.clientWidth * .6
+}
+
+function evoSelect(main, key) {
+ const rounds = trailRounds()
+ if (!rounds.some(n => n.key === key)) return
+ evoState.selected = key
+ currentPath = 'routes/evolution/' + key
+ history.replaceState(null, '', '#' + currentPath)
+ main.querySelectorAll('.evo-node').forEach(el => el.classList.toggle('evo-on', el.dataset.evo === key))
+ $('evo-panel').innerHTML = evoPanel(key, rounds, evoEdges(rounds), trailIndex(rounds))
+}
+
+function evoEvents(main) {
+ main.addEventListener('click', e => {
+  const dot = e.target.closest?.('[data-evo]')
+  if (dot && !e.ctrlKey && !e.metaKey && !e.shiftKey && $('evo-panel')) {
+   e.preventDefault()
+   evoSelect(main, dot.dataset.evo)
+   return
+  }
+  const chip = e.target.closest?.('[data-evo-filter]')
+  if (!chip) return
+  evoState.filter = evoState.filter === chip.dataset.evoFilter ? '' : chip.dataset.evoFilter
+  main.querySelectorAll('[data-evo-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.evoFilter === evoState.filter)))
+  main.querySelectorAll('.evo-node').forEach(el => el.classList.toggle('evo-off', !!evoState.filter && el.dataset.status !== evoState.filter))
+ })
+}
+
+// 任务计划、实验记录、决策回放和整轮页面顶部指向对应的算法节点。
+function trailKey(route, k, p) {
+ if (route === 'process') return sysItem()?.spec.key ?? null
+ if (route === 'round') return 'formal'
+ if (route !== 'timeline' && route !== 'decisions' && route !== 'pwm') return null
+ if (k === 'window-study') return p ?? null
+ if (lookupRound(k)) return k
+ const early = { pilot: 'pilot', yambda: 'pilot', bridge: 'bridge', grouping: 'grouping' }[k]
+ if (early) return early
+ if (route === 'pwm') return null
+ if (k === 'round') return 'formal'
+ if (k && Object.hasOwn(B, k)) return 'early:' + k
+ return !k && route === 'decisions' ? 'early:20' : null
+}
+function trailStrip(key) {
+ if (!key || !study) return ''
+ const rounds = trailRounds(), links = trailIndex(rounds).get(key)
+ const placed = rounds.some(n => n.key === key)
+ if (!links && !placed) return ''
+ return `<aside class="trail-strip" aria-label="关联算法节点"><div><b>关联算法节点</b>` +
+  `${placed ? a('routes/evolution/' + key, '在研究路线中定位 →') : ''}</div>${trailChips(links)}</aside>`
+}
+
 function interactions(){
  const main=$('paper')
  healthEvents(main)
  algorithmEvents(main)
+ evoEvents(main)
  main.addEventListener('change',event=>{
    const menu=event.target
    if(menu.matches('select[data-samples]')){sysChange(menu);return}
@@ -3578,7 +3843,7 @@ async function refresh(manual=false){
    reviewMatches=checkedReview
    if(start)render(true)
    else if(changed&&(currentPath==='process'||currentPath.startsWith('benchmark')||currentPath.startsWith('algorithm-map')||currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
-     /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||currentPath==='home'||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
+     /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||currentPath==='home'||/^routes(\/|$)/.test(currentPath)||['round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      const active=document.activeElement?.id, roundFocus=document.activeElement?.dataset.homeRound

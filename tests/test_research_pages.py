@@ -294,7 +294,7 @@ def test_navigation_is_by_activity_and_retains_the_original_evidence_links():
     nav.feed(pages.read(root / "index.html").decode())
     nav.close()
     assert nav.links == [(key, "#" + key) for key in
-                         ("home", "algorithm-map", "routes", "process", "research-health", "benchmark", "system-monitor")]
+                         ("home", "algorithm-map", "routes", "research-health", "benchmark", "system-monitor")]
     js = pages.read(root / "viewer.js").decode()
     assert "正式首轮" not in js
     assert "用户状态演化模型" in js and "面板世界模型" not in js

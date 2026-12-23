@@ -166,7 +166,7 @@ function processPage(){
  const history=(monitorData?.batches??[]).flatMap((b,i)=>b.progress.verified?[systemCatalog.studies[i]]:[])
   .slice(-3).reverse().map(s=>a('decisions/window-study/'+s.key,windowTitle(s)))
  return `<section class="work" data-stage="${state.stage}">
-  ${intro('Panel Lab   /   RSI','研究过程','任务进度来自执行快照，后续顺序来自研究计划。拟执行和工程工作不计入排队。')}
+  ${intro('研究历程   /   任务计划','当前课题与后续计划','任务进度来自执行快照，后续顺序来自研究计划。拟执行和工程工作不计入排队。')}
   ${processNow(state)}
   <div class="linehead"><h2>RSI 研究任务 · 待接续 ${state.pending.length} 项</h2><span>计划更新 · ${stamp(workPlan.reviewed)}</span></div>
   ${state.pending.length?`<ol class="work-list">${workRows(state)}</ol>`:'<p>当前没有待接续的实验。下方工作和依赖不计入训练队列。</p>'}

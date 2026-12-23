@@ -10,11 +10,19 @@
 
 ## 入口与监控
 
-主导航按研究总览、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、研究路线、[研究过程](https://risogorrindo634-commits.github.io/panel-lab/#process)、RSI 研究评测、[基准评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，见[维护说明](algorithm-map.md)。基准评测单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究过程默认展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。
+主导航按研究总览、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[研究历程](https://risogorrindo634-commits.github.io/panel-lab/#routes)、[RSI 科研评测](https://risogorrindo634-commits.github.io/panel-lab/#research-health)、[基准评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。三页分工：算法地图回答有哪些方向可以研究，研究历程回答实际探索了哪些方向，RSI 科研评测回答科研能力和效率怎么样。算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，见[维护说明](algorithm-map.md)。基准评测单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究历程含四个视图：研究路线（默认）、[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)、[实验时间线](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline)和[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions)。任务计划展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。原有的 `#process`、`#timeline`、`#decisions`、`#routes/…` 和 `#research-health/…` 地址继续有效。
 
-[监控口径与低频采样](system.md)说明如何区分数据准备、训练进程、设备使用和结算成本。资源采样和耗时明细在 `public-pages/latest.json` 内滚动保留 7 天，主干不写采样，发布时重新核对摘要。没有新观测的维护发布也可用 [清理命令](system.md#公开摘要与更新) 更新。新窗口复验在 [窗口研究](https://risogorrindo634-commits.github.io/panel-lab/#pwm/window-study) 内查看，同一份进度也出现在研究过程。新窗口不加入原五窗曲线。
+### 演进图与三页互跳
 
-## RSI 研究评测
+研究路线页的演进图以已执行的研究轮次为节点，按研究方向分行，按轮次先后排列。连线只来自研究登记，三种：研究手记引用的前轮（`health-records.json` 的 `note.previous`）、窗口登记里采纳的历史对照（`memory.use`）、技术中止后的续跑（`after_failure`）。页面不按相似度补连线。节点状态沿用评测页逐轮回看的核对结果。
+
+节点和算法节点的对应关系由两页共用的同一份推导给出：有批次读数的按读数归属，没有读数的批次按候选设计归属并标明。由此可以从 `#routes/evolution/<批次>` 打开记录、决策和算法节点，从算法节点详情用 `#routes/node/<节点 ID>` 定位回相关轮次，实验时间线和决策回放顶部也列出关联节点。
+
+[监控口径与低频采样](system.md)说明如何区分数据准备、训练进程、设备使用和结算成本。资源采样和耗时明细在 `public-pages/latest.json` 内滚动保留 7 天，主干不写采样，发布时重新核对摘要。没有新观测的维护发布也可用 [清理命令](system.md#公开摘要与更新) 更新。新窗口复验在 [窗口研究](https://risogorrindo634-commits.github.io/panel-lab/#pwm/window-study) 内查看，同一份进度也出现在任务计划。新窗口不加入原五窗曲线。
+
+## RSI 科研评测
+
+页面分四节：科研健康度、科研探索能力、算法发现能力、科研自我改进能力，末尾是证据明细。新增读数只来自既有风险核对结果、结算记录和算法地图推导，不另算模型指标；口径见[指标与登记](health.md)。
 
 [负责人速览](https://risogorrindo634-commits.github.io/panel-lab/#research-health)按同口径训练范围分开显示。打开[契约 1.5 最近五轮](https://risogorrindo634-commits.github.io/panel-lab/#research-health/1.5/5)，点开 A、B、C 查看投入、模型效果和可复核结论，再点回研究问题、实验或决策。管理建议和本地笔记不会改变研究任务。
 
@@ -132,7 +140,7 @@ SITE="$OUTPUT" node --test tests/research_browser.cjs
 
 ## 如何回看研究选择
 
-[研究过程](https://risogorrindo634-commits.github.io/panel-lab/#process)在本批整体验签、全部结算后直接显示与决策回放一致的结论。只要仍有在途、失败、未派发或排除项，就不按部分成绩选优。完成或停发结清后的设备读数只代表末次采样，无法据此确认当前设备是否空闲。后续计划与已派发任务分开计数。
+[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)在本批整体验签、全部结算后直接显示与决策回放一致的结论。只要仍有在途、失败、未派发或排除项，就不按部分成绩选优。完成或停发结清后的设备读数只代表末次采样，无法据此确认当前设备是否空闲。后续计划与已派发任务分开计数。
 
 [首页](https://risogorrindo634-commits.github.io/panel-lab/)有窗口快照时优先显示本批的问题、范围、进度和设备实测入口。按登记顺序倒排，最新六批直接显示，其余可展开。点击进行中的批次查看结算，点击已核验批次查看决策。只有设计说明、没有出现在窗口快照中的方法单列链接，不计入排队、训练或研究结论。容量检查不显示成绩。窗口取舍复用已核验的选窗决定，结构消融复用逐种子主候选比较，× 只针对该批范围内的具体方案。
 
@@ -192,7 +200,7 @@ Yambda 跨期进度在独立的核对端从已知研究计划提取，不把别�
 
 [任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)由[工作清单](work-plan.json)和已核验的公开执行快照生成。清单只登记未完成的研究问题、优先顺序、启动条件和工程依赖。同一末窗的 NEXT 监督对照和 [next_full](../pwm/next_transfer.md) 分别登记。两项研究可以共用一次只读视图准备，须有不同的提案、执行标识和审计摘要，先完成的研究不能替另一项核销。网页内的“排队、预留、已启动、已结算”只来自当批进度。采到计算的设备数单列，计时覆盖只统计已结算且五段齐全的成功项。实际执行仍以独立服务、凭据、占用和账本为准。
 
-[研究过程](https://risogorrindo634-commits.github.io/panel-lab/#process)分开列出待接续的 RSI 研究与功能任务。前者按范围和登记版本核销，后者列出依赖、状态和开始时间。页面无权下发训练或更改研究决定。
+[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)分开列出待接续的 RSI 研究与功能任务。前者按范围和登记版本核销，后者列出依赖、状态和开始时间。页面无权下发训练或更改研究决定。
 
 时间稳定性复验用 `prior` 单独登记。当前 Yambda 训练范围的末窗为 W19，前窗为已知标签不晚于 W19 的最近完整锚点 W15。准备端先按[可见时间](../algorithms/windows.md)核对。公开页检查四周标签不重叠、原问题已核验、数据集与任务相同、提案及回执独立。两批分开展示，不能把前窗并入窗口密度选择、冒充独立跨期复现或核销原末窗。后续计划只代表优先顺序，真实任务图和回执始终由执行服务提供。
 

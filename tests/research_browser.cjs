@@ -9,9 +9,13 @@ const SITE=process.env.SITE
 const TYPES={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml'}
 // 固定时钟：「超过 2 小时未更新」这类提示随当前时间变化，不固定就没法复现。
 const NOW=new Date('2026-12-22T04:00:00Z')
-const NAV=['home','algorithm-map','routes','process','research-health','benchmark','system-monitor']
+const NAV=['home','algorithm-map','routes','research-health','benchmark','system-monitor']
 // 已经发出去过的深链接。删掉任何一条都会让别人收藏的地址失效。
-const LINKS=['home/list','method','models','models/failed','round','research-health/1','pwm','pwm/agenda','pwm/yambda',
+// 「研究历程」的四个视图和它们的旧地址都归在同一个一级菜单下。
+const JOURNEY=['routes','routes/map','routes/predictability','process','process/timeline','process/decisions',
+  'timeline','decisions','process/lineage','lineage']
+const LINKS=['process','timeline','decisions','routes/branches','research-health/1.5/5','research-health/memory',
+  'research-health/explore','home/list','method','models','models/failed','round','research-health/1','pwm','pwm/agenda','pwm/yambda',
   'pwm/windows','pwm/window-study/y9','pwm/grouping','pwm/bridge','pwm/baseline-guide','routes/map',
   'routes/predictability','process/timeline','process/lineage','process/decisions',
   'algorithm-map/d6.dist.next','algorithm-map/H-A1']
@@ -169,6 +173,91 @@ test('算法地图的展开、筛选和证据跳转',async()=>{
       const got=await visit(page,hash)
       assert.notStrictEqual(got.current,'home',hash+'：退回了首页')
     }
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('研究历程的四个视图互相切换，旧地址仍归在研究历程下',async()=>{
+  const {context,page,errors}=await open({hash:'routes'})
+  try{
+    assert.deepStrictEqual(await page.locator('nav a').allInnerTexts(),
+      ['研究总览','算法地图','研究历程','RSI 科研评测','基准评测','系统监控'])
+    for(const hash of JOURNEY){
+      const got=await visit(page,hash)
+      assert.strictEqual(got.current,'routes',hash)
+    }
+    await visit(page,'routes')
+    const tabs=()=>page.locator('.process-tabs a').allInnerTexts()
+    assert.deepStrictEqual(await tabs(),['研究路线','任务计划','实验时间线','决策回放'])
+    for(const [name,title] of [['任务计划',/任务计划/],['实验时间线',/实验时间线/],['决策回放',/决策回放/],['研究路线',/研究路线/]]){
+      await page.locator('.process-tabs a',{hasText:name}).click()
+      await settle(page)
+      assert.match(await page.title(),title)
+      assert.strictEqual(await page.locator('.process-tabs a[aria-current]').innerText(),name)
+    }
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 07§3.5：演进图上的节点能追到记录、决策和算法节点，反向也能定位回来。
+test('演进图节点、记录页与算法地图互相跳转',async()=>{
+  const {context,page,errors}=await open({hash:'routes'})
+  try{
+    const nodes=await page.locator('.evo-node').count()
+    assert.ok(nodes>=20,'演进图只有 '+nodes+' 个节点')
+    await page.locator('.evo-node[data-evo="weekpair"]').click()
+    assert.strictEqual(await page.evaluate(()=>location.hash),'#routes/evolution/weekpair')
+    assert.match(await page.locator('#evo-panel').innerText(),/第 15 轮[\s\S]*关联算法节点/)
+    const links=await page.locator('#evo-panel a[href^="#"]').evaluateAll(all=>[...new Set(all.map(a=>a.getAttribute('href').slice(1)))])
+    for(const part of ['process/timeline/weekpair','process/decisions/weekpair','research-health/','algorithm-map/'])
+      assert.ok(links.some(h=>h.startsWith(part)),'缺少到 '+part+' 的链接：'+links.join(' '))
+    const home=await visit(page,'home')
+    for(const hash of links.filter(h=>!h.startsWith('routes/evolution'))){
+      const got=await visit(page,hash)
+      assert.notStrictEqual(got.text,home.text,hash+'：退回了首页')
+    }
+    // 记录页顶部指向算法节点，算法节点详情再定位回演进图。
+    await visit(page,'process/decisions/weekpair')
+    const chip=page.locator('.trail-strip a.am-chip').first()
+    const node=(await chip.getAttribute('href')).split('/')[1]
+    await chip.click()
+    await settle(page)
+    assert.strictEqual(await page.locator('#am-panel').isVisible(),true)
+    await page.locator('#am-panel a[href="#routes/node/'+node+'"]').click()
+    await settle(page)
+    assert.match(await page.locator('.evo-banner').innerText(),/出现在 \d+ 个研究轮次/)
+    const lit=await page.locator('.evo-node:not(.evo-off)').evaluateAll(all=>all.map(a=>a.dataset.evo))
+    assert.ok(lit.includes('weekpair'),node+' 应点亮第 15 轮：'+lit.join(' '))
+    // 深链接直接选中节点；状态筛选只改显隐。
+    await visit(page,'routes/evolution/pool')
+    assert.match(await page.locator('#evo-panel h3').innerText(),/第 9 轮/)
+    await page.click('[data-evo-filter="exclude"]')
+    assert.ok(await page.locator('.evo-node:not(.evo-off)').count()>0)
+    assert.strictEqual(await page.locator('.evo-node:not(.evo-off):not([data-status="exclude"])').count(),0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 07§5.4：评测页的指标能追到算法节点和实验记录；没有口径的项写明待评测。
+test('科研评测分四节，指标链到算法地图和研究历程',async()=>{
+  const {context,page,errors}=await open({hash:'research-health'})
+  try{
+    assert.strictEqual(await page.locator('.rh-brief-card').count(),4)
+    for(const title of ['科研健康度','科研探索能力','算法发现能力','科研自我改进能力'])
+      assert.strictEqual(await page.locator('.rh-band>header h2',{hasText:title}).count(),1,title)
+    assert.match(await page.locator('#rh-sec-improve').innerText(),/待评测/)
+    assert.match(await page.locator('.rh-tile',{hasText:'迁移成功率'}).innerText(),/待评测/)
+    await page.click('.rh-brief-card[data-rh-jump="explore"]')
+    assert.ok(Math.abs(await page.locator('#rh-sec-explore').evaluate(el=>el.getBoundingClientRect().top))<40)
+    const links=await page.locator('.rh-band a[href^="#"]').evaluateAll(all=>[...new Set(all.map(a=>a.getAttribute('href').slice(1)))])
+    for(const part of ['algorithm-map/','routes/evolution/','routes/branches/'])
+      assert.ok(links.some(h=>h.startsWith(part)),'缺少到 '+part+' 的链接')
+    // 覆盖率与算法地图页同一口径。
+    const shown=(await page.locator('.rh-tile',{hasText:'算法地图覆盖率'}).innerText()).match(/(\d+) \/ (\d+) 个机制节点/)
+    await visit(page,'algorithm-map')
+    assert.ok((await page.locator('.am-stats').innerText()).includes('探索覆盖 '+shown[1]+'/'+shown[2]))
+    await visit(page,'research-health/discover')
+    assert.ok(Math.abs(await page.locator('#rh-sec-discover').evaluate(el=>el.getBoundingClientRect().top))<40)
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
 })
