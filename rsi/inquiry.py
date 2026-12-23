@@ -358,7 +358,9 @@ def initialization_review(record, history, *, control=False):
         groups.append(peer)
         used.update(peer["study"]["seeds"])
     rows = []
-    for task in record["primary"]["rule"]["tasks"]:
+    # 共享对照按全部训练任务查重，候选初始化诊断仍限于主判据任务。
+    tasks = record["study"]["data"]["tasks"] if control else record["primary"]["rule"]["tasks"]
+    for task in tasks:
         evidence = []
         for r in groups:
             for f in r["findings"]:

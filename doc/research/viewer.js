@@ -34,7 +34,7 @@ const pick = (id,label,items,key) => `<label class="select"><span>${safe(label)}
 const arm = k => a('model/'+k,k,'chip')
 const batch = n => a('timeline/'+n,idB(n),'chip')
 const question = (e,txt,cl='') => a('question/'+e.q+'/'+e.id,txt||e.a+' → '+e.b,cl)
-const role = r => (r.backend==='cpu'?'强树':'单网')+(r.role==='predict'?'推理':r.backend==='cpu'?'选参':'训练')
+const role = r => (r.backend==='cpu'?'强树':'神经网络')+(r.role==='predict'?'推理':r.backend==='cpu'?'选参':'训练')
 const score = (r,metric) => r.exit?badge('退出 '+r.exit,'bad'):a('run/'+r.arm.toLowerCase()+'-'+r.seed,num(r[metric]),'score')
 let study, statusInfo, pilotInfo, bridgeInfo, groupingInfo, revision, Q, A, B, R, E, selected='H07', windowKey='L', measure='auc', emphasis=-1
 let lookup='', failedOnly=false, currentPath='', downloading=false
@@ -47,7 +47,7 @@ function phase(){
  if(f.finish)return '回传待核验'
  if(f.queries||f.done===48)return '逐期评测 '+f.comparisons+' / 6'
  if(f.done>=30)return '独立推理 '+(done('npu_predict')+done('cpu_predict'))+' / 18'
- if(f.done>=24)return f.pending||f.done>24?'单网训练 '+done('npu_train')+' / 6':'选参结束，等待交接'
+ if(f.done>=24)return f.pending||f.done>24?'神经网络训练 '+done('npu_train')+' / 6':'选参结束，等待交接'
  return '强树选参 '+done('cpu_train')+' / 24'
 }
 function loadStudy(d){
@@ -150,7 +150,7 @@ function homeChart(rounds){
  const ticks=rounds.map(r=>'<button type="button" data-home-round="'+r.number+'" aria-pressed="'+(r.number===homeRound)+
    '" aria-label="第 '+r.number+' 轮 '+safe(r.name)+'"><b>'+r.number+'</b><span>'+safe(r.tag)+'</span></button>').join('')
  return '<div class="hm-legend"><span><i class="hm-key-dot"></i>主候选，每点一个种子</span><span><i class="hm-key-rest"></i>同轮消融的均值</span>'+
-   (shared?'<span><i class="hm-key-e"></i>主力单网 E 均值 '+fourth(shared.gain)+'</span>':
+   (shared?'<span><i class="hm-key-e"></i>主力神经网络模型 E 均值 '+fourth(shared.gain)+'</span>':
      own?'<span><i class="hm-key-e"></i>各轮自己的 E 均值（基线不一致）</span>':'')+'</div>'+
    '<div class="hm-plot"><div class="hm-axis" aria-hidden="true"><span class="hm-y1">+.002</span><span class="hm-y2">0</span><span class="hm-y3">−.002</span><span class="hm-y4">−.004</span></div>'+
    '<svg viewBox="0 0 100 300" preserveAspectRatio="none" role="img" aria-label="各轮主候选相对强树的 AUC 差">'+columns+
@@ -163,7 +163,7 @@ function homeExperiments(rounds){
  if(!rounds.some(r=>r.number===homeRound))homeRound=rounds.at(-1).number
  const gain=r=>r.arms?.find(x=>x.arm===r.primary).gain
  const full=rounds.filter(r=>r.arms), compared=full.filter(r=>roundE(r)), shared=homeBaseline(rounds)
- const passed=compared.filter(r=>gain(r)>=roundE(r).gain).length, peer=shared?'主力单网 E':'同轮的主力单网 E'
+ const passed=compared.filter(r=>gain(r)>=roundE(r).gain).length, peer=shared?'主力神经网络模型 E':'同轮的主力神经网络模型 E'
  const title=full.length+' 轮状态模型的主候选，'+(!compared.length?'缺少同轮 E，未作比较':
    passed?passed+' 轮均值追上'+peer:'没有一个追上'+peer)
  return '<section class="paper hm-card" aria-label="状态模型逐轮结果"><div class="eyebrow">EXPERIMENTS / R'+String(rounds[0].number).padStart(2,'0')+'–R'+String(rounds.at(-1).number).padStart(2,'0')+'</div>'+
@@ -177,18 +177,19 @@ function homeCross(){
  const seen=new Map()
  for(const r of rows){
    const moe=r.factor==='moe'
-   seen.set(r.week+(moe?'moe':'tree'),[(moe?'单网 J，无专家路由':'强树')+'<small>第 '+r.week+' 周</small>',
+   seen.set(r.week+(moe?'moe':'tree'),[(moe?'神经网络模型 J，无专家路由':'强树')+'<small>第 '+r.week+' 周</small>',
      signed(r.mean_d_auc),signed(r.mean_d_ap),safe(r.verdict)])
  }
  const body=[...seen.entries()].sort((x,y)=>x[0].localeCompare(y[0],'en')).sort((x,y)=>(x[0].endsWith('moe')?1:0)-(y[0].endsWith('moe')?1:0)).map(x=>x[1])
  const tied=rows.length&&rows.every(r=>r.direction==='持平')
  return '<div><div class="eyebrow">EVALUATION / W23 · W27</div><h2>'+(tied?'跨期判定：两期都与对照持平':'跨期判定')+'</h2>'+
-   (body.length?table(['主力单网 E 对','ΔAUC','ΔAP','判定'],body):'<p class="tree-wait">尚无已核验的跨期判定。</p>')+
+   (body.length?table(['主力神经网络模型 E 对','ΔAUC','ΔAP','判定'],body):'<p class="tree-wait">尚无已核验的跨期判定。</p>')+
    sub('三个种子平均。两种强树选中同一配方时合并为一行。')+a('round','逐期判定与执行记录 →')+'</div>'
 }
 function homeGoals(){
  const done=homeRounds().filter(r=>r.arms).length
  return '<div><div class="eyebrow">GOAL</div><h2>目标与口径</h2><dl class="hm-dl">'+
+   '<div><dt>科研愿景</dt><dd>探索具有通用行为表征能力和跨任务迁移能力的 Transformer 时序预训练模型，在跨期验证与独立锁定评测中稳定超越强 GBDT 基线。</dd></div>'+
    [['当前阶段','<b class="hm-main">ΔAUC ≥ '+HOME_STAGE.toFixed(3)+'</b>，对同输入强树'],
     ['长期挑战','<b>ΔAUC > '+HOME_FINAL.toFixed(3)+'</b>，每个判定期和独立锁定期对两种强树的平均差都严格超过'],
     ['数据','Yambda 5B，训练截至第 11、13、15、17、19 周的五个窗口'],
@@ -202,7 +203,7 @@ function homePretraining(){
  const items=(monitorData?.batches??[]).map((_,i)=>sysItem(systemCatalog.studies[i].key))
    .filter(x=>x&&x.spec.design==='next_full'&&x.run.verified&&!x.run.stop&&!x.spec.exclusion).slice(-2)
  if(!items.length)return '<p class="tree-wait">尚无整批核验的预训练对照。</p>'
- const pairs=[['NI','NR','迁移预训练权重，对随机初始化'],['NX','NI','微调时保留辅助目标'],['NX','NR','完整方案，对随机初始化'],['NX','E','完整方案，对主力单网']]
+ const pairs=[['NI','NR','迁移预训练权重，对随机初始化'],['NX','NI','微调时保留辅助目标'],['NX','NR','完整方案，对随机初始化'],['NX','E','完整方案，对主力神经网络模型']]
  const cells=items.map(item=>{
    const design=windowPlan(item.spec).design
    const values=(label,field)=>{
@@ -249,7 +250,7 @@ function homeStats(){
  const e=shared??(latest&&roundE(latest))
  const state=homeBestState()
  return [[best?fourth(best.mean_d_auc):'—',best?'跨期最好一期，第 '+best.week+' 周':'尚无跨期判定'],
-   [e?fourth(e.gain):'—',shared||!e?'主力单网 E，训练内留出':'第 '+latest.number+' 轮的 E，各轮基线不一致'],
+   [e?fourth(e.gain):'—',shared||!e?'主力神经网络模型 E，训练内留出':'第 '+latest.number+' 轮的 E，各轮基线不一致'],
    [state===null?'—':fourth(state),state===null?'状态模型尚未配齐':'各轮状态模型配置中最高']]
    .map(([n,t],i)=>'<div><dt>'+t+'</dt><dd'+(i===0?' class="hm-main"':'')+'>'+n+'</dd></div>').join('')
 }
@@ -265,22 +266,22 @@ function home(){
  const problem=(title,body,url,link)=>'<article><h3>'+title+'</h3><p>'+body+'</p>'+a(url,link)+'</article>'
  return '<section class="hero"><div class="lede"><div class="eyebrow"><i></i> YAMBDA 5B / 用户行为预测</div>'+
    '<h1>用户会减少收听吗<span>？</span></h1>'+
-   '<p>从过去的收听行为预测未来四周合格播放次数是否下降过半。我们在检验纯神经网络能否在每个时期都稳定领先强树对照。</p></div>'+sound()+'</section>'+
+   '<p>从过去的收听行为预测未来四周合格播放次数是否下降过半。我们在检验端到端神经网络模型能否在每个时期都稳定领先强树对照。</p></div>'+sound()+'</section>'+
    '<section class="hm-two hm-rule hm-lead">'+homeGoals()+'<div id="home-current">'+homeCurrent()+'</div></section>'+
    homeResults()+
    '<section class="hm-open"><h2>还没有答案的问题</h2><div>'+
    problem('只靠历史行为，能领先 '+HOME_FINAL.toFixed(3)+' AUC 吗？','任务本身的可预测上限还没有论证。','routes/predictability','必要条件与反例 →')+
-   problem('状态模型和主力单网 E 的差别从哪来？','逐轮的假设、反例和停止条件。','pwm/agenda','假设与停止条件 →')+
-   problem('共享头下该放几个任务？','单网路线的下一步，按原计划先做这组比较。','process/decisions/round','路由规则 →')+
+   problem('状态模型和主力神经网络模型 E 的差别从哪来？','逐轮的假设、反例和停止条件。','pwm/agenda','假设与停止条件 →')+
+   problem('共享头下该放几个任务？','神经网络路线的下一步，按原计划先做这组比较。','process/decisions/round','路由规则 →')+
    '</div></section>'+
-   '<div class="links hm-more">'+a('routes','研究路线')+a('process/decisions','决策回放')+a('models','配置索引')+a('home/list','研究全景与早期单网探索')+'</div>'
+   '<div class="links hm-more">'+a('routes','研究路线')+a('process/decisions','决策回放')+a('models','配置索引')+a('home/list','研究全景与早期神经网络探索')+'</div>'
 }
 function exploreHome(){
  const trials=Object.values(R), ok=trials.filter(r=>!r.exit).length
  return `<section class="hero"><div class="lede">
  <div class="eyebrow"><i></i> RSI / 用户行为预测</div>
  <h1>用户会减少收听吗<span>？</span></h1>
- <p>从过去的收听行为预测未来四周合格播放次数是否下降过半。我们在 Yambda 5B 上检验纯神经网络能否在每个时期都领先两种强树对照 <b>超过 0.200 AUC</b>。</p>
+ <p>从过去的收听行为预测未来四周合格播放次数是否下降过半。我们在 Yambda 5B 上检验端到端神经网络模型能否在每个时期都领先两种强树对照 <b>超过 0.200 AUC</b>。</p>
  </div>${sound()}</section>
  ${directionsHome()}
  <div class="explore-heading"><span>Yambda · 训练探索</span><span>以下仅统计训练内留出的实验</span></div>
@@ -414,7 +415,7 @@ function record(k,t){
    (row.exit?'退出原因尚未确认，费用已记入。':`AUC ${code(row.auc)}　AP ${code(row.ap)}`)+
    `<br>训练时间 ${time(row.at)}–${time(row.at+row.wall)}　回执摘要 ${code(row.ref)}`):''}
  ${table(['训练','种子','状态','末轮 AUC','末轮 AP','耗时 / 秒','卡时'],rows)}
- ${sub('三份独立训练，仅列单网成绩。回执和配方仅展示摘要前十六位，供源端对账。')}
+ ${sub('三份独立训练，仅列神经网络模型的成绩。回执和配方仅展示摘要前十六位，供源端对账。')}
  ${details('模型与训练配方 · '+cfg.recipeRef,`<pre>${safe(JSON.stringify({model:cfg.model,train:cfg.train},null,2))}</pre>`)}
  <div class="section-title"><h2>哪些结论依赖这项配置？</h2></div>
  ${study.groups.filter(q=>refs.some(e=>q.id===e.q)).map(q=>`<div class="pair-row">${a('question/'+q.id,q.id+' · '+q.short)}
@@ -580,7 +581,7 @@ function pilotNote(){
  if(pilotInfo.stop)return '执行已停，待核对失败记录。'
  if(!pilotInfo.verified)return '五窗训练仅用训练内留出，整批核验后再展示成绩。'
  if(!reviewMatches)return '首轮已核验。训练内留出结果不能判定对强树的优势。'
- return '留出 AUC 从原模型的 0.732740 提高到组均值的 0.735887，仍低于单网 J 的 0.738185。'
+ return '留出 AUC 从原模型的 0.732740 提高到组均值的 0.735887，仍低于神经网络模型 J 的 0.738185。'
 }
 function pilotNext(){
  if(currentRound())return a('pwm/'+currentRound().key,roundName(currentRound())+' →')
@@ -634,7 +635,7 @@ const researchDecisions=[
  ['weekpair','VD','总量与单周变化','AV','加入差分后，AUC 与 AP 均只在一个种子上提高。没有稳定胜过仅用总量的 AV，也没能胜过等参数的两周水平 VA。保留 AV。']
 ]
 const reusedRecipes=[
- ['pilot','N','组均值','S','去掉独立状态令牌后，三次 AUC 和 AP 都提高。后续实验用 N 做结构对照，主力单网仍是 E。'],
+ ['pilot','N','组均值','S','去掉独立状态令牌后，三次 AUC 和 AP 都提高。后续实验用 N 做结构对照，主力神经网络模型仍是 E。'],
  ['windows','D1','单周差分','N','相对 N，三个种子的 AUC 均提高，AP 方向不一。下一步把单周变化加在总量读出上，检验是否互补。'],
  ['volume','AV','四周总量','N','只保留有效播放总量及其分段变化，对 N 的六个差值都为正。复查更短期的变化能否继续增益。']
 ]
@@ -715,7 +716,7 @@ function forkComparison(n,reference){
  const line=(label,a,b)=>`<tr><th scope="row">${label}</th><td>${score(a)}</td><td>${score(b)}</td></tr>`
  const tableBody=seeds.map((s,i)=>line(s,auc[i],ap[i])).join('')
  const menu=[...new Set([n.ref,'E','J','N'])].filter(t=>t!==n.tag&&n.arms[t])
- const describe=t=>({E:'主力单网',J:'容量对照',N:'组均值',S:'状态令牌',AV:'四周总量',UD:'等权差分',A4:'两段水平',CT:'按时距',WF:'固定偏好'}[t]||'同轮对照')
+ const describe=t=>({E:'主力神经网络模型',J:'容量对照',N:'组均值',S:'状态令牌',AV:'四周总量',UD:'等权差分',A4:'两段水平',CT:'按时距',WF:'固定偏好'}[t]||'同轮对照')
  const options=menu.map(t=>`<option value="${safe(t)}"${t===reference?' selected':''}>${safe(t)} · ${describe(t)}</option>`).join('')
  const wins=auc.filter(x=>x>0).length,losses=auc.filter(x=>x<0).length
  const verdict=wins===3?'三次均高':losses===3?'三次均低':wins+' 胜 '+losses+' 负'+(wins+losses<3?'，含持平':'')
@@ -776,13 +777,13 @@ function researchMap(landing=true,key=''){
  const item=showEarly?(Object.hasOwn(Q,choice)?Q[choice]:Q.H07||study.groups[0]):m.nodes.find(n=>n.code===choice)||m.latest
  if(!item)return ''
  const selected=showEarly?item.id:item.code
- const label=showEarly?'单网训练探索 · '+study.groups.length+' 个问题':'用户状态演化 · 五窗研究 · '+m.main.length+' 轮 · '+m.trials+' 次已结算训练'
+ const label=showEarly?'神经网络训练探索 · '+study.groups.length+' 个问题':'用户状态演化 · 五窗研究 · '+m.main.length+' 轮 · '+m.trials+' 次已结算训练'
  const tab=(name,t,pressed)=>`<button type="button" data-fork-tab="${name}" aria-pressed="${pressed}">${t}</button>`
  const diagram=showEarly?forkEarlyGrid(selected):pathDiagram(m,selected)+pathRows(m,selected)
  const info=showEarly?'原始研究问题按证据分组。同一配方可用于多项对照。':'实线表示已复用，虚线表示拟组合。× 只针对当前配方。'
  return `<section class="fork-map${landing?'':' fork-page'}" id="research-map" aria-label="研究路径图">
  <div class="fork-top"><div><${landing?'h2':'h1'}>研究路径图</${landing?'h2':'h1'}><span>${label}</span></div>
- <div class="fork-tabs" role="group" aria-label="切换研究记录">${m.latest?tab('state','用户状态演化',!showEarly):''}${tab('early','单网训练探索',showEarly)}</div></div>
+ <div class="fork-tabs" role="group" aria-label="切换研究记录">${m.latest?tab('state','用户状态演化',!showEarly):''}${tab('early','神经网络训练探索',showEarly)}</div></div>
  <div class="fork-frame">
  <div class="fork-paper"><div class="fork-instruction">${info}</div>${diagram}</div>
  <aside class="fork-reader" id="fork-reader" tabindex="-1" aria-live="polite" aria-atomic="true">${pathDetail(showEarly,item)}</aside>
@@ -894,7 +895,7 @@ function branchesPage(focus){
  }).join('')
  return intro('用户状态演化   /   '+selected.title,selected.prompt,'按研究目的归纳四个方向。进度取每个问题的最近一轮，卡片保留历次结果。')+
    branchNav(selected.key)+sub('数字均为第 19 周训练内留出、三个配对种子的均值。对 GBDT 的 ΔAUC 取预登记主候选，首组消融检验结构贡献。跨期挑战另行判定。')+
-   '<section class="branch-cards">'+blocks+'</section><div class="links">'+a('pwm/agenda','全部问题和来源')+a('pwm/baseline-guide','强树与单网基准')+a('routes','研究路线')+'</div>'
+   '<section class="branch-cards">'+blocks+'</section><div class="links">'+a('pwm/agenda','全部问题和来源')+a('pwm/baseline-guide','强树与神经网络基准')+a('routes','研究路线')+'</div>'
 }
 
 function researchHome(){
@@ -946,7 +947,7 @@ function directionsHome(){
  <div class="linehead"><h2>两条建模路线与一项诊断</h2>${a('routes','查看全部分支 →')}</div>
  <div class="path-grid">${[false,true].map(pwm=>`<article class="route-brief">
  <h3><a href="#${pwm?(monitorData?.batches.length?'pwm/window-study':currentRound()?'pwm/'+currentRound().key:groupingInfo?'pwm/grouping':bridgeInfo?'pwm/bridge':'pwm'):'round'}"><span class="path-id">${pwm?'02':'01'}</span>
- ${pwm?'用户状态演化模型':'Yambda 单网与强树'}${arrow}</a></h3>
+ ${pwm?'用户状态演化模型':'Yambda 神经网络与强树'}${arrow}</a></h3>
  ${routeProgress(pwm)}</article>`).join('')}</div>${questionRoom()}${agendaLink()}</section>`
 }
 // 07 §5.4。研究说明来自代码中已核对的清单，服务快照只能提供任务状态与完整的整批回传。
@@ -1102,7 +1103,7 @@ function treeScorecard(info,design){
  return `<article class="paper tree-card"><div class="linehead"><h2>离强树目标还差多少？</h2>${badge('训练内 · 事后对照')}</div>
    ${treeSummary(info,design[2][0],tag)}
    <p>强 GBDT 的 AUC 为 <b>${num(treeMean(treeSource.scores))}</b>。同一留出人群，逐种子相减，取三个差值的平均。第 23、27 周与独立锁定期尚无这个候选的双树判定。</p>
-   ${table(['配置','单网 AUC','对树 ΔAUC',...seeds.map(s=>'Δ · '+s)],rows,'tree-pairs')}
+   ${table(['配置','神经网络 AUC','对树 ΔAUC',...seeds.map(s=>'Δ · '+s)],rows,'tree-pairs')}
    ${sub('E 和 J 是同批神经网络对照。强树来自早期选参回传。补录的对照不会改写当轮预先登记的取舍。')}
    <div class="links">${a('pwm/baseline-guide','查看 GBDT 配方与三个种子的原值 →')}${a('round','旧版 E 的跨期结果')}</div></article>`
 }
@@ -1121,7 +1122,7 @@ function treeReference(){
  </section>`
 }
 
-const plans=/*__ROUNDS__*/[]
+const plans=/*__ROUNDS__*/[].map(readablePlan)
 let followups=[]
 const currentRound=()=>followups.at(-1)
 // 00 §7。首三轮的执行版本随各自任务图固定，后续取自逐轮核对的清单。
@@ -1198,7 +1199,7 @@ function previousResult(r){
    <div><span>上一轮已核验</span>${a('pwm/'+last.key,roundName(last)+' →')}</div>
    <dl>${item(safe(main.k)+' · AUC',num(main.auc))}${item(safe(main.k)+' · AP',num(main.ap))}
    ${item('相对 E · ΔAUC',signed(main.auc-e.auc))}${item('相对 J · ΔAUC',signed(main.auc-j.auc))}</dl>
-   <p>上一轮主候选 ${safe(main.k)}，训练内三个配对种子的均值。E 为主网，J 为容量参照。两者都是单网。跨期双树结果仍待验证。</p>
+   <p>上一轮主候选 ${safe(main.k)}，训练内三个配对种子的均值。E 为主网，J 为容量参照。两者都是神经网络模型。跨期双树结果仍待验证。</p>
  </aside>`
 }
 function comparisonRows(r){
@@ -1228,7 +1229,7 @@ function followPage(r,view='pwm'){
  const heading=view==='timeline'?info.rows.length+' 项逐次记录':view==='decisions'?'这一轮如何取舍？':r.question
  const head=(view==='pwm'?'':selectSeries(view,key))+backToRoutes('用户状态演化模型',number)+
     intro('Yambda 5B   /   契约 '+r.contract+'   /   '+roundName(r),heading,safe(r.summary),roundBadge(r))
- const links=`<div class="links pilot-links">${roundLinks(r)}${a('pwm/'+r.previous,'上一轮')}${a('pwm/agenda','研究方向')}${a('pwm/baseline-guide','强树与单网对照')}${lookupRound('axis')?a('pwm/transformer','图解注意力'):''}</div>`
+ const links=`<div class="links pilot-links">${roundLinks(r)}${a('pwm/'+r.previous,'上一轮')}${a('pwm/agenda','研究方向')}${a('pwm/baseline-guide','强树与神经网络对照')}${lookupRound('axis')?a('pwm/transformer','图解注意力'):''}</div>`
  const rules=`<article class="paper bridge-plan"><h2>为何做这一轮</h2><p>${safe(r.prior)}</p>
  <div class="bridge-notes">${r.criteria.map(([h,b],i)=>`<section><h3>0${i+1}　${safe(h)}</h3><p>${safe(b)}</p></section>`).join('')}</div></article>`
  const source=`<article class="paper pilot-method"><h2>可追溯的训练证据</h2>
@@ -1269,7 +1270,7 @@ function seriesResult(){
    <div><span>最近核验 · 训练内留出</span>${a('pwm/'+key,title+' →')}</div>
    <dl>${item(safe(tag)+' · AUC',num(mean(auc)))}${item(safe(tag)+' · AP',num(mean(values(run,arm,'val_ap'))))}
    ${item('相对 E · ΔAUC',against('joint_E'))}${item('相对 J · ΔAUC',against('joint_J'))}</dl>
-   <p>契约 ${version} 已核验 ${complete.length} 轮。${higher?'有 '+higher+' 个':'尚无'}预登记主候选在三个种子的 AUC 和 AP 上都超过主网 E。各轮共用同一留出人群。E 和容量参照 J 都是单网，本路线尚未与强树做跨期比较。</p>
+   <p>契约 ${version} 已核验 ${complete.length} 轮。${higher?'有 '+higher+' 个':'尚无'}预登记主候选在三个种子的 AUC 和 AP 上都超过主网 E。各轮共用同一留出人群。E 和容量参照 J 都是神经网络模型，本路线尚未与强树做跨期比较。</p>
  </aside>`
 }
 
@@ -1403,7 +1404,7 @@ const studies=[
  ['快慢状态','短期波动能否与长期习惯分离？','研究提案',
   '用不同遗忘速度更新两条因果状态。用相同容量、相同速度的双通道排除参数量带来的收益。',
   '若两种速度不能胜过同速双通道，就停止增加状态数量。',
-  '沿用同一个任务头，保持端到端纯单网。仅把长期和近期行为分开表示。',
+  '沿用同一个任务头，保持单个端到端神经网络模型。仅把长期和近期行为分开表示。',
   'case-studies/pinterest/README.md#L464-L468','Pinterest · 长短期兴趣'],
  ['历史相似度','这周像不像他以前的某几周？','研究提案',
   '用当周状态查询严格更早的周。比较相似度分布与直接均值，检验重复出现的行为模式是否被均值掩盖。',
@@ -1468,7 +1469,7 @@ const studies=[
  ['逐列投影','每个字段直接送进 Transformer，应该发给哪个组？','配对提案',
   '为每列学习一条独立的投影方向。把增量加到原组令牌，与广播组均值、循环错位配对。再用偏离幅度替代带方向的数值，观察符号是否重要。',
   '原组方案 ZL 的 AUC 须逐种子超过同口径训练内 GBDT，AUC 和 AP 还须逐种子超过原模型、广播 ZG 和错位 ZR，才保留原组方案。',
-  '第 11 轮 AV 在三个种子上都领先训练内强树，却都落后单网 J。J 的输入能按列直接投影，AV 先将组内数值压到共享的八个通道。其他机制也不同，不能用这次整网比较解释差距。',
+  '第 11 轮 AV 在三个种子上都领先训练内强树，却都落后神经网络模型 J。J 的输入能按列直接投影，AV 先将组内数值压到共享的八个通道。其他机制也不同，不能用这次整网比较解释差距。',
   'https://github.com/risogorrindo634-commits/panel-lab/blob/dd085e5b1a3f61c8a2ae527f82009dc3ea2d3bd7/model/pwm.py#L249','原组投影与分解式注意力'],
  ['个人平均状态','总量已知，跨周层还需要传递平均状态吗？','结构提案',
   '固定总量读出 AV。时间层按内容选择用户过去的周，再减去同一前缀内各周的平均值。对照只选当周、等权和改减当周，全部沿用相同的 Transformer 与读出。',
@@ -1525,7 +1526,7 @@ function referencePage(choice){
  const fixed=repo+'/blob/2c49e5bdeaf9738d1b7e34b9679bc3fc2b0fb668/M9-START.md#L174'
  const current=repo+'/blob/dbb7886d1a3d050f3fe9346e02aeb8c2435f4cc9/'
  return `${backToRoutes('用户状态演化模型','基准说明')}
-  ${intro('Yambda 5B   /   训练内比较','强树怎么选？单网基准 E 和 J 从哪来？','挑战衡量单个神经网络领先强树多少。E 和 J 是辅助对照，用来检查改动能否超过已有神经网络。')}
+  ${intro('Yambda 5B   /   训练内比较','强树怎么选？神经网络基准 E 和 J 从哪来？','挑战衡量单个神经网络领先强树多少。E 和 J 是辅助对照，用来检查改动能否超过已有神经网络。')}
   <div class="links pilot-links">${a('pwm/agenda','研究方向与全部结果')}${a('pwm','当前实验')}</div>
   ${treeReference()}
   ${referencePanel(choice)}
@@ -1584,7 +1585,7 @@ function mechanismGuide(){
 }
 
 function agendaLink(){
- return groupingInfo?`<div class="agenda-link">${a('pwm/agenda','研究方向与停止条件 →')}${a('pwm/baseline-guide','强树怎么选？单网基准 E 和 J 从哪来？')}<span>用户状态演化 · 已完成的检验与后续假设</span></div>`:''
+ return groupingInfo?`<div class="agenda-link">${a('pwm/agenda','研究方向与停止条件 →')}${a('pwm/baseline-guide','强树怎么选？神经网络基准 E 和 J 从哪来？')}<span>用户状态演化 · 已完成的检验与后续假设</span></div>`:''
 }
 // 03 §4.2：不把旧版首轮、跨期试验和未扣费的预留算进当前五窗账。
 function currentLedger(){
@@ -1743,7 +1744,7 @@ function transformerPage(){
  <div class="links">${detail}${ext('https://arxiv.org/abs/2410.05258','Differential Transformer')}</div>
  </section>`
 }
-// 04 §4。方法页与路线卡只认本设计对应的执行批，不能借用同窗其他单网的进度。
+// 04 §4。方法页与路线卡只认本设计对应的执行批，不能借用同窗其他神经网络模型的进度。
 function nextAttempt(){
  // 新批已登记、执行快照尚未到达时，不能由上一批的成绩填补空档。
  const spec=systemCatalog?.studies?.findLast(s=>s.design==='next_full'&&s.primary==='pwm_next_full')
@@ -1760,7 +1761,7 @@ function nextMethods(){
    '用同一人群的配对实验检验历史学习。合成验证和训练内差值都不能替代跨期判定。')+evidence+
    '<h2>01　预测未来字段能否改善下游任务？</h2>'+
    '<p>在观测窗内用每期的状态预测后续字段和事件，恢复被遮住的数值。用独立任务查询汇总历史。保持模型结构一致，分别比较随机初始化、预训练后微调、微调保留辅助目标。</p>'+
-   '<p>合成留出中，随机初始化的损失低于无辅助的预训练对照。小样本不足以认定预训练有效。真实任务仍需在相同用户、截止时间和配对种子下与原单网、两套强树比较。</p>'+
+   '<p>合成留出中，随机初始化的损失低于无辅助的预训练对照。小样本不足以认定预训练有效。真实任务仍需在相同用户、截止时间和配对种子下与原神经网络模型、两套强树比较。</p>'+
    '<h2>02　跨期只传状态能否减少计算？</h2>'+
    '<p>同期各槽相互可见。只保留以往有效状态作为跨期信息通道，用受限联合图检查输出与梯度。合成探针发现长窗的注意力分数明显减少，短窗并未同步提速。</p>'+
    '<p>两组昇腾测量都使用合成输入。先测单人六层骨干，再测数值编码到双任务输出。64 期、700 列、每批 4 人时，分解图把单批前反向从约 1.1 秒降至约 0.155 秒。12 期、72 列、每批 32 人时反而稍慢。两种图能看到的历史不同，仍须比较真实任务上的配对成绩。</p>'+
@@ -1806,7 +1807,7 @@ function agendaPage(focus){
   ${windowTrail()}
   <h2>早期五窗研究</h2>
   ${branchNav()}${seriesResult()}
-  <div class="agenda-link">${a('pwm/baseline-guide','强树怎么选？单网基准 E 和 J 从哪来？')}${lookupRound('axis')?a('pwm/transformer','图解双轴 Transformer →'):''}<span>查配方来源和三个种子的复训结果</span></div>
+  <div class="agenda-link">${a('pwm/baseline-guide','强树怎么选？神经网络基准 E 和 J 从哪来？')}${lookupRound('axis')?a('pwm/transformer','图解双轴 Transformer →'):''}<span>查配方来源和三个种子的复训结果</span></div>
   <section class="paper agenda-now"><div class="linehead"><h2>${recent?safe(roundName(recent)):'第三轮 · 字段分组'}</h2>${recent?roundBadge(recent):groupingBadge()}</div>
    <div class="agenda-amount"><strong class="agenda-count">${count} / ${g.rows.length}</strong><span>已结算</span>
    <time datetime="${safe(g.date)}">${routeClock(g)} 北京时间核对</time></div>
@@ -1844,12 +1845,12 @@ const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py
 function routesPage(){
  const currentNext=nextAttempt()
  const s=statusInfo
- return intro('Panel Lab   /   RSI','研究路线','两条建模路线分别检验单网和用户状态模型。可预测性诊断单独分析现有数据能给出哪些证据。')+
+ return intro('Panel Lab   /   RSI','研究路线','两条建模路线分别检验直接预测的神经网络模型和用户状态演化模型。可预测性诊断单独分析现有数据能给出哪些证据。')+
  `<div class="links fork-nav">${a('routes/map','打开研究路径图 →')}</div>
  <div class="path-grid">
   <article class="paper path-card">
    <header><span class="path-id">01</span>${badge('真实数据 · Yambda 5B','good')}</header>
-   <h2>Yambda 单网与强树</h2>
+   <h2>Yambda 神经网络与强树</h2>
    ${routeProgress(false)}
    <div class="ways">
     ${way('home/list','训练探索','在训练数据中留出一批用户，分别检验行为特征、网络结构和训练方法带来的变化。',badge(study.groups.length+' 个问题'))}
@@ -1893,7 +1894,7 @@ function stageHistory(series){
  if(series==='round'){
    const s=statusInfo
    return prefix+intro('Yambda 5B   /   跨期验证','跨期验证进行到哪一步？',
-    '按实际执行顺序列出已结算任务。选好强树后再训练两个单网，随后分别在第 23、27 周末预测接下来四周的收听行为。',badge(phase()))+
+    '按实际执行顺序列出已结算任务。选好强树后再训练两个神经网络模型，随后分别在第 23、27 周末预测接下来四周的收听行为。',badge(phase()))+
     `<article class="paper"><div class="linehead"><h2>执行顺序</h2>${a('round','查看验证设计与结果 →')}</div>
      ${sub('核对时间 '+stamp(s.date)+' 北京时间。'+(s.stop?'执行停止，等待核对。':s.pending?'当时在执行 '+role(s.pending)+'，配置 '+code(s.pending.arm)+'，种子 '+s.pending.seed+'。':'已结算 '+s.steps.length+' 项。'))}
      ${s.steps.length?runTable(s):sub('暂无已结算项。')}</article>
@@ -1944,7 +1945,7 @@ function reasonHistory(series){
 
 function round(){
  const s=statusInfo
- const labels={cpu_train:'强树选参',npu_train:'纯单网训练',npu_predict:'单网推理',cpu_predict:'强树推理',judge:'逐期比较'}
+ const labels={cpu_train:'强树选参',npu_train:'神经网络训练',npu_predict:'神经网络推理',cpu_predict:'强树推理',judge:'逐期比较'}
  const stages=Object.entries({cpu_train:24,npu_train:6,npu_predict:12,cpu_predict:6,judge:6}).map(([key,max])=>{
     const n=key==='judge'?s.comparisons:done(key)
     const failures=s.steps.filter(t=>t.backend+'_'+t.role===key&&t.exit_code).length
@@ -1959,12 +1960,13 @@ function round(){
   'W'+r.week,symbols[r.factor],code(r.candidate+' / '+r.reference),code(r.mean_d_auc),code(r.mean_d_ap),safe(r.verdict),safe(r.direction)]))+
   sub('原样引用评测反馈的种子平均差和逐期判定。判定通过也不代表已满足严格的 0.200 挑战和独立锁定要求。'):
   tip('尚无完整、已核验的逐期结论',`已收集 ${s.comparisons} / 6 份比较回执。缺失的结果留空。训练内验证分数不能填入这里。`)
- return backToRoutes('Yambda 单网与强树','跨期验证')+intro('Yambda 5B  /  真实数据  /  契约 1.1','跨期验证 · 单网能领先强树吗？',
+ return backToRoutes('Yambda 神经网络与强树','跨期验证')+intro('Yambda 5B  /  真实数据  /  契约 1.1','跨期验证 · 神经网络模型能领先强树吗？',
   '用截至第 11、13、15、17、19 周的历史训练模型，固定权重，再分别用到第 23、27 周为止的信息预测之后四周的行为。每期都与两项强树对照比较。',badge(phase(),s.stop?'bad':s.verified?'good':'warn'))+
  `<article class="paper"><div class="linehead"><h2>验证进度</h2><span class="muted">证据时间 ${safe(stamp(s.date))} 北京时间</span></div>
  <p>${text}</p><div class="stages">${stages}</div>
- ${sub('跨期验证单独结算 '+num(s.cost,6)+' / 8 卡时。选参使用 CPU，纯单网使用 NPU。运行版本 '+code(study.release)+' 固定。')}</article>
- <section class="twos"><div><h3>主问题 · 纯单网能领先强树多少？</h3>
+ ${sub('跨期验证单独结算 '+num(s.cost,6)+' / 8 卡时。选参使用 CPU，神经网络模型使用 NPU。运行版本 '+code(study.release)+' 固定。')}
+ ${sub('这里的端到端神经网络模型即契约术语“纯单网”（04 §2），由一个神经网络独立给出预测，不借助树模型，也不集成多个模型。')}</article>
+ <section class="twos"><div><h3>主问题 · 端到端神经网络模型能领先强树多少？</h3>
  <p>LightGBM 在训练侧比较四种输入、两种叶数、三个种子。选定后作为冻结对照与同输入对照。即使两项复用同一棵树，也分别保留问题，不当作独立重复。</p></div>
  <div><h3>消融 · 专家路由是否必要？</h3><p>主网 joint_E 与关闭专家路由的 joint_J 各训练三个种子。树只做对照。验证计划独立冻结，未用训练内探索的结果调换候选。</p></div></section>
  ${evidence}
@@ -2014,7 +2016,7 @@ matchMedia('(max-width:565px)').addEventListener('change',()=>{
 const interval=(p,k)=>'['+p['ci_'+k].map(signed).join(', ')+']'
 // 00§5.3：与跨期结果独立更新。这里的状态来自已核对的五窗训练任务，不能反推即时卡利用率。
 const pilotDesign=[
- ['joint_E','主力单网 E','保留专家路由，检查原有单网的表现。'],
+ ['joint_E','主力神经网络模型 E','保留专家路由，检查原有神经网络模型的表现。'],
  ['joint_J','容量对照 J','关闭专家路由，与状态模型只差 184 个参数。'],
  ['pwm_base','状态模型','十组字段与每周状态交互，跨周只传递状态。'],
  ['pwm_single','单组压缩','把十组压成一组。较早压缩会损失信息吗？'],
@@ -2272,7 +2274,7 @@ function groupingRun(view='grouping'){
  const {progress,record}=trainingPanels(info,groupingDesign,'第三轮执行 · 五种配置',groupingStatus())
  const heading=view==='timeline'?'15 项逐次记录':view==='decisions'?'什么结果会停止这条线？':'字段分得更均衡，会有帮助吗？'
  const head=(view==='grouping'?'':selectSeries(view,'grouping'))+backToRoutes('用户状态演化模型','第三轮')+
-    intro('Yambda 5B   /   契约 1.5',heading,'保留组均值传递和读出，固定数值编码、逐列时间卷积和任务头。五组单网分别从头训练。',groupingBadge())
+    intro('Yambda 5B   /   契约 1.5',heading,'保留组均值传递和读出，固定数值编码、逐列时间卷积和任务头。五组神经网络模型分别从头训练。',groupingBadge())
  const links=`<div class="links pilot-links">${view!=='grouping'?a('pwm/grouping','分组对照'):''}${view!=='timeline'?a('timeline/grouping','15 项逐次记录'):''}${view!=='decisions'?a('decisions/grouping','决策回放'):''}${a('pwm/bridge','回到第二轮')}</div>`
  const rules=`<article class="paper bridge-plan"><h2>按什么顺序判断</h2>
  <div class="bridge-notes">
@@ -2322,7 +2324,7 @@ function pilotPage(view='pilot'){
  const badgeStatus=badge(pilotStatus(),info.stop?'bad':known?'good':'warn')
  const panel=backToRoutes('用户状态演化模型','Yambda 五窗训练')+
   intro('Yambda 5B   /   真实数据   /   契约 1.4','用户状态演化模型',
-   '每周先让不同字段组交换信息，再把用户状态传给下一周。与参数量接近的单网 J 相比，这样做能否更早识别播放下降？',badgeStatus)
+   '每周先让不同字段组交换信息，再把用户状态传给下一周。与参数量接近的神经网络模型 J 相比，这样做能否更早识别播放下降？',badgeStatus)
  const summary=`<article class="paper pilot-progress"><h2>首轮研究进度</h2>${firstProgress(true)}
  ${reviewMatches?sub('三个种子上，完整模型的 AUC、AP 均低于 J。按原规则停止追加该配置。第二轮单独检验跨周传递和读出。'+ext(repo+'/blob/'+bridgeCommit+'/doc/pwm/yambda-01.md','核对首轮发现')):''}</article>`
  const rules=`<article class="paper"><div class="linehead"><h2>哪些结果会改变下一步？</h2>${badge('训练内选优')}</div>
@@ -2399,7 +2401,7 @@ function pwmPage(key,measure){
    <p><b>H7 · 状态写入</b>　另从原版出发，单独给 STATE 加组均值残差。若中间层响应提高但两期排序不改善，放弃这一解释。</p></div></section>
    ${tip('本轮已停止 · H8 与 H7 均未执行','合成面板只有两个语义组。人工扰动无法说明真实用户中该问题的频率，也无法量化它对 AUC 的贡献。本轮没有检验自监督预训练。')}
    <article class="paper"><div class="linehead"><h2>怎样用真实收听记录验证？</h2>${pilotInfo?a('pwm/yambda','查看五窗训练 →'):badge('未载入五窗进度')}</div>
-   <p>首批使用 Yambda 的五个训练窗口，比较 7 种配置，每种配对种子 17、29、43，共 21 次训练。主力单网 E、关闭专家路由的 J 和多组状态模型先比整体表现。状态模型有 104,761 个参数，比 J 多 184 个。三者都关闭末期捷径。</p>
+   <p>首批使用 Yambda 的五个训练窗口，比较 7 种配置，每种配对种子 17、29、43，共 21 次训练。主力神经网络模型 E、关闭专家路由的 J 和多组状态模型先比整体表现。状态模型有 104,761 个参数，比 J 多 184 个。三者都关闭末期捷径。</p>
    <p><b>P0 · 信息怎样传递</b>　分别改为单组、组均值和整块因果注意力。若单组或均值不差，暂缓增加分组或状态通道的复杂度。若整块更强，检查状态是否丢掉跨期线索。</p>
    <p><b>P1 · 时间线索</b>　关闭逐列卷积，检查它对状态演化的独立贡献。未来字段分布预测和 P2 潜在状态预测仍待单独验证。</p>
    ${sub('本批只看训练内留出，不查询测试集。已冻结的跨期验证独立执行。')}</article>`
@@ -2413,7 +2415,7 @@ function method(){
  <p>开发共执行 162 次，成功 157 次，5 次退出 137，原因待查。共生成 54 种配置。86 组对照中有 3 组回顾补充。250 个同种子对可比较，8 个缺失。多次引用同一结果，不增加独立证据，也不重复计费。开发合计 35.528923 卡时，已包含失败尝试。</p>
  <h2>怎样回看一项决定</h2><p>11 个问题根据 22 份原计划事后归类。比较方向表示对照与实验，不代表继承权重或时间先后。执行时间来自训练实际起止，决策依据来自事前记录。前两批没有逐项事前快照。其余批次仅以当时已结算的回执还原手头证据。</p>
  <p>${a('decisions/18','B18 的两轮设置')}在前一批结果齐备前已写明。${a('decisions/20','B20 的播放质量复查')}明确使用先前结果。区分这两种关系，能防止将最终结论回填成实验动机。</p>
- <h2>Yambda 跨期验证与目标</h2><p>实验限定为端到端纯单网。训练期指数移动平均（EMA）只输出一套参数。没有树网融合、树教师或独立网络预测集成。训练内筛选反复接触相同留出，无法证明时间外领先。另见${a('round','跨期验证预先登记的六项比较')}。</p>
+ <h2>Yambda 跨期验证与目标</h2><p>实验限定为单个端到端神经网络模型（契约术语“纯单网”，04 §2），没有限定具体架构。训练期指数移动平均（EMA）只输出一套参数。没有树网融合、树教师或独立网络预测集成。训练内筛选反复接触相同留出，无法证明时间外领先。另见${a('round','跨期验证预先登记的六项比较')}。</p>
  <h2>阅读和核对</h2><p>验证 AUC 衡量排序，AP 为平均精确率。↑、↓、= 表示对照与实验在报告原值上的数值变化，不表示统计显著。正式判定只显示核验后的评测反馈，页面不重新计算指标。时间均为北京时间。</p>
  <p>实验方案只显示科研内容。单次记录展示配方、指标和回执摘要，不含用户级数据、主机位置或授权材料。失联时保留最后可用的快照。网页在前台每 90 秒检查已发布的新版本，源端提交和 Pages 发布各有延迟。</p>
  <p>Yambda 训练探索和跨期验证使用契约 1.1 的版本 ${code(study.release)}。用户状态演化模型区分契约 1.3 的合成验证与真实训练内研究。各批按实际契约版本、数据集和训练窗口分别核对成本、对照和结论。公开摘录 SHA-256</p><pre>${safe(revision)}</pre>

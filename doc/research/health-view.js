@@ -421,7 +421,7 @@ function healthFormal(series){
    const key=m?.ends&&m.train?m.ends.length+' 窗 · W'+m.ends.at(-1)+' · 批量 '+m.train.batch_size:'范围不明'
    return section(a('timeline','早期开发 · '+key+' · 未分类'),stats(rows))
  }).concat(byScope)
- if(s)for(const backend of ['cpu','npu'])costs.push(section(a('timeline/round','跨期 · '+(backend==='cpu'?'CPU 强树选参':'NPU 单网训练')),
+ if(s)for(const backend of ['cpu','npu'])costs.push(section(a('timeline/round','跨期 · '+(backend==='cpu'?'CPU 强树选参':'NPU 神经网络训练')),
    stats(train.filter(t=>t.backend===backend))))
  const symbols={moe:'专家消融',same_input:'同输入强树',frozen:'冻结强树'}
  const rows=verified?s.evidence.map(r=>['W'+r.week,symbols[r.factor],safe(r.candidate+' / '+r.reference),

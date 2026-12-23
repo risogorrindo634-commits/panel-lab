@@ -42,7 +42,16 @@ function sysPrep(i,spec){
  if(mode==='first')return sysDataset(dataset)+' · 第 '+weeks[0]+' 周 · 记录起点'
  return sysDataset(dataset)+' · '+weeks.length+' 窗'+({dense:'连续',disjoint_targets:'错开目标周',recent:'近期',capacity:'容量核对',single:'独立末窗'})[mode]
 }
-const windowPlan=spec=>systemMonitor.plan(systemCatalog,plans,spec)
+const windowPlan=spec=>readablePlan(systemMonitor.plan(systemCatalog,plans,spec))
+// 04 §2。登记清单按摘要冻结，原文不改。展示时把内部简称“单网”换成读者能直接理解的说法。
+function readable(text){
+ return text.replaceAll('完整单网','完整模型').replaceAll('单网','神经网络模型')
+}
+function readablePlan(plan){
+ return {...plan,...(plan.summary?{summary:readable(plan.summary)}:{}),
+  design:plan.design.map(([arm,tag,text,...rest])=>[arm,tag,readable(text),...rest]),
+  ...(plan.criteria?{criteria:plan.criteria.map(row=>row.map(readable))}:{})}
+}
 // 04 §4。只对已登记的配对给出开发建议。旁支和交互项用于解释，不能倒选主候选。
 const windowMechanisms={
  next_rate:{label:'NEXT 微调学习率',candidate:'LX',checks:['NX'],otherPair:['LR','NR'],
@@ -56,7 +65,7 @@ const windowMechanisms={
    method:'用前一至两期的状态预测已知历史，恢复遮蔽字段。任务查询读取全部有效历史。',
    controls:'NI 对 NR 验证迁移，NX 对 NI 验证辅助项。NX 与 NJ 的差异只能归因于整套方案。'},
  next_supervised:{label:'NEXT 监督对照',candidate:'NJ',checks:['AV','NF'],
-   question:'随机初始化的六层联合注意力能否胜过同参数分解图和现有单网？',
+   question:'随机初始化的六层联合注意力能否胜过同参数分解图和现有神经网络模型？',
    intro:'只用观测窗与主任务监督，比较联合图和仅跨期传递状态的分解图。',
    method:'每期保留分组投影与状态。主任务查询有效历史，叠加最后有效状态。没有预训练或自监督损失。',
    controls:'与 NF 参数和训练步数相同。与总量 AV、E 和 J 只比较整体方案。'},
@@ -150,7 +159,7 @@ function windowPairs(run,design,spec){
  const steps=spec.design==='next_rate'?'每次监督更新 '+run.rows[0].expected_steps+' 步。NX、NI、LX、LI 另有两轮历史学习，卡时包含全部阶段。':
    spec.design==='next_full'?'每次监督更新 '+run.rows[0].expected_steps+' 步。NX、NI 另有两轮历史学习，卡时包含全部阶段。':
    '每次训练 '+run.rows[0].expected_steps+' 步。'
- return `<h2>同批单网对照</h2>${sub('固定末轮，三次独立训练取指标均值。'+steps+'显存取三个种子中框架分配量的最大峰值。设备整体 HBM 占用见系统监控。')}
+ return `<h2>同批神经网络对照</h2>${sub('固定末轮，三次独立训练取指标均值。'+steps+'显存取三个种子中框架分配量的最大峰值。设备整体 HBM 占用见系统监控。')}
  ${table(['配置','机制','AUC','AP','参数量','峰值 GiB','总卡时'],means)}
  <h2>${origin.contrasts.some(pair=>pair.length===4)?'预登记的比较与交互':'预登记的配对比较'}</h2>${sub('每个种子单独比较，变化方向同时检查三个种子的 AUC 和 AP。所有差值都来自这个窗口组合。')}
  ${table(['对照','指标',...seeds.map(s=>'种子 '+s),'平均差','六项方向'],pairs)}`

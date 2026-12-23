@@ -345,7 +345,7 @@ test('各轮 E 一致时画一条共用基线，不一致时改为同轮配对',
     assert.strictEqual(mixed.lines.length,mixed.rounds)
     assert.ok(mixed.lines.every(d=>!d.endsWith('H100')),mixed.lines.join(' '))
     assert.match(mixed.card,/基线不一致/)
-    assert.match(mixed.card,/1 轮均值追上同轮的主力单网 E/)
+    assert.match(mixed.card,/1 轮均值追上同轮的主力神经网络模型 E/)
     assert.match(mixed.stats,/各轮基线不一致/)
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
