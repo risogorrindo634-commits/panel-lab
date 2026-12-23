@@ -8,7 +8,7 @@
 
 ## 入口与监控
 
-主导航按研究总览、研究路线、[研究过程](https://risogorrindo634-commits.github.io/panel-lab/#process)、RSI 研究评测、[基准评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。基准评测单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究过程默认展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。
+主导航按研究总览、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、研究路线、[研究过程](https://risogorrindo634-commits.github.io/panel-lab/#process)、RSI 研究评测、[基准评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，见[维护说明](algorithm-map.md)。基准评测单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究过程默认展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。
 
 [监控口径与低频采样](system.md)说明如何区分数据准备、训练进程、设备使用和结算成本。资源采样和耗时明细在 `public-pages/latest.json` 内滚动保留 7 天，主干不写采样，发布时重新核对摘要。没有新观测的维护发布也可用 [清理命令](system.md#公开摘要与更新) 更新。新窗口复验在 [窗口研究](https://risogorrindo634-commits.github.io/panel-lab/#pwm/window-study) 内查看，同一份进度也出现在研究过程。新窗口不加入原五窗曲线。
 

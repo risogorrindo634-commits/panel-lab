@@ -411,6 +411,15 @@ def build(source: Path, study: Path, progress: Path, out: Path, check: bool = Fa
                  read(source / "benchmark.js"), read(source / "benchmark-view.js"))
     files["viewer.js"] = files["viewer.js"].replace(marker, b"\n".join(benchmark))
     files["study.css"] += b"\n" + read(source / "benchmark.css")
+    # 07 §5。算法地图只嵌入结构与证据绑定规则，节点颜色由浏览器按本页已核验快照推导。
+    marker = b"/*__ALGORITHM_MAP__*/"
+    require(files["viewer.js"].count(marker) == 1, "07 §5 算法地图入口必须唯一")
+    from tools import algorithm_map
+    roadmap = algorithm_map.embed(source, study=json.loads(raw, object_pairs_hook=_unique), read=read)
+    files["viewer.js"] = files["viewer.js"].replace(marker, b"\n".join(
+        (b"const algorithmCatalog=" + roadmap + b";", read(source / "algorithm-map-core.js"),
+         read(source / "algorithm-map.js"))))
+    files["study.css"] += b"\n" + read(source / "algorithm-map.css")
     # 代码与记录各自版本化。页面更新时若脚本版本不再兼容，提示完整刷新。
     build_id = digest(encode({k: digest(v) for k, v in files.items()}))[:16]
     require(files["index.html"].count(b"__REV__") == 3, "资源版本占位符无效")

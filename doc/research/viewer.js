@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id)
 const localCopy = !!$('embedded')
 const pinnedStudy = document.currentScript.dataset.study
 const shellId = document.currentScript.dataset.release
-const pages = {home:'研究总览','research-health':'RSI 研究评测',benchmark:'基准评测','system-monitor':'系统监控',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
+const pages = {home:'研究总览','algorithm-map':'算法地图','research-health':'RSI 研究评测',benchmark:'基准评测','system-monitor':'系统监控',routes:'研究路线',timeline:'实验时间线',decisions:'决策回放'}
 const seeds = [17,29,43]
 const repo = 'https://github.com/risogorrindo634-commits/panel-lab'
 const safe = v => String(v).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
@@ -935,6 +935,7 @@ function fiveWindowQuestions(){
 /*__RESEARCH_HEALTH__*/
 /*__SYSTEM_MONITOR__*/
 /*__BENCHMARK__*/
+/*__ALGORITHM_MAP__*/
 
 function directionsHome(){
  return `<section class="route-summary" aria-label="并行研究路线">
@@ -2437,6 +2438,7 @@ function render(initial=false){
    content=selectSeries('process',sysItem()?'window-study/'+sysItem().spec.key:'explore')+processPage()
  }
  else if(route==='research-health'){nav=route;content=healthPage(k,p)}
+ else if(route==='algorithm-map'){nav=route;content=algorithmPage(k)}
  else if(route==='benchmark'){nav=route;content=benchmarkPage(here.split('/').slice(1))}
  else if(route==='system-monitor'){nav=route;content=systemPage(k,p)}
  else if(route==='pwm'&&k==='next-full'){nav='routes';title='历史分布预训练';content=nextMethods()}
@@ -2505,11 +2507,15 @@ function render(initial=false){
    if(!initial)item.focus({preventScroll:true})
  }
  if(!same)window.scrollTo(0,pos)
+ // 全屏状态只属于算法地图，离开时解除页面锁定。
+ if(route!=='algorithm-map'&&algorithmState.wide){algorithmState.wide=false;document.body.classList.remove('am-locked')}
+ if(route==='algorithm-map')algorithmMounted()
  dataStamp()
 }
 function interactions(){
  const main=$('paper')
  healthEvents(main)
+ algorithmEvents(main)
  main.addEventListener('change',event=>{
    const menu=event.target
    if(menu.matches('select[data-samples]')){sysChange(menu);return}
@@ -2631,6 +2637,10 @@ async function checksum(raw){
 function dataStamp(){
  const tag=localCopy?'离线快照 · ':''
  const footer=$('stamp')
+ if(currentPath.startsWith('algorithm-map')){
+   footer.textContent=tag+'算法地图 · 状态取自各路线最近一次已核验快照'
+   return
+ }
  if(currentPath.startsWith('system-monitor')||/^(pwm|timeline|decisions)\/window-study/.test(currentPath)){
    footer.textContent=tag+(monitorData?'系统快照核对于 '+stamp(new Date(monitorData.at*1000).toISOString())+' 北京时间':'当前版本未收录设备遥测')
    return
@@ -2716,7 +2726,7 @@ async function refresh(manual=false){
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
-   else if(changed&&(currentPath==='process'||currentPath.startsWith('benchmark')||currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
+   else if(changed&&(currentPath==='process'||currentPath.startsWith('benchmark')||currentPath.startsWith('algorithm-map')||currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
      /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||currentPath==='home'||['routes','routes/predictability','round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)

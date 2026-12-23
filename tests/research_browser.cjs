@@ -9,11 +9,12 @@ const SITE=process.env.SITE
 const TYPES={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml'}
 // 固定时钟：「超过 2 小时未更新」这类提示随当前时间变化，不固定就没法复现。
 const NOW=new Date('2026-12-22T04:00:00Z')
-const NAV=['home','routes','process','research-health','benchmark','system-monitor']
+const NAV=['home','algorithm-map','routes','process','research-health','benchmark','system-monitor']
 // 已经发出去过的深链接。删掉任何一条都会让别人收藏的地址失效。
 const LINKS=['home/list','method','models','models/failed','round','research-health/1','pwm','pwm/agenda','pwm/yambda',
   'pwm/windows','pwm/window-study/y9','pwm/grouping','pwm/bridge','pwm/baseline-guide','routes/map',
-  'routes/predictability','process/timeline','process/lineage','process/decisions']
+  'routes/predictability','process/timeline','process/lineage','process/decisions',
+  'algorithm-map/d6.dist.next','algorithm-map/H-A1']
 const UNAVAILABLE='研究记录暂不可用'
 let server,browser,base
 
@@ -129,6 +130,38 @@ test('数据更新后当前页重画，滚动位置、展开项和草稿保留',
     assert.ok(Math.abs(after.top-before.top)<=4,'内容位置移动了 '+(after.top-before.top)+' 像素')
     assert.deepStrictEqual(after.open,before.open)
     assert.strictEqual(await page.locator('#rh-brief').inputValue(),'负责人还没整理完的笔记')
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 07§3.5：算法地图能展开、筛选、查详情，详情里的实验记录链接都能打开。
+test('算法地图的展开、筛选和证据跳转',async()=>{
+  const {context,page,errors}=await open({hash:'algorithm-map'})
+  try{
+    const count=selector=>page.locator(selector).count()
+    assert.strictEqual(await count('.am-dim'),8)
+    assert.strictEqual(await count('.am-leaf'),0)
+    await page.click('[data-am-act="expand"]')
+    const total=await count('.am-leaf')
+    assert.ok(total>100,'全部展开后只有 '+total+' 个节点')
+    await page.selectOption('#am-status','negative')
+    assert.ok(await count('.am-leaf')<total)
+    assert.strictEqual(await count('.am-leaf:not(.st-negative)'),0)
+    await page.click('.am-views [data-am-view=""]')
+    await page.fill('#am-search','JEPA')
+    assert.ok(await count('.am-leaf')>0&&await count('.am-leaf')<total)
+    await page.fill('#am-search','')
+    await page.click('[data-am-jump="d6.dist"]')
+    await page.click('.am-leaf[data-am-open="d6.dist.next"]')
+    assert.match(await page.locator('#am-panel').innerText(),/状态依据[\s\S]*ΔAUC/)
+    const links=await page.locator('#am-panel a[href^="#"]').evaluateAll(all=>[...new Set(all.map(a=>a.getAttribute('href').slice(1)))])
+    assert.ok(links.length>2)
+    await page.keyboard.press('Escape')
+    assert.strictEqual(await page.locator('#am-panel').isVisible(),false)
+    for(const hash of links.filter(h=>!h.startsWith('algorithm-map'))){
+      const got=await visit(page,hash)
+      assert.notStrictEqual(got.current,'home',hash+'：退回了首页')
+    }
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
 })

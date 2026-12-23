@@ -125,7 +125,7 @@
  .bm-spark{padding:13px}
 }
 @media(max-width:580px){
- .mast nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));height:auto;gap:4px 2px;align-items:stretch;padding-block:10px}
+ .mast nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));height:auto;gap:4px 2px;align-items:stretch;padding-block:10px}
  .mast nav a{justify-content:center;min-height:36px;font-size:13px}
  .mast nav a[aria-current]{border-radius:10px;color:var(--rust);background:var(--warm)}
  .mast nav a::after{display:none}
