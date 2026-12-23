@@ -113,7 +113,7 @@ function windowRecall(item){
  const title=windowTitle(spec)
  const header=intro('研究方法 · 训练内留出','研究记忆',
    '按真实提案找回五窗实验中的可复用对照。更换数据、窗口或输入时，原结论都要重新检验。',
-   a('research-health','← RSI 研究评测'))
+   a('research-health','← RSI 科研评测'))
  const trail=sysTabs('research-health/memory',item)
  if(item.capacity)return header+trail+tip('仅核对容量','本次只测执行压力，不按模型配对复验研究结论。')+
    a('decisions/window-study/'+spec.key,'回看容量核对 →')
@@ -146,7 +146,7 @@ function memoryPage(key){
  if(item&&(!key||key===item.spec.key))return windowRecall(item)
  const data=memorySource(healthData().flat(),key)
  const {target:r,index,byKey,visible,hits,previous,predecessor,omitted}=data
- const back=a('research-health','← RSI 研究评测')
+ const back=a('research-health','← RSI 科研评测')
  if(!r)return intro('研究方法 / 历史回放','研究记忆',
    (key?'当前快照不含该轮完整可核对的记录。':'暂无可核对的研究记忆。')+' '+back+
    (index.length?'　'+a(memoryPath(index.at(-1).key),'查看最新完整轮次'):''))

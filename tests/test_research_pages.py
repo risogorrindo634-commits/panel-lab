@@ -1,6 +1,8 @@
 """07§3.5、§5：只读展示。用最小内存样例验证记录范围、负例和重建一致性。"""
 import copy
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -206,6 +208,8 @@ def test_digest_and_staging(tmp_path, monkeypatch):
     js = (a / "viewer.js").read_text(encoding="utf-8")
     assert "/*__BENCHMARK__*/" not in js and js.count("const benchmarkCatalog=") == 1
     assert "function benchmarkPage(" in js and ".bm-panel" in (a / "study.css").read_text()
+    assert js.count("const algorithmCatalog=") == 1
+    assert "function algorithmPage(" in js and ".am-tree" in (a / "study.css").read_text()
     original = pages.read
     for count in (0, 2):
         marker = b"/*__BENCHMARK__*/"
@@ -291,7 +295,8 @@ def test_navigation_is_by_activity_and_retains_the_original_evidence_links():
     nav = Navigation()
     nav.feed(pages.read(root / "index.html").decode())
     nav.close()
-    assert nav.links == [(key, "#" + key) for key in ("home", "routes", "process", "research-health", "benchmark", "system-monitor")]
+    assert nav.links == [(key, "#" + key) for key in
+                         ("home", "algorithm-map", "routes", "research-health", "benchmark", "system-monitor")]
     js = pages.read(root / "viewer.js").decode()
     assert "正式首轮" not in js
     assert "用户状态演化模型" in js and "面板世界模型" not in js
@@ -683,13 +688,41 @@ def test_phone_comparison_labels_share_the_original_table():
 
 
 def test_home_targets_follow_goals():
-    """04 §4：首页写的阶段目标和长期目标与 rsi/goals.py 同一口径，改一处漏改另一处要失败。"""
+    """04 §4：首页与评测页的目标阶梯抄自 rsi/goals.py。改一处漏同步要失败，门槛和顺序不在页面里另写。"""
     from rsi import goals
-    js = (Path(__file__).resolve().parents[1] / "doc" / "research" / "viewer.js").read_text()
-    stage, final = js.split("const HOME_STAGE=", 1)[1].split("\n", 1)[0].split(", HOME_FINAL=")
-    stages = {item.key: item for item in goals.STAGES}
-    assert float(stage) == stages[goals.FOCUS].threshold
-    assert float(final) == stages["final"].threshold
+    root = Path(__file__).resolve().parents[1] / "doc" / "research"
+    js = (root / "viewer.js").read_text()
+    embedded = json.loads(js.split("// <mission-catalog>\nconst missionCatalog=", 1)[1].split("\n// </mission-catalog>", 1)[0])
+    assert [(s["key"], s["reference"], s["threshold"], s["strict"], s["formal"]) for s in embedded["stages"]] == \
+        [(s.key, s.reference, s.threshold, s.strict, s.formal) for s in goals.STAGES]
+    assert embedded["focus"] == goals.FOCUS
+    assert embedded["challenge"]["threshold"] == goals.stage("final").threshold
+    assert "HOME_STAGE" not in js and "HOME_FINAL" not in js
+    assert subprocess.run([sys.executable, str(root / "mission.py"), "--check"], capture_output=True).returncode == 0
+
+
+def test_mission_sync_rejects_drift(tmp_path):
+    """04 §3：长期门槛以契约原句和 rsi/goals.py 两处为准，改一处、丢标记或副本过期都要报错。"""
+    import importlib.util
+    repo = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("mission", repo / "doc" / "research" / "mission.py")
+    mission = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mission)
+    for name in ("rsi/goals.py", "contracts/04_research_contract.md", "README.md"):
+        copy_to = tmp_path / name
+        copy_to.parent.mkdir(parents=True, exist_ok=True)
+        copy_to.write_text((repo / name).read_text(encoding="utf-8"), encoding="utf-8")
+    viewer = (repo / "doc" / "research" / "viewer.js").read_text(encoding="utf-8")
+    assert mission.render(viewer, mission.catalog(tmp_path)) == viewer
+    goals = tmp_path / "rsi" / "goals.py"
+    original = goals.read_text(encoding="utf-8")
+    goals.write_text(original.replace('Stage("G2", "tree", 0.004', 'Stage("G2", "tree", 0.003'), encoding="utf-8")
+    assert mission.render(viewer, mission.catalog(tmp_path)) != viewer
+    goals.write_text(original.replace("0.200", "0.150"), encoding="utf-8")
+    with pytest.raises(ValueError, match="长期门槛不一致"):
+        mission.catalog(tmp_path)
+    with pytest.raises(ValueError, match="目标标记"):
+        mission.render(viewer.replace(mission.END, ""), mission.catalog(repo))
 
 
 def test_linked_topics_are_bounded(monkeypatch):

@@ -93,7 +93,7 @@ node --test tests/system_monitor.cjs tests/research_health.cjs
 python3 -m http.server --bind 127.0.0.1 --directory "$OUTPUT" 8080
 ```
 
-本地打开 [系统监控](http://127.0.0.1:8080/#system-monitor) 或 [研究过程](http://127.0.0.1:8080/#process)。窗口复验、原五窗、跨期双树和独立锁定各用单独口径，不混入同一条收益曲线。
+本地打开 [系统监控](http://127.0.0.1:8080/#system-monitor) 或 [任务计划](http://127.0.0.1:8080/#process)。窗口复验、原五窗、跨期双树和独立锁定各用单独口径，不混入同一条收益曲线。
 
 ## 核验后的窗口实验
 

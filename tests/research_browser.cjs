@@ -9,11 +9,16 @@ const SITE=process.env.SITE
 const TYPES={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.svg':'image/svg+xml'}
 // 固定时钟：「超过 2 小时未更新」这类提示随当前时间变化，不固定就没法复现。
 const NOW=new Date('2026-12-22T04:00:00Z')
-const NAV=['home','routes','process','research-health','benchmark','system-monitor']
+const NAV=['home','algorithm-map','routes','research-health','benchmark','system-monitor']
 // 已经发出去过的深链接。删掉任何一条都会让别人收藏的地址失效。
-const LINKS=['home/list','method','models','models/failed','round','research-health/1','pwm','pwm/agenda','pwm/yambda',
+// 「研究历程」的四个视图和它们的旧地址都归在同一个一级菜单下。
+const JOURNEY=['routes','routes/map','routes/predictability','process','process/timeline','process/decisions',
+  'timeline','decisions','process/lineage','lineage']
+const LINKS=['process','timeline','decisions','routes/branches','research-health/1.5/5','research-health/memory',
+  'research-health/explore','home/list','method','models','models/failed','round','research-health/1','pwm','pwm/agenda','pwm/yambda',
   'pwm/windows','pwm/window-study/y9','pwm/grouping','pwm/bridge','pwm/baseline-guide','routes/map',
-  'routes/predictability','process/timeline','process/lineage','process/decisions']
+  'routes/predictability','process/timeline','process/lineage','process/decisions',
+  'algorithm-map/d6.dist.next','algorithm-map/H-A1']
 const UNAVAILABLE='研究记录暂不可用'
 let server,browser,base
 
@@ -129,6 +134,130 @@ test('数据更新后当前页重画，滚动位置、展开项和草稿保留',
     assert.ok(Math.abs(after.top-before.top)<=4,'内容位置移动了 '+(after.top-before.top)+' 像素')
     assert.deepStrictEqual(after.open,before.open)
     assert.strictEqual(await page.locator('#rh-brief').inputValue(),'负责人还没整理完的笔记')
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 07§3.5：算法地图能展开、筛选、查详情，详情里的实验记录链接都能打开。
+test('算法地图的展开、筛选和证据跳转',async()=>{
+  const {context,page,errors}=await open({hash:'algorithm-map'})
+  try{
+    const count=selector=>page.locator(selector).count()
+    assert.strictEqual(await count('.am-dim'),8)
+    assert.strictEqual(await count('.am-leaf'),0)
+    await page.click('[data-am-act="expand"]')
+    const total=await count('.am-leaf')
+    assert.ok(total>100,'全部展开后只有 '+total+' 个节点')
+    await page.selectOption('#am-status','negative')
+    assert.ok(await count('.am-leaf')<total)
+    assert.strictEqual(await count('.am-leaf:not(.st-negative)'),0)
+    await page.click('.am-views [data-am-view=""]')
+    // 聚焦单个维度时，路线框仍须能收起。
+    await page.selectOption('#am-dim','d6')
+    const focused=await count('.am-leaf')
+    await page.click('[data-am-toggle="d6.dist"]')
+    assert.ok(await count('.am-leaf')<focused,'聚焦维度后路线框收不起来')
+    await page.selectOption('#am-dim','')
+    await page.click('.am-views [data-am-view=""]')
+    await page.fill('#am-search','JEPA')
+    assert.ok(await count('.am-leaf')>0&&await count('.am-leaf')<total)
+    await page.fill('#am-search','')
+    await page.click('[data-am-jump="d6.dist"]')
+    await page.click('.am-leaf[data-am-open="d6.dist.next"]')
+    assert.match(await page.locator('#am-panel').innerText(),/状态依据[\s\S]*ΔAUC/)
+    const links=await page.locator('#am-panel a[href^="#"]').evaluateAll(all=>[...new Set(all.map(a=>a.getAttribute('href').slice(1)))])
+    assert.ok(links.length>2)
+    await page.keyboard.press('Escape')
+    assert.strictEqual(await page.locator('#am-panel').isVisible(),false)
+    for(const hash of links.filter(h=>!h.startsWith('algorithm-map'))){
+      const got=await visit(page,hash)
+      assert.notStrictEqual(got.current,'home',hash+'：退回了首页')
+    }
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('研究历程的四个视图互相切换，旧地址仍归在研究历程下',async()=>{
+  const {context,page,errors}=await open({hash:'routes'})
+  try{
+    assert.deepStrictEqual(await page.locator('nav a').allInnerTexts(),
+      ['研究总览','算法地图','研究历程','RSI 科研评测','基准评测','系统监控'])
+    for(const hash of JOURNEY){
+      const got=await visit(page,hash)
+      assert.strictEqual(got.current,'routes',hash)
+    }
+    await visit(page,'routes')
+    const tabs=()=>page.locator('.process-tabs a').allInnerTexts()
+    assert.deepStrictEqual(await tabs(),['研究路线','任务计划','实验时间线','决策回放'])
+    for(const [name,title] of [['任务计划',/任务计划/],['实验时间线',/实验时间线/],['决策回放',/决策回放/],['研究路线',/研究路线/]]){
+      await page.locator('.process-tabs a',{hasText:name}).click()
+      await settle(page)
+      assert.match(await page.title(),title)
+      assert.strictEqual(await page.locator('.process-tabs a[aria-current]').innerText(),name)
+    }
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 07§3.5：演进图上的节点能追到记录、决策和算法节点，反向也能定位回来。
+test('演进图节点、记录页与算法地图互相跳转',async()=>{
+  const {context,page,errors}=await open({hash:'routes'})
+  try{
+    const nodes=await page.locator('.evo-node').count()
+    assert.ok(nodes>=20,'演进图只有 '+nodes+' 个节点')
+    await page.locator('.evo-node[data-evo="weekpair"]').click()
+    assert.strictEqual(await page.evaluate(()=>location.hash),'#routes/evolution/weekpair')
+    assert.match(await page.locator('#evo-panel').innerText(),/第 15 轮[\s\S]*关联算法节点/)
+    const links=await page.locator('#evo-panel a[href^="#"]').evaluateAll(all=>[...new Set(all.map(a=>a.getAttribute('href').slice(1)))])
+    for(const part of ['process/timeline/weekpair','process/decisions/weekpair','research-health/','algorithm-map/'])
+      assert.ok(links.some(h=>h.startsWith(part)),'缺少到 '+part+' 的链接：'+links.join(' '))
+    const home=await visit(page,'home')
+    for(const hash of links.filter(h=>!h.startsWith('routes/evolution'))){
+      const got=await visit(page,hash)
+      assert.notStrictEqual(got.text,home.text,hash+'：退回了首页')
+    }
+    // 记录页顶部指向算法节点，算法节点详情再定位回演进图。
+    await visit(page,'process/decisions/weekpair')
+    const chip=page.locator('.trail-strip a.am-chip').first()
+    const node=(await chip.getAttribute('href')).split('/')[1]
+    await chip.click()
+    await settle(page)
+    assert.strictEqual(await page.locator('#am-panel').isVisible(),true)
+    await page.locator('#am-panel a[href="#routes/node/'+node+'"]').click()
+    await settle(page)
+    assert.match(await page.locator('.evo-banner').innerText(),/出现在 \d+ 个研究轮次/)
+    const lit=await page.locator('.evo-node:not(.evo-off)').evaluateAll(all=>all.map(a=>a.dataset.evo))
+    assert.ok(lit.includes('weekpair'),node+' 应点亮第 15 轮：'+lit.join(' '))
+    // 深链接直接选中节点；状态筛选只改显隐。
+    await visit(page,'routes/evolution/pool')
+    assert.match(await page.locator('#evo-panel h3').innerText(),/第 9 轮/)
+    await page.click('[data-evo-filter="exclude"]')
+    assert.ok(await page.locator('.evo-node:not(.evo-off)').count()>0)
+    assert.strictEqual(await page.locator('.evo-node:not(.evo-off):not([data-status="exclude"])').count(),0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 07§5.4：评测页的指标能追到算法节点和实验记录；没有口径的项写明待评测。
+test('科研评测分四节，指标链到算法地图和研究历程',async()=>{
+  const {context,page,errors}=await open({hash:'research-health'})
+  try{
+    assert.strictEqual(await page.locator('.rh-brief-card').count(),4)
+    for(const title of ['科研健康度','科研探索能力','算法发现能力','科研自我改进能力'])
+      assert.strictEqual(await page.locator('.rh-band>header h2',{hasText:title}).count(),1,title)
+    assert.match(await page.locator('#rh-sec-improve').innerText(),/待评测/)
+    assert.match(await page.locator('.rh-tile',{hasText:'迁移成功率'}).innerText(),/待评测/)
+    await page.click('.rh-brief-card[data-rh-jump="explore"]')
+    assert.ok(Math.abs(await page.locator('#rh-sec-explore').evaluate(el=>el.getBoundingClientRect().top))<40)
+    const links=await page.locator('.rh-band a[href^="#"]').evaluateAll(all=>[...new Set(all.map(a=>a.getAttribute('href').slice(1)))])
+    for(const part of ['algorithm-map/','routes/evolution/','routes/branches/'])
+      assert.ok(links.some(h=>h.startsWith(part)),'缺少到 '+part+' 的链接')
+    // 覆盖率与算法地图页同一口径。
+    const shown=(await page.locator('.rh-tile',{hasText:'算法地图覆盖率'}).innerText()).match(/(\d+) \/ (\d+) 个机制节点/)
+    await visit(page,'algorithm-map')
+    assert.ok((await page.locator('.am-stats').innerText()).includes('探索覆盖 '+shown[1]+'/'+shown[2]))
+    await visit(page,'research-health/discover')
+    assert.ok(Math.abs(await page.locator('#rh-sec-discover').evaluate(el=>el.getBoundingClientRect().top))<40)
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
 })
@@ -316,4 +445,117 @@ test('各轮 E 一致时画一条共用基线，不一致时改为同轮配对',
     assert.match(mixed.stats,/各轮基线不一致/)
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
+})
+
+// 只改页面里抄录的目标配置。逐批成绩受审计摘要保护，改成绩页面会拒绝加载。
+const editMission=change=>({'**/viewer.js*':text=>{
+  const [head,rest]=text.split('const missionCatalog=')
+  const end=rest.indexOf('\n'),catalog=JSON.parse(rest.slice(0,end))
+  change(catalog)
+  return head+'const missionCatalog='+JSON.stringify(catalog)+rest.slice(end)
+}})
+const stageCard=(page,key)=>page.locator('.ms-stage',{has:page.locator('header b',{hasText:key})}).first()
+
+// 04 §4、07§5：当前攻坚、核心问题从目标配置和已核验读数推导，不写死 G0；三层证据分开列。
+test('首页按读数推导当前目标，达成层级分开列',async()=>{
+  const {context,page,errors}=await open()
+  try{
+    assert.strictEqual(await page.locator('.ms-current header b').innerText(),'G0')
+    assert.match(await page.locator('.ms-hero').innerText(),/阶段二[\s\S]*预训练尚未稳定优于匹配条件下的随机初始化/)
+    for(const part of ['开发','独立验证','正式达成'])
+      assert.match(await stageCard(page,'G0').innerText(),new RegExp(part),part)
+    assert.match(await stageCard(page,'G0').innerText(),/未达成/)
+    assert.match(await page.locator('.ms-long').innerText(),/长期挑战[\s\S]*0\.200/)
+    await page.click('.ms-tile.bad')
+    await settle(page)
+    assert.strictEqual(await page.locator('.am-views [data-am-view="negative"]').getAttribute('aria-pressed'),'true')
+    assert.ok(await page.locator('.am-leaf').count()>0)
+    assert.strictEqual(await page.locator('.am-leaf:not(.st-negative)').count(),0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+  // 同一批读数，门槛放到它们以下，当前攻坚就该移到下一级。
+  const eased=await open({patch:editMission(c=>{c.stages.find(s=>s.key==='G0').threshold=-0.05})})
+  try{
+    assert.strictEqual(await eased.page.locator('.ms-current header b').innerText(),'G1')
+    assert.match(await stageCard(eased.page,'G0').innerText(),/已稳定复验/)
+    assert.doesNotMatch(await eased.page.locator('.ms-hero').innerText(),/尚未稳定优于/)
+    assert.deepStrictEqual(eased.errors,[])
+  }finally{await eased.context.close()}
+})
+
+// 反例：没有可比读数时写“暂无”，不写成零、未达成或正常。
+test('缺少匹配对照时首页写明暂无，不当成未达成',async()=>{
+  const {context,page,errors}=await open({patch:editMission(c=>{
+    c.pretraining.contrasts=[['pwm_next_absent','pwm_next_random','不存在的对照']]
+  })})
+  try{
+    const card=await stageCard(page,'G0').innerText()
+    assert.match(card,/暂无可比读数[\s\S]*尚无整批核验的对照/)
+    assert.doesNotMatch(card,/未达成|稳定复验|读数够到/)
+    assert.match(await page.locator('.ms-hero').innerText(),/还没有可比的随机初始化对照读数/)
+    assert.match(await page.locator('.ms-facts').innerText(),/暂无有效对照/)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 07§5.4：当前运行状态只说最近一次同步，历史范围另起一节，切换范围时统计一起换。
+test('科研评测分开当前状态与历史范围',async()=>{
+  const {context,page,errors}=await open({hash:'research-health'})
+  try{
+    const now=page.locator('.rh-now'),past=page.locator('.rh-history')
+    assert.match(await now.innerText(),/最近一次同步[\s\S]*页面没有实时数据源[\s\S]*当前科研目标[\s\S]*下一步研究方向/)
+    assert.doesNotMatch(await now.innerText(),/运行中|暂停同类追加|风险/)
+    assert.match(await past.innerText(),/历史评测范围[\s\S]*数据集[\s\S]*任务[\s\S]*时间窗口[\s\S]*契约版本[\s\S]*统计截止[\s\S]*有效样本/)
+    const facts=()=>page.locator('.rh-scope-facts').innerText()
+    const first=await facts(),state=await now.innerText()
+    await visit(page,'research-health/1.5/all')
+    assert.notStrictEqual(await facts(),first)
+    assert.match(await facts(),/契约版本\s*1\.5/)
+    assert.match(await page.locator('.rh-history .linehead').innerText(),/契约 1\.5/)
+    assert.strictEqual(await now.innerText(),state,'当前状态不随历史范围切换')
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 07§5：节点能追到实验和轮次；轮次能看到改进与反馈决策；缺失照实写。
+test('算法焦点、节点详情和轮次因果链互相追溯',async()=>{
+  const {context,page,errors}=await open({hash:'algorithm-map'})
+  try{
+    assert.match(await page.locator('.am-focus-band').innerText(),/当前攻坚 G0[\s\S]*正在攻坚的算法分支[\s\S]*最近的负向结果[\s\S]*值得优先探索的空白/)
+    await page.click('.am-doubts [data-am-view="doubt:control"]')
+    assert.ok(await page.locator('.am-leaf').count()>0)
+    assert.strictEqual(await page.locator('.am-leaf:not(.st-mixed)').count(),0)
+    await visit(page,'algorithm-map/d6.dist.next')
+    const panel=await page.locator('#am-panel').innerText()
+    const order=['算法原理','要解决的科研问题','对应研究假设','与已有算法的区别','实验与有效对照','最佳有效结果与基线',
+      '跨窗口、跨任务稳定性','当前结论与证据等级','失败原因与已有反例','后续建议','关联实验及研究轮次']
+    const at=order.map(t=>panel.indexOf(t))
+    assert.ok(at.every((x,i)=>x>=0&&(!i||x>at[i-1])),'详情顺序 '+at.join(','))
+    assert.match(panel,/尚未登记假设/)
+    const round=page.locator('#am-panel .am-rounds a').first()
+    const href=await round.getAttribute('href')
+    await round.click()
+    await settle(page)
+    const chain=await page.locator('.evo-chain').innerText()
+    const steps=['研究问题','为什么做','提出假设','算法改进','对照实验','实验结果','科研结论','下一轮决策']
+    const where=steps.map(t=>chain.indexOf(t))
+    assert.ok(where.every((x,i)=>x>=0&&(!i||x>where[i-1])),href+' 因果链顺序 '+where.join(','))
+    await visit(page,'routes/evolution/y11lr')
+    assert.match(await page.locator('.evo-chain').innerText(),/技术中止，没有可采信的读数[\s\S]*没有登记下一轮行动/)
+    assert.strictEqual(await page.locator('.evo-chain .evo-result').count(),0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('桌面与手机宽度下新增区块不产生横向滚动',async()=>{
+  for(const width of [1920,1440,1280,1024,390]){
+    const {context,page}=await open({viewport:{width,height:900}})
+    try{
+      for(const hash of ['home','research-health','algorithm-map','algorithm-map/d6.dist.next','routes/evolution/yf']){
+        await visit(page,hash)
+        const extra=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)
+        assert.ok(extra<=1,width+' '+hash+' 多出 '+extra+' 像素')
+      }
+    }finally{await context.close()}
+  }
 })

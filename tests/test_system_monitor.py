@@ -224,7 +224,7 @@ def test_catalog_and_navigation_retain_both_views(tmp_path):
         monitor.catalog(tmp_path)
     js = pages.read(root / "viewer.js").decode()
     assert "['timeline','实验时间线'],['decisions','决策回放']" in js
-    assert "研究过程视图" in js and "k==='window-study'" in js and "k==='windows'" not in js
+    assert "研究历程视图" in js and "k==='window-study'" in js and "k==='windows'" not in js
     assert "window-study" not in {p["key"] for p in pages._plans(pages.read(root / "rounds.json"))}
 
 
