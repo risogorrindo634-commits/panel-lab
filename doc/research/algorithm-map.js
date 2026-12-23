@@ -566,7 +566,8 @@ function algorithmEvents(main) {
   amTooltip('')
   if (d.amToggle !== undefined) {
    const id = d.amToggle, open = btn.getAttribute('aria-expanded') === 'true'
-   if (amFiltering() || s.dim) return
+   // 筛选时整棵树保持展开。聚焦单个维度时只锁住维度框，路线仍可收起。
+   if (amFiltering() || (s.dim && algorithmIndex[id].kind === 'dim')) return
    if (open) s.expanded.delete(id)
    else {
     s.expanded.add(id)

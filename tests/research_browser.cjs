@@ -148,6 +148,13 @@ test('算法地图的展开、筛选和证据跳转',async()=>{
     assert.ok(await count('.am-leaf')<total)
     assert.strictEqual(await count('.am-leaf:not(.st-negative)'),0)
     await page.click('.am-views [data-am-view=""]')
+    // 聚焦单个维度时，路线框仍须能收起。
+    await page.selectOption('#am-dim','d6')
+    const focused=await count('.am-leaf')
+    await page.click('[data-am-toggle="d6.dist"]')
+    assert.ok(await count('.am-leaf')<focused,'聚焦维度后路线框收不起来')
+    await page.selectOption('#am-dim','')
+    await page.click('.am-views [data-am-view=""]')
     await page.fill('#am-search','JEPA')
     assert.ok(await count('.am-leaf')>0&&await count('.am-leaf')<total)
     await page.fill('#am-search','')
