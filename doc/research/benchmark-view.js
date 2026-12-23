@@ -156,8 +156,8 @@ function bmSummary(metrics,delta){
  return `<div class="bm-metrics">${metrics?
     bmMetric('AUC',num(metrics.auc),delta?'对冻结强树 '+signed(delta.mean_d_auc):'主候选 · 种子均值')+
     bmMetric('AP',num(metrics.ap),delta?'对冻结强树 '+signed(delta.mean_d_ap):'精确率–召回率摘要'):
-    bmMetric('ΔAUC',signed(delta.mean_d_auc),'单网 − 冻结强树','bm-main')+
-    bmMetric('ΔAP',signed(delta.mean_d_ap),'单网 − 冻结强树')}
+    bmMetric('ΔAUC',signed(delta.mean_d_auc),'神经网络 − 冻结强树','bm-main')+
+    bmMetric('ΔAP',signed(delta.mean_d_ap),'神经网络 − 冻结强树')}
     ${bmMetric('Lift@5%',head?num(head.lift,3)+'×':null,head?'人群正例率 '+bmPct(metrics.positive_rate):'需前 5% 精确率和正例率')}
     </div>${head?`<p class="bm-foot">得分前 5% 的精确率 ${bmPct(head.precision)}，召回率 ${bmPct(head.recall)}。</p>`:''}`
 }
@@ -172,7 +172,7 @@ function bmPinned(d,phase,group,period){
      signed(x.mean_d_ap),distance,safe(x.direction)+' · '+safe(x.verdict)]
  })
  return `<div class="bm-panel">
-  <div class="bm-sub"><h2>单网 ${safe(bmArm(group.candidate))} 对强 GBDT</h2>
+  <div class="bm-sub"><h2>神经网络模型 ${safe(bmArm(group.candidate))} 对强 GBDT</h2>
    <div class="bm-tabs" role="group" aria-label="评测锚点">${group.periods.map(p=>
      bmLink(base+p.anchor,'第 '+p.anchor+' 期',period===p)).join('')}</div>
   </div>
@@ -239,7 +239,7 @@ function bmTraining(g){
  const compare=(field)=>signed(r[field]-first.metrics[field])
  const delta=t=>t.fixed?signed(t.fixed.auc)+' / '+signed(t.fixed.ap):'—'
  const tree=t=>Number.isFinite(t.tree)?signed(t.tree):'未配对'
- const detail=p.arms?table(['单网','AUC','AP','配置编号'],p.arms.map(x=>[
+ const detail=p.arms?table(['神经网络模型','AUC','AP','配置编号'],p.arms.map(x=>[
      safe(x.tag)+(x.arm===p.candidate?' '+badge('预登记主候选','good'):''),num(x.auc),num(x.ap),code(x.arm)
    ]),'bm-table'):
    table(['轮次与主候选','AUC','AP','对 E 的 ΔAUC / ΔAP','对树 ΔAUC','证据'],pts.map(t=>[
@@ -251,16 +251,16 @@ function bmTraining(g){
   <div class="bm-sub"><h2>${safe(name(p))}</h2>${a(p.decision,'查看决策依据 →')}</div>
   <p class="bm-note">${meta}　·　每次监督更新 ${p.steps.toLocaleString('zh-CN')} 步</p>
   ${bmSummary(r)}
-  <div class="bm-baseline"><span>对固定单网 E 的 ΔAUC / ΔAP　<b>${delta(p)}</b></span>
+  <div class="bm-baseline"><span>对固定的神经网络模型 E 的 ΔAUC / ΔAP　<b>${delta(p)}</b></span>
     <span>对同范围 GBDT 的 ΔAUC　<b>${tree(p)}</b></span></div>
   ${p===latest?'':sub('本组最近一轮'+safe(latest.reason)+'，摘要保留上一轮核验结果。')}
  </div>
  ${watch?`<div class="bm-sub"><h2>同范围主候选的变化</h2></div>
    <p class="bm-note">第 ${first.number} 轮至第 ${p.number} 轮，AUC 变化 ${compare('auc')}，AP 变化 ${compare('ap')}。两图各用自己的纵轴范围。</p>
    <div class="bm-trends">${bmSpark(pts,'auc','AUC')}${bmSpark(pts,'ap','AP')}</div>`:''}
- <div class="bm-sub"><h2>${p.arms?'同批单网明细':'逐轮基准记录'}</h2>${p.arms?a(p.route,'逐种子证据 →'):a('research-health/'+g.id.slice(7)+'/all','研究评测 →')}</div>
+ <div class="bm-sub"><h2>${p.arms?'同批神经网络模型明细':'逐轮基准记录'}</h2>${p.arms?a(p.route,'逐种子证据 →'):a('research-health/'+g.id.slice(7)+'/all','研究评测 →')}</div>
  ${detail}${scope}
- <p class="bm-note">E 为固定单网。强树差值仅在同范围配对核验后展示。缺少头部汇总和强树 AP 的轮次不补算。</p>`
+ <p class="bm-note">E 为固定的神经网络模型。强树差值仅在同范围配对核验后展示。缺少头部汇总和强树 AP 的轮次不补算。</p>`
 }
 function bmNone(d,phase){
  const available=Object.keys(bmLabel).filter(k=>d.groups.some(r=>r.phase===k))
@@ -289,12 +289,12 @@ function benchmarkPage(parts){
    base+'/'+g.id):''
  const nav=researchBenchmark.phases.map(k=>bmLink(bmPath(d,k),bmLabel[k],phase===k)).join('')
  const guide=`<div class="bm-key">
-  <div><b>AUC</b><p>衡量正负样本的排序能力。Δ 为同一评测期内单网减对照，正数代表点估计更高。</p></div>
+  <div><b>AUC</b><p>衡量正负样本的排序能力。Δ 为同一评测期内神经网络模型减对照，正数代表点估计更高。</p></div>
   <div><b>AP 与 PR</b><p>用平均精确率 AP 概括精确率–召回率表现。完整 PR 曲线需要逐阈值数据，无法从 AP 还原。</p></div>
   <div><b>Lift@5%</b><p>按预测分数排序，取前 5% 用户的精确率除以同一人群的正例率。不同人群的倍数不直接排名。</p></div></div>
   ${sub('判定沿用评测器原文。缺失不记作零，合成样例不参与。'+a('method','查看口径与证据 →'))}`
  return `<section class="bm">${intro('Benchmark · '+all.length+' 个公开数据集','基准评测',
-   '按数据集追踪纯单网的排序表现、头部覆盖与强树差距。',dataset)}
+   '按数据集追踪端到端神经网络模型的排序表现、头部覆盖与强树差距。',dataset)}
    <div class="bm-bar"><div class="bm-tabs" role="group" aria-label="评测阶段">${nav}</div>${groups}</div>
    ${bmDefinition(d,g)}
    ${bmOutcomes(d)}

@@ -1,6 +1,6 @@
 # NEXT 同窗预训练、微调和推理
 
-研究目标是验证用户状态的历史分布学习能否改善 `drop_50` 的泛化。先在同窗同人群的训练内留出筛选。保持 [04 §2–4](../../contracts/04_research_contract.md) 的纯单网、双树对照与挑战标准不变。没有真实执行回执前，不能把本页的计划算成已上卡或业务收益。合成张量基线见 [NEXT-01](next_full.md)。
+研究目标是验证用户状态的历史分布学习能否改善 `drop_50` 的泛化。先在同窗同人群的训练内留出筛选。保持 [04 §2–4](../../contracts/04_research_contract.md) 的“纯单网”（单个端到端神经网络模型）、双树对照与挑战标准不变。没有真实执行回执前，不能把本页的计划算成已上卡或业务收益。合成张量基线见 [NEXT-01](next_full.md)。
 
 ## 首轮问题与反例
 
@@ -12,9 +12,9 @@
 | NI | 同样预训练，微调只学主任务 | NX 减 NI 单独检验辅助正则 |
 | NR | 复用训练分位点的拟合规则和同样的微调流程，随机初始化，没有预训练和辅助项 | NI 减 NR 检验初始权重的贡献 |
 | NJ | 原版六层联合因果骨干，从零按旧配方训练 | NX 减 NJ 同时改变学习率、冻结和训练信号，只归因于整套方案 |
-| J、E | 同范围重训容量对照与主力单网 | 对比工作基线，不能代替强树判定 |
+| J、E | 同范围重训容量对照与主力神经网络模型 | 对比工作基线，不能代替强树判定 |
 
-若三个种子上 NI 均未胜 NR，不做扩容，优先核查表示迁移和训练额外成本。若 NI 有利而 NX 均落后 NI，先取消解冻辅助。混合结果保留不确定性。若 NX 能超过当前单网，再用不同的训练窗复验，并按 02 单独申请独立评测服务执行时间外比较。一次训练内差值不能推算相对强树的正式差距。
+若三个种子上 NI 均未胜 NR，不做扩容，优先核查表示迁移和训练额外成本。若 NI 有利而 NX 均落后 NI，先取消解冻辅助。混合结果保留不确定性。若 NX 能超过当前神经网络模型，再用不同的训练窗复验，并按 02 单独申请独立评测服务执行时间外比较。一次训练内差值不能推算相对强树的正式差距。
 
 ## 数据路径
 
@@ -38,7 +38,7 @@ python3 -B -m pytest -o addopts= -q tests/test_pwm_next_*.py tests/test_pwm_fact
 
 ## 执行服务适配与核查
 
-负责人已采纳 [#188 的执行接入](https://github.com/risogorrindo634-commits/panel-lab/pull/188)和 [#189 的契约 1.7](https://github.com/risogorrindo634-commits/panel-lab/pull/189)。两支分别从受保护包 9 升为 10，[#190](https://github.com/risogorrindo634-commits/panel-lab/pull/190) 合流后按 11 发布。两台昇腾节点已核对 [发布提交](https://github.com/risogorrindo634-commits/panel-lab/commit/7d31c3bd2cd99b773a4dc1fb751a6f0891d2eac7) 的安装文件、隔离与金丝雀。主机验证不能替代单卡验收或训练回传。复核对象包括 [训练流程边界](../../launcher/history_training.py)、[设备范围](../../launcher/device_pool.py)和[单网派发及回传](../../launcher/pwm_training.py)。只在已冻结的公开单窗主任务训练中接入 NEXT。当前单窗提案优先使用 NX，原五窗和多窗不获得新能力，旧版安装不可直接换用新配方。
+负责人已采纳 [#188 的执行接入](https://github.com/risogorrindo634-commits/panel-lab/pull/188)和 [#189 的契约 1.7](https://github.com/risogorrindo634-commits/panel-lab/pull/189)。两支分别从受保护包 9 升为 10，[#190](https://github.com/risogorrindo634-commits/panel-lab/pull/190) 合流后按 11 发布。两台昇腾节点已核对 [发布提交](https://github.com/risogorrindo634-commits/panel-lab/commit/7d31c3bd2cd99b773a4dc1fb751a6f0891d2eac7) 的安装文件、隔离与金丝雀。主机验证不能替代单卡验收或训练回传。复核对象包括 [训练流程边界](../../launcher/history_training.py)、[设备范围](../../launcher/device_pool.py)和[神经网络训练派发及回传](../../launcher/pwm_training.py)。只在已冻结的公开单窗主任务训练中接入 NEXT。当前单窗提案优先使用 NX，原五窗和多窗不获得新能力，旧版安装不可直接换用新配方。
 
 1. 安装、设备、金丝雀、签发、挂载、成本、停机和清账仍走原服务。两阶段在一次训练进程中连续运行，不接受额外路径、站外预训练或独立签发的第二次运行。既有总账研究身份仍由目标与 E、J 决定。精确配方、执行代码、输入和种子在批次身份中另行绑定。配置中必须明确非零预训练轮数。
 2. 服务只接受 NX、NI、NR 与 E、J、NJ 的匹配组合。校验单窗人群、读序、历史目标、非空更新、末轮指标和同种子重复性。回传的 `expected_steps` 只比较主任务的监督步数。预训练的批数、有效更新、损失分母和耗时在签名训练报告的 `pretraining.epochs` 独立核对。费用计入整次训练。预训练与微调的用数以整次进程可见的挂载为上限，阶段日志只作一致性核验。

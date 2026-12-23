@@ -1,5 +1,7 @@
 # 公开研究手记
 
+**科研愿景**　探索具有通用行为表征能力和跨任务迁移能力的 Transformer 时序预训练模型，在跨期验证与独立锁定评测中稳定超越强 GBDT 基线。
+
 [查看研究页](https://risogorrindo634-commits.github.io/panel-lab/) · [并行问题](https://risogorrindo634-commits.github.io/panel-lab/#process/lineage) · [决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions/20) · [研究路线](https://risogorrindo634-commits.github.io/panel-lab/#routes) · [Yambda 跨期验证](https://risogorrindo634-commits.github.io/panel-lab/#round)
 
 [用户状态演化模型](https://risogorrindo634-commits.github.io/panel-lab/#pwm) 沿用 PWM（Panel World Model）作为研究代号。契约 1.6 的[总量与单周变化](https://risogorrindo634-commits.github.io/panel-lab/#pwm/weekpair)、契约 1.5 的[近期水平与变化](https://risogorrindo634-commits.github.io/panel-lab/#pwm/windows)、[字段分组](https://risogorrindo634-commits.github.io/panel-lab/#pwm/grouping)与[组均值和跨周传递](https://risogorrindo634-commits.github.io/panel-lab/#pwm/bridge)、契约 1.4 的[首轮五窗训练](https://risogorrindo634-commits.github.io/panel-lab/#pwm/yambda)和契约 1.3 的[合成验证](https://risogorrindo634-commits.github.io/panel-lab/#pwm/bundle)分开展示。`pwm-summary.json` 只保留经复核的指标、成本和摘要引用。构建时核对固定摘要后将其嵌入入口页，不计入真实数据统计。事后诊断及 H8、H7 待检验解释见[研究记录](https://github.com/risogorrindo634-commits/panel-lab/blob/ab5a82e89c89d5084b00f30569aa099f60cd470f/doc/pwm/round-01.md)。
@@ -24,14 +26,14 @@
 
 ## 怎么读
 
-- [研究路径图](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/refine)把执行进度和研究取舍分开。实线表示已经复用的配置，虚线表示计划组合，红色 × 仅表示停止追加该项配方。技术中止、尚未核验或回传摘要不匹配时不得显示这份结论。选择节点可以查看理由、切换单网对照和逐种子差值，或打开整轮记录。按种子相减，强树差值只来自有配对依据的训练内留出。
-- 图上保留每轮预登记的主候选和后续复用的消融。第 4 轮的 D4 与 D1、第 11 轮的 AK 与 AV 分开标注。同一轮可以有停止和继续两种决定。拟议的组合不计入执行轮次或训练次数。切换到[早期单网训练探索](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/H07)可按原有证据状态查找 11 项问题。
+- [研究路径图](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/refine)把执行进度和研究取舍分开。实线表示已经复用的配置，虚线表示计划组合，红色 × 仅表示停止追加该项配方。技术中止、尚未核验或回传摘要不匹配时不得显示这份结论。选择节点可以查看理由、切换神经网络对照和逐种子差值，或打开整轮记录。按种子相减，强树差值只来自有配对依据的训练内留出。
+- 图上保留每轮预登记的主候选和后续复用的消融。第 4 轮的 D4 与 D1、第 11 轮的 AK 与 AV 分开标注。同一轮可以有停止和继续两种决定。拟议的组合不计入执行轮次或训练次数。切换到[早期神经网络训练探索](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/H07)可按原有证据状态查找 11 项问题。
 
 - 首页和路线页并列展示两条真实研究的[进度](https://risogorrindo634-commits.github.io/panel-lab/#home)、证据时间和下一步。跨期验证分开计执行与比较，五窗训练只计成功结算的任务。两者都不等同于实时设备占用。首页首屏只给问题、目标和当前实验，实测差值收在“查看实测结果”里，读者点开才显示。首页优先显示有执行快照的最新一轮。只有预登记时，首页保留上一轮数据。各轮不混合计算。
 - 首轮三种子均值引用[研究回顾](../pwm/yambda-01.md)。只有配置、种子、回执摘要和训练内分数与原记录逐项匹配时才显示这段回顾。换一份已核验的报告也不能借用原结论。
 
-- [任务可预测性](https://risogorrindo634-commits.github.io/panel-lab/#routes/predictability)单列为证据分析，没有训练队列。仅当已绑定轮次的训练内强树依据齐全，才用选参报告的三种子 AUC 均值 b 推算目标。严格领先 0.200 要求单网均值超过 b + 0.200。若 b < 0.800，至少要取得从 b 到满分这段距离的 0.200 / (1 − b) 以上，等号不够。若 b ≥ 0.800，严格领先已不可能。两档假设数值和早期诊断均不参加研究判定。
-- 顶部按阅读任务组织。研究路线页并列 Yambda 单网与强树、用户状态演化模型。真实训练探索和跨期验证分别立项，图中没有把二者串成自动晋级。保留 `#round` 和 `#pwm` 的详情链接。
+- [任务可预测性](https://risogorrindo634-commits.github.io/panel-lab/#routes/predictability)单列为证据分析，没有训练队列。仅当已绑定轮次的训练内强树依据齐全，才用选参报告的三种子 AUC 均值 b 推算目标。严格领先 0.200 要求神经网络模型的均值超过 b + 0.200。若 b < 0.800，至少要取得从 b 到满分这段距离的 0.200 / (1 − b) 以上，等号不够。若 b ≥ 0.800，严格领先已不可能。两档假设数值和早期诊断均不参加研究判定。
+- 顶部按阅读任务组织。研究路线页并列 Yambda 神经网络与强树、用户状态演化模型。真实训练探索和跨期验证分别立项，图中没有把二者串成自动晋级。保留 `#round` 和 `#pwm` 的详情链接。
 - 时间线和决策回放的“研究记录”可以在训练探索、跨期验证、PWM 合成验证与五窗训练间切换。跨期验证的[执行顺序](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline/round)只列实际结算，路由[决策规则](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions/round)只在回传核验后展示逐期结论。PWM 的[分支先后](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline/pwm)和[两步回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions/pwm)分开标明并发、未触发和事后提案。
 - 研究总览的数字只统计 Yambda 训练探索。按问题列出预期、观察、限制、决定和可能的反证。数值来自固定末轮报告，箭头使用原值方向。打开单次训练可反向查到所有引用。无成绩的失败尝试不能补零。
 - Yambda 训练探索的时间线按批次画实际尝试，按问题画新增配置运行区间的并集。相同配置可回答多个问题。批次序号表示登记顺序，横轴表示真实时间。
@@ -119,9 +121,9 @@ SITE="$OUTPUT" node --test tests/research_browser.cjs
 
 ## 主要对照与五窗证据
 
-[基准说明](https://risogorrindo634-commits.github.io/panel-lab/#pwm/baseline-guide)把对照分成两类。研究目标是纯单网对冻结强树和同输入强树逐期严格领先超过 0.200 AUC。E、J 只用来解释神经网络的差异。不要把对 E 的训练内差值加到 E 的跨期成绩上。
+[基准说明](https://risogorrindo634-commits.github.io/panel-lab/#pwm/baseline-guide)把对照分成两类。研究目标是端到端神经网络模型（契约术语“纯单网”，[04 §2](../../contracts/04_research_contract.md#2-纯单网与任务)）对冻结强树和同输入强树逐期严格领先超过 0.200 AUC。E、J 只用来解释神经网络的差异。不要把对 E 的训练内差值加到 E 的跨期成绩上。
 
-[初始选参方案](https://github.com/risogorrindo634-commits/panel-lab/blob/cd12bdfc2ca3cf931eb4b86916941d8c63e221cc/rsi/first_round.py#L47-L68)在 Yambda 5B 上用 4 个特征族、2 种叶子数和 3 个种子训练 LightGBM。每个模型训练 300 轮，不早停。根据第 19 周留出 AUC 的三种子均值选出 `qualified_statistics_63`。原问题的两种强树口径选中了同一配方，复用一次结果，不能当作两组独立证据。这份树参照来自选参运行，未与后续每个单网同批复训。
+[初始选参方案](https://github.com/risogorrindo634-commits/panel-lab/blob/cd12bdfc2ca3cf931eb4b86916941d8c63e221cc/rsi/first_round.py#L47-L68)在 Yambda 5B 上用 4 个特征族、2 种叶子数和 3 个种子训练 LightGBM。每个模型训练 300 轮，不早停。根据第 19 周留出 AUC 的三种子均值选出 `qualified_statistics_63`。原问题的两种强树口径选中了同一配方，复用一次结果，不能当作两组独立证据。这份树参照来自选参运行，未与后续每个神经网络模型同批复训。
 
 - 总览分开列出各轮预先指定的主候选、计入消融后的不同配置，以及三个配对种子均高于强树的配置。只统计核对过强树摘要的轮次。E、J 单列。按首次出现的名称与轮次计数，同名同种子的指标、参数量或步数不一致时暂停汇总。均值为正与三次都为正是两个条件，都不能代替正式挑战。
 - 公开的 [tree-reference.json](tree-reference.json) 只含 3 个标量、种子、原运行和对齐所需的摘要。第 19 周五窗对照只在已复核的对应轮次展示。核对项包括原选参提名、24 项回执绑定、五个训练视图、监督与留出人群、训练和验证行数、配对种子及评测器指标实现。有效范围是 1,587,995 条监督训练记录和 110,258 名留出用户。输入或数据版本变化时须按 04 §3 另建对照。
@@ -172,7 +174,7 @@ Yambda 跨期进度在独立的核对端从已知研究计划提取，不把别�
 
 研究评测页的“独立窗口实验”列出每批结算、历史对照采纳和决策链接。三窗复验采用的两组对照在本批结果产生前登记。没有采纳记录的批次保留“未登记”。在途批次不显示新成绩。窗口实验不混入五窗的风险、方向占比或复现统计。
 
-[个人历史波动](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions/window-study/y9r)沿用连续九窗的监督范围，主候选换成了 R。[第 19 轮实测](../pwm/yambda-19.md)列出 24 项训练的配对结果和停止该变体的依据。与 VD 的原九窗分开显示，按[预登记规则](../pwm/rhythm.md)分别核对总量、偏差、缩放、参照点和两个主力单网。相同准备记录只能证明使用了同一组窗口。不同版本或方案不能自动共用指标、树或复验结论。
+[个人历史波动](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions/window-study/y9r)沿用连续九窗的监督范围，主候选换成了 R。[第 19 轮实测](../pwm/yambda-19.md)列出 24 项训练的配对结果和停止该变体的依据。与 VD 的原九窗分开显示，按[预登记规则](../pwm/rhythm.md)分别核对总量、偏差、缩放、参照点和两个主力神经网络模型。相同准备记录只能证明使用了同一组窗口。不同版本或方案不能自动共用指标、树或复验结论。
 
 新机制的臂顺序、名称与比较列在 `window-studies.json` 的 `designs` 中单独冻结，并用提案反例测试对账。登记时保存真实提案、任务图与实际采纳配对，整批回传前 `audit` 为空。只给完整核对后的回传绑定摘要。没有改动原五窗的历史长度，也不从单项成绩倒推主候选。公开页可追溯本次复用的总量假设，原样复验配对数为零。
 
