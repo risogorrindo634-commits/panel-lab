@@ -8,6 +8,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools.env_policy import recipe_relative
+
 torch = pytest.importorskip("torch")
 pytest.importorskip("pyarrow")
 pytest.importorskip("safetensors")
@@ -258,7 +260,7 @@ def test_factorial_recipes():
     recipes = Path(__file__).resolve().parents[1] / "recipes"
     settings = set()
     for arm in "SGLHJEMTK":
-        recipe = load_recipe(recipes / ("hinge_J.json" if arm == "S" else f"joint_{arm}.json"),
+        recipe = load_recipe(recipes / recipe_relative("hinge_J.json" if arm == "S" else f"joint_{arm}.json"),
                              tasks=("drop_50",))
         assert recipe.train.epochs == (2 if arm == "K" else 10)
         if arm != "K":
@@ -287,7 +289,7 @@ def test_comparison_guard_rejects_misalignment_and_crossing():
         assert right["pred_users"] == forecast["n_users"] == meta.tasks[task].eval_users.n
 
     meta = replace(_panel(16).meta(), dataset="yambda_500m", anchor="A03")
-    recipe = load_recipe(Path(__file__).resolve().parents[1] / "recipes" / "joint_L.json",
+    recipe = load_recipe(Path(__file__).resolve().parents[1] / "recipes" / "supervised/joint/joint_L.json",
                          tasks=("drop_50",))
     panel = "yambda_500m/A02"
     users = meta.tasks["drop_50"].eval_users

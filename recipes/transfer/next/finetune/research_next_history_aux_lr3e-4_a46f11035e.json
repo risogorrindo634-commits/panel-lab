@@ -1,0 +1,160 @@
+{
+  "schema": "panel-research-v2",
+  "source": "0fe1d84a2c2aed2cd18850fa815d7285963608c82b58f431c90b57b339ff503f",
+  "study": {
+    "schema": "panel-research-v2",
+    "level": "L3",
+    "question": {
+      "hypothesis": "微调保留历史分布辅助梯度有助于减少遗忘",
+      "direction": "increase",
+      "counterexample": "任一任务任一种子 AUC 未提高或任一任务平均 AP 下降即不支持普遍收益。随机初始化有相同趋势时不归因于预训练。",
+      "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
+    },
+    "data": {
+      "dataset": "yambda_5b",
+      "tasks": [
+        "drop_50",
+        "drop_75",
+        "drop_days_50"
+      ],
+      "unit": "week",
+      "granularity": "period",
+      "anchors": [
+        11
+      ],
+      "history": 12,
+      "span": 4,
+      "available_at": [
+        15
+      ],
+      "split": "train"
+    },
+    "seeds": [
+      101,
+      113,
+      127
+    ],
+    "resources": {
+      "seconds": 7200,
+      "trials": 36,
+      "card_hours": 145,
+      "cards": 16
+    },
+    "stages": {
+      "pretrain": [],
+      "finetune": [
+        "pretrain"
+      ],
+      "inference": [
+        "finetune"
+      ]
+    },
+    "recipe": {
+      "algorithm": {
+        "name": "next",
+        "version": 1
+      },
+      "model": {
+        "tokenizer": "piecewise",
+        "backbone": "block",
+        "column_chunks": 2,
+        "mode": "matched"
+      },
+      "pretrain": {
+        "epochs": 5,
+        "batch_size": 32,
+        "lr": 0.0003,
+        "weight_decay": 0.0001,
+        "dropout": 0.1,
+        "optimizer": "adamw",
+        "scheduler": "constant",
+        "enabled": true,
+        "objective": "distribution",
+        "mask_ratio": 0.15
+      },
+      "finetune": {
+        "epochs": 10,
+        "batch_size": 32,
+        "lr": 0.0003,
+        "weight_decay": 0.0001,
+        "dropout": 0.1,
+        "optimizer": "adamw",
+        "scheduler": "constant",
+        "initialization": "pretrained",
+        "objective": "bce",
+        "freeze_epochs": 1,
+        "body_lr_scale": 1.0,
+        "history_aux": 0.1,
+        "val_fraction": 0.25
+      },
+      "inference": {
+        "predictor": "default"
+      }
+    },
+    "baseline": "random",
+    "factor": "finetune.history_aux",
+    "ablation": {
+      "finetune": {
+        "history_aux": 0.0
+      }
+    },
+    "search": {
+      "finetune.history_aux": [
+        0.1,
+        0.0
+      ]
+    },
+    "feedback": {
+      "metric": "val_auc",
+      "follow_up": "比较各任务相对匹配随机组的方向，分窗独立复核",
+      "reject": "保留反例并转向其他因素",
+      "rule": {
+        "schema": "paired-v1",
+        "tasks": [
+          "drop_50",
+          "drop_75",
+          "drop_days_50"
+        ],
+        "aggregation": "all_seeds",
+        "noninferior": "val_ap",
+        "success": "explore",
+        "failure": "pivot",
+        "target": null
+      }
+    },
+    "matching": {
+      "axis": "updates",
+      "tolerance": 0.0
+    },
+    "variants": [],
+    "registration": {
+      "plan": {
+        "level": "L3",
+        "scope": "full",
+        "dataset": [
+          "yambda_5b"
+        ],
+        "tasks": [
+          "drop_50",
+          "drop_75",
+          "drop_days_50"
+        ],
+        "anchors": [
+          11
+        ],
+        "seeds": [
+          101,
+          113,
+          127
+        ],
+        "epochs": 10,
+        "seconds": 7200,
+        "trials": 36,
+        "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
+      },
+      "sha256": "05d3754d6597473068bf3f950ae767d60192243d70b5c6b9842e0e496e422f68",
+      "design": "fd41a40e7e08ffd25f5c787658dcaa4e05195168c1c9623027957281c4441002"
+    }
+  },
+  "study_sha256": "a46f11035ee3315bc132be40eda08686c66532e4d1b5035c9dbb1513efbd1109"
+}

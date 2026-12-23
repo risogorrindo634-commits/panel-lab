@@ -9,8 +9,8 @@ from test_research_station import DURATION
 
 
 def studies():
-    left = schema.read(ROOT / "recipes/research_next_backbone_lr1e-4_d88d4ff1bc.json")["study"]
-    right = schema.read(ROOT / "recipes/research_next_finetune_lr3e-4_21e6ea859b.json")["study"]
+    left = schema.read(ROOT / "recipes/transfer/next/backbone/research_next_backbone_lr1e-4_d88d4ff1bc.json")["study"]
+    right = schema.read(ROOT / "recipes/transfer/next/finetune/research_next_finetune_lr3e-4_21e6ea859b.json")["study"]
     return left, right
 
 

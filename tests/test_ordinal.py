@@ -147,7 +147,7 @@ def test_incomplete():
     ],
 )
 def test_guard(key, value, tmp_path):
-    p = Path(__file__).parents[1] / "recipes/joint_TH.json"
+    p = Path(__file__).parents[1] / "recipes/supervised/joint/joint_TH.json"
     cfg = json.loads(p.read_text())
     cfg["model"][key] = value
     out = tmp_path / "invalid.json"

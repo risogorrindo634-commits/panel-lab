@@ -31,7 +31,7 @@ from panel_io.repertoire import INTERVAL_WIDTH, TRAIN_ENDS
 from panel_io.taste import DIM, FIELDS, WIDTH
 from panel_io.views import verify_view
 
-RECIPES = Path(__file__).parents[1] / "recipes"
+RECIPES = Path(__file__).parents[1] / "recipes/supervised/joint"
 
 
 def read(path):

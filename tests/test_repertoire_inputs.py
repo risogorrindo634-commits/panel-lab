@@ -12,6 +12,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools.env_policy import recipe_relative
+
 pytest.importorskip("pyarrow")
 pytest.importorskip("torch")
 pytest.importorskip("safetensors")
@@ -102,7 +104,7 @@ assert "torch" not in sys.modules
     subprocess.run([sys.executable, "-c", script, str(root / "train"), str(tree), str(augmented)], check=True)
     assert {p.name for p in tree.iterdir()} == {trees.TREE_FILE, "train_report.json"}
     recipe = tmp_path / "recipe.json"
-    cfg = read(Path(__file__).parents[1] / "recipes" / f"joint_{arm}.json")
+    cfg = read(Path(__file__).parents[1] / "recipes" / recipe_relative(f"joint_{arm}.json"))
     cfg["train"].update(epochs=1, batch_size=64)
     recipe.write_text(json.dumps(cfg))
     args = [tok for a in TRAIN_ENDS for tok in ("--panel", str(root / "train" / a))]

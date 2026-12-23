@@ -466,8 +466,8 @@ def test_brief_keeps_execution_closed(lab):
 
 def test_receipt_index_is_not_a_decision(lab):
     """三份回传同时到达，只有逐题引用的证据能离开待办。"""
-    for n,doc in enumerate((current(),read(ROOT/"recipes/research_next_tokenizer_lr3e-4.json")["study"],
-                            read(ROOT/"recipes/research_next_objective_lr3e-4.json")["study"])):
+    for n,doc in enumerate((current(),read(ROOT/"recipes/transfer/next/tokenizer/research_next_tokenizer_lr3e-4.json")["study"],
+                            read(ROOT/"recipes/transfer/next/objective/research_next_objective_lr3e-4.json")["study"])):
         event = observation(doc,raw_event=True)
         if n != 1:
             event["packet"]["provenance"]["source"]="b"*64
@@ -488,7 +488,7 @@ def test_indexed_old_offer_is_not_analyzed(lab):
         value = {"candidate":.75,"ablation":.65,"random":.62,"untrained":.59}[row["arm"].split("-")[0]]
         row.update(val_auc=value,val_ap=value)
     save(lab.archive/"one"/"round-1.json",observation(current(),configure=fill,raw_event=True))
-    other = read(ROOT/"recipes/research_next_tokenizer_lr3e-4.json")["study"]
+    other = read(ROOT/"recipes/transfer/next/tokenizer/research_next_tokenizer_lr3e-4.json")["study"]
     event = observation(other,configure=fill,raw_event=True)
     event["packet"]["provenance"]["source"] = "b"*64
     refresh(event)
