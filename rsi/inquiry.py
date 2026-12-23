@@ -45,10 +45,34 @@ def working(study, history):
     return [max(group, key=lambda c: (c["score"], -c["hours"], c["source"])) for group in candidates.values()]
 
 
+def repeat_basis(record):
+    """04 §4。登记摘要仍绑定原文。复验只比较实际实验、主判据、资源和停止条件。"""
+    doc = record["study"]
+    proof = record["provenance"]
+    if not proof or not record["tier"]["consider_next"]:
+        return None
+    # 交付版本另核。不同版本只用于阻止重复消耗，不能共同估计收益。
+    controls = {k:v for k,v in doc.items() if k not in ("registration","seeds","question","feedback","search")}
+    population = sorted((x["arm"], x["training"], x["population"], x["validation"]) for x in record["scale"])
+    return digest([controls, doc["question"]["stop"], doc["feedback"]["metric"], decisions.rule(doc),
+                   [proof[k] for k in ("inputs","evidence","env")], population])
+
+
+def independent(basis, seeds, peer_basis, peer_seeds):
+    """04 §4。手工复核和自动复验都要求等量、完整且不重叠的种子组。"""
+    return bool(basis and basis == peer_basis and len(seeds) == len(peer_seeds)
+                and set(seeds).isdisjoint(peer_seeds))
+
+
 def agenda(history):
     """每条线索均保留证据及反例。整体失败也可提出只保留局部组件的对照。"""
     cases = []
     for record in history:
+        comparison_basis = repeat_basis(record)
+        study = record["study"]
+        # 兼容原复核事件的来源和同机制检查，能否计入还须核对实际预算与人群。
+        basis = digest([record["provenance"], study["data"], study["recipe"], study["ablation"],
+                        study.get("variants"), study["feedback"]["metric"], decisions.rule(study)])
         for f in record["findings"]:
             signs = (f["val_auc"]["direction"], f["val_ap"]["direction"])
             if not f["attributable"]:
@@ -66,15 +90,10 @@ def agenda(history):
                 comparison=f["comparison"],
                 result=reason,
             )
-            study = record["study"]
-            basis = digest(
-                [record["provenance"], study["data"], study["recipe"], study["ablation"], study.get("variants"),
-                 study["feedback"]["metric"], decisions.rule(study)]
-            )
             halted = {"halted": True} if record.get("halted") else {}
             cases.append(
                 dict(case, **halted, key=digest(case), next_test=test, state="open", basis=basis,
-                     seeds=study["seeds"])
+                     seeds=study["seeds"], repeat_basis=comparison_basis)
             )
     return cases
 
@@ -87,6 +106,7 @@ def journal(cases, events):
     halted = {c["evidence"] for c in cases if c.get("halted")}
     excluded = set(halted)
     trace = []
+    reviews = {}
     for event in events:
         fields(event, "case previous action evidence explanation")
         require(
@@ -108,32 +128,32 @@ def journal(cases, events):
         if action == "defect":
             excluded.add(item["evidence"])
         if action == "reviewed":
-            require(
-                any(
-                    r["evidence"] != item["evidence"]
-                    and r["evidence"] not in excluded - halted
-                    and r["evidence"] == event["evidence"]
-                    and r["task"] == item["task"]
-                    and r["factor"] == item["factor"]
-                    and r["comparison"] == item["comparison"]
-                    and r["result"] != "insufficient"
-                    and r["basis"] == item["basis"]
-                    and set(r["seeds"]) - set(item["seeds"])
-                    for r in cases
-                ),
-                "04 §4：没有同机制的独立复验",
-            )
+            # 保留旧事件的引用约束，重放时重新核验计入资格。失效记录不删除、不恢复原证据。
+            peer = next((r for r in cases if r["evidence"] == event["evidence"]
+                         and r["evidence"] != item["evidence"] and r["evidence"] not in excluded - halted
+                         and r["task"] == item["task"] and r["factor"] == item["factor"]
+                         and r["comparison"] == item["comparison"] and r["result"] != "insufficient"
+                         and r["basis"] == item["basis"] and set(r["seeds"]) - set(item["seeds"])), None)
+            require(peer is not None, "04 §4：没有同机制的独立复验")
+            if (peer["evidence"] in excluded or not independent(
+                    item["repeat_basis"], item["seeds"], peer["repeat_basis"], peer["seeds"])):
+                action = "retest"
+            else:
+                reviews[item["key"]] = peer["evidence"]
         else:
             require(event["evidence"] == item["evidence"], "04 §4：处置与来源不符")
-        # 拿中止批次做的复验不算数，线索退回待复验。记录链不改写。
-        void = action == "reviewed" and event["evidence"] in halted
-        item.update(state="retest" if void else action, explanation=event["explanation"])
+        item.update(state=action, explanation=event["explanation"])
+        if action == "defect":
+            # 缺陷可在复核之后发现。立即撤回依赖该原件的复核，允许后续追加真正独立的复验。
+            for key, evidence in reviews.items():
+                if evidence in excluded and index[key]["state"] == "reviewed":
+                    index[key]["state"] = "retest"
         trace.append(dict(event=event, sha256=digest(event)))
     return dict(cases=list(index.values()), trace=trace, excluded=sorted(excluded), registrable=False)
 
 
-def discover(code, study, tried, *, diagnostic=False):
-    """只从受检版本取未登记轴。按字段声明邻域提议，由真实解析器验证组件兼容性。"""
+def capability(code, study):
+    """只从受检实现读取当前算法的声明和轴顺序。"""
     source = guard.code_digest(code)
     catalog = decode(guard._capture(guard.argv("tools.algorithms"), code))
     base = study["recipe"]
@@ -142,26 +162,35 @@ def discover(code, study, tried, *, diagnostic=False):
         for e in catalog["algorithms"]
         if (e["name"], e["version"]) == (base["algorithm"]["name"], base["algorithm"]["version"])
     ]
+    require(source == guard.code_digest(code), "00 §5：查询能力期间代码漂移")
+    return entry
+
+
+def discover(code, study, tried, *, diagnostic=False):
+    """04 §4。新轴与已有轴的未试离散取值都可进入邻域。"""
+    source = guard.code_digest(code)
+    entry = capability(code, study)
+    base = study["recipe"]
     axes = entry["constraints"]["search_axes"]
     if diagnostic:
         axes = sorted(axes, key=lambda k: not k.startswith("pretrain."))
     for axis in axes:
-        # 04 §4。已有目标轴也可能新增机制。诊断时只试未登记的邻值，原假设仍受转向约束。
-        revisit = diagnostic and axis == "pretrain.objective"
-        if (axis in study["search"] and not revisit) or axis in tried:
-            continue
         section, field = axis.split(".")
         info = entry["parameters"][section][field]
         old = base[section][field]
         options = list(info["choices"])
-        if diagnostic and axis == "pretrain.objective" and "change" in options:
+        # 04 §4。迁移诊断优先补足主干声明的变化目标，其余离散机制仍可进入邻域。
+        if diagnostic and axis == "pretrain.objective":
             options.sort(key=lambda value: (value != "change", value != "window"))
+        values = list(study["search"].get(axis, [old]))
+        if not options and (axis in tried or len(values)>1):
+            continue
         if not options and info["type"] in ("int", "float"):
             options = [old / 2, old * 2, old + 1]
             if info["type"] == "int":
                 options = list(map(int, options))
         for value in options:
-            if old == value or value in study["search"].get(axis, ()):
+            if value in values or len(values) >= 32:
                 continue
             candidate = overlay.merge(base, {section: {field: value}})
             try:
@@ -172,8 +201,11 @@ def discover(code, study, tried, *, diagnostic=False):
                 if error.code != "SCHEMA_INVALID":
                     raise
                 continue
-            yield axis, [old, value]
-            break
+            values.append(value)
+            if not info["choices"]:
+                break
+        if len(values) > len(study["search"].get(axis, [old])):
+            yield axis, values
     require(source == guard.code_digest(code), "00 §5：能力探索期间代码漂移")
 
 
@@ -206,12 +238,13 @@ def extend(code, study, tried, limit=2, history=(), *, diagnostic=False):
         if prod(map(len, enlarged.values())) <= 4096:
             axes = enlarged
     for key, values in discover(code, study, tried, diagnostic=diagnostic):
-        if len(axes) - len(study["search"]) >= limit:
-            break
-        prior = axes.get(key, [])
-        expanded = values + [v for v in prior if v not in values]
-        if len(expanded) <= 32 and prod(map(len, dict(axes, **{key: expanded}).values())) <= 4096:
-            axes[key] = expanded
+        if key not in axes and len(axes) - len(study["search"]) >= limit:
+            continue
+        options = list(axes.get(key, []))
+        capacity = 4096 // prod(len(v) for k,v in axes.items() if k != key)
+        options.extend(v for v in values if v not in options)
+        if capacity >= 2:
+            axes[key] = options[:min(capacity,32)]
     draft = dict(study, search=axes)
     if study["schema"] == research.V2:
         draft = research.register(draft, study["variants"])
@@ -245,54 +278,124 @@ def precedents(parent, history):
                        for t,c in checks.items())
         rows.append(dict(evidence=record["evidence"], source=proof["source"], factor=factor,
                          value=old["recipe"][section][field], keep=accepted if accepted or negative else None,
-                         voting=False))
+                         recipe=digest(old["recipe"]), control=old["ablation"][section][field],
+                         matching=old.get("matching"), voting=False))
+    return rows
+
+
+def independent_repeats(record, history):
+    """04 §4。除种子外冻结条件一致，实际人群一致。异版仅用于避免重复消耗，不能合票。"""
+    basis = repeat_basis(record)
+    if not basis or record.get("halted"):
+        return
+    for other in history:
+        if (other["evidence"] != record["evidence"] and not other.get("halted")
+                and independent(basis, record["study"]["seeds"], repeat_basis(other), other["study"]["seeds"])):
+            yield other
+
+
+def initialization_review(record, history):
+    """04 §4。按任务复核独立种子组的随机对照。只影响后续选题，不覆盖原题处置。"""
+    if not record or record["study"]["schema"] != research.V2:
+        return []
+    # 只按种子与回执编号确定顺序，不用指标挑选。候选组之间也不能共享种子。
+    groups = [record]
+    used = set(record["study"]["seeds"])
+    overlaps = []
+    for peer in sorted(independent_repeats(record, history),
+                       key=lambda r: (sorted(r["study"]["seeds"]), r["evidence"])):
+        if peer["provenance"] != record["provenance"]:
+            continue
+        if not used.isdisjoint(peer["study"]["seeds"]):
+            overlaps.append(peer["evidence"])
+            continue
+        groups.append(peer)
+        used.update(peer["study"]["seeds"])
+    rows = []
+    for task in record["primary"]["rule"]["tasks"]:
+        evidence = []
+        for r in groups:
+            for f in r["findings"]:
+                if (f["task"] == task and f["factor"] == "initialization" and f["attributable"]
+                        and f["comparison"][0] == "candidate-"+task):
+                    evidence.append(dict(evidence=r["evidence"], seeds=r["study"]["seeds"],
+                                         auc=f["val_auc"]["direction"], ap=f["val_ap"]["direction"]))
+        if len(evidence) != len(groups) or len(groups) < 2:
+            continue
+        signs = {v[k] for v in evidence for k in ("auc", "ap")}
+        outcome = "retain" if signs == {"positive"} else "counterexample" if signs == {"negative"} else "disputed"
+        rows.append(dict(task=task, result=outcome, comparisons=evidence, excluded_overlap=overlaps, registrable=False))
     return rows
 
 
 def diagnosis(record):
     """04 §4。主比较与初始化分开。只用同一配对内的变化，不把原始目标损失混排。"""
-    if not record or record["primary"]["action"] not in ("explore", "pivot"):
+    if not record or record["primary"]["action"] not in ("explore","pivot"):
         return None
     tasks = record["primary"]["rule"]["tasks"]
     metric = record["primary"]["metric"]
     rows = [f for f in record["findings"] if f["task"] in tasks and f["attributable"]]
     init = [f for f in rows if f["factor"] == "initialization" and f["comparison"][0].startswith("candidate-")]
     main = [f for f in rows if f["factor"] == record["study"]["factor"]]
+    transfer = None
     if record["primary"]["action"] == "pivot":
-        # 04 §4。微调学习率的反例不能代替预训练表征的证据。两档各自匹配随机初始化，
-        # 所有任务均值都落后才提出诊断；不把同源任务当成独立显著性证据。
         if record["missing"] or record["unmatched"]:
             return None
+        # 两个学习率都落后各自的随机组，才把负迁移归为跨学习率线索。
+        if record["study"]["factor"] == "finetune.lr":
+            control = [f for f in rows if f["factor"] == "control_initialization"]
+            if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (init, control)):
+                return None
+            if all(f[metric]["mean"] < 0 for f in init + control):
+                transfer = dict(reason="matched_transfer_gap", preferred_objective="change",
+                                initialization_loss=list(tasks),
+                                question="两档学习率均有匹配初始化差距，固定微调条件检验行为变化目标")
         if record["study"]["factor"] == "model.backbone" and metric == "val_auc":
-            # 同一任务在结构对照中逐种子变好，但对随机组的 AP 下降，不能归因为稳定迁移。
             if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (main, init)):
                 return None
             stable = {f["task"] for f in main if f[metric]["direction"] == "positive"}
             gap = [f["task"] for f in init if f["task"] in stable and f["val_ap"]["mean"] < 0]
             if gap:
-                return dict(evidence=record["evidence"], reason="transfer_ap_gap",
-                            initialization_loss=[f["task"] for f in init if f[metric]["mean"] < 0],
-                            probe_conflict=[], negative_interaction=[], ap_gap=gap,
-                            question="结构改善排序但迁移精度下降，检验多期变化幅度监督")
-        if record["study"]["factor"] != "finetune.lr":
-            return None
-        for factor in ("initialization", "control_initialization"):
-            paired = [f for f in rows if f["factor"] == factor]
-            if (sorted(f["task"] for f in paired) != sorted(tasks)
-                    or not all(f[metric]["mean"] < 0 for f in paired)):
-                return None
-        return dict(evidence=record["evidence"], reason="matched_transfer_gap", initialization_loss=list(tasks),
-                    probe_conflict=[], negative_interaction=[],
-                    question="两档学习率均有匹配初始化差距，固定微调条件检验行为变化目标")
-    weak = [f["task"] for f in init if f[metric]["direction"] == "negative"]
+                transfer = dict(reason="transfer_ap_gap", preferred_objective="window", ap_gap=gap,
+                                initialization_loss=[f["task"] for f in init if f[metric]["mean"] < 0],
+                                question="结构改善排序但迁移精度下降，检验多期变化幅度监督")
+    weak = [f["task"] for f in init if f[metric].get("direction") == "negative"]
     # 留出诊断只比较观测坐标一致的逐种子误差差值；空探针不作反证。
-    conflict = [f["task"] for f in main if len(f["behavior_pairs"]) == len(record["study"]["seeds"])
-                and all(p["one_step_error_reduction"] < 0 for p in f["behavior_pairs"])]
+    # 同一信号必须覆盖整组种子。只在配对内判断方向，禁止混加不同尺度的原始损失。
+    conflict, details = [], []
+    for f in main:
+        pairs = f.get("behavior_pairs", [])
+        if not pairs or len(pairs) != len(record["study"]["seeds"]):
+            continue
+        errors = [p.get("error_reduction") or {"V1": p["one_step_error_reduction"]} for p in pairs]
+        for signal in sorted(set.intersection(*(set(row) for row in errors))):
+            direction = f[metric]["direction"]
+            if direction == "positive" and all(row[signal] < 0 for row in errors):
+                if f["task"] not in conflict:
+                    conflict.append(f["task"])
+                issue = "probe_loss"
+            elif direction == "negative" and all(row[signal] > 0 for row in errors):
+                # 探针改善没有迁移时先回退失败因素，不把它当成更换预训练目标的理由。
+                issue = "no_transfer"
+            else:
+                continue
+            details.append(dict(task=f["task"], signal=signal, issue=issue))
     interaction = [r["task"] for r in record.get("interactions",[]) if r["task"] in tasks
                    and r[metric]["interaction"]["direction"] == "negative"]
-    if not (weak or conflict or interaction):
+    if not (weak or details or interaction or transfer):
         return None
-    reason = "initialization_loss" if weak else "probe_conflict" if conflict else "negative_interaction"
-    return dict(evidence=record["evidence"], reason=reason, initialization_loss=weak,
-                probe_conflict=conflict, negative_interaction=interaction,
-                question="固定下游配方，改变预训练目标，复核相对随机初始化的差值及留出行为误差")
+    reason = "initialization_loss" if weak else "probe_conflict" if details else "negative_interaction"
+    # 转向时先恢复主消融。若随机臂逐种子仍强于恢复点，单换失败因素解释不了差距。
+    baseline = {f["task"]:f[metric]["deltas"] for f in main if "deltas" in f[metric]}
+    stronger = [f["task"] for f in init if f["task"] in weak and f["task"] in baseline
+                and all(a < b for a,b in zip(f[metric]["deltas"],baseline[f["task"]],strict=True))]
+    priority = record["primary"]["action"] == "explore" or bool(stronger or conflict or transfer)
+    result = dict(evidence=record["evidence"], reason=reason, initialization_loss=weak,
+                prioritize_objective=priority, random_beats_ablation=stronger,
+                probe_conflict=sorted({d["task"] for d in details}), probe_details=details, negative_interaction=interaction,
+                question=("固定下游配方，改变预训练目标，复核相对随机初始化的差值及留出行为误差"
+                          if priority else "回退失败因素，固定已有目标，复核随机对照与新机制的交互"))
+    # 主干的专项诊断保留各信号配对和四臂交互，仍通过同一条选题链复核。
+    if transfer:
+        result.update(transfer)
+    return result

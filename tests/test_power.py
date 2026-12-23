@@ -59,7 +59,7 @@ def _imports_power(source: str) -> bool:
             names = [module] + [f"{module}.{a.name}" for a in node.names]
         else:
             continue
-        if any(n == "rsi.power" or n.startswith("rsi.power.") for n in names):
+        if any(n.split(".")[:2] in (["rsi", "power"], ["tools", "power"]) for n in names):
             return True
     return False
 
@@ -72,7 +72,7 @@ def test_judgement_never_reads_mde():
     assert not [str(p) for p in files if _imports_power(p.read_text(encoding="utf-8"))]
 
 
-@pytest.mark.parametrize("line", ["import rsi.power", "from rsi import power", "from rsi.power import detectable",
+@pytest.mark.parametrize("line", ["from tools import power", "import rsi.power", "from rsi import power", "from rsi.power import detectable",
                                   "from . import power", "from .power import admit",
                                   "def f():\n    from rsi import levels, power"])
 def test_scan_catches_an_inserted_import(line):
@@ -405,7 +405,7 @@ def test_below_mde_states_the_detection_probability_only():
 
 def test_power_never_imports_the_goal_tiers():
     """修复三：证据等级归 evaluator/ 和 rsi/levels.py，MDE 模块不碰阶段性目标的档位。"""
-    source = (ROOT / "rsi" / "power.py").read_text(encoding="utf-8")
+    source = "\n".join((ROOT / pkg / "power.py").read_text(encoding="utf-8") for pkg in ("rsi", "tools"))
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             assert not [a for a in node.names if "goals" in a.name]
@@ -500,4 +500,4 @@ def test_partial_coverage_still_queues(tmp_path, capsys, checkout):
 def test_design_references_match_evaluator():
     from evaluator import verdict
 
-    assert power.MIN_SEEDS == verdict.MIN_SEEDS
+    assert power.MIN_SEEDS == tool.MIN_SEEDS == verdict.MIN_SEEDS == 3

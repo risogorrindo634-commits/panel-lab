@@ -143,8 +143,43 @@ def origin(parent, history):
     return None
 
 
+def conflicts(recipe, precedents):
+    """04 §4。回退和候选排序使用同一套已限定范围的提示，不把平局当失败。"""
+    result = []
+    for hint in precedents:
+        group, name = hint["factor"].split(".")
+        if hint["keep"] is not None and (recipe[group].get(name) == hint["value"]) != hint["keep"]:
+            result.append(hint["evidence"])
+    return result
+
+
+def restore_controls(base, axes, pivots, precedents, matching):
+    """04 §4。若回退点本身已被否定，只沿实测过的单因素消融恢复，不合成未经验证的基点。"""
+    steps = []
+    while True:
+        prior = set(conflicts(base, precedents))
+        options = []
+        for hint in precedents:
+            axis = hint["factor"]
+            if (hint["keep"] is not False or axis not in pivots or axis not in axes
+                    or hint.get("recipe") != digest(base) or hint["matching"] != matching
+                    or hint["control"] not in axes[axis]):
+                continue
+            group, name = axis.split(".")
+            candidate = overlay.merge(base, {group: {name: hint["control"]}})
+            remaining = set(conflicts(candidate, precedents))
+            # 必须严格消除反例，不能用另一条冲突换取表面改善，也避免循环回退。
+            if remaining < prior:
+                options.append((len(remaining), hint["evidence"], candidate, hint))
+        if not options:
+            return base, steps
+        _, evidence, base, hint = min(options, key=lambda entry: entry[:2])
+        steps.append(dict(evidence=evidence, factor=hint["factor"], before=hint["value"],
+                          control=hint["control"], voting=False))
+
+
 def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None, reference=None,
-            rejected=None, priorities=(), parent=None, inherited=None, precedents=(), diagnosis=None):
+            rejected=None, priorities=(), parent=None, inherited=None, precedents=(), diagnosis=None, eligible=None):
     """同范围内的差异用于排序，跨范围只作检索。候选无论如何产生都由目标版本重解码。"""
     policies = STRATEGIES if policies is None else policies
     require(strategy in policies and number(limit, integer=True, minimum=1) <= 128, "04 §4：搜索策略或数量无效")
@@ -156,6 +191,12 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     if inherited:
         require(not any(digest(r["study"]) == digest(parent) for r in history)
                 and digest(inherited["study"]) == digest(parent), "04 §4：跨版续题来源冲突")
+    # 04 §4。已登记轴按规范键序，新轴按能力声明顺序。对象的写入顺序不属于实验设计。
+    additional = set(axes) - set(parent["search"])
+    declared = inquiry.capability(code, doc)["constraints"]["search_axes"] if additional else ()
+    order_axes = sorted(parent["search"].keys() & axes.keys()) + [k for k in declared if k in additional]
+    require(set(order_axes) == set(axes), "04 §4：未登记的搜索轴")
+    axes = {k:axes[k] for k in order_axes}
     action = disposition(parent, [inherited] if inherited else history)
     anchor = origin(parent, [inherited] if inherited else history)
     if inherited and anchor and anchor["basis"] == "working":
@@ -208,6 +249,12 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
             # 反向后的最弱任务是原方向的最强任务，离散度也须随该任务切换。
             strongest = max((r[doc["feedback"]["metric"]] for r in comparisons), key=lambda m:m["mean"])
             variants[axis, b, a].append((-strongest["mean"], strongest["spread"], *sample[2:]))
+    recovery = []
+    if action == "pivot" and anchor and anchor["basis"] == "ablation":
+        base, recovery = restore_controls(base, axes, pivots, precedents, doc.get("matching"))
+        for step in recovery:
+            # 恢复的轴本轮不得继续推进。冻结时保留实际比较过的一对值，其余值留在科研邻域。
+            axes[step["factor"]] = [step["control"], step["before"]]
     seen.add(memory.fingerprint(base))
     require(prod(map(len, axes.values())) <= 4096, "03 §4：搜索笛卡尔积过大，请拆分问题")
     rows = []
@@ -260,13 +307,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                     if axis != factor and raw[section][field] == component["value"]:
                         retained.append(component)
                 # 相同条件下保留有效设定，避免重引反例。旧版实验不能增加本版试验次数。
-                conflicts = []
-                for hint in precedents:
-                    group, name = hint["factor"].split(".")
-                    if hint["keep"] is not None and (raw[group].get(name) == hint["value"]) != hint["keep"]:
-                        conflicts.append(hint["evidence"])
                 rows.append(dict(retained=retained, diagnostic_retests=leads, precedents=list(precedents),
-                                 conflicts=conflicts, diagnosis=diagnosis,
+                                 conflicts=conflicts(raw, precedents), diagnosis=diagnosis, recovery=recovery,
                                  base_evidence=anchor and anchor["source"], basis=anchor["basis"] if anchor else "parent", recipe=raw, changes=list(keys), factor=factor, attempts=n,
                                  routine=prior["priority"] == "lower", prior=prior["evidence_sha256"],
                                  review=review, gain=gain, instability=risk, hours=hours,
@@ -277,11 +319,14 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     if strategy == "adaptive" and action != "advance":
         # 保持同分时的单因素对照。已经明确的诊断优先于一般探索。
         def order(r):
-            diagnostic = diagnosis and r["factor"].startswith("pretrain.") and len(r["changes"]) == 1
-            # 04 §4。有迁移反例时先查新增的单因素目标，再调整轮数。反例过滤仍先于排序。
-            new_target = (diagnostic and r["factor"] == "pretrain.objective"
-                          and r["recipe"]["pretrain"]["objective"] not in parent["search"].get("pretrain.objective", ()))
-            return (not new_target, not diagnostic if diagnosis else False, len(r["conflicts"]),
+            diagnostic = (diagnosis and diagnosis["prioritize_objective"]
+                          and r["factor"] == "pretrain.objective" and len(r["changes"]) == 1)
+            # 04 §4。迁移诊断优先新目标。改变轮数不能代替目标消融。
+            new_target = (diagnostic and r["recipe"]["pretrain"]["objective"]
+                          not in parent["search"].get("pretrain.objective", ()))
+            preferred = (diagnostic and diagnosis.get("preferred_objective")
+                         == r["recipe"]["pretrain"]["objective"])
+            return (not preferred, not new_target, not diagnostic if diagnosis else False, len(r["conflicts"]),
                     any(p["factor"] in r["changes"] for p in precedents), len(r["changes"]))
         ranked.sort(key=order)
     if action == "pivot":
@@ -303,7 +348,14 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         section, field = factor.split(".")
         ablation = {section: {field: base[section][field]}}
         try:
-            search = compatible_axes(code, doc, effective, factor)
+            # 探索空间可比下一张冻结图更宽。未选中的新增取值留在宿主，不改变旧图身份。
+            subset = {}
+            for axis, options in axes.items():
+                group, name = axis.split(".")
+                registered = parent["search"].get(axis, options[:2])
+                subset[axis] = [v for v in options if v in registered or v == effective[group][name]
+                                or v == base[group][name]]
+            search = compatible_axes(code, dict(doc,search=subset), effective, factor)
             a,b = base[section][field], effective[section][field]
             question = dict(doc["question"],
                 hypothesis=f"其余条件匹配时，{factor} 从 {a} 改为 {b} 可改善 {doc['feedback']['metric']}",
@@ -319,6 +371,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
             if rejected is not None:
                 rejected.append(dict(fingerprint=key, reason=str(exc)))
             continue
+        if eligible and not eligible(study):
+            continue
         seen.add(key)
         selected.append(dict(**row, fingerprint=key, diff=delta["changes"], proposal=study,
                              parent_study=digest(parent), action=action, absorbed=absorbed,
@@ -332,10 +386,14 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     return selected
 
 
-def replicate(code, record, history, cases):
+def replicate(code, record, history, cases, *, excluded=()):
     """04 §4。只复核当前可探索题，保留精确配方和判据，仅更换完整种子组。"""
     parent = record["study"]
     if parent["schema"] != research.V2 or record["primary"]["action"] != "explore":
+        return None
+    # 线索可以从缺陷转入复验，原回执仍永久排除。所有消耗过的种子在下方照常去重。
+    excluded = set(excluded) | {c["evidence"] for c in cases if c.get("halted") or c["state"] == "defect"}
+    if record["evidence"] in excluded:
         return None
     relevant = [c for c in cases if c["evidence"] == record["evidence"]
                 and c["state"] in ("open", "retest") and c["result"] != "insufficient"]
@@ -346,20 +404,10 @@ def replicate(code, record, history, cases):
     # 一致落后时直接做目标消融。跨任务有争议时先更换种子复验。
     if not requested and not disputed:
         return None
-    basis = {c["basis"] for c in requested or disputed}
-    # 中止批次不算已经复验过。
-    if any(c["basis"] in basis and c["evidence"] != record["evidence"] and not c.get("halted") for c in cases):
+    clean = [r for r in history if r["evidence"] not in excluded]
+    if any(not requested or r["provenance"] == record["provenance"]
+           for r in inquiry.independent_repeats(record, clean)):
         return None
-    # 旧版不能投票，但同一输入已经补过一组独立种子时，升级不能重启自动复验。
-    if not requested and record["provenance"]:
-        def controls(study):
-            return {k:v for k,v in study.items() if k not in ("registration","seeds")}
-        if any(r["provenance"] and r["tier"]["consider_next"]
-               and all(r["provenance"][k] == record["provenance"][k] for k in ("inputs","evidence","env"))
-               and controls(r["study"]) == controls(parent)
-               and set(r["study"]["seeds"]).isdisjoint(parent["seeds"])
-               and len(r["study"]["seeds"]) == len(parent["seeds"]) for r in history):
-            return None
     used = {seed for r in history for seed in r["study"]["seeds"]}
     seeds = []
     for index in range(len(used)+len(parent["seeds"])):

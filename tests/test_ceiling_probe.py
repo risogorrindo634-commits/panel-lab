@@ -281,7 +281,7 @@ def test_training_path_never_imports_the_probe():
 
 @pytest.mark.parametrize("line", [
     "from rsi import ceiling", "import rsi.ceiling", "from rsi.ceiling import probe",
-    "from tools import ceiling_probe", "importlib.import_module('rsi.ceiling')",
+    "from tools.ceiling_probe import probe", "from tools import ceiling_probe", "importlib.import_module('rsi.ceiling')",
 ])
 def test_scan_catches_a_probe_import_inserted_into_model(line):
     source = (REPO / "model" / "net.py").read_text(encoding="utf-8")
