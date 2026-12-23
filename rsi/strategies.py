@@ -206,10 +206,9 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     if inherited:
         require(not any(digest(r["study"]) == digest(parent) for r in history)
                 and digest(inherited["study"]) == digest(parent), "04 §4：跨版续题来源冲突")
-    # 04 §4。已登记轴按规范键序，新轴按能力声明顺序。对象的写入顺序不属于实验设计。
-    additional = set(axes) - set(parent["search"])
-    declared = inquiry.capability(code, doc)["constraints"]["search_axes"] if additional else ()
-    order_axes = sorted(parent["search"].keys() & axes.keys()) + [k for k in declared if k in additional]
+    # 同分时沿用算法的声明顺序。新机制与已登记因素共用次序，不按字段名称分组。
+    declared = inquiry.capability(code, doc)["constraints"]["search_axes"]
+    order_axes = [k for k in declared if k in axes]
     require(set(order_axes) == set(axes), "04 §4：未登记的搜索轴")
     axes = {k:axes[k] for k in order_axes}
     action = disposition(parent, [inherited] if inherited else history)

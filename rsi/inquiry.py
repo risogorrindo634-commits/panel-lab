@@ -388,20 +388,22 @@ def diagnosis(record):
     if record["primary"]["action"] == "pivot":
         if record["missing"] or record["unmatched"]:
             return None
-        # 只看实际四臂和逐任务配对。三臂研究没有第二组初始化比较。
+        # 主比较和候选初始化即可诊断排序与精度的分歧。两侧负迁移还需要消融的随机组。
+        if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (main, init)):
+            return None
+        stable = {f["task"] for f in main if f[metric]["direction"] == "positive"}
+        gap = [f["task"] for f in init if f["task"] in stable and f["val_ap"]["mean"] < 0]
+        if metric == "val_auc" and gap:
+            transfer = dict(reason="transfer_ap_gap", ap_gap=gap,
+                            initialization_loss=[f["task"] for f in init if f[metric]["mean"] < 0],
+                            question="主比较改善排序但迁移精度下降，两者能否同时复现")
         control = [f for f in rows if f["factor"] == "control_initialization"]
-        if any(f["factor"] == "control_initialization" for f in record["findings"]):
-            if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (main, init, control)):
-                return None
-            if all(f[metric]["mean"] < 0 for f in init + control):
-                transfer = dict(reason="matched_transfer_gap", initialization_loss=list(tasks),
-                                question="两侧均落后于各自的随机初始化，迁移差距能否复现")
-            stable = {f["task"] for f in main if f[metric]["direction"] == "positive"}
-            gap = [f["task"] for f in init if f["task"] in stable and f["val_ap"]["mean"] < 0]
-            if metric == "val_auc" and gap:
-                transfer = dict(reason="transfer_ap_gap", ap_gap=gap,
-                                initialization_loss=[f["task"] for f in init if f[metric]["mean"] < 0],
-                                question="主比较改善排序但迁移精度下降，两者能否同时复现")
+        if sorted(f["task"] for f in control) == sorted(tasks) and all(f[metric]["mean"] < 0 for f in init + control):
+            transfer = dict(transfer or {}, reason="matched_transfer_gap", initialization_loss=list(tasks),
+                            question="两侧均落后于各自的随机初始化，迁移差距能否复现")
+        elif not transfer and any(f["factor"] == "control_initialization" and not f["attributable"]
+                                  and f["task"] in tasks for f in record["findings"]):
+            return None
     weak = [f["task"] for f in init if f[metric].get("direction") == "negative"]
     # 留出诊断只比较观测坐标一致的逐种子误差差值；空探针不作反证。
     # 同一信号必须覆盖整组种子。只在配对内判断方向，禁止混加不同尺度的原始损失。
