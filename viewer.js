@@ -88,6 +88,10 @@ function facts(rows){
 }
 // 07 §5.4。首页的数字全部取自本次核对过的快照。缺哪部分证据就写缺，不沿用旧数字。
 let homeRound=null
+// 实测结果默认收起，读者点开后在本次访问内保持展开。
+let homeOpen=false
+// 04 §4。阶段与长期目标和 rsi/goals.py 一致，tests/test_research_pages.py 核对。
+const HOME_STAGE=0.004, HOME_FINAL=0.200
 const milli=v=>(v<0?'−':'+')+Math.abs(v*1000).toFixed(2)
 const fourth=v=>(v<0?'−':'+')+Math.abs(v).toFixed(4)
 const mean3=xs=>xs.reduce((a,b)=>a+b,0)/xs.length
@@ -180,9 +184,16 @@ function homeCross(){
  const tied=rows.length&&rows.every(r=>r.direction==='持平')
  return '<div><div class="eyebrow">EVALUATION / W23 · W27</div><h2>'+(tied?'跨期判定：两期都与对照持平':'跨期判定')+'</h2>'+
    (body.length?table(['主力单网 E 对','ΔAUC','ΔAP','判定'],body):'<p class="tree-wait">尚无已核验的跨期判定。</p>')+
-   sub('三个种子平均。两种强树选中同一配方时合并为一行。')+a('round','逐期判定与执行记录 →')+'</div>'+
-   '<div><div class="eyebrow">PROTOCOL</div><h2>评测口径</h2><dl class="hm-dl">'+
-   [['数据','Yambda 5B'],['训练','截至第 11、13、15、17、19 周的五个窗口'],['强树','LightGBM，选参后固定配方'],['种子','17、29、43，同种子配对'],['达标','每个判定期和独立锁定期，对两种强树的平均 ΔAUC 都严格大于 0.200']]
+   sub('三个种子平均。两种强树选中同一配方时合并为一行。')+a('round','逐期判定与执行记录 →')+'</div>'
+}
+function homeGoals(){
+ const done=homeRounds().filter(r=>r.arms).length
+ return '<div><div class="eyebrow">GOAL</div><h2>目标与口径</h2><dl class="hm-dl">'+
+   [['当前阶段','<b class="hm-main">ΔAUC ≥ '+HOME_STAGE.toFixed(3)+'</b>，对同输入强树'],
+    ['长期挑战','<b>ΔAUC > '+HOME_FINAL.toFixed(3)+'</b>，每个判定期和独立锁定期对两种强树的平均差都严格超过'],
+    ['数据','Yambda 5B，训练截至第 11、13、15、17、19 周的五个窗口'],
+    ['对照','LightGBM 强树，选参后固定配方；种子 17、29、43 配对'],
+    ['已完成',done?'状态模型 '+done+' 轮，均有强树配对':'尚无配齐强树对照的状态模型轮次']]
      .map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+
    '</dl>'+a('method','口径与证据全文 →')+'</div>'
 }
@@ -237,29 +248,29 @@ function homeStats(){
  const rounds=homeRounds(), shared=homeBaseline(rounds), latest=rounds.filter(r=>roundE(r)).at(-1)
  const e=shared??(latest&&roundE(latest))
  const state=homeBestState()
- return [['+0.200','目标 ΔAUC，对强树'],
-   [best?fourth(best.mean_d_auc):'—',best?'跨期最好一期，第 '+best.week+' 周':'尚无跨期判定'],
+ return [[best?fourth(best.mean_d_auc):'—',best?'跨期最好一期，第 '+best.week+' 周':'尚无跨期判定'],
    [e?fourth(e.gain):'—',shared||!e?'主力单网 E，训练内留出':'第 '+latest.number+' 轮的 E，各轮基线不一致'],
    [state===null?'—':fourth(state),state===null?'状态模型尚未配齐':'各轮状态模型配置中最高']]
-   .map(([n,t],i)=>'<div><dt>'+t+'</dt><dd'+(i===1?' class="hm-main"':'')+'>'+n+'</dd></div>').join('')
+   .map(([n,t],i)=>'<div><dt>'+t+'</dt><dd'+(i===0?' class="hm-main"':'')+'>'+n+'</dd></div>').join('')
 }
-function home(){
- const best=homeBestState()
- const top=best===null?null:fourth(best)
- const problem=(title,body,url,link)=>'<article><h3>'+title+'</h3><p>'+body+'</p>'+a(url,link)+'</article>'
- const line=trainingTreeTally()?treeMean(treeSource.scores):null
- return '<section class="hero"><div class="lede"><div class="eyebrow"><i></i> YAMBDA 5B / 用户行为预测</div>'+
-   '<h1>用户会减少收听吗<span>？</span></h1>'+
-   '<p>从过去的收听行为预测未来四周合格播放次数是否下降过半。我们在检验纯神经网络能否在每个时期都领先强树对照 <b>超过 0.200 AUC</b>。</p></div>'+sound()+'</section>'+
+// 07 §5.4。实测差值默认收起，首屏只给问题、目标和正在做的实验。
+function homeResults(){
+ return '<details class="hm-results" id="home-results"'+(homeOpen?' open':'')+'><summary>查看实测结果</summary>'+
    '<dl class="hm-stats">'+homeStats()+'</dl>'+
    homeExperiments(homeRounds())+
-   '<section class="hm-two">'+homeCross()+'</section>'+
-   '<section class="hm-two hm-rule"><div><div class="eyebrow">PRETRAINING</div><h2>预训练迁移的配对结果</h2>'+homePretraining()+'</div><div id="home-current">'+homeCurrent()+'</div></section>'+
+   '<section class="hm-two">'+homeCross()+
+   '<div><div class="eyebrow">PRETRAINING</div><h2>预训练迁移的配对结果</h2>'+homePretraining()+'</div></section></details>'
+}
+function home(){
+ const problem=(title,body,url,link)=>'<article><h3>'+title+'</h3><p>'+body+'</p>'+a(url,link)+'</article>'
+ return '<section class="hero"><div class="lede"><div class="eyebrow"><i></i> YAMBDA 5B / 用户行为预测</div>'+
+   '<h1>用户会减少收听吗<span>？</span></h1>'+
+   '<p>从过去的收听行为预测未来四周合格播放次数是否下降过半。我们在检验纯神经网络能否在每个时期都稳定领先强树对照。</p></div>'+sound()+'</section>'+
+   '<section class="hm-two hm-rule hm-lead">'+homeGoals()+'<div id="home-current">'+homeCurrent()+'</div></section>'+
+   homeResults()+
    '<section class="hm-open"><h2>还没有答案的问题</h2><div>'+
-   problem(line===null?'只靠历史行为，能领先 0.200 AUC 吗？':'只靠历史行为，AUC 能到 '+num(line+.200,3)+' 吗？',
-     line===null?'任务本身的可预测上限还没有论证。':'训练内强树约为 '+num(line,3)+'，须再领先 0.200。任务本身的可预测上限还没有论证。','routes/predictability','必要条件与反例 →')+
-   problem(homeRounds().some(r=>roundE(r)&&r.arms.find(x=>x.arm===r.primary).gain>=roundE(r).gain)?
-     '状态模型与 E 的差距有多稳定？':'状态模型比 E 差在哪里？',top?'各轮状态模型配置里，事后挑出的最高平均 ΔAUC 为 '+top+'。':'强树配对证据尚未配齐。','pwm/agenda','假设与停止条件 →')+
+   problem('只靠历史行为，能领先 '+HOME_FINAL.toFixed(3)+' AUC 吗？','任务本身的可预测上限还没有论证。','routes/predictability','必要条件与反例 →')+
+   problem('状态模型和主力单网 E 的差别从哪来？','逐轮的假设、反例和停止条件。','pwm/agenda','假设与停止条件 →')+
    problem('共享头下该放几个任务？','单网路线的下一步，按原计划先做这组比较。','process/decisions/round','路由规则 →')+
    '</div></section>'+
    '<div class="links hm-more">'+a('routes','研究路线')+a('process/decisions','决策回放')+a('models','配置索引')+a('home/list','研究全景与早期单网探索')+'</div>'
@@ -5152,6 +5163,10 @@ function interactions(){
    const body=forkComparison(node,menu.value)
    if(body){area.outerHTML=body;$('fork-compare').focus({preventScroll:true})}
  })
+ // toggle 事件不冒泡，须在捕获阶段接收。
+ main.addEventListener('toggle',event=>{
+   if(event.target.id==='home-results')homeOpen=event.target.open
+ },true)
  main.addEventListener('click',event=>{
    const btn=event.target.closest('button')
    if(!btn)return

@@ -1092,6 +1092,15 @@ p.tree-line span,.tree-wait{font:14px/1.65 var(--sans);color:var(--soft)}
 .hm-open article{flex:1 1 260px;min-width:0;border-top:1.5px solid var(--ink);padding-top:14px}
 .hm-open h3{margin:0 0 8px}.hm-open p{color:var(--soft);margin:0 0 8px}
 .hm-more{margin-bottom:24px}
+.hm-lead{margin-top:0}
+.hm-results{margin:8px 0 34px;border-top:1px solid var(--fine);padding-top:24px}
+.hm-results>summary{display:block;width:fit-content;margin:0 auto;padding:11px 30px;border:1.5px solid var(--rust);border-radius:999px;list-style:none}
+.hm-results>summary::-webkit-details-marker{display:none}
+.hm-results>summary::after{content:' ↓'}
+.hm-results[open]>summary{margin-bottom:28px}
+.hm-results[open]>summary::after{content:' ↑'}
+.hm-results .hm-two>div{flex:1 1 440px}
+.hm-results .hm-two table{min-width:0;width:100%}.hm-results .hm-two th{white-space:normal}
 @media(max-width:680px){.hm-ticks button span{display:none}.hm-ticks,.hm-plot{padding-left:36px}.hm-plot svg{height:260px}.hm-stats dd{font-size:28px}}
 @media(max-width:680px){.hm-two table{min-width:0;width:100%;font-size:12.5px}.hm-two th,.hm-two td{padding:8px 4px;white-space:normal}}
 
