@@ -1,8 +1,8 @@
 """04 §4、06 §0。把回传事实、待检验解释和复核处置分开。无训练和定案权限。"""
 
 from collections import defaultdict
-from statistics import fmean
 from math import prod
+from statistics import fmean
 
 from rsi import decisions, guard, native, overlay, research
 from rsi.schema import Blocked, decode, digest, fields, require
@@ -167,6 +167,17 @@ def capability(code, study):
     return entry
 
 
+def available(code, study, candidate, source=None):
+    """03 §5.1。只略过不兼容的候选，版本漂移等错误仍向上传递。"""
+    try:
+        native.resolve(code, study["data"]["tasks"][0], [candidate], source=source, periods=study["data"]["history"])
+    except Blocked as error:
+        if error.code != "SCHEMA_INVALID":
+            raise
+        return False
+    return True
+
+
 def discover(code, study, tried, *, diagnostic=False):
     """04 §4。新轴与已有轴的未试离散取值都可进入邻域。"""
     source = guard.code_digest(code)
@@ -202,13 +213,7 @@ def discover(code, study, tried, *, diagnostic=False):
             if value in values or len(values) >= 32:
                 continue
             candidate = overlay.merge(base, {section: {field: value}})
-            try:
-                native.resolve(
-                    code, study["data"]["tasks"][0], [candidate], source=source, periods=study["data"]["history"]
-                )
-            except Blocked as error:
-                if error.code != "SCHEMA_INVALID":
-                    raise
+            if not available(code, study, candidate, source):
                 continue
             values.append(value)
             if not info["choices"]:
@@ -220,14 +225,17 @@ def discover(code, study, tried, *, diagnostic=False):
 
 def neighborhood(axes, base, registered):
     """03 §4。先为每个因素保留基点和一项对照，原登记值优先，余量再给扩展值。"""
-    require(prod(map(len, registered.values())) <= 4096, "03 §4：搜索笛卡尔积过大，请拆分问题")
+    size = prod(map(len, registered.values()))
+    require(size <= 4096, "03 §4：搜索笛卡尔积过大，请拆分问题")
     result = {}
-    for axis, values in axes.items():
+    for axis in sorted(registered.keys() & axes.keys()) + [k for k in axes if k not in registered]:
+        if axis not in registered:
+            size *= 2
+            if size > 4096:
+                break
         group, name = axis.split(".")
         first = base[group][name]
-        options = [first] + [v for v in values if v != first]
-        if 2 * prod(map(len, result.values())) <= 4096:
-            result[axis] = options[:2]
+        result[axis] = ([first] + [v for v in axes[axis] if v != first])[:2]
     for pool in (registered, axes):
         for axis in result:
             capacity = min(32, 4096 // prod(len(v) for k,v in result.items() if k != axis))
@@ -253,13 +261,8 @@ def extend(code, study, tried, limit=2, history=(), *, diagnostic=False):
         if new in options or len(options) >= 32:
             continue
         candidate = overlay.merge(study["recipe"], {section: {field: new}})
-        try:
-            native.resolve(code, study["data"]["tasks"][0], [candidate], periods=study["data"]["history"])
-        except Blocked as exc:
-            if exc.code != "SCHEMA_INVALID":
-                raise
-            continue
-        axes[axis] = options + [new]
+        if available(code, study, candidate):
+            axes[axis] = options + [new]
     for key, values in discover(code, study, tried, diagnostic=diagnostic):
         if key not in axes and len(axes) - len(study["search"]) >= limit:
             continue

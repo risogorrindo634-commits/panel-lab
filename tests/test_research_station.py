@@ -257,11 +257,13 @@ def test_diagnostic_and_advance():
         row.update(val_auc=score,val_ap=score)
     failed = observation(DURATION,configure=values)
     space = inquiry.extend(ROOT,DURATION,[DURATION["factor"]],history=[failed])
-    for strategy in ("adaptive","mutation"):
-        row, = strategies.propose(ROOT,space,[failed],parent=DURATION,limit=1,strategy=strategy)
-        assert row["factor"] == "finetune.lr" and not row["gain"] and not row["evidence"]
-        assert row["review"] and row["diagnostic_retests"][0]["evidence"] == failed["evidence"]
-        assert row["diagnostic_retests"][0]["task"] == "drop_50"
+    row, = strategies.propose(ROOT,space,[failed],parent=DURATION,limit=1)
+    assert row["factor"] == "finetune.lr" and not row["gain"] and not row["evidence"]
+    assert row["review"] and row["diagnostic_retests"][0]["evidence"] == failed["evidence"]
+    assert row["diagnostic_retests"][0]["task"] == "drop_50"
+    # 诊断仍可供自适应搜索复核，不能让只选组合的策略交出单因素。
+    mutation, = strategies.propose(ROOT,space,[failed],parent=DURATION,limit=1,strategy="mutation")
+    assert len(mutation["changes"]) == 2 and DURATION["factor"] not in mutation["changes"]
     win = observation(DURATION)
     advance, = strategies.propose(ROOT,DURATION,[win],strategy="mutation")
     assert advance["proposal"]["recipe"]["pretrain"]["epochs"] == 7

@@ -80,14 +80,8 @@ def compatible_axes(code, doc, effective, factor):
             if value in valid:
                 continue
             raw = overlay.merge(effective, {section:{field:value}})
-            try:
-                native.resolve(code, doc["data"]["tasks"][0], [raw], source=source,
-                               periods=doc["data"]["history"])
-            except Blocked as error:
-                if error.code != "SCHEMA_INVALID":
-                    raise
-                continue
-            valid.append(value)
+            if inquiry.available(code, doc, raw, source):
+                valid.append(value)
         if len(valid) > 1:
             search[key] = valid
     require(factor in search, "04 §4：组合中已无合法对照")
@@ -377,10 +371,10 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         rows.append(retry)
     ranked = rows if action == "advance" else policies[strategy](rows, Random(seed))
     for row in ranked:
+        if len(selected) == limit:
+            break
         if row is retry:
             selected.append(row)
-            if len(selected) == limit:
-                break
             continue
         try:
             effective, = native.resolve(code, task, [row["recipe"]], periods=doc["data"]["history"])
@@ -433,8 +427,6 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                              study_sha256=plan["frozen"]["study_sha256"],
                              requested_resources=study["resources"], needs_hypothesis=True,
                              execution_authorized=False))
-        if len(selected) == limit:
-            break
     return selected
 
 
@@ -516,8 +508,8 @@ def follow_up(code, current, history, journal, *, eligible=None):
             if not partial or len(partial) == len(doc["data"]["tasks"]):
                 continue
             # 相同对照在另一题已有独立种子时，只消去已核实的那部分自动复验。
-            reviewed = {v["task"] for v in inquiry.initialization_review(r, clean, control=True)
-                        } if factor == "control_initialization" else set()
+            reviews = inquiry.initialization_review(r, clean, control=True) if factor == "control_initialization" else ()
+            reviewed = {v["task"] for v in reviews}
             local.extend(c for c in partial if c["task"] not in reviewed)
         if not (requested or local):
             continue
