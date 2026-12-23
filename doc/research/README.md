@@ -81,6 +81,20 @@ python3 -m tools.research_pages --source doc/research --study "$PUBLIC"/study-*.
 
 `SCRATCH` 是另外准备的空目录。用本地 HTTP 服务预览 `OUTPUT` 时只绑定本机回环地址。远程部署须使用 HTTPS，浏览器通过 Web Crypto 核对摘录后再展示。页面无第三方脚本、远程字体或分析服务。
 
+## 页面该不该重新发布
+
+公开目录不随主干更新：主干改了研究代码不等于页面要变，改了页面源码才要变，而这两种情况在
+线上看起来完全一样。把上一节的 `--check` 指向已发布目录本身就能分辨，参数沿用上一节：
+
+```bash
+python3 -m tools.research_pages --source doc/research --study "$PUBLIC"/study-*.json \
+  --progress "$SCRATCH/progress.json" "$@" --out "$PUBLIC" --check
+```
+
+通过表示线上那一份就是当前源码的产物，无须重新发布；报「静态快照已过期」表示要按上一节重建
+再发布。`--check` 只读，不写 `$PUBLIC`。数据取自 `$PUBLIC/latest.json` 自己，所以这里只回答
+「页面源码变了吗」；新一批结果有没有进公开数据、该不该公开，仍由发布端按 04 §4 核验。
+
 ## 页面行为测试
 
 改页面脚本或样式后，先按上一节构建出 `OUTPUT`，再运行：
