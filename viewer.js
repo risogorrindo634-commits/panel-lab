@@ -91,7 +91,6 @@ let homeRound=null
 // 实测结果默认收起，读者点开后在本次访问内保持展开。
 let homeOpen=false
 // 04 §4。阶段与长期目标和 rsi/goals.py 一致，tests/test_research_pages.py 核对。
-const HOME_STAGE=0.004, HOME_FINAL=0.200
 const milli=v=>(v<0?'−':'+')+Math.abs(v*1000).toFixed(2)
 const fourth=v=>(v<0?'−':'+')+Math.abs(v).toFixed(4)
 const mean3=xs=>xs.reduce((a,b)=>a+b,0)/xs.length
@@ -188,11 +187,9 @@ function homeCross(){
 }
 function homeGoals(){
  const done=homeRounds().filter(r=>r.arms).length
- return '<div><div class="eyebrow">GOAL</div><h2>目标与口径</h2><dl class="hm-dl">'+
-   '<div><dt>科研愿景</dt><dd>探索具有通用行为表征能力和跨任务迁移能力的 Transformer 时序预训练模型，在跨期验证与独立锁定评测中稳定超越强 GBDT 基线。</dd></div>'+
-   [['当前阶段','<b class="hm-main">ΔAUC ≥ '+HOME_STAGE.toFixed(3)+'</b>，对同输入强树'],
-    ['长期挑战','<b>ΔAUC > '+HOME_FINAL.toFixed(3)+'</b>，每个判定期和独立锁定期对两种强树的平均差都严格超过'],
-    ['数据','Yambda 5B，训练截至第 11、13、15、17、19 周的五个窗口'],
+ return '<div><div class="eyebrow">SCOPE</div><h2>数据与口径</h2><dl class="hm-dl">'+
+   '<div><dt>科研愿景</dt><dd>'+safe(missionCatalog.aim)+'</dd></div>'+
+   [['数据','Yambda 5B，训练截至第 11、13、15、17、19 周的五个窗口'],
     ['对照','LightGBM 强树，选参后固定配方；种子 17、29、43 配对'],
     ['已完成',done?'状态模型 '+done+' 轮，均有强树配对':'尚无配齐强树对照的状态模型轮次']]
      .map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+
@@ -227,13 +224,15 @@ function homePretraining(){
 }
 function homeCurrent(){
  const item=sysItem()
- if(!item)return '<div class="eyebrow">NOW</div><h2>当前实验</h2><p class="tree-wait">当前版本未收录执行快照。</p>'+a('process','任务计划 →')
+ if(!item)return '<div class="eyebrow">LATEST</div><h2>最近一批实验</h2><p class="tree-wait">当前版本未收录执行快照。</p>'+a('process','任务计划 →')
  const {spec,run,q}=item, mechanism=windowMechanism(spec)
+ // 只有快照里确有在途且未过期时才叫“当前实验”，历史批次不能读成正在运行。
+ const running=missionCore.batchState(run,q,overdue(run))==='running'
  // 07 §5.4。状态与研究路线页共用 windowOutcome，排队、执行、停发和过期在两处同一口径。
  const [,label,why]=windowOutcome(item)
  const state='<b class="hm-main">'+safe(label)+'</b>'+(run.stop?'，原因待核对':run.verified?'。'+safe(why):'')
  const counts=run.rows.length+' 项中成功 '+q.settled+'，失败 '+q.failed+'，执行中 '+q.started+'，已预留 '+q.reserved+'，'+(run.stop?'未派发 ':'排队 ')+q.queued
- return '<div class="eyebrow">NOW</div><h2>当前实验：'+safe(windowTitle(spec))+'</h2><p>'+safe(windowQuestion(spec))+'</p><dl class="hm-dl">'+
+ return '<div class="eyebrow">'+(running?'NOW':'LATEST')+'</div><h2>'+(running?'当前实验：':'最近一批实验：')+safe(windowTitle(spec))+'</h2><p>'+safe(windowQuestion(spec))+'</p><dl class="hm-dl">'+
    [['对照条件',safe(mechanism?.controls??'见实验设计')],['状态',state],['进度',counts],['快照',routeClock(run)+' 北京时间']]
      .map(([k,v])=>'<div><dt>'+k+'</dt><dd>'+v+'</dd></div>').join('')+
    '</dl>'+a('process/decisions/window-study/'+spec.key,'实验设计 →')
@@ -264,13 +263,12 @@ function homeResults(){
 }
 function home(){
  const problem=(title,body,url,link)=>'<article><h3>'+title+'</h3><p>'+body+'</p>'+a(url,link)+'</article>'
- return '<section class="hero"><div class="lede"><div class="eyebrow"><i></i> YAMBDA 5B / 用户行为预测</div>'+
-   '<h1>用户会减少收听吗<span>？</span></h1>'+
-   '<p>从过去的收听行为预测未来四周合格播放次数是否下降过半。我们在检验端到端神经网络模型能否在每个时期都稳定领先强树对照。</p></div>'+sound()+'</section>'+
+ const state=missionState()
+ return missionHero(state)+missionRoute(state)+missionSummary(state)+
    '<section class="hm-two hm-rule hm-lead">'+homeGoals()+'<div id="home-current">'+homeCurrent()+'</div></section>'+
    homeResults()+
    '<section class="hm-open"><h2>还没有答案的问题</h2><div>'+
-   problem('只靠历史行为，能领先 '+HOME_FINAL.toFixed(3)+' AUC 吗？','任务本身的可预测上限还没有论证。','routes/predictability','必要条件与反例 →')+
+   problem('只靠历史行为，能领先 '+msThreshold(missionCatalog.challenge.threshold)+' AUC 吗？','任务本身的可预测上限还没有论证。','routes/predictability','必要条件与反例 →')+
    problem('状态模型和主力神经网络模型 E 的差别从哪来？','逐轮的假设、反例和停止条件。','pwm/agenda','假设与停止条件 →')+
    problem('共享头下该放几个任务？','神经网络路线的下一步，按原计划先做这组比较。','process/decisions/round','路由规则 →')+
    '</div></section>'+
@@ -1574,7 +1572,7 @@ function healthSummary(){
  const {risk,ledger:l,decisions:o}=d
  const text=top?safe(top.title)+'占 '+healthPct(top.fraction):'方向证据不足'
  const claim=o.covered?'复核到 '+o.findings.length+' 条新结论':'结论待核验'
- return '<a class="rh-short" href="#research-health"><span><b>RSI 科研评测</b> '+safe(d.scope.dataset)+' · '+d.scope.anchors.length+' 窗 · '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
+ return '<a class="rh-short" href="#research-health"><span><b>RSI 科研评测</b> 历史范围 '+safe(d.scope.dataset)+' · '+d.scope.anchors.length+' 窗 · '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
    '</span><span>'+text+' · '+hoursText(l.cardHours)+' · '+claim+'</span><strong>'+riskText(risk)+' ↗</strong></a>'
 }
 function healthPanelTitle(index,title,aside=''){
@@ -1587,7 +1585,7 @@ function healthStatusList(d,series){
    return healthLink(r,'timeline',healthTitle(r))+' · 契约 '+r.scope.contract+' · '+state+' · '+
      r.billed.length+' / '+r.rows.length+' 项结算 · '+hoursText(r.cost)
  }).join('　')
- return msg?'<p class="rh-live">'+msg+'。未核验的成绩不进入趋势和预警。</p>':''
+ return msg?'<p class="rh-live">全部范围的未完成批次（历史记录，不是实时状态）：'+msg+'。未核验的成绩不进入趋势和预警。</p>':''
 }
 
 function healthControls(series,d,span){
@@ -1947,13 +1945,19 @@ function healthPage(key,range){
  healthTrail=trailIndex()
  const map=healthMap()
  const latest=series.at(-1)
+ // 默认范围之后还有较新的范围时说清为什么没默认展示，避免把旧告警读成当前状态。
+ const newer=series.slice(series.findIndex(s=>s[0].scope.id===d.scope.id)+1)
+ const short=newer.filter(s=>s.filter(r=>r.complete).length<healthCatalog.policy.window).length
  const other=latest[0].scope.id!==d.scope.id?
    '<p class="rh-alt">另有 '+a('research-health/'+healthIndex(latest)+'/5',healthScopeLabel(latest[0])+' · '+healthRange(latest))+
-     '，分开统计。默认展示最近达到风险样本量的范围。</p>':''
+     '，分开统计。默认展示最近达到风险样本量的范围'+(short?'；更新的 '+short+' 个范围完整轮次不足 '+healthCatalog.policy.window+'，不判风险':'')+'。</p>':''
  const sub='训练内留出 · '+healthScopeLabel(d)+' · '+healthRange(d.rounds)
  const nav='<div class="rh-nav" role="navigation" aria-label="评测分节">'+healthSections.map(([k,name])=>healthJump(k,name)).join('')+'</div>'
- const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / '+sub,title,'AI 的科研能力和效率怎么样。先看四项速览，再点指标追到算法节点和实验记录。',healthControls(series,d,span))+
-   other+nav+healthBrief(d,map)+
+ const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / 当前状态与历史评测',title,'AI 的科研能力和效率怎么样。先看现在的状态，再看历史范围里的四项速览。')+
+   statusNow()+
+   '<section class="rh-history" aria-label="历史科研健康度"><div class="linehead"><h2>历史科研健康度</h2><span>历史评测范围 · '+sub+'</span></div>'+
+   '<p class="note">下面的读数和预警只针对所选历史范围内已登记的研究轮次，不表示现在设备上出了故障。</p>'+
+   healthControls(series,d,span)+healthScope(d,series,span)+other+'</section>'+nav+healthBrief(d,map)+
    healthBand('health','一　科研健康度','方向是否过度集中，收益和证据是否停滞，有没有无效重复，需要负责人做什么。',
      healthWellness(d,series)+healthStatusList(d,series)+healthOverview(d)+healthSignals(d)+
      '<div class="rh-correction" id="rh-sec-correction">'+healthCorrection(d)+'</div>'+healthDirections(d)+
@@ -2021,11 +2025,11 @@ function healthBrief(d,map){
    '<span>'+title+'</span><small>'+question+'</small><strong>'+value+'</strong><em>'+info+'</em></button>'
  const tone=risk.insufficient||risk.unknowns?'na':{normal:'ok',review:'warn',pause:'hit'}[risk.level]
  return '<div class="rh-briefs" aria-label="导师速览">'+
-   card('health','科研健康度','有没有走偏、停滞或空转？',riskText(risk),'三项预警触发 '+risk.fired+' 项 · 未知 '+risk.unknowns+' 项',tone)+
+   card('health','科研健康度','本历史范围有没有走偏、停滞或空转？',riskText(risk),'本范围近 '+risk.window.length+' 轮 · 三项预警触发 '+risk.fired+' 项 · 未知 '+risk.unknowns+' 项',tone)+
    card('explore','科研探索能力','看过多大的地方，还漏了什么？',healthPct(map.totals.explored/map.totals.total),
-     '算法地图已探索 '+map.totals.explored+' / '+map.totals.total+' · 高价值空白 '+map.gaps.length+' 个')+
+     '全部历史：算法地图已探索 '+map.totals.explored+' / '+map.totals.total+' · 高价值空白 '+map.gaps.length+' 个')+
    card('discover','算法发现能力','找到了多少站得住的东西？',map.independent+' 个机制',
-     '独立有效（稳定 '+map.stable+'）· 百卡时产出 '+(Number.isFinite(o.yieldRate)?num(o.yieldRate,2)+' 条':'证据不足'))+
+     '全部历史独立有效（稳定 '+map.stable+'）· 本范围百卡时产出 '+(Number.isFinite(o.yieldRate)?num(o.yieldRate,2)+' 条':'证据不足'))+
    card('improve','科研自我改进','研究方法本身在变好吗？','待评测','本阶段保留演进空间，暂不建设评测体系','na')+
    '</div>'
 }
@@ -2052,7 +2056,7 @@ function healthWellness(d,series){
    healthTile('无效重复',healthPct(o.suspectRate),Number.isFinite(o.suspectRate)?o.suspected?'需核对':'未发现':'证据不足',
      '疑似 '+o.suspected+' / 可判断 '+o.measurable+' 次。同配置复训 '+(l.repeated??0)+' 次（含必要对照），占卡时 '+healthPct(l.repeatShare)+'。',
      healthJump('costs','查看复训用途 ↓'),Number.isFinite(o.suspectRate)?o.suspected?'warn':'ok':'na')+
-   healthTile('人工介入建议',riskText(risk),todo.length?todo.length+' 类待办':'',healthAdvice(risk)+(todo.length?'另外：'+todo.join('；')+'。':''),
+   healthTile('人工介入建议',riskText(risk),todo.length?todo.length+' 类待办':'','本范围：'+healthAdvice(risk)+(todo.length?'全部范围待办：'+todo.join('；')+'。':''),
      healthRounds(stopped)+healthJump('correction','整理纠偏意见 ↓'),risk.level==='pause'?'hit':risk.level==='review'||stopped.length?'warn':'ok')+
    '</div>'
 }
@@ -5272,7 +5276,7 @@ function render(initial=false){
    content=selectSeries('process',sysItem()?'window-study/'+sysItem().spec.key:'explore')+processPage()
  }
  else if(route==='research-health'){nav=route;content=healthPage(k,p)}
- else if(route==='algorithm-map'){nav=route;content=algorithmPage(k)}
+ else if(route==='algorithm-map'){nav=route;content=algorithmPage(k,p)}
  else if(route==='benchmark'){nav=route;content=benchmarkPage(here.split('/').slice(1))}
  else if(route==='system-monitor'){nav=route;content=systemPage(k,p)}
  else if(route==='pwm'&&k==='next-full'){nav='routes';title='历史分布预训练';content=nextMethods()}
@@ -5371,8 +5375,8 @@ const algorithmCore = (() => {
  const seeds = [17, 29, 43]
  const statusOrder = ['stable', 'early', 'negative', 'mixed', 'active', 'coded', 'untried']
  const statusLabels = {
-  stable: '稳定有效', early: '初步有效', active: '研究中', negative: '负向结果',
-  mixed: '结论不确定', coded: '已实现待实验', untried: '未探索'
+  stable: '稳定有效', early: '初步有效', active: '研究中', negative: '有负向证据',
+  mixed: '证据不足', coded: '已实现待实验', untried: '未探索'
  }
  // 有实验或在研记录即算“已探索”。仅有代码不算。
  const exploredStatuses = new Set(['stable', 'early', 'active', 'negative', 'mixed'])
@@ -5567,7 +5571,7 @@ const algorithmState = {
  expanded: new Set(), q: '', dim: '', status: '', priority: '', goal: '', view: '',
  selected: '', key: undefined, zoom: 1, fitted: false, scroll: [0, 0], wide: false, jump: false
 }
-let algorithmResult
+let algorithmResult, amContext
 const algorithmIndex = Object.fromEntries([
  ...algorithmCatalog.dimensions.map(x => [x.id, { kind: 'dim', item: x }]),
  ...algorithmCatalog.routes.map(x => [x.id, { kind: 'route', item: x }]),
@@ -5600,6 +5604,7 @@ function amBatches() {
 }
 function amDerive() {
  algorithmResult = algorithmCore.derive(algorithmCatalog, { batches: amBatches(), study, formal: statusInfo })
+ amContext = null
 }
 
 const amEntry = id => algorithmResult.byId[id]
@@ -5627,7 +5632,8 @@ function amMatch(node) {
  if (s.view === 'validated' && !['stable', 'early'].includes(entry.status)) return false
  if (s.view === 'negative' && entry.status !== 'negative') return false
  if (s.view === 'gaps' && !amGap(node.id)) return false
- if (s.view === 'g0' && !(node.goals.includes('G0') && !['stable', 'early', 'negative'].includes(entry.status))) return false
+ if (s.view === 'g0' && !(node.goals.includes(s.goalKey) && !['stable', 'early', 'negative'].includes(entry.status))) return false
+ if (s.view.startsWith('doubt:') && !(entry.status === 'mixed' && amDoubts(node, amDoubtContext()).includes(s.view.slice(6)))) return false
  if (s.view === 'current' && !amCurrent(node.id)) return false
  if (s.q) {
   const route = amRoute(node.route), dim = algorithmIndex[amDimOf(node.id)].item
@@ -5700,7 +5706,7 @@ function amOverview() {
    ${stat('', Math.round(100 * totals.explored / totals.total) + '%', `探索覆盖 ${totals.explored}/${totals.total}`)}
    ${stat('validated', totals.counts.stable, '稳定有效', 'good')}
    ${stat('validated', totals.counts.early, '初步有效', 'early')}
-   ${stat('negative', totals.counts.negative, '负向结果', 'bad')}
+   ${stat('negative', totals.counts.negative, '有负向证据', 'bad')}
    ${stat('gaps', gaps, '高价值空白', 'gap')}
   </div>
   <div class="am-legend" role="group" aria-label="状态图例与筛选">${legend}</div>
@@ -5723,7 +5729,7 @@ function amToolbar() {
    ${select('am-goal', '目标', [['', '全部目标'], ...algorithmCatalog.goals.map(g => [g[0], g[0] + ' · ' + g[1]])], s.goal)}
   </div>
   <div class="am-bottom"><div class="am-views" role="group" aria-label="快捷视图">${amViews.map(([k, v]) =>
-   `<button type="button" data-am-view="${k}" aria-pressed="${s.view === k && (k !== '' || !amFiltering() && !s.dim)}">${v}</button>`).join('')}</div>
+   `<button type="button" data-am-view="${k}" aria-pressed="${s.view === k && (k !== '' || !amFiltering() && !s.dim)}">${k === 'g0' ? safe(s.goalKey) + ' 破局候选' : v}</button>`).join('')}</div>
   <div class="am-controls" role="group" aria-label="树图控制">
    ${act('expand', '全部展开')}${act('collapse', '全部收起')}${act('locate', '定位在研', '定位当前研究方向')}
    <span class="am-zoom">${act('out', '−', '缩小')}<output id="am-zoom">100%</output>${act('in', '+', '放大')}${act('fit', '适配')}</span>
@@ -5826,20 +5832,29 @@ const amGoals = goals => goals.map(g => {
 function amNodeDetail(n) {
  const entry = amEntry(n.id), route = amRoute(n.route), dim = algorithmIndex[amDimOf(n.id)].item
  const priority = amPriority(n.id), hypotheses = algorithmCatalog.hypotheses.filter(h => h.links.includes(n.id))
+ const doubts = amDoubts(n, amDoubtContext())
  const next = [...(n.next ?? []).map(safe), ...hypotheses.map(h => amOpen(h.id, h.id + ' · ' + h.name, 'am-link'))]
  const files = [...(n.code ?? []), ...(n.docs ?? [])]
+ const siblings = amNodes(route.id).filter(x => x.id !== n.id)
+ const goals = n.goals.map(g => algorithmCatalog.goals.find(x => x[0] === g))
+ const missing = text => `<p class="am-none">${text}</p>`
  return amPanelHead(`${amOpen(dim.id, dim.short, 'am-link')} › ${amOpen(route.id, route.name, 'am-link')}`, n.name,
   amStatusBadge(entry.status) + (priority ? `<em class="am-tag p">${priority}</em>` : '') + amGoals(n.goals) + (amGap(n.id) ? '<em class="am-tag gap">高价值空白</em>' : '')) +
-  `<p class="am-lead">${safe(n.summary)}</p>` +
-  amSection('状态依据', amReason(entry)) +
-  amSection('实验记录与消融', amEvidence(n, entry)) +
-  amSection('研究历程与科研评测', `<div class="am-links">${a('routes/node/' + n.id, '在研究路线中定位实验轮次 →')}${a('research-health/explore', '覆盖与空白统计 →')}</div>`) +
-  amSection('待解决问题', amList(n.notes)) +
-  amSection('下一步与关联假设', next.length ? `<ul>${next.map(x => `<li>${x}</li>`).join('')}</ul>` : '') +
-  amSection('路线原理', amFacts([['核心思想', route.idea], ['优点', route.pros], ['缺点', route.cons], ['创新空间', route.innovation], ['代表工作', route.works]])) +
+  amSection('算法原理', `<p class="am-lead">${safe(n.summary)}</p><p>所属路线的核心思想：${safe(route.idea)}</p>`) +
+  amSection('要解决的科研问题', goals.length ? `<ul>${goals.map(g => `<li>${safe(g[0])}：${safe(g[1])}</li>`).join('')}</ul>` : missing('尚未登记对应的目标。')) +
+  amSection('对应研究假设', hypotheses.length ? `<ul>${hypotheses.map(h => `<li>${amOpen(h.id, h.id + ' · ' + h.name, 'am-link')}<br><small>${safe(h.short)}</small></li>`).join('')}</ul>` : missing('尚未登记假设。')) +
+  amSection('与已有算法的区别', (route.innovation ? `<p>路线创新空间：${safe(route.innovation)}</p>` : missing('尚未登记区别说明。')) +
+   (siblings.length ? `<p>同一路线的相关节点：</p>${amNodeChips(siblings.map(x => x.id))}` : '')) +
+  amSection('实验与有效对照', amCounts(entry)) +
+  amSection('最佳有效结果与基线', amBest(entry)) +
+  amSection('跨窗口、跨任务稳定性', amStability(entry)) +
+  amSection('当前结论与证据等级', `<p>${amStatusBadge(entry.status)}　证据等级：${safe(amEvidenceLevel(n, entry))}</p><p>状态依据：</p>${amReason(entry)}`) +
+  amSection('失败原因与已有反例', amCounter(n, entry, doubts)) +
+  amSection('后续建议', next.length ? `<ul>${next.map(x => `<li>${x}</li>`).join('')}</ul>` : missing('尚未登记后续建议。')) +
+  amSection('关联实验及研究轮次', amNodeRounds(n) + amEvidence(n, entry)) +
+  amSection('路线原理', amFacts([['优点', route.pros], ['缺点', route.cons], ['代表工作', route.works]])) +
   amSection('论文与开源项目', amRefs([...(n.refs ?? []), ...route.refs])) +
   amSection('代码与文档', files.length ? `<ul>${files.map(p => `<li>${amFile(p)}</li>`).join('')}</ul>` : '') +
-  amSection('同一路线的相关节点', amNodeChips(amNodes(route.id).filter(x => x.id !== n.id).map(x => x.id))) +
   `<p class="am-id">编号 ${code(n.id)} · ${a('algorithm-map/' + n.id, '固定链接')}</p>`
 }
 function amRouteDetail(r) {
@@ -5897,8 +5912,8 @@ function amOpportunities() {
  const rules = [
   ['稳定有效', '所有已核验配对对照两项指标全部提高，且至少两批、两个评测时点。'],
   ['初步有效', '正向对照占优（无负向，正向不少于混合的两倍），或全部正向但只有一批或一个时点。'],
-  ['负向结果', '负向对照占优且没有正向。只否定表中列出的配方，不否定整个方向。'],
-  ['结论不确定', '方向混杂，或只有历史文档、多因素、不完整对照。'],
+  ['有负向证据', '负向对照占优且没有正向。只否定表中列出的配方，不否定整个方向。是否充分证伪须由评测判定，本页不认定。'],
+  ['证据不足', '方向混杂，或只有历史文档、多因素、不完整对照。缺什么见节点详情。'],
   ['研究中', '有预登记或研究站记录，尚无可读回传。'],
   ['已实现待实验', '仓库里有代码，没有实验记录。'],
   ['未探索', '没有代码与记录。']
@@ -5921,17 +5936,158 @@ function amOpportunities() {
  </section>`
 }
 
-function algorithmPage(key) {
+// ——— 当前研究焦点与节点详情（07§5）———
+// 只把已核验读数、轮次核对结论和停发记录换个角度排给读者看，不改节点状态。
+const amDoubtText = {
+ control: '缺少匹配对照', seeds: '种子数量不足（有对照缺对或缺种子）', split: '同一对照内种子或指标方向不一致',
+ windows: '跨批次、跨窗口结果不一致', single: '只有一个评测时点，未跨窗口复验', independent: '尚未完成独立验证',
+ technical: '另有实验因技术故障中止，读数无效', prereg: '作为主候选的轮次未达到预登记标准'
+}
+// 轮次核对算一次就够，快照重推导时作废。
+function amDoubtContext() {
+ if (amContext) return amContext
+ const stopped = new Set()
+ monitorData?.batches.forEach((b, i) => {
+  if (b.progress.stop) windowPlan(systemCatalog.studies[i]).design.forEach(([arm]) => stopped.add(arm))
+ })
+ for (const info of [pilotInfo, bridgeInfo, groupingInfo, ...followups.map(r => r.info)])
+  if (info?.stop) info.rows.forEach(r => stopped.add(r.arm))
+ const weak = new Set(trailRounds().filter(n => n.status === 'insufficient' || n.status === 'exclude')
+  .map(n => n.key + '\n' + n.r.primary))
+ return amContext = { stopped, weak }
+}
+function amDoubts(n, context) {
+ const entry = amEntry(n.id)
+ const arms = (n.evidence ?? []).filter(e => e.type === 'contrast' && e.role !== 'context').map(e => e.candidate)
+ return missionCore.doubts(entry, {
+  stopped: arms.some(arm => context.stopped.has(arm)),
+  prereg: entry.primary.some(o => context.weak.has(o.batch + '\n' + o.cand))
+ })
+}
+const amDone = entry => entry.primary.filter(o => !o.duplicateOf && o.verdict !== 'incomplete')
+function amEvidenceLevel(n, entry) {
+ const done = amDone(entry)
+ if (done.some(o => o.source === 'formal')) return '含独立跨期判定'
+ if (done.length) return new Set(done.map(o => o.anchor)).size > 1 ? '训练内配对 · 多个评测时点' : '训练内配对 · 单一评测时点'
+ if ((n.evidence ?? []).some(e => e.type === 'doc')) return '仅历史文档（旧口径，未经本页核验）'
+ return entry.primary.length || (n.evidence ?? []).length ? '仅登记记录，尚无可读读数' : '无实验证据'
+}
+const amMean = (o, i) => o.source === 'formal' ? [o.auc, o.ap][i] : o.per.reduce((t, p) => t + p.d[i], 0) / o.per.length
+function amBest(entry) {
+ const numeric = amDone(entry).filter(o => o.source !== 'early')
+ if (!numeric.length) return amDone(entry).length ? '<p>只有方向记录（早期探索不公开数值）。</p>' : '<p class="am-none">还没有可用的配对读数。</p>'
+ const best = numeric.reduce((x, y) => amMean(y, 0) > amMean(x, 0) ? y : x)
+ const where = best.source === 'formal' ? amAnchor(best.anchor) + '跨期判定' : safe(amBatchName(best.batch))
+ const note = amMean(best, 0) > 0 ? '' : '<p class="am-none">没有均值为正的有效读数，上面是读数最高的一组。</p>'
+ return `<p>${code(best.cand)} 对基线 ${code(best.ref)}${best.source === 'cross' ? '（跨批次同臂）' : ''}<br>${where} · ${amVerdict[best.verdict][0]}<br>` +
+  `ΔAUC ${signed(amMean(best, 0))}　ΔAP ${signed(amMean(best, 1))}（三种子均值）</p>${note}`
+}
+function amStability(entry) {
+ const done = amDone(entry)
+ const anchors = [...new Set(done.map(o => o.anchor))]
+ if (!done.length) return '<p class="am-none">没有读数，无法判断稳定性。</p>'
+ const each = anchors.map(at => {
+  const set = new Set(done.filter(o => o.anchor === at).map(o => o.verdict))
+  return `<li>${safe(amAnchor(at))}：${set.size === 1 ? amVerdict[[...set][0]][0] : '结论不一致'}</li>`
+ }).join('')
+ return `<p>评测时点 ${anchors.length} 个${anchors.length < 2 ? '，尚未跨窗口复验' : ''}。</p><ul>${each}</ul>` +
+  '<p class="am-none">任务：目前只有 drop_50，跨任务稳定性尚未验证。</p>'
+}
+function amCounts(entry) {
+ const all = entry.primary
+ if (!all.length) return '<p class="am-none">实验 0 批，有效对照 0 组。</p>'
+ const own = all.filter(o => !o.duplicateOf)
+ return `<p>涉及批次 ${new Set(own.map(o => o.batch)).size} 个 · 配对读数 ${own.length} 组（有效 ${amDone(entry).length}，记录不完整 ${own.filter(o => o.verdict === 'incomplete').length}）` +
+  `${all.length > own.length ? ` · 另有 ${all.length - own.length} 组复用读数不重复计数` : ''}</p>`
+}
+function amCounter(n, entry, doubts) {
+ const against = amDone(entry).filter(o => o.verdict === 'neg' || o.verdict === 'mix')
+ const docs = (n.evidence ?? []).filter(e => e.type === 'doc' && e.lean !== 'positive')
+ const items = [
+  ...against.slice(0, 4).map(o => `<li>${o.source === 'formal' ? amAnchor(o.anchor) + '跨期判定' : safe(o.source === 'early' ? o.title : amBatchName(o.batch))}：${amVerdict[o.verdict][0]}</li>`),
+  ...docs.map(e => `<li>历史文档：${safe(e.text)}</li>`)
+ ]
+ const lead = { negative: '要认定为充分证伪还缺：', early: '要认定为稳定有效还缺：' }[entry.status] ?? '结论还不能定的缺口：'
+ const why = doubts.length && entry.status !== 'stable' ? `<p>${lead}</p><ul>${doubts.map(k => `<li>${amDoubtText[k]}</li>`).join('')}</ul>` : ''
+ const notes = n.notes?.length ? `<p>登记的待解决问题：</p>${amList(n.notes)}` : ''
+ const list = items.length ? `<p>反例与未胜出的对照（${against.length + docs.length} 项）：</p><ul>${items.join('')}</ul>` : ''
+ return why + list + notes || '<p class="am-none">没有登记失败原因，也没有反例读数。</p>'
+}
+function amNodeRounds(n) {
+ const rounds = trailRounds(), index = trailIndex(rounds)
+ const hit = rounds.filter(r => index.get(r.key)?.has(n.id))
+ const list = hit.map(r => `<a class="evo-ref st-${evoStatus[r.status][1]}" href="#routes/evolution/${safe(r.key)}" title="${safe(evoTitle(r) + ' · ' + evoStatus[r.status][0])}">${safe((r.external ? 'V' : 'R') + r.r.number + ' ' + r.r.tag)}</a>`).join('')
+ return (hit.length ? `<div class="am-rounds">${list}</div>` : '<p class="am-none">没有登记到研究轮次。</p>') +
+  `<div class="am-links">${a('routes/node/' + n.id, '在研究路线中定位实验轮次 →')}${a('research-health/explore', '覆盖与空白统计 →')}</div>`
+}
+
+// ——— 当前研究焦点 ———
+function amBatchDates() {
+ const dates = new Map()
+ const put = (key, info) => { if (info?.date) dates.set(key, Date.parse(info.date)) }
+ put('pilot', pilotInfo)
+ put('bridge', bridgeInfo)
+ put('grouping', groupingInfo)
+ followups.forEach(r => put(r.key, r.info))
+ monitorData?.batches.forEach((b, i) => put(systemCatalog.studies[i].key, b.progress))
+ put('formal', statusInfo)
+ return dates
+}
+function amFocusBand() {
+ const state = missionState(), goal = algorithmState.goalKey
+ const nodes = algorithmCatalog.nodes
+ const dates = amBatchDates()
+ const latest = (n, verdict) => Math.max(0, ...amDone(amEntry(n.id)).filter(o => o.verdict === verdict).map(o => dates.get(o.batch) ?? 0))
+ const recent = (statuses, verdict) => nodes.filter(n => statuses.includes(amEntry(n.id).status))
+  .map(n => [latest(n, verdict), n]).sort((x, y) => y[0] - x[0] || x[1].id.localeCompare(y[1].id)).map(x => x[1])
+ const rounds = trailRounds()
+ const conclusions = status => rounds.filter(n => n.status === status).sort((x, y) => Date.parse(y.r.date) - Date.parse(x.r.date)).slice(0, 2)
+  .map(n => `<li>${a('routes/evolution/' + n.key, evoTitle(n))}</li>`).join('')
+ const current = nodes.filter(n => amCurrent(n.id))
+ const routes = [...new Set(current.map(n => n.route))]
+ const related = nodes.filter(n => n.goals.includes(goal) && !['stable', 'early', 'negative'].includes(amEntry(n.id).status))
+  .sort((x, y) => (amPriority(x.id) || 'P9').localeCompare(amPriority(y.id) || 'P9') || x.id.localeCompare(y.id))
+ const gaps = nodes.map(n => [amGap(n.id), n]).filter(x => x[0]).sort((x, y) => y[0] - x[0] || x[1].id.localeCompare(y[1].id)).map(x => x[1])
+ const more = (list, limit) => list.length > limit ? `<small>另有 ${list.length - limit} 个</small>` : ''
+ const chips = (list, limit = 5) => list.length ? amNodeChips(list.slice(0, limit).map(n => n.id)) + more(list, limit) : '<p class="am-none">暂无。</p>'
+ const card = (title, body, view, extra = '') => `<article><h3>${title}</h3>${body}<div class="am-focus-acts">${view ? `<button type="button" class="am-go" data-am-view="${view}">在树上筛出</button>` : ''}${extra}</div></article>`
+ const context = amDoubtContext()
+ const unsure = nodes.filter(n => amEntry(n.id).status === 'mixed')
+ const counted = Object.keys(amDoubtText).map(k => [k, unsure.filter(n => amDoubts(n, context).includes(k)).length]).filter(x => x[1])
+ return `<section class="am-focus-band" aria-label="当前研究焦点">
+  <div class="am-focus-head"><h2>当前研究焦点</h2><p>当前攻坚 <b>${safe(goal)}</b> · ${safe(missionProblem(state.current))}</p></div>
+  <div class="am-focus-grid">
+   ${card('正在攻坚的算法分支', routes.length ? `<ul>${routes.map(id => `<li><button type="button" class="am-link" data-am-jump="${id}">${safe(amRoute(id).name)}</button></li>`).join('')}</ul>${chips(current, 4)}` : '<p class="am-none">快照里没有在研节点。</p>', 'current', current.length ? '<button type="button" data-am-act="locate">定位</button>' : '')}
+   ${card(`与 ${safe(goal)} 直接相关、尚未有定论`, chips(related), 'g0')}
+   ${card('最近取得有效结果', chips(recent(['stable', 'early'], 'pos'), 4) + `<ul>${conclusions('support')}</ul>`, 'validated')}
+   ${card('最近的负向结果', chips(recent(['negative'], 'neg'), 4) + `<ul>${conclusions('exclude')}</ul><small>训练内排除假设，尚未正式证伪。</small>`, 'negative')}
+   ${card('值得优先探索的空白', chips(gaps, 4), 'gaps')}
+  </div>
+  ${counted.length ? `<div class="am-doubts"><span>${unsure.length} 个“证据不足”节点缺什么（可多项，点击筛出）</span>${counted.map(([k, n]) =>
+   `<button type="button" class="am-go" data-am-view="doubt:${k}">${amDoubtText[k]} <b>${n}</b></button>`).join('')}</div>` : ''}
+ </section>`
+}
+
+function algorithmPage(key, arg) {
  amDerive()
  const s = algorithmState
- if (key !== s.key) {
-  s.key = key
+ s.goalKey = missionState().current?.key ?? missionCatalog.focus
+ const route = key === 'view' ? 'view/' + arg : key
+ if (route !== s.key) {
+  s.key = route
   s.selected = key && Object.hasOwn(algorithmIndex, key) ? key : ''
-  s.jump = !!s.selected
+  // algorithm-map/view/<视图或状态> 直接带着筛选打开。
+  if (key === 'view') {
+   amClear()
+   if (amViews.some(([k]) => k === arg) || Object.hasOwn(amDoubtText, arg?.slice('doubt:'.length))) s.view = arg
+   else if (algorithmCore.statusOrder.includes(arg)) s.status = arg
+  }
+  s.jump = !!(s.selected || s.view && key === 'view' || s.status && key === 'view')
   if (s.selected) amReveal(s.selected)
  }
  return `<div class="am-page"><div class="am-title-row"><h1>算法地图</h1>
   <p>用户行为时序 Transformer 的研究全景。节点按${amFile(algorithmCatalog.report, '调研报告')}（${safe(algorithmCatalog.surveyed)} 调研）整理，颜色只由本页已核验的实验记录点亮。</p></div>
+  ${amFocusBand()}
   ${amOverview()}
   <div class="am-workspace${s.selected ? ' has-panel' : ''}${s.wide ? ' am-full' : ''}" id="am-workspace">
    ${amToolbar()}
@@ -6141,9 +6297,12 @@ function algorithmEvents(main) {
    amRedraw()
    if (!open) amShow(id)
   } else if (d.amJump !== undefined) {
+   const fromOutside = !btn.closest('#am-workspace')
+   if (fromOutside) amClear()
    s.expanded.add(amDimOf(d.amJump))
    s.expanded.add(d.amJump)
    amRedraw()
+   if (fromOutside) $('am-workspace').scrollIntoView({ block: 'start' })
    amShow(d.amJump)
   } else if (d.amOpen !== undefined) {
    const fromOutside = !btn.closest('#am-workspace')
@@ -6156,7 +6315,7 @@ function algorithmEvents(main) {
    if (d.amView === '') s.expanded.clear()
    amRedraw()
    $('am-viewport').scrollTo(0, 0)
-   if (btn.classList.contains('am-stat')) $('am-workspace').scrollIntoView({ block: 'start' })
+   if (btn.classList.contains('am-stat') || btn.classList.contains('am-go')) $('am-workspace').scrollIntoView({ block: 'start' })
   } else if (d.amStatus !== undefined) {
    const next = s.status === d.amStatus ? '' : d.amStatus
    s.view = ''
@@ -6338,25 +6497,70 @@ function evoGraph(rounds, edges, lit) {
   `${grid}${versions}<g class="evo-edges">${paths}</g>${dots}<text class="evo-axis" x="11" y="${bars + 34}">结算卡时</text>${cost}</svg>`
 }
 
+// 一轮研究的因果链。只用登记的问题、命题、决策和本页已核验读数；没有记录的环节写明缺失，不补编因果。
+function missionChain(n, rounds, edges) {
+ const r = n.r, tags = healthLabels(r)
+ const followup = r.window ? null : lookupRound(n.key)
+ const mechanism = r.window ? windowMechanism(r.window) : null
+ const missing = '<p class="am-none">登记里没有记录。</p>'
+ const tag = arm => safe(tags[arm] ?? arm)
+ const link = key => {
+  const other = rounds.find(x => x.key === key)
+  return `<a href="#routes/evolution/${safe(key)}" data-evo="${safe(key)}">${safe((other.external ? 'V' : 'R') + other.r.number + ' ' + other.r.tag)}</a>`
+ }
+ const related = (side, other) => edges.filter(e => e[side] === n.key).map(e => {
+  const s = rounds.find(x => x.key === e[other])
+  return `<li>${link(s.key)}（${evoEdge[e.kind]}）${other === 'from' ? (s.r.decision ? '：' + safe(s.r.decision) : '') : (s.r.question ? '：' + safe(s.r.question) : '')}</li>`
+ }).join('')
+ const before = related('to', 'from'), after = related('from', 'to')
+ const why = [followup?.prior, mechanism?.intro].filter(Boolean).map(x => `<p>${safe(x)}</p>`).join('') +
+  (before ? `<p>依据的前序轮次：</p><ul>${before}</ul>` : '<p class="am-none">登记里没有引用前序轮次。</p>')
+ const pairs = r.note?.test ?? []
+ const design = r.window ? windowPlan(r.window).design : ({ pilot: pilotDesign, bridge: bridgeDesign, grouping: groupingDesign })[n.key] ?? followup?.design
+ // 实验臂设计第三项是登记的机制说明。五窗轮次另有整轮摘要。
+ const text = design?.find(([arm]) => arm === r.primary)?.[2]
+ const change = [mechanism?.method, followup?.summary].filter(Boolean).map(x => `<p>${safe(x)}</p>`).join('') +
+  (text ? `<p>主候选 <b>${tag(r.primary)}</b>：${safe(text)}</p>` : '')
+ const controls = pairs.length
+  ? `<p>${pairs.map(([x, y]) => tag(x) + ' 对 ' + tag(y)).join('、')}</p>${mechanism?.controls ? `<p>对照设置：${safe(mechanism.controls)}</p>` : ''}`
+  : missing
+ const readings = pairs.map(([x, y]) => [x, y, researchHealth.differences(r, x, y)])
+ const verdict = d => !d ? ['缺读数', 'coded'] : d.positive ? ['支持该比较', 'stable'] : d.negative ? ['否定该比较', 'negative'] : ['未确立', 'mixed']
+ const result = r.stop ? '<p>批次技术中止，没有可采信的读数，不计入科研成果。</p>'
+  : r.window?.exclusion ? '<p>该批次排除计分，读数不进入结论。</p>'
+  : readings.some(x => x[2])
+   ? `<div class="am-scroll"><table class="evo-result"><tr><th>主候选对基线</th><th>ΔAUC</th><th>ΔAP</th><th>三种子</th></tr>${readings.map(([x, y, d]) => {
+     const [label, tone] = verdict(d)
+     return `<tr><td>${tag(x)} 对 ${tag(y)}</td><td>${d ? signed(d.auc) : '缺'}</td><td>${d ? signed(d.ap) : '缺'}</td><td><span class="am-status st-${tone}">${label}</span></td></tr>`
+    }).join('')}</table></div><p class="am-none">训练内留出，三种子均值；“支持”须六项读数全部提高。</p>`
+   : '<p class="am-none">还没有整批核验的读数。</p>'
+ const [label, tone] = evoStatus[n.status]
+ const conclusion = `<p><span class="am-status st-${tone}">${label}</span></p>` +
+  (r.decision ? `<p>${safe(r.decision)}</p>` : r.stop ? '<p>费用保留，不计模型结论。</p>' : '<p class="am-none">还没有已核对的决策记录。</p>')
+ const action = r.note?.reviewed && r.decision ? healthAction[r.note.action] : null
+ const next = (action ? `<p>登记的行动：<b>${action}</b></p>` : '<p class="am-none">没有登记下一轮行动。</p>') +
+  (after ? `<p>后续轮次：</p><ul>${after}</ul>` : '<p class="am-none">还没有后续轮次引用本轮。</p>')
+ const step = (title, body) => `<li><h4>${title}</h4>${body}</li>`
+ return '<ol class="evo-chain">' +
+  step('研究问题', r.question ? `<p>${safe(r.question)}</p>` : missing) +
+  step('为什么做', why) +
+  step('提出假设', pairs.length ? `<p>${safe(healthTest(r))}：主候选对每个基线三个种子的 AUC、AP 都要提高。</p>` : missing) +
+  step('算法改进', change || missing) +
+  step('对照实验', controls) +
+  step('实验结果', result) +
+  step('科研结论', conclusion) +
+  step('下一轮决策', next) + '</ol>'
+}
+
 function evoPanel(key, rounds, edges, index) {
  const n = rounds.find(x => x.key === key)
  if (!n) return '<p class="evo-none">点选图中的轮次查看假设、记录和关联的算法节点。</p>'
  const r = n.r, [label, tone] = evoStatus[n.status]
  const lane = n.lane === 'base' ? '结构基础' : n.external ? familyName(r.direction) + ' · VK-LSVD' : familyName(r.direction)
- const jump = k => {
-  const other = rounds.find(x => x.key === k)
-  return `<a class="evo-ref st-${evoStatus[other.status][1]}" href="#routes/evolution/${safe(k)}" data-evo="${safe(k)}">${safe((other.external ? 'V' : 'R') + other.r.number + ' ' + other.r.tag)}</a>`
- }
- const related = (side, other, title) => {
-  const list = edges.filter(e => e[side] === key)
-  return list.length ? `<p><span>${title}</span>${list.map(e => `<span class="evo-rel">${jump(e[other])}<small>${evoEdge[e.kind]}</small></span>`).join('')}</p>` : ''
- }
  return `<header><div><small>${safe(lane)} · ${safe(healthScopeLabel(r))} · ${hoursText(r.cost)}</small>` +
   `<h3>${safe(evoTitle(n))}</h3></div><span class="am-status st-${tone}">${label}</span></header>` +
-  `<div class="evo-cols"><section><h4>问题与取舍</h4><p>${safe(r.question ?? '')}</p>` +
-  `<p>${safe(r.decision ?? (n.status === 'stopped' ? '批次已中止，费用保留，不计模型结论。' : '还没有已核对的决策记录。'))}</p>` +
-  `${related('to', 'from', '依据')}${related('from', 'to', '后续')}</section>` +
-  `<section><h4>记录与证据</h4><div class="links">${healthLink(r, 'pwm', '假设与方案')}${healthLink(r, 'timeline', '实验记录')}${healthLink(r, 'decisions', '决策回放')}${a('research-health/' + r.scope.id + '/all', '评测范围')}</div>` +
+  `<div class="evo-cols">${missionChain(n, rounds, edges)}` +
+  `<section class="evo-side"><h4>记录与证据</h4><div class="links">${healthLink(r, 'pwm', '假设与方案')}${healthLink(r, 'timeline', '实验记录')}${healthLink(r, 'decisions', '决策回放')}${a('research-health/' + r.scope.id + '/all', '评测范围')}</div>` +
   `<h4>关联算法节点</h4>${trailChips(index.get(key))}</section></div>`
 }
 
@@ -6453,6 +6657,287 @@ function trailStrip(key) {
  if (!links && !placed) return ''
  return `<aside class="trail-strip" aria-label="关联算法节点"><div><b>关联算法节点</b>` +
   `${placed ? a('routes/evolution/' + key, '在研究路线中定位 →') : ''}</div>${trailChips(links)}</aside>`
+}
+
+// ——— 目标阶梯与当前状态（07§5、04§4）———
+// 下面的阶梯与声明是 mission.json 和 rsi/goals.py 等来源的副本。改来源后运行
+// python3 doc/research/mission.py 同步，勿手改。
+// <mission-catalog>
+const missionCatalog={"aim":"探索具有通用行为表征能力和跨任务迁移能力的 Transformer 时序预训练模型，在跨期验证与独立锁定评测中稳定超越强 GBDT 基线。","challenge":{"sentence":"每个判定期和独立锁定期均须通过，且每一期对两棵树各自的种子平均 ΔAUC 都严格大于 0.200。","threshold":0.2},"declared":"2026-12-23","focus":"G2","pretraining":{"contrasts":[["pwm_next_initialized","pwm_next_random","迁移预训练权重"],["pwm_next_full","pwm_next_random","完整预训练方案"],["pwm_next_initialized_lr","pwm_next_random_lr","迁移权重 · 微调学习率 3e-4"],["pwm_next_full_lr","pwm_next_random_lr","完整方案 · 微调学习率 3e-4"]],"name":"NEXT"},"source":"研究负责人指示","stage":"阶段二 · 自主算法创新与发现","stages":[{"formal":false,"key":"G0","note":"预训练模型稳定优于匹配的随机初始化对照","reference":"random_init","strict":true,"threshold":0.0},{"formal":false,"key":"G1","note":"追平同输入强树基线","reference":"tree","strict":false,"threshold":0.0},{"formal":false,"key":"G2","note":"相对同输入强树 ΔAUC ≥ 0.004","reference":"tree","strict":false,"threshold":0.004},{"formal":false,"key":"G3","note":"相对同输入强树 ΔAUC ≥ 0.010","reference":"tree","strict":false,"threshold":0.01},{"formal":false,"key":"G4","note":"相对同输入强树 ΔAUC ≥ 0.020","reference":"tree","strict":false,"threshold":0.02},{"formal":false,"key":"G5","note":"相对同输入强树 ΔAUC ≥ 0.050","reference":"tree","strict":false,"threshold":0.05},{"formal":true,"key":"final","note":"最终挑战：ΔAUC > 0.200，达成与否由正式评测体系判定","reference":"tree","strict":true,"threshold":0.2}],"vision":"面向用户行为时序 Transformer 预训练模型的 AI 驱动自主算法研究与发现平台"}
+// </mission-catalog>
+// <mission-core>
+// 页面与测试共用。只把本页已公开的读数与 rsi/goals.py 的门槛相比，不算 AUC/AP，不作评测判定。
+const missionCore = (() => {
+ 'use strict'
+ const seeds = [17, 29, 43]
+ // 强弱次序。上一档不含下一档的结论。
+ const rank = { none: 0, unmet: 1, mixed: 2, observed: 3, replicated: 4 }
+ const meets = (delta, stage) => !Number.isFinite(delta) ? null : stage.strict ? delta > stage.threshold : delta >= stage.threshold - 1e-12
+ const mean = xs => xs.reduce((t, x) => t + x, 0) / xs.length
+ // 同批同种子配对。停发、未核验、排除计分或缺种子的读数一律不用；复用同一训练只计一次。
+ function paired(batches, candidate, reference) {
+  const seen = new Set(), out = []
+  for (const b of batches) {
+   if (!b.verified || b.stop || b.excluded) continue
+   const pick = arm => seeds.map(s => b.rows.find(r => r.arm === arm && r.seed === s && r.state === 'settled' &&
+    Number.isFinite(r.val_auc) && Number.isFinite(r.val_ap)))
+   const left = pick(candidate), right = pick(reference)
+   if (!left.every(Boolean) || !right.every(Boolean)) continue
+   const signature = JSON.stringify([...left, ...right].map(r => [r.val_auc, r.val_ap]))
+   if (seen.has(signature)) continue
+   seen.add(signature)
+   const auc = left.map((r, i) => r.val_auc - right[i].val_auc), ap = left.map((r, i) => r.val_ap - right[i].val_ap)
+   out.push({ batch: b.key, period: b.anchor, auc: mean(auc), ap: mean(ap),
+    up: auc.filter((x, i) => x > 0 && ap[i] > 0).length, down: auc.filter((x, i) => x < 0 && ap[i] < 0).length })
+  }
+  return out
+ }
+ // 同一候选在若干批次上的读数对某级门槛的状态。至少两批、两个评测时点全部够到才算稳定复验。
+ function level(readings, stage) {
+  if (!readings.length) return 'none'
+  const hit = readings.filter(r => meets(r.auc, stage))
+  if (!hit.length) return 'unmet'
+  if (hit.length < readings.length) return 'mixed'
+  return new Set(hit.map(r => r.batch)).size >= 2 && new Set(hit.map(r => r.period)).size >= 2 ? 'replicated' : 'observed'
+ }
+ const best = list => list.reduce((x, y) => rank[y] > rank[x] ? y : x, 'none')
+ // 阶梯按 rsi/goals.py 的顺序。当前攻坚取最低、尚未稳定复验的一级，不写死。
+ // 只登记目标的层级（formal）最多记到“读数够到”，达成与否不在这里判。
+ function ladder(stages, { schemes, trees, cross }) {
+  const rows = stages.map(stage => {
+   const onRandom = stage.reference === 'random_init'
+   const dev = best((onRandom ? schemes : trees).map(g => level(g.readings, stage)))
+   const crossRows = onRandom ? [] : cross.filter(r => stage.formal || r.factor === 'same_input')
+   const indep = level(crossRows, stage)
+   let status = best([dev, indep])
+   if (stage.formal && rank[status] > rank.observed) status = 'observed'
+   return { key: stage.key, stage, dev, indep, status, crossRows }
+  })
+  return { rows, current: rows.find(r => rank[r.status] < rank.replicated)?.key ?? null }
+ }
+ // 最近一批的运行状态。历史记录不能推成“正在运行”：快照过期记为未知。
+ function batchState(run, queue, stale) {
+  if (!run) return 'none'
+  if (run.stop) return queue.started || queue.reserved ? 'settling' : 'blocked'
+  if (run.verified) return 'idle'
+  if (stale) return 'unknown'
+  return queue.started ? 'running' : queue.queued + queue.reserved ? 'waiting' : 'receipt'
+ }
+ // 结论为什么还不能定。只列本页记录能直接看出来的缺口，不改节点状态。
+ function doubts(entry, facts = {}) {
+  const done = entry.primary.filter(o => !o.duplicateOf && o.verdict !== 'incomplete')
+  const out = []
+  if (!done.length) out.push('control')
+  if (entry.counts.incomplete) out.push('seeds')
+  if (done.some(o => o.verdict === 'mix')) out.push('split')
+  if (new Set(done.map(o => o.verdict)).size > 1) out.push('windows')
+  if (done.length && new Set(done.map(o => o.anchor)).size < 2) out.push('single')
+  if (!done.some(o => o.source === 'formal')) out.push('independent')
+  if (facts.stopped) out.push('technical')
+  if (facts.prereg) out.push('prereg')
+  return out
+ }
+ return { rank, meets, paired, level, ladder, batchState, doubts }
+})()
+// </mission-core>
+
+const msLevelText = { none: '暂无可比读数', unmet: '未达成', mixed: '结果不一致', observed: '读数够到 · 待复验', replicated: '稳定复验' }
+const msLevelTone = { none: 'untried', unmet: 'mixed', mixed: 'mixed', observed: 'early', replicated: 'stable' }
+const msBadge = level => `<span class="am-status st-${msLevelTone[level]}">${msLevelText[level]}</span>`
+const msStateText = {
+ none: ['暂无数据', 'untried'], running: ['运行中', 'active'], waiting: ['等待领取', 'coded'], receipt: ['等待回执', 'coded'],
+ settling: ['已停发 · 仍有在途记录', 'mixed'], blocked: ['已暂停 · 有阻塞', 'mixed'], idle: ['无在途实验', 'untried'], unknown: ['状态未知', 'untried']
+}
+const msThreshold = x => x.toFixed(3)
+
+function missionEvidence() {
+ const batches = amBatches()
+ const schemes = missionCatalog.pretraining.contrasts.map(([candidate, reference, label]) =>
+  ({ label, candidate, reference, readings: missionCore.paired(batches, candidate, reference) }))
+ const trees = new Map()
+ for (const r of homeRounds()) for (const x of r.arms ?? []) {
+  if (x.arm.startsWith('joint_')) continue
+  if (!trees.has(x.arm)) trees.set(x.arm, { label: x.tag, arm: x.arm, readings: [] })
+  trees.get(x.arm).readings.push({ batch: r.key, period: 'yambda_5b:' + algorithmCatalog.anchor, auc: x.gain })
+ }
+ const judged = statusInfo?.verified && !statusInfo.stop ? statusInfo.evidence ?? [] : []
+ const cross = judged.filter(r => r.factor !== 'moe').map(r => ({ batch: 'formal', period: 'yambda_5b:' + r.week,
+  auc: r.mean_d_auc, factor: r.factor, week: r.week, direction: r.direction, ruling: r.verdict }))
+ return { schemes, trees: [...trees.values()], cross, judged }
+}
+function missionState() {
+ const evidence = missionEvidence(), ladder = missionCore.ladder(missionCatalog.stages, evidence)
+ return { evidence, ladder, current: ladder.rows.find(r => r.key === ladder.current) }
+}
+function missionProblem(row) {
+ const name = missionCatalog.pretraining.name
+ if (!row) return '阶梯各级开发读数均已稳定复验。正式达成仍以评测判定为准。'
+ if (row.stage.reference === 'random_init') {
+  if (row.status === 'none') return name + ' 预训练还没有可比的随机初始化对照读数。'
+  return row.status === 'observed' ? name + ' 预训练相对随机初始化的开发读数为正，尚待复验。'
+   : name + ' 预训练尚未稳定优于匹配条件下的随机初始化。'
+ }
+ return row.status === 'none' ? row.key + ' 还没有可比读数。' : '尚未稳定达到 ' + row.key + '：' + row.stage.note + '。'
+}
+const msDirection = r => r.up === 3 ? '两项指标全部提高' : r.down === 3 ? '两项指标全部降低' : `方向不一致（${r.up} / 3 个种子两项同时提高）`
+// 当前目标下读数最好的一组有效对照。“最好”只按三种子 ΔAUC 均值排，停发批次不参与。
+function missionBest({ evidence, current }) {
+ if (!current) return null
+ const onRandom = current.stage.reference === 'random_init'
+ const all = (onRandom ? evidence.schemes : evidence.trees).flatMap(g => g.readings.map(r => ({ ...r, label: g.label })))
+ const top = all.reduce((x, y) => !x || y.auc > x.auc ? y : x, null)
+ return top && { ...top, onRandom }
+}
+const msBatchPage = key => systemCatalog.studies.some(s => s.key === key) && !lookupRound(key) ? 'pwm/window-study/' + key : 'pwm/' + key
+function msDev({ evidence }, row) {
+ const onRandom = row.stage.reference === 'random_init'
+ const groups = onRandom ? evidence.schemes : evidence.trees
+ const readings = groups.flatMap(g => g.readings)
+ if (!readings.length) return '尚无整批核验的对照'
+ const hit = readings.filter(r => missionCore.meets(r.auc, row.stage))
+ if (onRandom) {
+  // 首页首屏不露数值差，只列方向；数值在对照记录里。
+  const list = groups.flatMap(g => g.readings.map(r => `<li>${a(msBatchPage(r.batch), safe(g.label) + ' · ' + amAnchor(r.period))}<span>${msDirection(r)}</span></li>`)).join('')
+  return `已核验对照 ${readings.length} 组，来自 ${new Set(readings.map(r => r.batch)).size} 批；够到门槛 ${hit.length} 组。<ul class="ms-pairs">${list}</ul>`
+ }
+ const models = groups.filter(g => g.readings.some(r => missionCore.meets(r.auc, row.stage))).length
+ return `第 ${algorithmCatalog.anchor} 周训练内：${groups.length} 个状态模型配置中 ${models} 个够到门槛　` + a('pwm/baseline-guide', '强树对照 →')
+}
+function msIndep(row) {
+ if (row.stage.reference === 'random_init') return '还没有跨期或独立锁定的预训练对照'
+ if (!row.crossRows.length) return '尚无跨期读数'
+ const weeks = [...new Set(row.crossRows.map(r => 'W' + r.week))].join(' / ')
+ const direction = [...new Set(row.crossRows.map(r => r.direction))].join('、')
+ return `${weeks} 主力模型 E：评测结论“${safe(direction)}”，读数${row.crossRows.every(r => missionCore.meets(r.auc, row.stage)) ? '够到' : '未到'}门槛　` +
+  a('round', '跨期记录 →')
+}
+function missionHero(state) {
+ const best = missionBest(state)
+ const link = best?.onRandom ? a(msBatchPage(best.batch), '对照证据 →') + a('algorithm-map/d6.dist.next', '负迁移分层归因 →')
+  : a('routes', '研究路线 →') + a('algorithm-map/view/focus', '相关算法节点 →')
+ return `<section class="hero ms-hero"><div class="lede"><div class="eyebrow"><i></i> ${safe(missionCatalog.stage)}</div>
+  <h1 class="ms-vision">${safe(missionCatalog.vision)}</h1>
+  <div class="ms-core"><span>当前核心问题</span><strong>${safe(missionProblem(state.current))}</strong>
+  <p>主任务：用户会减少收听吗？从过去的收听行为预测未来四周合格播放次数是否下降过半。</p>
+  <div class="links">${link}</div></div></div>${sound()}</section>`
+}
+function missionRoute(state) {
+ const rows = state.ladder.rows, at = rows.findIndex(r => r.key === state.ladder.current)
+ const role = (row, i) => row.stage.formal ? ['ms-long', '长期挑战'] : at < 0 || i < at ? ['ms-past', '已稳定复验']
+  : i === at ? ['ms-current', '当前攻坚'] : ['ms-next', '后续目标']
+ const title = row => row.key === 'G0' ? '预训练稳定优于匹配的随机初始化'
+  : row.key === 'G1' ? '追平同输入强 GBDT'
+  : row.stage.formal ? '相对两种强树基线，ΔAUC 均超过 ' + msThreshold(row.stage.threshold)
+  : '相对同输入强 GBDT，ΔAUC ≥ ' + msThreshold(row.stage.threshold)
+ const card = (row, i) => {
+  const [cls, label] = role(row, i)
+  const rule = row.stage.formal ? `判据：ΔAUC > ${msThreshold(row.stage.threshold)}，对冻结强树与同输入强树，每个判定期和独立锁定期均须通过（契约 04 §3）。` : ''
+  return `<li class="ms-stage ${cls}"><header><b>${safe(row.stage.formal ? '最终' : row.key)}</b><em>${label}</em></header>
+   <h3>${safe(title(row))}</h3>${msBadge(row.status)}
+   <dl><div><dt>开发</dt><dd>${msDev(state, row)}</dd></div><div><dt>独立验证</dt><dd>${msIndep(row)}</dd></div>
+   <div><dt>正式达成</dt><dd>尚无${row.stage.formal ? '。' + rule : ''}</dd></div></dl></li>`
+ }
+ const middle = rows.map((row, i) => [row, i]).filter(([row]) => !['G0', 'G1', 'G2'].includes(row.key) && !row.stage.formal)
+ const minor = middle.length ? `<li class="ms-stage ms-minor"><header><b>${safe(middle[0][0].key)}–${safe(middle.at(-1)[0].key)}</b><em>${middle.some(([, i]) => i === at) ? '当前攻坚' : '后续目标'}</em></header>
+  <ul>${middle.map(([row]) => `<li><b>${safe(row.key)}</b> ΔAUC ≥ ${msThreshold(row.stage.threshold)}${msBadge(row.status)}</li>`).join('')}</ul></li>` : ''
+ const main = rows.map((row, i) => ['G0', 'G1', 'G2'].includes(row.key) ? card(row, i) : '').join('')
+ const long = rows.map((row, i) => row.stage.formal ? card(row, i) : '').join('')
+ return `<section class="ms-route" aria-label="科研目标路线"><div class="linehead"><h2>科研目标路线</h2>${a('method', '口径与证据全文 →')}</div>
+  <ol class="ms-ladder">${main}${minor}${long}</ol>
+  <p class="note">「当前攻坚」取阶梯上最低、尚未稳定复验的一级，随证据移动。RSI 排实验优先级用的重点层级是 ${safe(missionCatalog.focus)}（rsi/goals.py）。“读数够到”是开发读数与门槛相比，不是评测判定。</p></section>`
+}
+function missionSummary(state) {
+ amDerive()
+ const totals = algorithmResult.totals, batches = amBatches()
+ const usable = batches.filter(b => b.verified && !b.stop && !b.excluded)
+ const known = usable.length > 0
+ const gaps = algorithmCatalog.nodes.filter(n => amGap(n.id)).length
+ const tile = (view, value, label, tone = '') => `<a class="ms-tile ${tone}" href="#algorithm-map${view ? '/view/' + view : ''}"><strong>${known ? value : '暂无数据'}</strong><span>${label}</span></a>`
+ const runs = batches.flatMap(b => b.rows.filter(r => r.state === 'settled' || r.state === 'failed'))
+ const failed = runs.filter(r => r.state === 'failed' || r.exit_code).length
+ const configs = batches.reduce((n, b) => n + new Set(b.rows.map(r => r.arm)).size, 0)
+ const pairs = new Set(Object.values(algorithmResult.byId).flatMap(e => e.primary
+  .filter(o => !o.duplicateOf && o.verdict !== 'incomplete' && o.source !== 'formal').map(o => o.signature)))
+ const judged = state.evidence.judged, passed = judged.filter(r => r.verdict === '通过').length
+ const won = trailRounds().filter(n => n.status === 'support').sort((x, y) => Date.parse(x.r.date) - Date.parse(y.r.date)).at(-1)
+ const best = missionBest(state)
+ const fact = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`
+ return `<section class="ms-results" aria-label="科研成果摘要"><div class="linehead"><h2>科研成果</h2><span>按本页已核验快照，停发与排除批次不计</span></div>
+  <div class="ms-tiles">${tile('', `${totals.explored} / ${totals.total}`, `已探索算法节点 · ${Math.round(100 * totals.explored / totals.total)}%`)}
+  ${tile('stable', totals.counts.stable, '稳定有效节点', 'good')}${tile('early', totals.counts.early, '初步有效节点', 'early')}
+  ${tile('negative', totals.counts.negative, '有负向证据的节点', 'bad')}${tile('gaps', gaps, '高价值研究空白', 'gap')}</div>
+  ${monitorData ? '' : '<p class="note">本次快照缺少窗口批次，以上计数和下面的读数不完整。</p>'}
+  <dl class="ms-facts">
+  ${fact('最近一次有效科研突破', won ? a('routes/evolution/' + won.key, evoTitle(won)) + '<small>最近一轮支持预登记假设，训练内证据</small>' : '暂无记录')}
+  ${fact(`当前目标（${safe(state.ladder.current ?? '—')}）的最好有效对照`, best
+   ? a(msBatchPage(best.batch), safe(amBatchName(best.batch)) + ' · ' + safe(best.label)) + `<small>${best.onRandom ? '对匹配随机初始化：' + msDirection(best) : '对强树，开发读数'}</small>`
+   : '暂无有效对照')}
+  ${fact('工作量与证据（不是算法成果数）', `批次内实验配置 ${configs} 个 · ${a('system-monitor', '已结算训练 ' + runs.length + ' 次')}（失败 ${failed}） · ` +
+   `${a('algorithm-map', '有效配对对照 ' + pairs.size + ' 组')} · ${a('round', judged.length ? '独立验证通过 ' + passed + ' / ' + judged.length + ' 项跨期判定' : '尚无独立验证记录')}`)}
+  </dl></section>`
+}
+// 评测页顶部：只说最近一次同步看到的状态。历史预警不在这里出现。
+function statusNow() {
+ const head = note => `<section class="rh-now" aria-label="当前运行状态"><div class="linehead"><h2>当前运行状态</h2><span>${note}</span></div>`
+ const item = sysItem()
+ if (!item) return head('暂无同步记录') + '<p class="note">本次快照没有窗口批次，无法判断当前是否有实验在运行。</p></section>'
+ const { spec, run, q } = item
+ const hours = Math.max(0, Math.floor((Date.now() - Date.parse(run.date)) / 3600000))
+ const age = hours < 48 ? hours + ' 小时' : Math.floor(hours / 24) + ' 天'
+ const state = missionCore.batchState(run, q, overdue(run))
+ const [label, tone] = msStateText[state]
+ const rounds = trailRounds(), latest = rounds.find(n => n.key === spec.key)
+ const valid = [...monitorData.batches.keys()].reverse().map(i => [systemCatalog.studies[i], monitorData.batches[i].progress])
+  .find(([s, p]) => p.verified && !p.stop && !s.exclusion)?.[0]
+ const roundLink = key => {
+  const n = rounds.find(x => x.key === key)
+  return n ? a('routes/evolution/' + key, evoTitle(n)) : a('pwm/window-study/' + key, windowTitle(systemCatalog.studies.find(s => s.key === key)))
+ }
+ const flying = state === 'running' ? `${q.started} 项执行中，${q.queued + q.reserved} 项排队` + startedArms(spec, run)
+  : state === 'unknown' ? '未知：快照超过 2 小时未更新' : state === 'settling' ? `停发结清中：${q.started} 项在途记录，${q.reserved} 项预留`
+  : state === 'waiting' ? `${q.queued + q.reserved} 项等待领取` : state === 'receipt' ? '全部结算，等待整批回执核验' : '无'
+ const blocks = [
+  run.stop ? `${a('timeline/window-study/' + spec.key, '最近一批技术中止')}，原因待核对（失败 ${q.failed} 项，未派发 ${q.queued} 项）` : '',
+  ...workPlan.engineering.filter(e => e.state === 'blocked').map(e => `${safe(workLabels[e.work][0])}受阻：${safe(workNeeds[e.needs])}`)
+ ].filter(Boolean)
+ const plan = workView(workPlan, monitorData, systemCatalog.studies, Date.now() / 1000)
+ const mission = missionState(), current = mission.current
+ const ideas = algorithmCatalog.hypotheses.filter(h => h.priority === 'P0' && h.goals.includes(mission.ladder.current))
+ const next = (plan.pending.length ? `任务计划待接续 ${plan.pending.length} 项 ` + a('process', '查看 →') : '任务计划里没有待派发的实验。' + a('process', '任务计划 →')) +
+  (ideas.length ? `<div class="rh-ideas"><small>调研提出的 P0 假设（未排期）</small>${ideas.map(h => a('algorithm-map/' + h.id, h.id + ' ' + h.name)).join('')}</div>` : '')
+ const cell = (k, v, wide = '') => `<div class="${wide}"><dt>${k}</dt><dd>${v}</dd></div>`
+ return head(`最近一次同步 ${stamp(run.date)} 北京时间 · 距今 ${age}`) +
+  `<p class="note">页面没有实时数据源。下面是最近一次同步的记录，不代表此刻设备上在做什么。</p><dl class="rh-now-grid">
+  ${cell('运行状态', `<span class="am-status st-${tone}">${label}</span>`)}
+  ${cell('当前科研目标', current ? `${safe(current.key)} · ${safe(current.stage.note)}` : '阶梯各级开发读数均已复验')}
+  ${cell('当前研究主题', safe(missionProblem(current)), 'wide')}
+  ${cell('最近研究轮次', roundLink(latest ? latest.key : spec.key) + `<small>${safe(windowQuestion(spec))}</small>`, 'wide')}
+  ${cell('在途实验', flying)}
+  ${cell('最近一次有效实验', valid ? roundLink(valid.key) : '暂无')}
+  ${cell('当前阻塞问题', blocks.length ? `<ul>${blocks.map(x => `<li>${x}</li>`).join('')}</ul>` : '没有登记的阻塞', 'wide')}
+  ${cell('下一步研究方向', next, 'wide')}
+  </dl></section>`
+}
+// 历史评测范围的身份。切换范围和轮数时，这里与下面各节一起更新。
+function healthScope(d, series, span) {
+ const s = d.scope, rounds = d.rounds, anchors = s.anchors
+ const contiguous = anchors.every((x, i) => !i || x === anchors[i - 1] + 1)
+ const weeks = anchors.length === 1 ? `第 ${anchors[0]} 周` : contiguous ? `第 ${anchors[0]}–${anchors.at(-1)} 周` : `第 ${anchors.join('、')} 周`
+ const rows = rounds.flatMap(r => r.rows)
+ const settled = rows.filter(t => t.state === 'settled' || t.state === 'failed')
+ const failed = settled.filter(t => t.state === 'failed' || t.exit_code).length
+ const cut = rounds.map(r => r.date).filter(Boolean).sort((x, y) => Date.parse(x) - Date.parse(y)).at(-1)
+ const task = s.task === 'drop_50' ? 'drop_50 · 未来四周合格播放是否下降过半' : s.task
+ const total = series.find(x => x[0].scope.id === s.id)?.length ?? rounds.length
+ const fact = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`
+ return `<dl class="rh-scope-facts">
+  ${fact('数据集', safe(s.dataset))}${fact('任务', safe(task))}
+  ${fact('时间窗口', `训练截至${weeks}（${anchors.length} 窗），第 ${s.holdout} 周留出`)}
+  ${fact('研究轮次', `${healthRange(rounds)}<small>本范围共 ${total} 轮${span === 'all' ? '' : '，看最近 ' + span + ' 轮'}</small>`)}
+  ${fact('契约版本', safe(s.contract))}
+  ${fact('统计截止', cut ? stamp(cut) + ' 北京时间' : '缺失')}
+  ${fact('有效样本', `完整轮次 ${rounds.filter(r => r.complete).length} / ${rounds.length}<small>结算训练 ${settled.length} 次，失败 ${failed}</small>`)}
+ </dl>`
 }
 
 function interactions(){
