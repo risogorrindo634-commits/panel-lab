@@ -551,11 +551,94 @@ test('桌面与手机宽度下新增区块不产生横向滚动',async()=>{
   for(const width of [1920,1440,1280,1024,390]){
     const {context,page}=await open({viewport:{width,height:900}})
     try{
-      for(const hash of ['home','research-health','algorithm-map','algorithm-map/d6.dist.next','routes/evolution/yf']){
+      for(const hash of ['home','research-health','algorithm-map','algorithm-map/d6.dist.next','routes/evolution/yf','routes/path/d4.tsffn.readout']){
         await visit(page,hash)
         const extra=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)
         assert.ok(extra<=1,width+' '+hash+' 多出 '+extra+' 像素')
       }
     }finally{await context.close()}
   }
+})
+
+// 07§5：研究路径按真实登记呈现。成果状态与算法地图一致，引用和续跑不进路径。
+test('研究路径筛选、成果高亮、路径摘要与地图反向入口',async()=>{
+  const {context,page,errors}=await open({hash:'routes'})
+  const off=()=>page.locator('.evo-node.evo-off').count()
+  const lit=()=>page.locator('.evo-node:not(.evo-off)').evaluateAll(all=>all.map(a=>a.dataset.evo))
+  try{
+    assert.deepStrictEqual(await page.locator('[data-evo-view]').allInnerTexts(),['全部路径','已产生成果','潜力路径','失败转向','当前研究路径'])
+    assert.strictEqual(await off(),0)
+    // 登记的每条关系在公开快照里都能核到原句，没有被悄悄丢掉。
+    const registered=await page.evaluate(()=>lineageCatalog.edges.length)
+    assert.strictEqual(Number(await page.locator('.evo-stats div',{hasText:'演进关系'}).locator('strong').innerText()),registered)
+    const cards=await page.locator('.evo-card').evaluateAll(all=>all.map(c=>[c.dataset.evoPath,c.querySelector('.am-status').innerText.trim()]))
+    assert.ok(cards.length>1)
+    assert.match(cards[0][1],/稳定有效/,'稳定成果排在最前')
+    await page.click('[data-evo-view="potential"]')
+    const potential=await page.locator('.evo-card').allInnerTexts()
+    assert.ok(potential.length&&potential.every(t=>t.includes('值得继续')))
+    assert.ok(await off()>0)
+    await page.click('[data-evo-view="turns"]')
+    assert.ok(await page.locator('.evo-turns li').count()>0)
+    assert.strictEqual(await page.locator('.evo-edge:not(.evo-off):not([data-types~="pivot"])').count(),0)
+    await page.click('[data-evo-view="current"]')
+    assert.match(await page.locator('.evo-now').innerText(),/当前研究路径：.+→/)
+    await page.click('[data-evo-view="all"]')
+    assert.strictEqual(await off(),0)
+
+    // 点成果节点：传承链、转折和衍生保持明亮，其余淡化；引用和续跑线不点亮。
+    await page.click('.evo-node[data-evo="weekpair"]')
+    const seen=await lit()
+    for(const key of ['weekpair','volume','windows','refine','y9'])assert.ok(seen.includes(key),key)
+    assert.ok(await off()>0)
+    assert.strictEqual(await page.locator('.evo-edge.evo-g-ref:not(.evo-off)').count(),0)
+    assert.match(await page.locator('#evo-panel').innerText(),/所在研究路径[\s\S]*路径成果不代表本实验单独有效/)
+    await page.click('[data-evo-clear]')
+    assert.strictEqual(await off(),0)
+
+    await visit(page,'routes/path/d7.stable.ema-long')
+    const summary=await page.locator('#evo-path').innerText()
+    const order=['核心科学问题与最初假设','演进过程与关键转折','继承、改进与组合的机制','最终成果、关键指标与验证范围',
+      '后续复验与衍生研究','已排除的分支与失败经验','可复用配方与下一步']
+    const at=order.map(t=>summary.indexOf(t))
+    assert.ok(at.every((x,i)=>x>=0&&(!i||x>at[i-1])),'摘要顺序 '+at.join(','))
+    await page.click('[data-evo-summary]')
+    assert.ok(Math.abs(await page.locator('#evo-path').evaluate(el=>el.getBoundingClientRect().top))<40)
+    const path=await lit()
+    for(const key of ['early:2','early:9','early:17','early:22'])assert.ok(path.includes(key),key)
+    assert.ok(!path.includes('pool'),'无关轮次应淡化')
+    await page.locator('#evo-path .evo-proof summary').first().click()
+    assert.ok((await page.locator('#evo-path blockquote').first().innerText()).length>=6)
+    assert.ok(await page.locator('#evo-path .evo-proof cite a').count()>0)
+    // 路径里的节点跳到实验本身。
+    await page.locator('#evo-path .evo-steps a[data-evo="early:17"]').first().click()
+    assert.strictEqual(await page.evaluate(()=>location.hash),'#routes/evolution/early:17')
+    assert.match(await page.locator('#evo-panel').innerText(),/早期 B17[\s\S]*批次结论[\s\S]*依据的前序研究/)
+    // 从摘要里跳过来，停在这个实验的详情上；详情里的路径链接再跳回摘要。
+    assert.ok(Math.abs(await page.locator('#evo-panel').evaluate(el=>el.getBoundingClientRect().top))<40)
+    await page.locator('#evo-panel a[data-evo-path="d7.stable.ema-long"]').click()
+    assert.ok(Math.abs(await page.locator('#evo-path').evaluate(el=>el.getBoundingClientRect().top))<40)
+    assert.strictEqual(await page.evaluate(()=>location.hash),'#routes/path/d7.stable.ema-long')
+
+    // 反向入口：成果节点有路径链接，没有成果的节点没有；两处状态一致。
+    await visit(page,'algorithm-map/d7.stable.ema-long')
+    assert.match(await page.locator('#am-panel').innerText(),/稳定有效/)
+    await page.locator('#am-panel a[href="#routes/path/d7.stable.ema-long"]').click()
+    await settle(page)
+    assert.match(await page.locator('#evo-path h3').innerText(),/EMA/)
+    const bad=await page.evaluate(()=>(amDerive(),algorithmCatalog.nodes.find(n=>amEntry(n.id).status==='negative').id))
+    await visit(page,'algorithm-map/'+bad)
+    assert.strictEqual(await page.locator('#am-panel a[href^="#routes/path/"]').count(),0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('研究摘录里找不到原句时，早期关系不画也不进路径',async()=>{
+  const {context,page,errors}=await open({hash:'routes',patch:{'**/viewer.js*':t=>t.replace('L3 的设置早已写进 B17','登记里改过的引句')}})
+  try{
+    assert.strictEqual(await page.locator('.evo-edge[data-from="early:17"][data-to="early:18"]').count(),0)
+    const registered=await page.evaluate(()=>lineageCatalog.edges.length)
+    assert.strictEqual(Number(await page.locator('.evo-stats div',{hasText:'演进关系'}).locator('strong').innerText()),registered-1)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
 })

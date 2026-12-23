@@ -1844,7 +1844,7 @@ const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py
 function routesPage(focus){
  const currentNext=nextAttempt()
  const s=statusInfo
- return selectSeries('routes')+intro('研究历程   /   研究路线','研究路线','研究方向、分支与演进。节点是已执行的研究轮次，连线只来自研究登记。点选节点查看记录、决策和对应的算法节点。')+
+ return selectSeries('routes')+intro('研究历程   /   研究路线','研究路线','优秀算法是怎样一步步找到的。节点是研究轮次和早期批次，演进关系都带原文依据。点选节点或研究路径查看前序、转折和后续。')+
  `<div class="links fork-nav">${a('routes/map','打开研究路径图 →')}${a('routes/branches','按方向回看 →')}${a('routes/predictability','任务可预测性 →')}${a('algorithm-map','算法地图 →')}</div>
  ${evoSection(focus)}
  <h2 class="evo-sub">两条建模路线</h2>
@@ -2450,7 +2450,7 @@ function render(initial=false){
  else if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
  else if(route==='routes'&&k==='map'){nav='routes';title='研究路径图';content=researchMap(false,p)}
  else if(route==='routes'&&k==='branches'&&groupingInfo){nav='routes';title='按方向回看实验';content=branchesPage(p)}
- else if(route==='routes'){nav='routes';title='研究历程 · 研究路线';content=routesPage(k==='evolution'||k==='node'?[k,p]:null)}
+ else if(route==='routes'){nav='routes';title='研究历程 · 研究路线';content=routesPage(['evolution','node','path'].includes(k)?[k,p]:null)}
  else if((route==='timeline'||route==='decisions')&&k==='window-study'&&sysItem(p)){
    nav=route
    const spec=sysItem(p).spec
@@ -2506,7 +2506,7 @@ function render(initial=false){
  }
  else focusTopic()
  if(!initial&&!same)root.focus({preventScroll:true})
- if(route==='routes'&&(k==='evolution'||k==='node'))evoReveal()
+ if(route==='routes'&&['evolution','node','path'].includes(k))evoReveal()
  let pos=scrollPositions.get(here)??0
  if(route==='home'&&k&&$('grid'))pos=Math.max(0,$('grid').getBoundingClientRect().top+scrollY-24)
  if(route==='lineage'&&q)pos=Math.max(0,$('line-'+k).getBoundingClientRect().top+scrollY-28)
@@ -3179,12 +3179,14 @@ function amCounter(n, entry, doubts) {
  const list = items.length ? `<p>反例与未胜出的对照（${against.length + docs.length} 项）：</p><ul>${items.join('')}</ul>` : ''
  return why + list + notes || '<p class="am-none">没有登记失败原因，也没有反例读数。</p>'
 }
+// 只有进入成果清单的节点才给研究路径入口，清单与研究路线页同一份。
+const amPathLink = n => trailGraph().list.some(x => x.id === n.id) ? a('routes/path/' + n.id, '查看研究路径 →') : ''
 function amNodeRounds(n) {
  const rounds = trailRounds(), index = trailIndex(rounds)
  const hit = rounds.filter(r => index.get(r.key)?.has(n.id))
  const list = hit.map(r => `<a class="evo-ref st-${evoStatus[r.status][1]}" href="#routes/evolution/${safe(r.key)}" title="${safe(evoTitle(r) + ' · ' + evoStatus[r.status][0])}">${safe((r.external ? 'V' : 'R') + r.r.number + ' ' + r.r.tag)}</a>`).join('')
  return (hit.length ? `<div class="am-rounds">${list}</div>` : '<p class="am-none">没有登记到研究轮次。</p>') +
-  `<div class="am-links">${a('routes/node/' + n.id, '在研究路线中定位实验轮次 →')}${a('research-health/explore', '覆盖与空白统计 →')}</div>`
+  `<div class="am-links">${amPathLink(n)}${a('routes/node/' + n.id, '在研究路线中定位实验轮次 →')}${a('research-health/explore', '覆盖与空白统计 →')}</div>`
 }
 
 // ——— 当前研究焦点 ———
@@ -3534,16 +3536,112 @@ function algorithmEvents(main) {
  })
 }
 // ——— 算法地图结束 ———
-// ——— 研究历程：演进图与三页联动（07§5、02§8）———
-// 只画已经登记的事实：研究轮次、方向归类、现有结论状态，以及研究登记里的引用、历史对照采纳和
-// 技术中止后的续跑。批次与算法节点的对应从算法地图的证据推导，不另立映射表，也不算任何指标。
+// ——— 研究历程：演进图、研究路径与三页联动（07§5、02§8）———
+// 只画有依据的事实：研究轮次、早期批次、现有结论状态、原文写明的演进关系，以及研究登记里的引用、
+// 历史对照复用和技术续跑。节点颜色是实验自身结论，连线颜色和粗细是路径价值，两者分开。
+// 演进关系登记的副本。改 lineage.json 后运行 python3 doc/research/lineage.py 同步，勿手改。
+// <lineage-catalog>
+const lineageCatalog={"lanes":[{"key":"input","title":"早期输入","batches":[1,2,3,4,5,7,8,20]},{"key":"ema","title":"早期训练","batches":[6,9,10,11,12,13,14,15,16,17,18,19,21,22]}],"edges":[{"from":"early:1","to":"early:2","type":"inherit","mechanism":"T0 主干结构","evidence":[{"batch":2,"field":"explanation","quote":"沿用 T0 的结构。"},{"batch":1,"field":"design","quote":"G0 vs T0"}]},{"from":"early:2","to":"early:3","type":"improve","mechanism":"有效次数读出支路","evidence":[{"batch":3,"field":"design","quote":"仅把活动分支从合格播放扩充到前三类计数"},{"batch":2,"field":"design","quote":"B→H 加入近四周状态编码"}]},{"from":"early:2","to":"early:4","type":"ablation","mechanism":"有效次数读出支路","evidence":[{"batch":4,"field":"design","quote":"仅关闭专用活动分支"},{"batch":2,"field":"design","quote":"B→H 加入近四周状态编码"}]},{"from":"early:2","to":"early:5","type":"inherit","mechanism":"合格播放曲目方向","evidence":[{"batch":5,"field":"design","quote":"Q0→U0 与 Q1→U1 仅将三窗训练用户由分片混排改为全局置乱"},{"batch":2,"field":"design","quote":"A→Q 单独引入合格播放方向"}]},{"from":"early:2","to":"early:6","type":"inherit","mechanism":"三窗全列共享主干","evidence":[{"batch":6,"field":"design","quote":"D0→V0 与 D1→V1 仅改为三窗训练侧全局置乱"},{"batch":2,"field":"design","quote":"D→R 换成显式复听与时距表示"}]},{"from":"early:2","to":"early:7","type":"retest","mechanism":"全部播放曲目方向","evidence":[{"batch":7,"field":"design","quote":"A0→I0 与 A1→I1 只把全部播放曲目分支改用全局置乱"},{"batch":7,"field":"title","quote":"换读序复核全播放表示"},{"batch":2,"field":"design","quote":"C→A 加入全部播放方向"}]},{"from":"early:2","to":"early:8","type":"retest","mechanism":"曲目覆盖率对照","evidence":[{"batch":8,"field":"title","quote":"补齐覆盖率对照"},{"batch":8,"field":"design","quote":"C0→K0 与 C1→K1 仅改变训练顺序，保留曲目覆盖率。"},{"batch":2,"field":"design","quote":"R→C 仅引入覆盖率"}]},{"from":"early:2","to":"early:9","type":"inherit","mechanism":"全部播放曲目方向","evidence":[{"batch":9,"field":"design","quote":"仅启用按片暂存，保留全播放曲目方向和原始顺序。"},{"batch":2,"field":"design","quote":"C→A 加入全部播放方向"}]},{"from":"early:2","to":"early:10","type":"inherit","mechanism":"五窗共享主干","evidence":[{"batch":10,"field":"design","quote":"B0→W0 与 B1→W1 仅将五窗训练用户改为全局置乱"},{"batch":2,"field":"design","quote":"B→H 加入近四周状态编码"}]},{"from":"early:9","to":"early:11","type":"inherit","mechanism":"全部播放方向配置","evidence":[{"batch":11,"field":"design","quote":"L0→X0 和 L1→X1 将全播放方向的 d_model 由 64 改为 96"},{"batch":9,"field":"design","quote":"A0→L0 和 A1→L1 仅启用按片暂存"}]},{"from":"early:2","to":"early:12","type":"inherit","mechanism":"五窗共享主干","evidence":[{"batch":12,"field":"design","quote":"仅启用按片暂存，保留五窗共享主干和原始顺序。"},{"batch":2,"field":"design","quote":"B→H 加入近四周状态编码"}]},{"from":"early:7","to":"early:13","type":"inherit","mechanism":"全局置乱下的全播放分支","evidence":[{"batch":13,"field":"design","quote":"仅把隐藏宽度由 64 改为 96，保持全播放分支和全局置乱。"},{"batch":7,"field":"design","quote":"A0→I0 与 A1→I1"}]},{"from":"early:6","to":"early:14","type":"inherit","mechanism":"三窗全列主干","evidence":[{"batch":14,"field":"design","quote":"V0→O0 和 V1→O1 仅把三窗全列时间注意力由一层加深为两层。"},{"batch":6,"field":"design","quote":"D0→V0 与 D1→V1"}]},{"from":"early:10","to":"early:15","type":"inherit","mechanism":"五窗主干","evidence":[{"batch":15,"field":"design","quote":"W0→Z0 单独把五窗时间注意力从一层增为两层"},{"batch":10,"field":"design","quote":"B0→W0 与 B1→W1"}]},{"from":"early:15","to":"early:16","type":"inherit","mechanism":"双层时间注意力","evidence":[{"batch":16,"field":"design","quote":"W1→Z1 只把五窗时间注意力增加一层，保持参数平均开启。"},{"batch":15,"field":"design","quote":"W0→Z0 单独把五窗时间注意力"}]},{"from":"early:2","to":"early:17","type":"inspire","mechanism":"样本指数平均","evidence":[{"batch":2,"field":"reading","quote":"全播放向量和参数平均值得继续。"},{"batch":17,"field":"title","quote":"将三窗 EMA 延长至一轮"}]},{"from":"early:9","to":"early:17","type":"improve","mechanism":"按有效样本量延长参数平均时间常数","evidence":[{"batch":17,"field":"design","quote":"L1→L2→L3 只调整训练参数平均的时间常数"},{"batch":9,"field":"design","quote":"A0→L0 和 A1→L1 仅启用按片暂存"}]},{"from":"early:17","to":"early:18","type":"improve","mechanism":"按有效样本量延长参数平均时间常数","evidence":[{"batch":18,"field":"explanation","quote":"L3 的设置早已写进 B17"},{"batch":18,"field":"title","quote":"将三窗 EMA 延长至两轮"}]},{"from":"early:12","to":"early:19","type":"improve","mechanism":"按有效样本量延长参数平均时间常数","evidence":[{"batch":19,"field":"design","quote":"S1→S2 只把五窗参数平均的时间常数由 466,000 改为"},{"batch":12,"field":"design","quote":"B0→S0 和 B1→S1"}]},{"from":"early:17","to":"early:19","type":"replicate","mechanism":"按有效样本量延长参数平均时间常数","evidence":[{"question":"H07","field":"title","quote":"按完整训练轮延长 EMA，收益能否跨结构复现？"},{"batch":19,"field":"reading","quote":"三对 AUC、AP 同时提高，支持按有效样本量设定时间常数的开发假设。"}]},{"from":"early:19","to":"early:21","type":"improve","mechanism":"按有效样本量延长参数平均时间常数","evidence":[{"batch":21,"field":"design","quote":"S2→S3 只把五窗参数平均时间常数从一整轮改为两整轮"},{"batch":19,"field":"design","quote":"S1→S2 只把五窗参数平均的时间常数"}]},{"from":"early:17","to":"early:20","type":"combine","mechanism":"一轮参数平均 + 区分合格播放","evidence":[{"batch":17,"field":"reading","quote":"后续 B20 明确使用这一现象。"},{"batch":20,"field":"design","quote":"只把曲目方向从全部播放扩展到区分合格播放，保持一轮参数平均"}]},{"from":"early:14","to":"early:22","type":"inherit","mechanism":"双层全列网络","evidence":[{"batch":22,"field":"title","quote":"双层全列网络复验一轮 EMA"},{"batch":14,"field":"design","quote":"V0→O0 和 V1→O1"}]},{"from":"early:17","to":"early:22","type":"replicate","mechanism":"按有效样本量延长参数平均时间常数","evidence":[{"batch":22,"field":"title","quote":"双层全列网络复验一轮 EMA"},{"batch":22,"field":"reading","quote":"提供不同结构上的同向证据。"}]},{"from":"early:4","to":"volume","type":"combine","mechanism":"有效次数读出支路","evidence":[{"file":"doc/pwm/volume.md","quote":"移除有效次数支路后，关闭 EMA 的三对种子平均 AUC 下降 0.002461"},{"file":"doc/pwm/yambda-11.md","quote":"AK 在锚点读出端接入 E、J 原有的有效次数支路。"},{"question":"H02","field":"finding","quote":"移除专门分支的六对 AUC、AP 都下降。"}]},{"from":"pilot","to":"bridge","type":"ablation","mechanism":"组均值的传递位置","evidence":[{"file":"doc/pwm/yambda-01.md","quote":"先验证组均值的优势是否主要来自跨周传递。"}]},{"from":"bridge","to":"grouping","type":"inherit","mechanism":"字段组均值传递与读出（N）","evidence":[{"file":"doc/pwm/grouping.md","quote":"沿用无独立 STATE 令牌、按字段组均值传递和读出的 N。"}]},{"from":"grouping","to":"windows","type":"inherit","mechanism":"字段组均值传递与读出（N）","evidence":[{"file":"doc/pwm/windows.md","quote":"保留语义分组 N"}]},{"from":"grouping","to":"windows","type":"pivot","evidence":[{"file":"doc/pwm/windows.md","quote":"按预登记停止 G，保留语义分组 N，转向分离近期水平和相邻窗口变化。"}]},{"from":"windows","to":"grid","type":"pivot","evidence":[{"file":"doc/pwm/grid.md","quote":"四周差分与水平输入都没能稳定胜过 N。保留语义十组 N，改查数值刻度。"}]},{"from":"grid","to":"history","type":"pivot","evidence":[{"file":"doc/pwm/history.md","quote":"第五轮的逐列回退对原编码没有一致收益，保留 N。"}]},{"from":"windows","to":"history","type":"inspire","mechanism":"只看上一周的短历史","evidence":[{"file":"doc/pwm/history.md","quote":"第四轮一周差分稳定优于四周差分，所以短历史只看上一周"}]},{"from":"history","to":"memory","type":"pivot","evidence":[{"file":"doc/pwm/memory.md","quote":"两者都全面落后 J，保留原配方 N。"}]},{"from":"memory","to":"match","type":"pivot","evidence":[{"file":"doc/pwm/match.md","quote":"主候选 FS 未稳定超过双等权，保留 N。"}]},{"from":"match","to":"pool","type":"pivot","evidence":[{"file":"doc/pwm/pool.md","quote":"未稳定超过仅用时距的对照，保留 N。"}]},{"from":"grouping","to":"pool","type":"inspire","mechanism":"保留多个语义组","evidence":[{"file":"doc/pwm/pool.md","quote":"支持保留多个语义组。"}]},{"from":"pool","to":"axis","type":"pivot","evidence":[{"file":"doc/pwm/axis.md","quote":"也未稳定超过仅缩放整组的对照，继续用组内均值 N。"}]},{"from":"grouping","to":"axis","type":"inspire","mechanism":"保留多个语义组","evidence":[{"file":"doc/pwm/axis.md","quote":"第三轮发现保留十个语义组优于直接合成一组。"}]},{"from":"bridge","to":"volume","type":"inherit","mechanism":"字段组均值传递与读出（N）","evidence":[{"file":"doc/pwm/volume.md","quote":"保留 N，检查它和主网在计数读出上的差别。"},{"file":"doc/pwm/grouping.md","quote":"沿用无独立 STATE 令牌、按字段组均值传递和读出的 N。"}]},{"from":"axis","to":"volume","type":"pivot","evidence":[{"file":"doc/pwm/volume.md","quote":"对相同计算量的 XS 也未能改善。"}]},{"from":"bridge","to":"paths","type":"inspire","mechanism":"跨周消息来源","evidence":[{"file":"doc/pwm/paths.md","quote":"把跨周注意力限制到当前周，仍然看到组均值相对单独的状态令牌有改善。"}]},{"from":"volume","to":"paths","type":"pivot","evidence":[{"file":"doc/pwm/paths.md","quote":"但对 J 六项均低。按原登记保留 N。"}]},{"from":"paths","to":"contrast","type":"pivot","evidence":[{"file":"doc/pwm/contrast.md","quote":"但逐组都有反例。按预登记保留 N。"}]},{"from":"windows","to":"contrast","type":"inspire","mechanism":"不同跨度的变化","evidence":[{"file":"doc/pwm/contrast.md","quote":"两者均未在跨周注意力内部固定值投影后单独改变符号。"}]},{"from":"memory","to":"contrast","type":"inspire","mechanism":"快慢记忆","evidence":[{"file":"doc/pwm/contrast.md","quote":"两者均未在跨周注意力内部固定值投影后单独改变符号。"}]},{"from":"contrast","to":"refine","type":"pivot","evidence":[{"file":"doc/pwm/refine.md","quote":"保留 N，不用旁支代替主候选。"}]},{"from":"axis","to":"refine","type":"inspire","mechanism":"同期与跨周的信息回路","evidence":[{"file":"doc/pwm/refine.md","quote":"跨周路径的输出无法回到同期注意力。"}]},{"from":"refine","to":"weekpair","type":"pivot","evidence":[{"file":"doc/pwm/yambda-14.md","quote":"回到第十一轮的 AV 和第四轮的 D1。"}]},{"from":"volume","to":"weekpair","type":"combine","mechanism":"四周总量读出（AV）","evidence":[{"file":"doc/pwm/weekpair.md","quote":"沿用[第十一轮的 AV](yambda-11.md)和[第四轮的 D1、A1](yambda-04.md)做独立支线。"}]},{"from":"windows","to":"weekpair","type":"combine","mechanism":"一周差分（D1）","evidence":[{"file":"doc/pwm/weekpair.md","quote":"沿用[第十一轮的 AV](yambda-11.md)和[第四轮的 D1、A1](yambda-04.md)做独立支线。"}]},{"from":"weekpair","to":"y9","type":"retest","mechanism":"四周总量读出（AV）","evidence":[{"file":"doc/pwm/yambda-15.md","quote":"验证改变监督密度后，保留总量读出的收益是否稳定。"}]},{"from":"y9","to":"y3","type":"retest","mechanism":"四周总量读出（AV）","evidence":[{"file":"doc/pwm/yambda-16.md","quote":"下一步检验监督重叠。"}]},{"from":"y3","to":"y4","type":"retest","mechanism":"四周总量读出（AV）","evidence":[{"file":"doc/pwm/yambda-17.md","quote":"下一步检验较近的监督样本。"}]},{"from":"y4","to":"y9r","type":"pivot","evidence":[{"file":"doc/pwm/yambda-18.md","quote":"下一步区分变化参照和个人波动。"}]},{"from":"y9","to":"y9r","type":"inherit","mechanism":"四周总量读出（AV）","evidence":[{"file":"doc/pwm/rhythm.md","quote":"保留 AV 的因果分解 Transformer"}]},{"from":"y9r","to":"y9c","type":"pivot","evidence":[{"file":"doc/pwm/yambda-19.md","quote":"停止增加周级缩放变体。"}]},{"from":"y9r","to":"y9z","type":"pivot","evidence":[{"file":"doc/pwm/yambda-19.md","quote":"停止增加周级缩放变体。"}]},{"from":"y9","to":"y9c","type":"inherit","mechanism":"四周总量读出（AV）","evidence":[{"file":"doc/pwm/cadence.md","quote":"继续保留九窗和 AV"}]},{"from":"y9c","to":"y9z","type":"pivot","evidence":[{"file":"doc/pwm/yambda-20.md","quote":"不再扩展 RT 的组合"}]},{"from":"y9","to":"y9z","type":"inherit","mechanism":"四周总量读出（AV）","evidence":[{"file":"doc/pwm/projection.md","quote":"因此固定连续九窗、AV 的读出和单层分解式因果 Transformer"}]},{"from":"y9z","to":"y9p","type":"pivot","evidence":[{"file":"doc/pwm/yambda-21.md","quote":"停止加深“原语义对齐一定有益”这一组合。"}]},{"from":"y9","to":"y9p","type":"inherit","mechanism":"四周总量读出（AV）","evidence":[{"file":"doc/pwm/yambda-21.md","quote":"仍使用事先固定的 AV"}]},{"from":"y9p","to":"y9t","type":"pivot","evidence":[{"file":"doc/pwm/yambda-22.md","quote":"下一批回到[减半界线](boundary.md)"}]},{"from":"y9","to":"y9t","type":"inherit","mechanism":"四周总量读出（AV）","evidence":[{"file":"doc/pwm/boundary.md","quote":"本次回到 AV，检验一个不同的问题。"}]},{"from":"y9t","to":"vt","type":"replicate","mechanism":"减半界线读出","evidence":[{"file":"doc/pwm/terminal-window.md","quote":"提出一个可在不同来源分别证伪的假设。"}]},{"from":"y9t","to":"yf","type":"pivot","evidence":[{"file":"doc/pwm/yambda-23.md","quote":"随后优先检验用户状态模型的同窗预训练。"}]},{"from":"yf","to":"y15","type":"replicate","mechanism":"历史分布预训练","evidence":[{"file":"doc/pwm/yambda-27.md","quote":"前移四周，在不同的四周目标期中，两个差异是否仍分别为负和正？"}]},{"from":"yf","to":"y11","type":"replicate","mechanism":"历史分布预训练","evidence":[{"file":"doc/pwm/yambda-29.md","quote":"更早的历史窗口里，继承权重是否仍然不利？"}]},{"from":"y11","to":"y11lr","type":"ablation","mechanism":"微调学习率","evidence":[{"file":"doc/pwm/next_rate.md","quote":"这个差值还包含冻结、优化器分组等差异，不能直接归因于预训练。"}]},{"from":"match","to":"y9a","type":"inspire","mechanism":"检索相似周","evidence":[{"file":"doc/pwm/analog.md","quote":"给相似周更大权重，没有稳定超过按时间远近或平均读取的对照。"}]},{"from":"y9","to":"y9a","type":"inherit","mechanism":"四周总量读出（AV）","evidence":[{"file":"doc/pwm/analog.md","quote":"继续用原 AV 读出，移除其他新机制"}]},{"from":"bridge","to":"y3q","type":"inspire","mechanism":"字段组均值传递与读出（N）","evidence":[{"file":"doc/pwm/query.md","quote":"的组均值比单个状态令牌更有利。"}]},{"from":"pool","to":"y3q","type":"inspire","mechanism":"组内加权","evidence":[{"file":"doc/pwm/query.md","quote":"对原始列加权没有带来稳定改善。"}]}]}
+// </lineage-catalog>
+// <lineage-core>
+// 研究路径的推导。只走登记过的关系和已核验的结论方向，不算指标，不打分。
+const lineageCore = (() => {
+ // 组别：line 机制传承，check 消融与复验，turn 决策转折，ref 只是往来记录，不算演进。
+ const types = {
+  inherit: ['机制继承', 'line'], improve: ['改进演化', 'line'], combine: ['机制组合', 'line'],
+  ablation: ['消融验证', 'check'], retest: ['条件复验', 'check'], replicate: ['独立复验', 'check'],
+  pivot: ['失败转向', 'turn'], inspire: ['假设启发', 'turn'],
+  reuse: ['对照复用', 'ref'], retry: ['技术续跑', 'ref'], cite: ['研究登记引用', 'ref']
+ }
+ const group = type => types[type][1]
+ const carries = type => group(type) === 'line' || group(type) === 'check'
+ const views = { all: '全部路径', proven: '已产生成果', potential: '潜力路径', turns: '失败转向', current: '当前研究路径' }
+
+ function closure(edges, seeds, keep, reverse) {
+  const found = new Set(seeds), queue = [...found]
+  while (queue.length) {
+   const at = queue.pop()
+   for (const e of edges) {
+    if (!keep(e.type) || (reverse ? e.to : e.from) !== at) continue
+    const next = reverse ? e.from : e.to
+    if (!found.has(next)) { found.add(next); queue.push(next) }
+   }
+  }
+  return found
+ }
+
+ // 从成果实验出发：前序沿传承与复验回溯，转折只取指向路径的那一步，复验与衍生向后找。
+ function trace(edges, seeds) {
+  const core = new Set(seeds)
+  const path = closure(edges, core, carries, true)
+  const turns = new Set(edges.filter(e => group(e.type) === 'turn' && path.has(e.to) && !path.has(e.from)).map(e => e.from))
+  const retests = new Set([...closure(edges, core, t => t === 'retest' || t === 'replicate', false)].filter(k => !path.has(k)))
+  const derived = new Set([...closure(edges, core, t => group(t) === 'line', false)].filter(k => !path.has(k) && !retests.has(k)))
+  const role = new Map()
+  for (const k of turns) role.set(k, 'turn')
+  for (const k of derived) role.set(k, 'derived')
+  for (const k of retests) role.set(k, 'retest')
+  for (const k of path) role.set(k, core.has(k) ? 'core' : 'prior')
+  const after = k => core.has(k) || retests.has(k) || derived.has(k)
+  const used = edges.filter(e => {
+   if (group(e.type) === 'ref') return false
+   if (path.has(e.from) && path.has(e.to)) return true
+   if (group(e.type) === 'turn') return turns.has(e.from) && path.has(e.to)
+   return after(e.from) && (retests.has(e.to) || derived.has(e.to))
+  })
+  return { core, path, turns, retests, derived, role, edges: used }
+ }
+
+ // 成果以算法地图的节点状态为准。成果实验是给出两项全部提高读数的批次，重复读数不另算。
+ // “值得继续”只看两条登记事实：还停在初步有效，并且目录写了后续动作或挂着 P0/P1 假设。
+ function achievements(catalog, entries, known) {
+  const rank = { stable: 0, early: 1 }
+  return catalog.nodes.flatMap(node => {
+   const entry = entries[node.id]
+   if (!entry || !Object.hasOwn(rank, entry.status)) return []
+   const core = [...new Set(entry.primary.filter(o => o.verdict === 'pos' && !o.duplicateOf).map(o => o.batch))].filter(k => known.has(k))
+   if (!core.length) return []
+   const open = catalog.hypotheses.filter(h => /^P[01]$/.test(h.priority) && h.links.includes(node.id))
+   const potential = entry.status === 'early' && !!(node.next?.length || open.length)
+   return [{ id: node.id, name: node.name, status: entry.status, core, potential, next: node.next ?? [], open }]
+  }).sort((a, b) => rank[a.status] - rank[b.status] || b.potential - a.potential)
+ }
+
+ // 连线价值只看它是否位于某条成果路径的传承链上，不代表沿途实验单独有效。
+ function values(edges, list) {
+  const value = new Map()
+  for (const item of [...list].sort(a => a.status === 'stable' ? 1 : -1)) {
+   const { path } = trace(edges, item.core)
+   for (const e of edges) if (carries(e.type) && path.has(e.from) && path.has(e.to)) value.set(e, item.status)
+  }
+  return value
+ }
+
+ // 早期批次自身的结论：按算法地图里归一过方向的配对读数归纳。
+ function verdict(readings) {
+  const set = new Set(readings.map(o => o.verdict).filter(v => v !== 'incomplete'))
+  if (!set.size) return 'unknown'
+  return set.size === 1 && set.has('pos') ? 'support' : set.size === 1 && set.has('neg') ? 'exclude' : 'insufficient'
+ }
+
+ const plain = text => String(text).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*/g, '')
+ return { types, group, carries, views, trace, achievements, values, verdict, plain }
+})()
+// </lineage-core>
 const evoStatus = {
  support: ['支持假设', 'stable'], exclude: ['排除假设', 'negative'], insufficient: ['证据不足', 'mixed'],
  running: ['在途或待核验', 'active'], stopped: ['技术中止', 'untried'], technical: ['技术失败', 'untried'],
  unknown: ['未核齐证据', 'coded'], pending: ['待复验', 'coded']
 }
-const evoEdge = { cite: '研究登记引用', adopt: '采纳历史对照', retry: '技术中止后续跑' }
-const evoState = { filter: '', selected: '' }
+// 早期批次常常一次做多组对照，单独用一套说法，不冒充整轮假设结论。
+const evoEarlyStatus = { support: ['对照支持', 'stable'], exclude: ['对照否定', 'negative'], insufficient: ['对照不一', 'mixed'], unknown: ['无配对记录', 'coded'] }
+const evoRole = { core: '成果实验', prior: '前序', turn: '关键转折', retest: '后续复验', derived: '衍生研究' }
+const evoState = { view: 'all', focus: null, selected: '' }
+const evoBadge = n => (n.early ? evoEarlyStatus : evoStatus)[n.status]
+const evoStatusChip = n => `<span class="am-status st-${evoBadge(n)[1]}">${evoBadge(n)[0]}</span>`
+const evoNo = n => String(n).padStart(2, '0')
+const evoName = n => n.early ? 'B' + evoNo(n.early) : (n.external ? 'V' : 'R') + n.r.number + ' ' + n.r.tag
+const evoHeading = n => n.early ? B[n.early].title : n.r.title
 
 function trailRounds() {
  return healthData().concat(healthWindowSeries()).flat().map(r => {
@@ -3592,54 +3690,143 @@ function trailChips(links) {
  }).join('')}</div>`
 }
 
-function evoEdges(rounds) {
- const known = new Set(rounds.map(n => n.key)), edges = []
- const add = (from, to, kind) => { if (known.has(from) && known.has(to)) edges.push({ from, to, kind }) }
+// 引用、对照复用和技术续跑由研究登记自动识别。它们只说明两轮之间有往来，不算算法演进。
+function evoRefs(rounds) {
+ const known = new Set(rounds.map(n => n.key)), found = new Map()
+ const rank = { cite: 1, reuse: 2, retry: 3 }
+ const add = (from, to, type) => {
+  const key = from + '>' + to
+  if (known.has(from) && known.has(to) && !(rank[found.get(key)?.type] >= rank[type])) found.set(key, { from, to, type })
+ }
  for (const n of rounds) {
   for (const p of n.r.note?.previous ?? []) add(p, n.key, 'cite')
+  for (const item of Object.values(n.r.note?.repeat ?? {})) add(item.source, n.key, 'reuse')
   const spec = n.r.window
   if (!spec) continue
-  for (const p of new Set((spec.memory?.use ?? []).map(u => u[0]))) add(p, n.key, 'adopt')
+  for (const p of new Set((spec.memory?.use ?? []).map(u => u[0]))) add(p, n.key, 'reuse')
   if (Object.hasOwn(spec, 'after_failure'))
    add(systemCatalog.studies[systemCatalog.studies.indexOf(spec) - 1]?.key, n.key, 'retry')
  }
- return edges
+ return [...found.values()]
 }
 
-const evoTitle = n => (n.external ? 'VK-LSVD 第 ' : '第 ') + n.r.number + ' 轮 · ' + n.r.tag + ' · ' + n.r.title
+function trailEarly() {
+ const seen = new Map()
+ for (const node of algorithmCatalog.nodes)
+  for (const o of amEntry(node.id).primary) {
+   if (o.source !== 'early') continue
+   if (!seen.has(o.batch)) seen.set(o.batch, new Map())
+   seen.get(o.batch).set(o.signature + o.verdict, o)
+  }
+ return lineageCatalog.lanes.flatMap(lane => lane.batches.filter(n => Object.hasOwn(B, n)).map(n => {
+  const key = 'early:' + n, readings = [...(seen.get(key)?.values() ?? [])]
+  return { key, early: n, lane: 'early-' + lane.key, readings, status: lineageCore.verdict(readings) }
+ }))
+}
 
-function evoGraph(rounds, edges, lit) {
- const col = 38, left = 84, row = 58, top = 24
- const main = rounds.filter(n => !n.external)
+// 早期探索的引句来自研究摘录。当前快照里找不到原句，这条关系就不画也不进路径。
+const evoText = value => Array.isArray(value) ? value.join('\n') : String(value ?? '')
+const evoQuoteHolds = item => 'file' in item ||
+ evoText('batch' in item ? B[item.batch]?.[item.field] : Q[item.question]?.[item.field]).includes(item.quote)
+
+function trailGraph() {
+ const rounds = trailRounds(), index = trailIndex(rounds), early = trailEarly(), nodes = [...early, ...rounds]
+ const byKey = new Map(nodes.map(n => [n.key, n])), order = new Map(nodes.map((n, i) => [n.key, n.early ?? 100 + i]))
+ const evolved = lineageCatalog.edges.filter(e => byKey.has(e.from) && byKey.has(e.to) && e.evidence.every(evoQuoteHolds))
+ const paired = new Set(evolved.map(e => e.from + '>' + e.to))
+ const edges = [...evolved, ...evoRefs(rounds).filter(e => !paired.has(e.from + '>' + e.to))]
+ const list = lineageCore.achievements(algorithmCatalog, algorithmResult.byId, byKey)
+ return { rounds, early, nodes, byKey, order, index, evolved, edges, list, values: lineageCore.values(evolved, list) }
+}
+
+const evoTitle = n => n.early ? '早期 ' + evoName(n) + ' · ' + B[n.early].title
+ : (n.external ? 'VK-LSVD 第 ' : '第 ') + n.r.number + ' 轮 · ' + n.r.tag + ' · ' + n.r.title
+const evoSorted = (g, keys) => [...keys].sort((p, q) => g.order.get(p) - g.order.get(q)).map(k => g.byKey.get(k))
+// 当前研究路径：在途轮次和最新登记的一轮。
+function evoCurrent(g) {
+ const main = g.rounds.filter(n => !n.external)
+ return [...new Set([...main.filter(n => n.status === 'running'), main.at(-1)])].map(n => n.key)
+}
+
+// 决定哪些节点和连线保持明亮；返回 null 表示全部照常。
+function evoLight(g) {
+ const f = evoState.focus
+ if (f?.type === 'status') return { nodes: new Set(g.rounds.filter(n => n.status === f.key).map(n => n.key)) }
+ if (f?.type === 'algorithm') return { nodes: new Set(g.nodes.filter(n => g.index.get(n.key)?.has(f.key)).map(n => n.key)) }
+ if (f?.type === 'node' || f?.type === 'path') {
+  const seeds = f.type === 'node' ? [f.key] : g.list.find(x => x.id === f.key)?.core
+  if (!seeds) return null
+  const t = lineageCore.trace(g.evolved, seeds)
+  return { nodes: new Set(t.role.keys()), edges: new Set(t.edges), role: t.role }
+ }
+ if (evoState.view === 'all') return null
+ if (evoState.view === 'turns') {
+  const turns = g.evolved.filter(e => e.type === 'pivot')
+  return { nodes: new Set(turns.flatMap(e => [e.from, e.to])), edges: new Set(turns) }
+ }
+ const sets = evoState.view === 'current' ? [evoCurrent(g)]
+  : g.list.filter(x => evoState.view !== 'potential' || x.potential).map(x => x.core)
+ // 总览只亮前序、转折和复验。衍生研究点开单条路径再看。
+ const nodes = new Set()
+ for (const seeds of sets) {
+  const t = lineageCore.trace(g.evolved, seeds)
+  for (const k of [...t.path, ...t.turns, ...t.retests]) nodes.add(k)
+ }
+ return { nodes, edges: new Set(g.evolved.filter(e => nodes.has(e.from) && nodes.has(e.to))) }
+}
+
+function evoGraph(g, light) {
+ const col = 38, left = 84, row = 58, earlyRow = 50, earlyTop = 6
+ const rounds = g.rounds, main = rounds.filter(n => !n.external)
  const last = Math.max(1, ...main.map(n => n.r.number))
+ const earlyLanes = g.early.length ? lineageCatalog.lanes : []
+ const slots = Math.max(1, ...earlyLanes.flatMap(l => l.batches))
+ const top = earlyTop + earlyLanes.length * earlyRow + 22
  const lanes = [['base', '结构基础'], ...branchFamilies.map(([k, t]) => [k, t]), ['external', 'VK-LSVD']]
   .filter(([k]) => rounds.some(n => n.lane === k))
- const laneY = Object.fromEntries(lanes.map(([k], i) => [k, top + i * row + row / 2]))
- // 另一数据集单独编号，横向位置按核对时间插在同期轮次之间。
- const x = n => n.external
-  ? left + col * main.filter(m => Date.parse(m.r.date) <= Date.parse(n.r.date)).length
+ const laneY = Object.fromEntries([...earlyLanes.map((l, i) => ['early-' + l.key, earlyTop + i * earlyRow + earlyRow / 2]),
+  ...lanes.map(([k], i) => [k, top + i * row + row / 2])])
+ const width = left + col * last + 6
+ // 早期批次按批次号均匀铺开；另一数据集单独编号，横向位置按核对时间插在同期轮次之间。
+ const x = n => n.early ? left + (width - left - 6) * (n.early - .5) / slots
+  : n.external ? left + col * main.filter(m => Date.parse(m.r.date) <= Date.parse(n.r.date)).length
   : left + col * (n.r.number - .5)
- const at = Object.fromEntries(rounds.map(n => [n.key, [x(n), laneY[n.lane]]]))
- const bars = top + lanes.length * row + 4
- const width = left + col * last + 6, height = bars + 52
+ const at = Object.fromEntries(g.nodes.map(n => [n.key, [x(n), laneY[n.lane]]]))
+ const bars = top + lanes.length * row + 4, height = bars + 52
  const bands = []
  for (const n of main) {
   const v = n.r.scope.contract
   if (bands.at(-1)?.[0] === v) bands.at(-1)[2] = x(n)
   else bands.push([v, x(n), x(n)])
  }
- const grid = lanes.map(([k, title], i) => `<g class="evo-lane rh-${k === 'base' || k === 'external' ? 'unclassified' : k}">` +
-  `<rect class="evo-band" x="0" y="${top + i * row + 2}" width="${width}" height="${row - 4}" rx="9"/>` +
-  `<rect class="evo-mark" x="0" y="${top + i * row + 13}" width="3" height="${row - 26}"/>` +
-  `<text x="11" y="${laneY[k] + 4}">${safe(title)}</text></g>`).join('')
- const versions = bands.map(([v, a, b]) => `<g class="evo-version"><path d="M${a - 13} 17H${b + 13}"/><text x="${(a + b) / 2}" y="12">${safe(b - a > 20 ? '契约 ' + v : v)}</text></g>`).join('')
- const paths = edges.map(e => {
+ const lane = (kind, title, y, h) => `<g class="evo-lane rh-${kind}">` +
+  `<rect class="evo-band" x="0" y="${y + 2}" width="${width}" height="${h - 4}" rx="9"/>` +
+  `<rect class="evo-mark" x="0" y="${y + 13}" width="3" height="${h - 26}"/>` +
+  `<text x="11" y="${y + h / 2 + 4}">${safe(title)}</text></g>`
+ const grid = earlyLanes.map((l, i) => lane('unclassified', l.title, earlyTop + i * earlyRow, earlyRow)).join('') +
+  lanes.map(([k, title], i) => lane(k === 'base' || k === 'external' ? 'unclassified' : k, title, top + i * row, row)).join('')
+ const versions = bands.map(([v, a, b]) => `<g class="evo-version"><path d="M${a - 13} ${top - 4}H${b + 13}"/><text x="${(a + b) / 2}" y="${top - 9}">${safe(b - a > 20 ? '契约 ' + v : v)}</text></g>`).join('')
+
+ const pairs = new Map()
+ for (const e of g.edges) {
+  const key = e.from + '>' + e.to
+  if (!pairs.has(key)) pairs.set(key, [])
+  pairs.get(key).push(e)
+ }
+ const weight = { line: 3, check: 2, turn: 1, ref: 0 }
+ const drawn = [...pairs.values()].map(list => {
+  list.sort((p, q) => weight[lineageCore.group(q.type)] - weight[lineageCore.group(p.type)])
+  const e = list[0], group = lineageCore.group(e.type)
+  const value = ['stable', 'early'].find(v => list.some(x => g.values.get(x) === v)) ?? ''
+  const off = !light ? false : light.edges ? !list.some(x => light.edges.has(x)) : !(light.nodes.has(e.from) && light.nodes.has(e.to))
   const [x1, y1] = at[e.from], [x2, y2] = at[e.to]
   const dx = Math.max(14, Math.abs(x2 - x1) / 2)
-  const lift = y1 === y2 && Math.abs(x2 - x1) > col * 1.5 ? -27 : 0
-  const faded = lit && !(lit.has(e.from) && lit.has(e.to)) ? ' evo-off' : ''
-  return `<path class="evo-edge evo-${e.kind}${faded}" data-from="${safe(e.from)}" data-to="${safe(e.to)}" d="M${x1} ${y1}C${x1 + dx} ${y1 + lift} ${x2 - dx} ${y2 + lift} ${x2} ${y2}"><title>${evoEdge[e.kind]}</title></path>`
- }).join('')
+  const lift = y1 === y2 && Math.abs(x2 - x1) > 70 ? -24 : 0
+  const title = list.map(x => lineageCore.types[x.type][0] + (x.mechanism ? '：' + x.mechanism : '')).join('；')
+  return [(value === 'stable' ? 20 : value ? 10 : 0) + weight[group], `<path class="evo-edge evo-g-${group} evo-t-${e.type}${value ? ' evo-v-' + value : ''}${off ? ' evo-off' : ''}" ` +
+   `data-from="${safe(e.from)}" data-to="${safe(e.to)}" data-types="${list.map(x => x.type).join(' ')}" d="M${x1} ${y1}C${x1 + dx} ${y1 + lift} ${x2 - dx} ${y2 + lift} ${x2} ${y2}"><title>${safe(title)}</title></path>`]
+ }).sort((p, q) => p[0] - q[0]).map(x => x[1]).join('')
+
  // 另一数据集的卡时在节点详情里看。柱图只排 Yambda 轮次，免得两根柱叠在一起。
  const peak = Math.max(1e-9, ...main.map(n => n.r.cost).filter(Number.isFinite))
  const cost = main.map(n => {
@@ -3647,40 +3834,52 @@ function evoGraph(rounds, edges, lit) {
   const h = Math.max(2, 32 * n.r.cost / peak)
   return `<rect class="evo-cost" data-cost="${safe(n.key)}" x="${x(n) - 7}" y="${bars + 40 - h}" width="14" height="${h}" rx="2"><title>${safe(evoTitle(n))} · ${hoursText(n.r.cost)}</title></rect>`
  }).join('')
- const dots = rounds.map(n => {
-  const [cx, cy] = at[n.key], [label, tone] = evoStatus[n.status]
-  const square = !!n.r.window
-  const off = (lit && !lit.has(n.key)) || (evoState.filter && evoState.filter !== n.status)
-  const tag = String(n.r.tag)
-  return `<a class="evo-node st-${tone} evo-is-${n.status}${off ? ' evo-off' : ''}${evoState.selected === n.key ? ' evo-on' : ''}" ` +
-   `href="#routes/evolution/${safe(n.key)}" data-evo="${safe(n.key)}" data-status="${n.status}" aria-label="${safe(evoTitle(n) + ' · ' + label)}">` +
-   `<title>${safe(evoTitle(n) + ' · ' + label)}</title>` +
-   `<rect x="${cx - 13}" y="${cy - 13}" width="26" height="26" rx="${square ? 6 : 13}"/>` +
-   `<text class="evo-no" x="${cx}" y="${cy + 4}">${n.external ? 'V' + n.r.number : n.r.number}</text>` +
-   `<text class="evo-tag" x="${cx}" y="${cy + 24}">${safe(tag.length > 5 ? tag.slice(0, 4) + '…' : tag)}</text></a>`
+ const dots = g.nodes.map(n => {
+  const [cx, cy] = at[n.key], [label, tone] = evoBadge(n)
+  const role = light?.role?.get(n.key)
+  const cls = ['evo-node', 'st-' + tone, 'evo-is-' + n.status, n.early ? 'evo-b' : '', role ? 'evo-r-' + role : '',
+   light && !light.nodes.has(n.key) ? 'evo-off' : '', evoState.selected === n.key ? 'evo-on' : ''].filter(Boolean).join(' ')
+  const tag = String(n.early ? '' : n.r.tag)
+  const box = n.early
+   ? `<rect x="${cx - 9}" y="${cy - 9}" width="18" height="18" rx="3" transform="rotate(45 ${cx} ${cy})"/><text class="evo-no" x="${cx}" y="${cy + 3.5}">${n.early}</text>`
+   : `<rect x="${cx - 13}" y="${cy - 13}" width="26" height="26" rx="${n.r.window ? 6 : 13}"/><text class="evo-no" x="${cx}" y="${cy + 4}">${n.external ? 'V' + n.r.number : n.r.number}</text>` +
+     `<text class="evo-tag" x="${cx}" y="${cy + 24}">${safe(tag.length > 5 ? tag.slice(0, 4) + '…' : tag)}</text>`
+  const full = evoTitle(n) + ' · ' + label + (role ? ' · ' + evoRole[role] : '')
+  return `<a class="${cls}" href="#routes/evolution/${safe(n.key)}" data-evo="${safe(n.key)}" data-status="${n.early ? 'early-' : ''}${n.status}" aria-label="${safe(full)}">` +
+   `<title>${safe(full)}</title>${box}</a>`
  }).join('')
- return `<svg class="evo-svg" viewBox="0 0 ${width} ${height}" data-width="${width}" role="group" aria-label="研究方向与轮次演进图">` +
-  `${grid}${versions}<g class="evo-edges">${paths}</g>${dots}<text class="evo-axis" x="11" y="${bars + 34}">结算卡时</text>${cost}</svg>`
+ return `<svg class="evo-svg" viewBox="0 0 ${width} ${height}" data-width="${width}" role="group" aria-label="研究路径与演进图">` +
+  `${grid}${versions}<g class="evo-edges">${drawn}</g>${dots}<text class="evo-axis" x="11" y="${bars + 34}">结算卡时</text>${cost}</svg>`
 }
 
-// 一轮研究的因果链。只用登记的问题、命题、决策和本页已核验读数；没有记录的环节写明缺失，不补编因果。
-function missionChain(n, rounds, edges) {
+const evoJump = (n, text) => `<a href="#routes/evolution/${safe(n.key)}" data-evo="${safe(n.key)}">${safe(text ?? evoName(n))}</a>`
+
+function evoQuote(item) {
+ const source = 'file' in item ? amFile(item.file, item.file.split('/').pop())
+  : 'batch' in item ? a('decisions/' + item.batch, 'B' + evoNo(item.batch) + ' 批次记录')
+  : a('question/' + item.question, item.question + ' 研究问题')
+ return `<blockquote>${safe(lineageCore.plain(item.quote))}</blockquote><cite>${source}</cite>`
+}
+// 一条关系的说明和依据。引用、复用和续跑来自研究登记，没有原句可引。
+function evoRelation(g, e, other) {
+ const [label, group] = lineageCore.types[e.type]
+ const proof = e.evidence ? `<details class="evo-proof"><summary>原文依据</summary>${e.evidence.map(evoQuote).join('')}</details>`
+  : '<small class="evo-weak">研究登记自动识别，不代表算法演进</small>'
+ return `<li><span class="evo-kind evo-k-${group}">${label}</span> ${evoJump(g.byKey.get(e[other]))} ${safe(evoHeading(g.byKey.get(e[other])))}` +
+  `${e.mechanism ? `<em class="am-tag">${safe(e.mechanism)}</em>` : ''}${proof}</li>`
+}
+
+// 一轮研究的因果链。只用登记的问题、命题、决策、关系和本页已核验读数；没有记录的环节写明缺失，不补编因果。
+function missionChain(n, g) {
  const r = n.r, tags = healthLabels(r)
  const followup = r.window ? null : lookupRound(n.key)
  const mechanism = r.window ? windowMechanism(r.window) : null
  const missing = '<p class="am-none">登记里没有记录。</p>'
  const tag = arm => safe(tags[arm] ?? arm)
- const link = key => {
-  const other = rounds.find(x => x.key === key)
-  return `<a href="#routes/evolution/${safe(key)}" data-evo="${safe(key)}">${safe((other.external ? 'V' : 'R') + other.r.number + ' ' + other.r.tag)}</a>`
- }
- const related = (side, other) => edges.filter(e => e[side] === n.key).map(e => {
-  const s = rounds.find(x => x.key === e[other])
-  return `<li>${link(s.key)}（${evoEdge[e.kind]}）${other === 'from' ? (s.r.decision ? '：' + safe(s.r.decision) : '') : (s.r.question ? '：' + safe(s.r.question) : '')}</li>`
- }).join('')
+ const related = (side, other) => g.edges.filter(e => e[side] === n.key).map(e => evoRelation(g, e, other)).join('')
  const before = related('to', 'from'), after = related('from', 'to')
  const why = [followup?.prior, mechanism?.intro].filter(Boolean).map(x => `<p>${safe(x)}</p>`).join('') +
-  (before ? `<p>依据的前序轮次：</p><ul>${before}</ul>` : '<p class="am-none">登记里没有引用前序轮次。</p>')
+  (before ? `<p>依据的前序研究：</p><ul class="evo-rels">${before}</ul>` : '<p class="am-none">没有记录到前序研究。</p>')
  const pairs = r.note?.test ?? []
  const design = r.window ? windowPlan(r.window).design : ({ pilot: pilotDesign, bridge: bridgeDesign, grouping: groupingDesign })[n.key] ?? followup?.design
  // 实验臂设计第三项是登记的机制说明。五窗轮次另有整轮摘要。
@@ -3705,7 +3904,7 @@ function missionChain(n, rounds, edges) {
   (r.decision ? `<p>${safe(r.decision)}</p>` : r.stop ? '<p>费用保留，不计模型结论。</p>' : '<p class="am-none">还没有已核对的决策记录。</p>')
  const action = r.note?.reviewed && r.decision ? healthAction[r.note.action] : null
  const next = (action ? `<p>登记的行动：<b>${action}</b></p>` : '<p class="am-none">没有登记下一轮行动。</p>') +
-  (after ? `<p>后续轮次：</p><ul>${after}</ul>` : '<p class="am-none">还没有后续轮次引用本轮。</p>')
+  (after ? `<p>后续研究：</p><ul class="evo-rels">${after}</ul>` : '<p class="am-none">还没有后续研究引用本轮。</p>')
  const step = (title, body) => `<li><h4>${title}</h4>${body}</li>`
  return '<ol class="evo-chain">' +
   step('研究问题', r.question ? `<p>${safe(r.question)}</p>` : missing) +
@@ -3718,87 +3917,263 @@ function missionChain(n, rounds, edges) {
   step('下一轮决策', next) + '</ol>'
 }
 
-function evoPanel(key, rounds, edges, index) {
- const n = rounds.find(x => x.key === key)
- if (!n) return '<p class="evo-none">点选图中的轮次查看假设、记录和关联的算法节点。</p>'
- const r = n.r, [label, tone] = evoStatus[n.status]
+// 节点所在的成果路径和它在其中的角色。
+function evoMemberships(g, key) {
+ const rows = g.list.flatMap(x => {
+  const role = lineageCore.trace(g.evolved, x.core).role.get(key)
+  return role ? [`<li><a href="#routes/path/${safe(x.id)}" data-evo-path="${safe(x.id)}">${safe(x.name)}</a> ${amStatusBadge(x.status)}<small>${evoRole[role]}</small></li>`] : []
+ })
+ return rows.length ? `<ul class="evo-member">${rows.join('')}</ul><p class="am-none">路径成果不代表本实验单独有效，本实验结论见上方状态。</p>`
+  : '<p class="am-none">还没有通向已确认成果的路径经过这里。</p>'
+}
+
+function evoEarlyPanel(n, g) {
+ const b = B[n.early]
+ const related = (side, other) => g.edges.filter(e => e[side] === n.key).map(e => evoRelation(g, e, other)).join('')
+ const before = related('to', 'from'), after = related('from', 'to')
+ const design = Array.isArray(b.design) ? b.design : b.design ? [b.design] : []
+ const block = (title, body) => `<h4>${title}</h4>${body || '<p class="am-none">登记里没有记录。</p>'}`
+ return `<header><div><small>早期探索 · 神经网络模型 · 只公开方向</small><h3>${safe(evoTitle(n))}</h3></div>${evoStatusChip(n)}</header>` +
+  `<div class="evo-cols"><section>` +
+  block('登记的改动', design.length ? `<ul>${design.map(x => `<li>${safe(x)}</li>`).join('')}</ul>` : '') +
+  block('登记时的说明', b.explanation ? `<p>${safe(b.explanation)}</p>` : '') +
+  block('批次结论', b.reading ? `<p>${safe(b.reading)}</p>` : '') +
+  block('依据的前序研究', before ? `<ul class="evo-rels">${before}</ul>` : '') +
+  block('后续研究', after ? `<ul class="evo-rels">${after}</ul>` : '') +
+  `</section><section class="evo-side"><h4>记录与证据</h4><div class="links">${a('decisions/' + n.early, '决策回放')}${a('timeline/' + n.early, '实验记录')}</div>` +
+  `<h4>所在研究路径</h4>${evoMemberships(g, n.key)}<h4>关联算法节点</h4>${trailChips(g.index.get(n.key))}</section></div>`
+}
+
+function evoPanel(g, key) {
+ const n = g.byKey.get(key)
+ if (!n) return '<p class="evo-none">点选图中的节点查看假设、记录和关联的算法节点。</p>'
+ if (n.early) return evoEarlyPanel(n, g)
+ const r = n.r
  const lane = n.lane === 'base' ? '结构基础' : n.external ? familyName(r.direction) + ' · VK-LSVD' : familyName(r.direction)
  return `<header><div><small>${safe(lane)} · ${safe(healthScopeLabel(r))} · ${hoursText(r.cost)}</small>` +
-  `<h3>${safe(evoTitle(n))}</h3></div><span class="am-status st-${tone}">${label}</span></header>` +
-  `<div class="evo-cols">${missionChain(n, rounds, edges)}` +
+  `<h3>${safe(evoTitle(n))}</h3></div>${evoStatusChip(n)}</header>` +
+  `<div class="evo-cols">${missionChain(n, g)}` +
   `<section class="evo-side"><h4>记录与证据</h4><div class="links">${healthLink(r, 'pwm', '假设与方案')}${healthLink(r, 'timeline', '实验记录')}${healthLink(r, 'decisions', '决策回放')}${a('research-health/' + r.scope.id + '/all', '评测范围')}</div>` +
-  `<h4>关联算法节点</h4>${trailChips(index.get(key))}</section></div>`
+  `<h4>所在研究路径</h4>${evoMemberships(g, key)}<h4>关联算法节点</h4>${trailChips(g.index.get(key))}</section></div>`
 }
 
-function evoEarly(index, node) {
- const list = Object.keys(B).map(Number).sort((x, y) => x - y)
- const lit = n => node && index.get('early:' + n)?.has(node)
- return `<div class="evo-early"><b>神经网络早期探索</b><div>${list.map(n =>
-  `<a href="#${publicPath('decisions/' + n)}" class="${node && !lit(n) ? 'evo-off' : ''}" title="${safe(B[n].title)}">B${String(n).padStart(2, '0')}</a>`).join('')}</div>` +
-  `<a class="evo-formal${node && !index.get('formal')?.has(node) ? ' evo-off' : ''}" href="#round">跨期验证 W23 / W27 →</a></div>`
+// 路径起点和成果实验各自要回答的问题，照登记抄录。
+function evoQuestion(g, n, observations) {
+ if (n.early) {
+  const group = Q[observations.find(o => o.batch === n.key)?.q]
+  return `<p>${evoJump(n)} ${safe(group?.title ?? B[n.early].title)}</p>${B[n.early].explanation ? `<p class="am-none">登记时的说明：${safe(B[n.early].explanation)}</p>` : ''}`
+ }
+ return `<p>${evoJump(n)} ${safe(n.r.question || n.r.title)}</p>${n.r.note?.test?.length ? `<p class="am-none">登记的判断标准：${safe(healthTest(n.r))}，主候选对每个基线三个种子的 AUC、AP 都要提高。</p>` : ''}`
 }
 
-function evoSection(focus) {
- const rounds = trailRounds()
- if (!rounds.length) return '<p class="evo-none">当前快照里还没有可展示的研究轮次。</p>'
- const index = trailIndex(rounds), edges = evoEdges(rounds)
- const [kind, id] = focus ?? []
- const node = kind === 'node' && algorithmIndex[id]?.kind === 'node' ? id : ''
- const lit = node ? new Set(rounds.filter(n => index.get(n.key)?.has(node)).map(n => n.key)) : null
- if (kind === 'evolution' && rounds.some(n => n.key === id)) evoState.selected = id
- else if (lit && !lit.has(evoState.selected)) evoState.selected = [...lit].at(-1) ?? ''
- else if (!rounds.some(n => n.key === evoState.selected)) evoState.selected = rounds.filter(n => !n.external).at(-1).key
- if (node) evoState.filter = ''
- const count = s => rounds.filter(n => n.status === s).length
+function evoSummary(g, item) {
+ const t = lineageCore.trace(g.evolved, item.core)
+ const node = algorithmIndex[item.id].item, entry = amEntry(item.id)
+ const core = evoSorted(g, t.core), path = evoSorted(g, t.path), steps = evoSorted(g, new Set([...t.path, ...t.turns]))
+ const block = (title, body) => `<section><h4>${title}</h4>${body || '<p class="am-none">没有登记。</p>'}</section>`
+ const step = n => {
+  const into = t.edges.filter(e => e.to === n.key && t.role.has(e.from))
+  return `<li class="evo-r-${t.role.get(n.key)}"><div>${evoJump(n)} <b>${safe(evoHeading(n))}</b>${evoStatusChip(n)}<small>${evoRole[t.role.get(n.key)]}</small></div>` +
+   (into.length ? `<ul class="evo-rels">${into.map(e => evoRelation(g, e, 'from')).join('')}</ul>` : '') + '</li>'
+ }
+ // 同一机制的几步传递合成一条，写全每一步。
+ const carried = new Map()
+ for (const e of t.edges) {
+  if (lineageCore.group(e.type) !== 'line' || !t.path.has(e.to)) continue
+  const key = e.type + ' ' + e.mechanism
+  if (!carried.has(key)) carried.set(key, [])
+  carried.get(key).push(e)
+ }
+ const mechanisms = [...carried.values()].map(list => `<li><span class="evo-kind evo-k-line">${lineageCore.types[list[0].type][0]}</span> ${safe(list[0].mechanism)} ` +
+  `<small>${list.map(e => `${evoJump(g.byKey.get(e.from))} → ${evoJump(g.byKey.get(e.to))}`).join('；')}</small></li>`)
+ // 后续研究连同当时登记的结论一起列出，没胜出的尝试不能只剩一个编号。
+ const brief = n => {
+  const said = n.early ? B[n.early].reading : n.r.decision
+  return `<li>${evoJump(n)} ${safe(evoHeading(n))} ${evoStatusChip(n)}${said ? `<small class="evo-weak">${safe(said)}</small>` : ''}</li>`
+ }
+ const later = [['后续复验', evoSorted(g, t.retests)], ['衍生研究', evoSorted(g, t.derived)]]
+  .filter(([, list]) => list.length).map(([title, list]) => `<p>${title}：</p><ul>${list.map(brief).join('')}</ul>`).join('')
+ const dead = n => `<li>${evoJump(n)} ${evoStatusChip(n)} ${safe((n.early ? B[n.early].reading : n.r.decision) || (n.status === 'stopped' ? '批次技术中止，没有可采信读数。' : evoHeading(n)))}</li>`
+ const failed = [...new Set([...t.turns, ...[...t.retests, ...t.derived].filter(k => g.byKey.get(k).status === 'exclude')])]
+ const touched = new Set([...t.path, ...t.turns, ...t.derived])
+ const refuted = algorithmCatalog.nodes.filter(x => amEntry(x.id).status === 'negative' && amEntry(x.id).primary.some(o => touched.has(o.batch)))
+ const won = entry.primary.filter(o => o.verdict === 'pos' && !o.duplicateOf && t.core.has(o.batch))
+ const arms = [...new Map(won.filter(o => o.cand).map(o => [o.cand + ' ' + o.ref, `<li>${code(o.cand)} 对 ${code(o.ref)}</li>`])).values()]
+ const files = [...(node.code ?? []), ...(node.docs ?? [])]
+ const last = core.filter(n => !n.early).at(-1)
+ const action = last?.r.note?.reviewed && last.r.decision ? healthAction[last.r.note.action] : null
+ const next = [...item.next.map(safe), ...item.open.map(h => a('algorithm-map/' + h.id, h.id + ' · ' + h.name, 'am-link')),
+  ...(action ? [`${evoName(last)} 登记的行动：<b>${action}</b>`] : [])]
+ const formal = entry.primary.some(o => o.source === 'formal')
+ return `<header><div><small>研究路径摘要 · 依据真实研究记录</small><h3>${safe(item.name)}</h3></div>${amStatusBadge(item.status)}</header>` +
+  `<div class="links">${a('algorithm-map/' + item.id, '在算法地图中查看 →')}${a('routes/node/' + item.id, '查看全部关联轮次 →')}${last ? healthLink(last.r, 'decisions', '决策回放 →') : a('decisions/' + core.at(-1).early, '决策回放 →')}</div>` +
+  block('核心科学问题与最初假设', `<p><b>首个成果实验要回答：</b></p>${evoQuestion(g, core[0], entry.primary)}` +
+   (core[0].key === path[0].key ? '' : `<p><b>这条路径从这里起步：</b></p>${evoQuestion(g, path[0], entry.primary)}`)) +
+  block('演进过程与关键转折', `<ol class="evo-steps">${steps.map(step).join('')}</ol>`) +
+  block('继承、改进与组合的机制', mechanisms.length ? `<ul>${mechanisms.join('')}</ul>` : '') +
+  block('最终成果、关键指标与验证范围', `<p>${safe(node.summary)}</p><p>证据等级：${safe(amEvidenceLevel(node, entry))}${formal ? '' : '。尚无跨期正式判定。'}</p>${amBest(entry)}${amStability(entry)}` +
+   `<details class="evo-proof"><summary>成果实验的配对读数（${won.length} 项）</summary>${won.map(amObservation).join('')}</details>`) +
+  block('后续复验与衍生研究', later && later + '<p class="am-none">后续结果不追认前序实验单独有效。</p>') +
+  block('已排除的分支与失败经验', (failed.length ? `<ul>${evoSorted(g, failed).map(dead).join('')}</ul>` : '') +
+   (refuted.length ? `<p>沿途已有负向证据的机制：</p>${amNodeChips(refuted.map(x => x.id))}` : '')) +
+  block('可复用配方与下一步', (arms.length ? `<p>胜出的实验臂与基线：</p><ul>${arms.join('')}</ul>` : '') +
+   (files.length ? `<p>代码与记录：</p><ul>${files.map(p => `<li>${amFile(p)}</li>`).join('')}</ul>` : '') +
+   (next.length ? `<p>下一步机会：</p><ul>${next.map(x => `<li>${x}</li>`).join('')}</ul>` : '<p class="am-none">没有登记下一步。</p>'))
+}
+
+function evoCard(g, item) {
+ const t = lineageCore.trace(g.evolved, item.core)
+ const on = evoState.focus?.type === 'path' && evoState.focus.key === item.id
+ const names = keys => evoSorted(g, keys).map(n => n.early ? evoName(n) : 'R' + n.r.number)
+ const prior = names([...t.path].filter(k => !t.core.has(k)))
+ return `<button type="button" class="evo-card st-${item.status}" data-evo-path="${safe(item.id)}" aria-pressed="${on}">` +
+  `<span>${amStatusBadge(item.status)}${item.potential ? '<em class="am-tag gap">值得继续</em>' : ''}</span><b>${safe(item.name)}</b>` +
+  `<small>成果实验 ${safe(names(t.core).join('、'))}</small><small>${prior.length ? '前序 ' + safe(prior.join(' → ')) : '没有记录到前序'}</small></button>`
+}
+
+// 当前视图下的路径清单。
+function evoList(g) {
+ const view = evoState.view
+ if (view === 'turns') {
+  const rows = g.evolved.filter(e => e.type === 'pivot').map(e => {
+   const from = g.byKey.get(e.from), to = g.byKey.get(e.to)
+   return `<li>${evoJump(from)} ${evoStatusChip(from)} → ${evoJump(to)} ${safe(evoHeading(to))}<small>${safe((from.r?.decision) || lineageCore.plain(e.evidence[0].quote))}</small></li>`
+  })
+  return `<ul class="evo-turns">${rows.reverse().join('')}</ul>`
+ }
+ if (view === 'current') {
+  const t = lineageCore.trace(g.evolved, evoCurrent(g))
+  const steps = evoSorted(g, new Set([...t.path, ...t.turns]))
+  return `<p class="evo-now">当前研究路径：${steps.map(n => evoJump(n)).join(' → ')}</p>` +
+   `<p class="am-none">取在途轮次和最新登记的一轮，沿有依据的关系回溯。后续安排见${a('process', '任务计划')}。</p>`
+ }
+ const list = g.list.filter(x => view !== 'potential' || x.potential)
+ const hint = view === 'potential' ? '<p class="am-none">“值得继续”指仍停在初步有效，并且目录登记了后续动作或挂着 P0、P1 假设。</p>' : ''
+ return (list.length ? `<div class="evo-cards">${list.map(x => evoCard(g, x)).join('')}</div>` : '<p class="am-none">当前快照里没有符合条件的路径。</p>') + hint
+}
+
+function evoMarkup() {
+ const g = trailGraph()
+ if (!g.rounds.length) return '<p class="evo-none">当前快照里还没有可展示的研究轮次。</p>'
+ if (!g.byKey.has(evoState.selected)) evoState.selected = g.rounds.filter(n => !n.external).at(-1).key
+ const light = evoLight(g), f = evoState.focus
+ const count = s => g.rounds.filter(n => n.status === s).length
  const filters = ['support', 'exclude', 'insufficient', 'running', 'stopped', 'unknown'].filter(count).map(s =>
-  `<button type="button" data-evo-filter="${s}" aria-pressed="${evoState.filter === s}"><span class="am-status st-${evoStatus[s][1]}">${evoStatus[s][0]}</span><b>${count(s)}</b></button>`).join('')
- const lanes = new Set(rounds.filter(n => n.lane !== 'base').map(n => n.r.direction)).size
- const touched = new Set([...index.values()].flatMap(m => [...m].filter(([, basis]) => basis === 'evidence').map(([k]) => k))).size
+  `<button type="button" data-evo-filter="${s}" aria-pressed="${f?.type === 'status' && f.key === s}"><span class="am-status st-${evoStatus[s][1]}">${evoStatus[s][0]}</span><b>${count(s)}</b></button>`).join('')
+ const views = Object.entries(lineageCore.views).map(([key, label]) =>
+  `<button type="button" data-evo-view="${key}" aria-pressed="${evoState.view === key}">${label}</button>`).join('')
  const stat = (value, label) => `<div><strong>${value}</strong><span>${label}</span></div>`
- const banner = node ? `<p class="evo-banner"><span>正在查看算法节点 <b>${safe(algorithmIndex[node].item.name)}</b>：出现在 ${lit.size} 个研究轮次${index.get('formal')?.has(node) ? '和跨期验证' : ''}中。</span>` +
-  `${a('algorithm-map/' + node, '回到算法地图')}${a('routes', '清除定位')}</p>` : ''
+ const proven = s => g.list.filter(x => x.status === s).length
+ const picked = f?.type === 'path' ? g.list.find(x => x.id === f.key) : null
+ let banner = ''
+ if (f?.type === 'algorithm') {
+  const rounds = g.rounds.filter(n => light.nodes.has(n.key)).length
+  banner = `<p class="evo-banner"><span>正在查看算法节点 <b>${safe(algorithmIndex[f.key].item.name)}</b>：出现在 ${rounds} 个研究轮次${g.index.get('formal')?.has(f.key) ? '和跨期验证' : ''}中。</span>` +
+   `${g.list.some(x => x.id === f.key) ? a('routes/path/' + f.key, '查看研究路径') : ''}${a('algorithm-map/' + f.key, '回到算法地图')}${a('routes', '清除定位')}</p>`
+ } else if (f?.type === 'node' || picked) {
+  const name = picked ? picked.name : evoTitle(g.byKey.get(f.key))
+  banner = `<p class="evo-banner"><span>正在高亮 <b>${safe(name)}</b> 的前序、转折、复验与衍生，其余淡化。</span>${picked ? '<button type="button" data-evo-summary>看路径摘要</button>' : ''}<button type="button" data-evo-clear>清除高亮</button></p>`
+ }
  return `<section class="evo" aria-label="研究演进">
-  <div class="evo-stats">${stat(rounds.length, '已执行轮次')}${stat(lanes, '研究方向')}${stat(edges.length, '演进连线')}${stat(touched, '有批次读数的算法节点')}${stat(count('stopped'), '技术中止')}</div>
+  <div class="evo-stats">${stat(proven('stable'), '稳定成果路径')}${stat(proven('early'), `初步成果路径，${g.list.filter(x => x.potential).length} 条值得继续`)}${stat(g.evolved.filter(e => e.type === 'pivot').length, '次失败转向')}${stat(g.evolved.length, '条有原文依据的演进关系')}</div>
+  <div class="evo-views" role="group" aria-label="研究路径筛选">${views}</div>
+  <div class="evo-list-box">${evoList(g)}</div>
   ${banner}
-  <div class="evo-tools" role="group" aria-label="按结论状态筛选">${filters}</div>
-  <div class="evo-scroll" tabindex="0" role="region" aria-label="演进图，可横向滚动">${evoGraph(rounds, edges, lit)}</div>
-  <p class="evo-legend"><span><i class="evo-round"></i>五窗轮次</span><span><i class="evo-window"></i>独立窗口批次</span><span><i class="evo-l-cite"></i>研究登记引用</span><span><i class="evo-l-adopt"></i>采纳历史对照</span><span><i class="evo-l-retry"></i>技术中止后续跑</span></p>
-  <article class="paper evo-panel" id="evo-panel" aria-live="polite">${evoPanel(evoState.selected, rounds, edges, index)}</article>
-  ${evoEarly(index, node)}
-  <p class="note">结论状态沿用 ${a('research-health', 'RSI 科研评测')} 的逐轮核对，均为训练内留出证据，不是跨期判定。卡时含失败尝试，各轮分别结算，不跨契约版本合计。</p>
+  <div class="evo-tools" role="group" aria-label="按轮次结论筛选">${filters}</div>
+  <div class="evo-scroll" tabindex="0" role="region" aria-label="演进图，可横向滚动">${evoGraph(g, light)}</div>
+  <p class="evo-legend"><b>节点颜色是实验自身结论</b><span><i class="evo-round"></i>五窗轮次</span><span><i class="evo-window"></i>独立窗口批次</span><span><i class="evo-diamond"></i>早期批次</span></p>
+  <p class="evo-legend"><b>连线</b><span><i class="evo-l-stable"></i>稳定成果的传承链</span><span><i class="evo-l-early"></i>初步成果的传承链</span><span><i class="evo-l-line"></i>机制继承、改进演化</span><span><i class="evo-l-combine"></i>机制组合</span><span><i class="evo-l-check"></i>消融与复验</span><span><i class="evo-l-turn"></i>失败转向</span><span><i class="evo-l-inspire"></i>假设启发</span><span><i class="evo-l-ref"></i>引用、复用、续跑（不算演进）</span></p>
+  ${picked ? `<article class="paper evo-panel evo-summary" id="evo-path">${evoSummary(g, picked)}</article>` : ''}
+  <article class="paper evo-panel" id="evo-panel" aria-live="polite">${evoPanel(g, evoState.selected)}</article>
+  <p class="note">${a('round', '跨期验证 W23 / W27 →')}　节点颜色沿用 ${a('research-health', 'RSI 科研评测')} 的逐轮主假设结论；成果按其中支持某机制的配对读数认定，状态沿用${a('algorithm-map', '算法地图')}。两者可以不同。均为训练内留出证据，不是跨期判定，路径价值不代表沿途实验单独有效。</p>
  </section>`
+}
+
+// focus 来自地址栏：algorithm 节点定位、某个实验，或某条成果路径。
+function evoSection(focus) {
+ const [kind, id] = focus ?? []
+ evoState.focus = null
+ if (kind === 'node' && algorithmIndex[id]?.kind === 'node') evoState.focus = { type: 'algorithm', key: id }
+ const g = trailGraph()
+ if (kind === 'evolution' && g.byKey.has(id)) { evoState.selected = id; evoState.focus = { type: 'node', key: id } }
+ if (kind === 'path' && g.list.some(x => x.id === id)) {
+  evoState.focus = { type: 'path', key: id }
+  evoState.selected = evoSorted(g, g.list.find(x => x.id === id).core).at(-1).key
+  evoState.view = 'all'
+ }
+ if (evoState.focus?.type === 'algorithm') {
+  const hit = g.rounds.filter(n => g.index.get(n.key)?.has(id))
+  if (hit.length && !hit.some(n => n.key === evoState.selected)) evoState.selected = hit.at(-1).key
+  evoState.view = 'all'
+ }
+ return evoMarkup()
 }
 
 // 窄屏上演进图需要横向滚动。从别处定位过来时，把目标节点滚进可见范围。
 function evoReveal() {
+ const card = document.querySelector('.evo-card[aria-pressed="true"]'), cards = card?.closest('.evo-cards')
+ if (cards) cards.scrollTop += card.getBoundingClientRect().top - cards.getBoundingClientRect().top - 4
  const box = document.querySelector('.evo-scroll'), dot = box?.querySelector('.evo-on rect')
  if (!dot || box.scrollWidth <= box.clientWidth) return
  box.scrollLeft += dot.getBoundingClientRect().left - box.getBoundingClientRect().left - box.clientWidth * .6
 }
 
-function evoSelect(main, key) {
- const rounds = trailRounds()
- if (!rounds.some(n => n.key === key)) return
- evoState.selected = key
- currentPath = 'routes/evolution/' + key
- history.replaceState(null, '', '#' + currentPath)
- main.querySelectorAll('.evo-node').forEach(el => el.classList.toggle('evo-on', el.dataset.evo === key))
- $('evo-panel').innerHTML = evoPanel(key, rounds, evoEdges(rounds), trailIndex(rounds))
+// 就地重画演进区。保住图的横向滚动位置和键盘焦点。
+function evoRender(main, hash, refocus) {
+ const box = main.querySelector('.evo')
+ if (!box) return
+ const left = box.querySelector('.evo-scroll')?.scrollLeft ?? 0
+ if (hash) { currentPath = hash; history.replaceState(null, '', '#' + hash) }
+ box.outerHTML = evoMarkup()
+ const scroll = main.querySelector('.evo-scroll')
+ if (scroll) scroll.scrollLeft = left
+ if (refocus) main.querySelector(refocus)?.focus({ preventScroll: true })
 }
 
 function evoEvents(main) {
  main.addEventListener('click', e => {
-  const dot = e.target.closest?.('[data-evo]')
-  if (dot && !e.ctrlKey && !e.metaKey && !e.shiftKey && $('evo-panel')) {
-   e.preventDefault()
-   evoSelect(main, dot.dataset.evo)
+  if (e.ctrlKey || e.metaKey || e.shiftKey || !main.querySelector('.evo')) return
+  const hit = e.target.closest?.('[data-evo],[data-evo-path],[data-evo-view],[data-evo-filter],[data-evo-clear],[data-evo-summary]')
+  if (!hit) return
+  e.preventDefault()
+  if (Object.hasOwn(hit.dataset, 'evoSummary')) { $('evo-path')?.scrollIntoView({ block: 'start' }); return }
+  const { evo, evoPath, evoView, evoFilter } = hit.dataset
+  if (evo) {
+   evoState.selected = evo
+   evoState.focus = { type: 'node', key: evo }
+   // 从图下方的摘要或详情里跳转时，重画后停在新节点的详情上。
+   const below = hit.closest('#evo-path,#evo-panel')
+   evoRender(main, 'routes/evolution/' + evo, `.evo-node[data-evo="${CSS.escape(evo)}"]`)
+   if (!hit.closest('svg')) evoReveal()
+   if (below) $('evo-panel')?.scrollIntoView({ block: 'start' })
    return
   }
-  const chip = e.target.closest?.('[data-evo-filter]')
-  if (!chip) return
-  evoState.filter = evoState.filter === chip.dataset.evoFilter ? '' : chip.dataset.evoFilter
-  main.querySelectorAll('[data-evo-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.evoFilter === evoState.filter)))
-  main.querySelectorAll('.evo-node').forEach(el => el.classList.toggle('evo-off', !!evoState.filter && el.dataset.status !== evoState.filter))
+  if (evoPath) {
+   const same = evoState.focus?.type === 'path' && evoState.focus.key === evoPath
+   const g = trailGraph(), item = g.list.find(x => x.id === evoPath)
+   evoState.focus = same || !item ? null : { type: 'path', key: evoPath }
+   if (evoState.focus) evoState.selected = evoSorted(g, item.core).at(-1).key
+   const below = hit.closest('#evo-panel')
+   evoRender(main, same ? 'routes' : 'routes/path/' + evoPath, `[data-evo-path="${CSS.escape(evoPath)}"]`)
+   evoReveal()
+   if (below) $('evo-path')?.scrollIntoView({ block: 'start' })
+   return
+  }
+  if (evoView) {
+   evoState.view = evoView
+   evoState.focus = null
+   evoRender(main, 'routes', `[data-evo-view="${evoView}"]`)
+   return
+  }
+  if (evoFilter) {
+   const same = evoState.focus?.type === 'status' && evoState.focus.key === evoFilter
+   evoState.focus = same ? null : { type: 'status', key: evoFilter }
+   evoRender(main, 'routes', `[data-evo-filter="${evoFilter}"]`)
+   return
+  }
+  evoState.focus = null
+  evoState.view = 'all'
+  evoRender(main, 'routes')
  })
 }
 
@@ -3819,7 +4194,7 @@ function trailKey(route, k, p) {
 function trailStrip(key) {
  if (!key || !study) return ''
  const rounds = trailRounds(), links = trailIndex(rounds).get(key)
- const placed = rounds.some(n => n.key === key)
+ const placed = rounds.some(n => n.key === key) || key.startsWith('early:') && Object.hasOwn(B, key.slice(6))
  if (!links && !placed) return ''
  return `<aside class="trail-strip" aria-label="关联算法节点"><div><b>关联算法节点</b>` +
   `${placed ? a('routes/evolution/' + key, '在研究路线中定位 →') : ''}</div>${trailChips(links)}</aside>`

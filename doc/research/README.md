@@ -12,9 +12,30 @@
 
 主导航按研究总览、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[研究历程](https://risogorrindo634-commits.github.io/panel-lab/#routes)、[RSI 科研评测](https://risogorrindo634-commits.github.io/panel-lab/#research-health)、[基准评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。三页分工：算法地图回答有哪些方向可以研究，研究历程回答实际探索了哪些方向，RSI 科研评测回答科研能力和效率怎么样。算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，见[维护说明](algorithm-map.md)。基准评测单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究历程含四个视图：研究路线（默认）、[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)、[实验时间线](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline)和[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions)。任务计划展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。原有的 `#process`、`#timeline`、`#decisions`、`#routes/…` 和 `#research-health/…` 地址继续有效。
 
-### 演进图与三页互跳
+### 研究路径、演进图与三页互跳
 
-研究路线页的演进图以已执行的研究轮次为节点，按研究方向分行，按轮次先后排列。连线只来自研究登记，三种：研究手记引用的前轮（`health-records.json` 的 `note.previous`）、窗口登记里采纳的历史对照（`memory.use`）、技术中止后的续跑（`after_failure`）。页面不按相似度补连线。节点状态沿用评测页逐轮回看的核对结果。
+研究路线页回答“优秀算法是怎样一步步找到的”。演进图的节点是研究轮次和早期批次（B01–B22）。节点颜色是实验自身主假设的结论，早期批次按归一过方向的配对读数归纳。连线另算：
+
+| 关系 | 来源 | 进不进研究路径 |
+| --- | --- | --- |
+| 机制继承、改进演化、机制组合 | [lineage.json](lineage.json)，须带原文引句 | 进，前序回溯沿它走 |
+| 消融验证、条件复验、独立复验 | 同上 | 进 |
+| 失败转向、假设启发 | 同上 | 只取指向路径的那一步，标为关键转折 |
+| 研究登记引用、对照复用、技术续跑 | 页面从研究登记自动识别 | 不进，画成虚点线 |
+
+条件复验指在同一留出人群上改变监督排布后再看，独立复验指换结构、窗口或数据来源后再看。页面不按轮次编号、时间先后或名称相似推断关系。早期批次的引句在研究摘录里，页面读到快照后再核一遍，找不到原句的边不画。
+
+成果沿用算法地图的节点状态（稳定有效、初步有效），成果实验是给出两项全部提高读数的批次。“值得继续”指仍停在初步有效，并且目录登记了后续动作或挂着 P0、P1 假设。金色和蓝色粗线只表示位于通向成果的传承链上，不代表沿途实验单独有效，也不改变任何节点状态。
+
+点节点高亮它的前序、关键转折、后续复验和衍生研究；点路径卡片（`#routes/path/<节点 ID>`）另出摘要：核心问题、演进过程与依据、机制、读数与验证范围、失败分支、可复用实验臂与下一步。算法地图的节点详情有反向入口。
+
+新一轮结束后，引用和对照复用会自动出现。要把它接进研究路径，在 `lineage.json` 追加一条带原文引句的关系，然后运行：
+
+```bash
+python3 doc/research/lineage.py --study <研究摘录 study-*.json>
+```
+
+不带 `--study` 时只核对仓库里手记和设计页的引句。脚本会列出还没有登记演进来路的轮次；原记录没写原因的，保持空缺。
 
 节点和算法节点的对应关系由两页共用的同一份推导给出：有批次读数的按读数归属，没有读数的批次按候选设计归属并标明。由此可以从 `#routes/evolution/<批次>` 打开记录、决策和算法节点，从算法节点详情用 `#routes/node/<节点 ID>` 定位回相关轮次，实验时间线和决策回放顶部也列出关联节点。
 
