@@ -335,3 +335,88 @@ def test_larger_registered_transfer_population(tmp_path, percent):
 def test_transfer_size_rejects_unknown(value):
     with pytest.raises(first.MetaError, match="比例"):
         transfer_export._selection({"transfer_percent": value})
+
+
+@pytest.mark.parametrize("percent", [10, 100])
+def test_expand_only_unlabelled_history(tmp_path, percent):
+    import pandas as pd
+    from panel_io.views import manifest
+    from rsi.schema import save
+
+    # 三层训练用户各含 8 名非留出和 8 名留出。扩大历史时外圈留出彻底排除。
+    groups = [example(), example(.1, .01), example(1., .1)]
+    ids, base, detail = [np.concatenate(a) for a in zip(*groups)]
+    order = np.argsort(ids)
+    raw = dict(candidate(15), dataset="yambda_5b")
+    for name, spec in [("base", raw), ("wide", dict(raw, transfer_percent=percent, supervised_percent=1))]:
+        transfer_export.project([(ids[order], base[order], detail[order])], spec,
+                                dict(name="item_context", max_period=11, sha256="1"*64), tmp_path/name)
+    root = tmp_path/"wide"
+    scope = training_scope.for_catalog(read(root/"coverage.json"), read(root/"catalog.json"))
+    transfer_jobs._inspect(root/"views", scope["transfer"])
+    with pytest.raises(Blocked):
+        transfer_jobs._inspect(root/"views", transfer_export.layout.TRANSFER_SIZES[percent])
+    for task in transfer_jobs.TASKS:
+        direct = tmp_path/"base/views/W11"/task
+        wide = root/"views/W11"/task
+        for leaf in ("train/labels.parquet", "inference/"+transfer_jobs.FEATURE,
+                     f"inference/eval_users/{task}.parquet"):
+            assert pd.read_parquet(direct/leaf).equals(pd.read_parquet(wide/leaf))
+        roster = pd.read_parquet(wide/"train"/transfer_jobs.FEATURE).user_id.unique()
+        outer = set(roster) - set(groups[0][0])
+        assert len(outer) == (8 if percent == 10 else 16)
+        assert all(not keep_fraction(u, .25, "val_split") for u in outer)
+    path = root/"views/W11/drop_50/train"
+    labels = pd.read_parquet(path/"labels.parquet")
+    labels.loc[0, "user_id"] = sorted(outer)[0]
+    labels.to_parquet(path/"labels.parquet", index=False)
+    save(path/"receipt.json", dict(read(path/"receipt.json"), files=manifest(path)), replace=True)
+    with pytest.raises(Blocked):
+        transfer_jobs._inspect(root/"views", scope["transfer"])
+
+
+@pytest.mark.parametrize("value", [True, 1., "1", 0, 5, 100, None])
+def test_supervised_size_is_explicit(value):
+    with pytest.raises(first.MetaError, match="监督比例"):
+        transfer_export._selection({"transfer_percent": 10, "supervised_percent": value})
+
+
+def test_fixed_labels_broader_history_and_signed_recipient(tmp_path):
+    from panel_io.tables import canonical_user_digest
+    from rsi.schema import save
+    key = tmp_path/"key"
+    key.write_bytes(os.urandom(32))
+    key.chmod(0o600)
+    groups = [example(), example(.1, .01)]
+    ids, base, detail = [np.concatenate(a) for a in zip(*groups)]
+    order = np.argsort(ids)
+    export = tmp_path/"export"
+    transfer_export.project([(ids[order], base[order], detail[order])],
+                            dict(candidate(15), dataset="yambda_5b", transfer_percent=10, supervised_percent=1),
+                            dict(name="item_context", max_period=11, sha256="1"*64), export)
+    shared = read(ROOT/"doc/algorithms/recipes/next.json")
+    parent = tmp_path/"drop_50"
+    for task in ("drop_50", "drop_75"):
+        recipe = dict(shared, checkpoint=dict(export=True))
+        if task != "drop_50":
+            recipe.pop("pretrain")
+            recipe.update(finetune=dict(shared["finetune"], initialization="checkpoint"),
+                          checkpoint=dict(source_sha256=file_hash(parent/"access_log.json"),
+                                          source_task="drop_50", recipient=task))
+        cfg = tmp_path/(task+".json")
+        save(cfg, recipe)
+        req = core.LaunchRequest(role="train", panels=[export/"views/W11"/task/"train"], seed=17,
+                                 task=task, key=key, registry=tmp_path/"registry", out=tmp_path/task,
+                                 recipe=cfg, init=None if task == "drop_50" else parent, extra_args=["--quiet"])
+        log = core.launch(req)
+        assert log["exit_code"] == 0 and core.verify_access_log(req.out, key.read_bytes(), req.registry) == log
+        report = read(req.out/"train_report.json")
+        assert report["metrics"]["n_train"] == report["metrics"]["n_val"] == 8
+        expected = [u for u in ids if not keep_fraction(u, .25, "val_split")]
+        assert report["anchors"][0]["sha256"] == canonical_user_digest(set(expected) & set(groups[0][0]))
+        if task == "drop_50":
+            summary = report["pretraining"]
+        else:
+            assert "pretraining" not in report and len(log["parents"]) == 1
+            summary = report["anchors"][0]["history"]
+        assert summary["n_train"] == 16 and summary["sha256"] == canonical_user_digest(expected)

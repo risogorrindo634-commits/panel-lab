@@ -12,7 +12,6 @@ from rsi.schema import canonical, digest, fields, file_hash, number, plain, read
 
 TASKS = taste.TRANSFER_TASKS
 ROLES = ("train", "inference")
-PANEL = taste.YAMBDA_LARGE + "/" + taste.TRANSFER
 FEATURE = "features/part-00000.parquet"
 
 
@@ -46,9 +45,10 @@ def _inspect(views, mode=training_scope.TRANSFER):
     from panel_io.hashing import keep_fraction
     from panel_io.meta import PanelMeta, meta_fingerprint
 
-    sizes = {v: k for k, v in taste.TRANSFER_SIZES.items()}
+    sizes = taste.TRANSFER_MODES
     require(type(mode) is str and mode in sizes, "01§8：未登记的迁移档位")
-    percent = sizes[mode]
+    percent, supervised = sizes[mode]
+    anchor = taste.HISTORY_TRANSFER if supervised != percent else taste.TRANSFER
     paths = [Path("W11") / t / r for t in TASKS for r in ROLES]
     expected = {p / name for p in paths for name in _files(*p.parts[-2:])}
     require({p.relative_to(views) for p in views.rglob("*") if p.is_symlink() or p.is_file()} == expected,
@@ -61,7 +61,7 @@ def _inspect(views, mode=training_scope.TRANSFER):
         meta = PanelMeta.load(base, allow_view=True)
         require(taste.is_transfer(meta) and list(meta.tasks) == [task], "01§8：任务投影错位")
         mounts = core.panel_mounts(base, role, task=task)
-        require(len(mounts) == 2 and mounts[0]["panel"] == PANEL and mounts[0]["cutoff"] == 11,
+        require(len(mounts) == 2 and mounts[0]["panel"] == taste.YAMBDA_LARGE + "/" + anchor and mounts[0]["cutoff"] == 11,
                 "01§9：训练范围不一致")
         fingerprints.add(meta_fingerprint(meta))
         hashes.append(view_digest(base))
@@ -82,7 +82,9 @@ def _inspect(views, mode=training_scope.TRANSFER):
                 # 04 §4。低档投影虽是高档子集，不允许仅改档位冒充扩量。
                 require(percent == 1 or any(not keep_fraction(u, percent / 1000, "ladder") for u in ids),
                         "01§8：迁移人群没有超出上一档")
-                users = ids
+                users = [u for u in ids if keep_fraction(u, supervised / 100, "ladder")]
+                require(all(not keep_fraction(u, .25, "val_split") or keep_fraction(u, supervised / 100, "ladder")
+                            for u in ids), "01§8：扩量预训练含额外留出用户")
                 val = [u for u in users if keep_fraction(u, .25, "val_split")]
                 holdout = data[data.user_id.isin(val)].reset_index(drop=True)
             else:

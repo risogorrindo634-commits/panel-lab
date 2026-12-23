@@ -34,7 +34,7 @@ def public(scope):
         return False
     required = {"route", "dataset", "task", "train_ends", "evidence_sha256"}
     if type(scope) is dict and "transfer" in scope:
-        _check(scope["transfer"] in taste.TRANSFER_SIZES.values() and scope.get("train_ends") == [11]
+        _check(type(scope["transfer"]) is str and scope["transfer"] in taste.TRANSFER_MODES and scope.get("train_ends") == [11]
                and scope.get("dataset") == "yambda_5b", "未知迁移范围")
         required.add("transfer")
         if "continuation" in scope:

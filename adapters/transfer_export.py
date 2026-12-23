@@ -17,12 +17,16 @@ def _selection(plan):
     selected = dict(plan)
     percent = selected.pop("transfer_percent", 1)
     first.require(type(percent) is int and percent in layout.TRANSFER_SIZES, "未知迁移采样比例")
-    return selected, percent
+    supervised = selected.pop("supervised_percent", percent)
+    first.require(type(supervised) is int and supervised in (1, percent), "未登记的监督比例")
+    return selected, percent, supervised
 
 
 def project(stream, selected, fitted, out):
     """训练用户先按历史入组和固定哈希抽样。后四周只进独立标签函数。"""
-    selected, percent = _selection(selected)
+    selected, percent, supervised = _selection(selected)
+    expanded = supervised != percent
+    anchor = layout.HISTORY_TRANSFER if expanded else layout.TRANSFER
     users, values, present, labels = [], [], [], []
     for ids, base, detail in stream:
         q = base[:, :16, 2].astype(np.int64)
@@ -31,24 +35,32 @@ def project(stream, selected, fitted, out):
                       and (q >= 0).all() and (days >= 0).all() and np.array_equal(days.sum(2), q)
                       and all(panels.split_of(u) == "train" for u in ids), "01§8：训练分片或合格播放日计数错误")
         keep = np.array([keep_fraction(u, percent / 100, "ladder") for u in ids]) & (q[:, 8:12].sum(1) >= 20)
+        # 01 §8。外圈留出用户完全不落盘。外圈训练用户只有前十二周的特征。
+        labeled = keep & np.array([keep_fraction(u, supervised / 100, "ladder") for u in ids])
+        if expanded:
+            keep &= labeled | np.array([not keep_fraction(u, .25, "val_split") for u in ids])
         if not keep.any():
             continue
         x, p = first.feature_block(base[keep, :12], detail[keep, :12], 11, training=True)
         values.append(x)
         present.append(p)
         users.extend(np.asarray(ids)[keep])
-        aux = panels.auxiliary_targets(q[keep], days[keep], 11)
-        labels.append(pd.DataFrame(dict(drop_50=panels.target(q[keep], 11),
-                                        drop_75=aux["drop_75"], drop_days_50=aux["drop_days_50"])))
+        if labeled.any():
+            aux = panels.auxiliary_targets(q[labeled], days[labeled], 11)
+            labels.append(pd.DataFrame(dict(user_id=np.asarray(ids)[labeled],
+                                            drop_50=panels.target(q[labeled], 11),
+                                            drop_75=aux["drop_75"], drop_days_50=aux["drop_days_50"])))
     first.require(users and users == sorted(set(users)), "01§8：迁移训练用户为空、重复或乱序")
+    first.require(labels, "01§8：缺少监督用户")
     y = pd.concat(labels, ignore_index=True)
     x, p = np.concatenate(values), np.concatenate(present)
     val = np.array([keep_fraction(u, .25, "val_split") for u in users])
-    first.require(all(set(y.loc[m, t]) == {0, 1} for t in layout.TRANSFER_TASKS for m in (val, ~val))
+    held = np.array([keep_fraction(u, .25, "val_split") for u in y.user_id])
+    first.require(all(set(y.loc[m, t]) == {0, 1} for t in layout.TRANSFER_TASKS for m in (held, ~held))
                   and not y.isna().any().any(), "01§8：任务未揭晓或训练、留出缺类")
     columns = first.first_columns()
     meta = dict(contract_version="1.9", schema_version="panel-2", period_unit="week", n_periods=12,
-                dataset=first.DATASET, anchor=layout.TRANSFER, feature_start=0, feature_end=11,
+                dataset=first.DATASET, anchor=anchor, feature_start=0, feature_end=11,
                 columns=columns, static=[], fitted=[fitted])
     hashes = []
     for task in layout.TRANSFER_TASKS:
@@ -58,7 +70,7 @@ def project(stream, selected, fitted, out):
             take = val if role == "inference" else np.ones(len(users), dtype=bool)
             tx._write_part(path, 0, [c["name"] for c in columns], np.asarray(users)[take], x[take], p[take])
             if role == "train":
-                pd.DataFrame({"user_id": users, "split": "train", task: y[task]}).to_parquet(
+                pd.DataFrame({"user_id": y.user_id, "split": "train", task: y[task]}).to_parquet(
                     path / "labels.parquet", index=False)
             else:
                 (path / "eval_users").mkdir()
@@ -66,11 +78,11 @@ def project(stream, selected, fitted, out):
                     path / "eval_users" / (task + ".parquet"), index=False)
             spec = dict(name=task, label_start=12, label_end=15, available_at=15)
             tx.save(path / "meta.json", dict(meta, tasks=[spec]))
-            panel = first.DATASET + "/" + layout.TRANSFER
+            panel = first.DATASET + "/" + anchor
             tx.save(path / "receipt.json", dict(validated=panel, role=role, files=manifest(path)))
             first.require(verify_view(path, panel, role), "01§10：迁移投影回执错误")
             hashes.append(view_digest(path))
-    evidence = dict(selected, transfer=layout.TRANSFER_SIZES[percent])
+    evidence = dict(selected, transfer=(layout.HISTORY_SIZES if expanded else layout.TRANSFER_SIZES)[percent])
     tx.save(out / "coverage.json", evidence)
     row = dict(anchor="W11", role="train", feature_end=11, eval_users_sha256=None, view_sha256=tx._digest(hashes))
     tx.save(out / "catalog.json", dict(evidence_sha256=tx._digest(evidence), views=[row]))

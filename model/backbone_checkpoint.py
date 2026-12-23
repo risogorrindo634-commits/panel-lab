@@ -91,14 +91,19 @@ def inherit(model, directory: Path, flow, view, anchor, validation, seed):
         raise TrainError("00 §5.3：多窗上游尚未获得逐窗核验")
     old = origins[0]
     panel = anchor["panel"]
+    # 01 §8–9。U11 的历史范围由接收方从同一投影独立重建。监督身份始终另行比对。
+    from panel_io import taste
+    history = anchor.get("history") if panel == taste.YAMBDA_LARGE + "/" + taste.HISTORY_TRANSFER else anchor
+    if not history:
+        raise TrainError("01 §8：没有扩量预训练用户摘要")
     mounted = dict(panel=panel, dataset=panel.split("/")[0], view_sha256=old["view_sha256"])
     expected = [dict(mounted, reads="features", cutoff=pre["cutoff"]),
                 dict(mounted, reads="labels:" + spec.source_task, cutoff=old["cutoff"], split="train")]
     if (old["panel"] != panel or pre["panel"] != panel or old["auxiliary"] or anchor["auxiliary"]
             or record["mounts"] != expected or old["cutoff"] > anchor["cutoff"]
             or config["meta_fingerprint"] != model.meta_fingerprint
-            or not (pre["sha256"] == old["sha256"] == anchor["sha256"])
-            or not (pre["n_train"] == old["n_train"] == anchor["n_train"])
+            or pre["sha256"] != history["sha256"] or old["sha256"] != anchor["sha256"]
+            or pre["n_train"] != history["n_train"] or old["n_train"] != anchor["n_train"]
             or report["val_split"]["sha256"] != validation
             or checkpoint["features"] != _features(view) or checkpoint["fitted"] != _fitted(model)
             or checkpoint["groups"] != list(GROUPS)):

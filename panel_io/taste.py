@@ -27,11 +27,16 @@ TRANSFER = "T11"
 # 01 §8、04 §4。沿用旧档位身份，新档位必须由只读准备计划选定并逐批绑定。
 TRANSFER_SIZES = {1: "next-yambda-holdout-v1", 10: "next-yambda-holdout-p10-v1",
                   100: "next-yambda-holdout-p100-v1"}
+# 04 §4。U11 仅扩无标签历史。训练与留出标签仍严格来自原 1% 层。
+HISTORY_TRANSFER = "U11"
+HISTORY_SIZES = {10: "next-yambda-holdout-p10-s1-v1", 100: "next-yambda-holdout-p100-s1-v1"}
+TRANSFER_MODES = {mode: (pct, pct) for pct, mode in TRANSFER_SIZES.items()}
+TRANSFER_MODES.update({mode: (pct, 1) for pct, mode in HISTORY_SIZES.items()})
 TRANSFER_TASKS = ("drop_50", "drop_75", "drop_days_50")
 
 
 def is_transfer(meta):
-    return meta.contract_version == "1.9" and meta.dataset == YAMBDA_LARGE and meta.anchor == TRANSFER
+    return meta.contract_version == "1.9" and meta.dataset == YAMBDA_LARGE and meta.anchor in (TRANSFER, HISTORY_TRANSFER)
 
 
 def is_development_layout(meta):
@@ -54,7 +59,7 @@ def check_development(meta, role):
         if (role not in ("train", "inference") or e != END or len(meta.tasks) != 1
                 or not set(meta.tasks) <= set(TRANSFER_TASKS)):
             raise ValueError("01§8：迁移任务、角色或训练时点未登记")
-        aliases = (TRANSFER,)
+        aliases = (TRANSFER, HISTORY_TRANSFER)
     if (not aliases or meta.anchor not in (*aliases, f"W{e}") or meta.dataset != YAMBDA_LARGE
             or (not transfer and meta.contract_version not in ("1.1", "1.6")) or meta.schema_version != "panel-2"
             or meta.feature_start != e - 11 or meta.n_periods != 12 or meta.period_unit != "week"
