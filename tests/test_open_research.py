@@ -1,4 +1,6 @@
 """04 §4。选题回归。只读仓库内公开配方，回传均为合成。"""
+import pytest
+
 from rsi import inquiry, research, schema, strategies
 from test_research_evidence import args_at, replay
 from test_research_learning import ROOT, observed
@@ -33,11 +35,15 @@ def test_restore_working_before_search_budget(tmp_path):
     assert research.respects_pivot(b, result["candidates"][0]["proposal"])
 
 
-def test_shared_control_already_replicated(tmp_path):
+@pytest.mark.parametrize("single_primary", [False, True])
+def test_shared_control_already_replicated(tmp_path, single_primary):
     """只有一条局部对照线索，另一项实验已经用新种子复核了相同对照。"""
     a,b = studies()
     b["seeds"] = [131,132,133]
-    b = research.register(b)
+    if single_primary:
+        for doc in (a, b):
+            doc["feedback"]["rule"]["tasks"] = ["drop_50"]
+    a, b = research.register(a), research.register(b)
     def make(doc, score):
         def configure(row):
             arm = row["arm"].split("-")[0]
