@@ -121,6 +121,21 @@ def test_depth_and_auxiliary_four_arms(backbone):
         research.register(bad)
 
 
+def test_variant_initialization_is_not_main_control():
+    from test_research_cycle import DURATION
+
+    def configure(row):
+        value = {"candidate": .4, "variant0": .75}.get(row["arm"].split("-")[0], .6)
+        row.update(val_auc=value, val_ap=value)
+
+    record = observation(DURATION, configure=configure)
+    journal = inquiry.journal(inquiry.agenda([record]), [])
+    assert record["primary"]["action"] == "pivot"
+    assert any(c["result"] == "retain" and c["comparison"][0].startswith("variant")
+               and c["factor"] == "initialization" for c in journal["cases"])
+    assert strategies.follow_up(ROOT, record, [record], journal) == (None, [])
+
+
 def test_pivot_control_deferred_until_compatible():
     doc = current()
     def configure(row):

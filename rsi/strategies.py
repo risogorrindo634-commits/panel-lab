@@ -500,7 +500,8 @@ def follow_up(code, current, history, journal, *, eligible=None):
         key = r["evidence"]
         requested = [c for c in cases[key] if c["state"] == "retest" and c["result"] != "insufficient"]
         # 04 §4。转向当轮不重复原轴。部分任务的双指标初始化收益与主效应共用复验队列。
-        retained = [c for c in cases[key] if c["result"] == "retain" and r["primary"]["action"] == "pivot"]
+        retained = [c for c in cases[key] if c["result"] == "retain" and r["primary"]["action"] == "pivot"
+                    and c["comparison"][0].startswith(("candidate-", "ablation-"))]
         factors = {doc["factor"]}
         for factor in ("initialization", "control_initialization"):
             if {c["task"] for c in retained if c["factor"] == factor} < set(doc["data"]["tasks"]):

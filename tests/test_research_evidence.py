@@ -483,7 +483,10 @@ def test_recover_control_without_repeating_failed_factor(tmp_path,upgraded):
     args.limit = 1
     result,key = replay(args,history)
     pick, = result["candidates"]
-    assert key.startswith("1a0524383e") and pick["installed"] and not pick["conflicts"]
+    from launcher import research_link
+    assert pick["installed"] and not pick["conflicts"]
+    assert research_link.select(ROOT, key)["study"] == pick["proposal"]
+    assert pick["changes"] == ["model.backbone"]
     assert pick["factor"] != history[-1]["study"]["factor"]
     assert pick["recipe"]["model"]["tokenizer"] == "piecewise"
     assert pick["recipe"]["pretrain"]["objective"] == "distribution"
