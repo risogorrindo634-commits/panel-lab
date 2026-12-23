@@ -13,7 +13,8 @@ from test_research_replication import observation
 
 
 def current():
-    return schema.read(ROOT/"recipes/next_transfer.json")["study"]
+    """固定第 50 批回放起点，和历史分词器、目标函数对照保持同一组种子。"""
+    return schema.read(ROOT/"recipes/transfer/next/finetune/research_next_finetune_lr3e-4.json")["study"]
 
 
 def observed(doc, win):
@@ -227,10 +228,12 @@ def test_drive_retest_and_choice_provenance(tmp_path, monkeypatch):
     from test_research_station import install
     code = install(tmp_path)
     # 模拟该站尚未采纳新版独立种子复验图。
-    (code/"recipes/transfer/next/finetune/research_next_finetune_lr3e-4.json").unlink()
+    historical = code/"recipes/transfer/next/finetune/research_next_finetune_lr3e-4.json"
+    assert schema.read(historical)["study"] == current()
+    historical.replace(code/"recipes/next_transfer.json")
     doc = current()
     def values(row):
-        scores = {"candidate":.75, "ablation":.6, "random":.8 if row["seed"]==doc["seeds"][0] else .55, "untrained":.5}
+        scores = {"candidate":.75, "ablation":.6, "random":.8 if row["seed"]==101 else .55, "untrained":.5}
         score = scores[row["arm"].split("-")[0]]
         row.update(val_auc=score,val_ap=score)
     event = observation(doc,configure=values,raw_event=True)

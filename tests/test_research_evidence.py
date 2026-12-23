@@ -428,9 +428,9 @@ def test_repeat_identity_and_disjoint_groups(tmp_path):
         row.update(val_auc=value,val_ap=.62 if value==.83 else value)
     doc = current()
     first = observation(doc,configure=fill)
-    other = dict(doc, seeds=[201,202,203], question=dict(doc["question"],hypothesis=doc["question"]["hypothesis"]+" "))
+    other = dict(doc, seeds=[128,129,130], question=dict(doc["question"],hypothesis=doc["question"]["hypothesis"]+" "))
     second = observation(research.register(other,doc["variants"]),configure=fill)
-    third = observation(research.register(dict(doc,seeds=[201,202,204]),doc["variants"]),configure=fill)
+    third = observation(research.register(dict(doc,seeds=[128,129,131]),doc["variants"]),configure=fill)
     args = args_at(tmp_path)
     args.limit = 1
     result,_ = replay(args,[first,second])
@@ -449,14 +449,14 @@ def test_review_reopens_on_overlap_or_late_defect():
     """04 §4。无效复验可按原件重放，但不能释放待办。"""
     doc = current()
     first = observed(doc,True)
-    for seeds in ([*doc["seeds"][:2],203],[201,202,203]):
+    for seeds in ([101,113,132],[128,129,130]):
         second = observed(research.register(dict(doc,seeds=seeds),doc["variants"]),True)
         cases = inquiry.agenda([first,second])
         event = dict(case=cases[0]["key"],previous=None,action="retest",
                      evidence=first["evidence"],explanation="核对初始化")
         review = dict(event,previous=schema.digest(event),action="reviewed",evidence=second["evidence"])
         events = [event,review]
-        if not set(seeds).intersection(doc["seeds"]):
+        if seeds[0] == 128:
             assert inquiry.journal(cases,events)["cases"][0]["state"] == "reviewed"
             events.append(dict(review,case=cases[-1]["key"],previous=schema.digest(review),action="defect"))
         report = inquiry.journal(cases,events)
