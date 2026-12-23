@@ -146,6 +146,10 @@ def discover(code, study, tried, *, diagnostic=False):
     if diagnostic:
         axes = sorted(axes, key=lambda k: not k.startswith("pretrain."))
     for axis in axes:
+        # 04 §4。先登记变化目标再扩展逐层调度，避免改写早期分布预测的既定邻域。
+        if (axis == "finetune.scheduler" and base["algorithm"]["name"] == "next"
+                and "change" not in study["search"].get("pretrain.objective", ())):
+            continue
         # 04 §4。已有目标轴也可能新增机制。诊断时只试未登记的邻值，原假设仍受转向约束。
         revisit = ((diagnostic and axis == "pretrain.objective")
                    or (axis == "finetune.scheduler" and "layerwise" in study["search"].get(axis, ())
