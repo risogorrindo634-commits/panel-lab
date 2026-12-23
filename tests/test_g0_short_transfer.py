@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from launcher import research_link, transfer_jobs
+from panel_io import taste
 from rsi import development, experience, research, schema
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,3 +66,16 @@ def test_competing_proposal_must_match_actual_parent_seeds(end):
     changed = research.register(dict(study, seeds=[131, 137, 139]), study["variants"])
     with pytest.raises(schema.Blocked, match="不得换种子"):
         propose(changed)
+
+
+def test_preserve_coverage_and_original_studies():
+    """00 §5.3。新入口和原有入口的有效窗口都能按精确身份重建。"""
+    initial = transfer_jobs._recipe(ROOT)["study"]
+    historical = schema.read(FIRST.with_name("research_next_finetune_lr3e-4.json"))["study"]
+    assert historical["seeds"] == [101, 113, 127]
+    assert research.register(dict(historical, seeds=initial["seeds"]), historical["variants"]) == initial
+    installed = research.installed_recipes(ROOT)
+    for parent in (historical, initial):
+        for end in taste.TRANSFER_ENDS:
+            child = research.window_replica(parent, end)
+            assert installed[schema.digest(child)]["study"] == child
