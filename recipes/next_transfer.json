@@ -30,9 +30,9 @@
       "split": "train"
     },
     "seeds": [
-      101,
-      113,
-      127
+      128,
+      129,
+      130
     ],
     "resources": {
       "seconds": 7200,
@@ -143,18 +143,18 @@
           11
         ],
         "seeds": [
-          101,
-          113,
-          127
+          128,
+          129,
+          130
         ],
         "epochs": 10,
         "seconds": 7200,
         "trials": 36,
         "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
       },
-      "sha256": "05d3754d6597473068bf3f950ae767d60192243d70b5c6b9842e0e496e422f68",
-      "design": "3a99ef57e6d2fbd63859588c4107dbfbfec9e9f0c122afee9702408b356d5435"
+      "sha256": "32c7bdd7b9e32b55a534d9bff396f6aca70d927f95d67ba386fdac9d8b85ca03",
+      "design": "53f01587d2ddd9bc6914bdc032862529e8380a8bc7dad5b4b92fbc30d2595d35"
     }
   },
-  "study_sha256": "77578e5728503e236ec1c5b26790c101b0cdd239691a8e6c916c237beae22744"
+  "study_sha256": "6837d195c7c89de16339082ec1dfe25250e03b87b907224514b6ed61e3808585"
 }
