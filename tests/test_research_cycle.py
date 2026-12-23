@@ -242,7 +242,12 @@ def test_negative_then_diagnostic_then_combination(tmp_path, monkeypatch):
                                      "--handoff", str(tmp_path/"2"), "--cards", "3"])
     with pytest.raises(schema.Blocked, match="重新登记"):
         research.main()
-    assert combination["recipe"]["finetune"]["lr"] == .0003 and combination["factor"].startswith("model.")
+    # 后继必须保留实测学习率并检验新机制。结构和预训练目标均可成为配对问题。
+    assert combination["recipe"]["finetune"]["lr"] == .0003
+    assert combination["factor"] not in (diagnostic["factor"], opening["factor"])
+    assert not second["candidates"][0]["routine"]
+    assert schema.digest(combination) == action["recipient"]
+    assert research.design(combination)[0]["ablation-drop_50"]["finetune"]["lr"] == .0003
     schema.save(archive/"3/round-1.json", observation(combination, raw_event=True))
     third = run(3)
     assert third["continuation"]["parent"] == action["recipient"]

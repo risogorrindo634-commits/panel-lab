@@ -191,7 +191,7 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
             assert result["continuation"]["delivery"] == "await_adoption" and not (out/"request.json").exists()
             with pytest.raises(schema.Blocked,match="尚未采纳"):
                 host(tmp_path/"blocked","--submit",out)
-            # 只在升级时统一安装三个预检图。后两次派发之间不再替换配方。
+            # 只在升级时预编两层邻域，后两次派发之间不再替换配方。
             # 只在合成版本目录模拟开发、采纳和安装。宿主从交接任务复得原选择。
             assert read(out/"development.json")["sha256"] == result["continuation"]["ticket"]
             dev = tmp_path/"dev"
@@ -200,7 +200,9 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
             research_agent.main()
             for file in dev.glob("*.json"):
                 shutil.copyfile(file,code/"recipes"/file.name)
-            research_agent.prepare(code,study,3,tmp_path/"proposals")
+            # 换监督目标后可重验旧因素。用首批当时可见的提案，不读取后续回传。
+            from experiments.algorithms.frontier import compile_frontier
+            compile_frontier(code, result["candidates"], tmp_path/"proposals", depth=2)
             for file in (tmp_path/"proposals").glob("research_*.json"):
                 shutil.copyfile(file,code/"recipes"/file.name)
         live = tmp_path/("live"+str(n))
@@ -257,11 +259,13 @@ def test_diagnostic_and_advance():
         row.update(val_auc=score,val_ap=score)
     failed = observation(DURATION,configure=values)
     space = inquiry.extend(ROOT,DURATION,[DURATION["factor"]],history=[failed])
-    for strategy in ("adaptive","mutation"):
-        row, = strategies.propose(ROOT,space,[failed],parent=DURATION,limit=1,strategy=strategy)
-        assert row["factor"] == "finetune.lr" and not row["gain"] and not row["evidence"]
-        assert row["review"] and row["diagnostic_retests"][0]["evidence"] == failed["evidence"]
-        assert row["diagnostic_retests"][0]["task"] == "drop_50"
+    row, = strategies.propose(ROOT,space,[failed],parent=DURATION,limit=1)
+    assert row["factor"] == "finetune.lr" and not row["gain"] and not row["evidence"]
+    assert row["review"] and row["diagnostic_retests"][0]["evidence"] == failed["evidence"]
+    assert row["diagnostic_retests"][0]["task"] == "drop_50"
+    # 诊断仍可供自适应搜索复核，不能让只选组合的策略交出单因素。
+    mutation, = strategies.propose(ROOT,space,[failed],parent=DURATION,limit=1,strategy="mutation")
+    assert len(mutation["changes"]) == 2 and DURATION["factor"] not in mutation["changes"]
     win = observation(DURATION)
     advance, = strategies.propose(ROOT,DURATION,[win],strategy="mutation")
     assert advance["proposal"]["recipe"]["pretrain"]["epochs"] == 7

@@ -21,15 +21,28 @@ def local(rows, rng):
     return sorted((r for r in rows if len(r["changes"]) == 1), key=lambda r: -r["score"])
 
 
+def objective_hint(record, diagnosis):
+    """04 §4。自适应策略用迁移证据提出目标消融，诊断本身不指定方向。"""
+    return bool(diagnosis and (record["primary"]["action"] == "explore"
+                or diagnosis["reason"] in ("matched_transfer_gap", "transfer_ap_gap")
+                or diagnosis["random_beats_ablation"]
+                or any(d["issue"] == "probe_loss" for d in diagnosis["probe_details"])))
+
+
 def adaptive(rows, rng):
-    """先覆盖结构与目标，再按尝试次数、置信上界和成本排序。轮换首选因素避免独占队列。"""
-    ordered = sorted(rows, key=lambda r: (r["routine"], r["attempts"], -r["score"], -len(r.get("retained", []))))
+    """04 §4。一次排序，每个因素先给一次机会，再考虑同因素的其他取值。"""
+    def order(r):
+        hint = r.get("diagnosis") or {}
+        focused = r["factor"] == "pretrain.objective" and hint.get("prioritize_objective")
+        return (len(r.get("conflicts", ())), len(r["changes"]), not r["diagnostic_retests"],
+                not focused, r["attempts"], r["routine"], bool(r.get("related")),
+                -r["score"], -len(r["retained"]))
+
     seen = set()
     first, later = [], []
-    for row in ordered:
-        # 组合和单因素在最终排序中分组。组合不能提前用掉单因素的首次探索位置。
+    for row in sorted(rows, key=order):
         slot = (len(row["changes"]), row["factor"])
-        (later if slot in seen else first).append(row)
+        (later if slot in seen or row.get("conflicts") else first).append(row)
         seen.add(slot)
     return first + later
 
@@ -67,14 +80,8 @@ def compatible_axes(code, doc, effective, factor):
             if value in valid:
                 continue
             raw = overlay.merge(effective, {section:{field:value}})
-            try:
-                native.resolve(code, doc["data"]["tasks"][0], [raw], source=source,
-                               periods=doc["data"]["history"])
-            except Blocked as error:
-                if error.code != "SCHEMA_INVALID":
-                    raise
-                continue
-            valid.append(value)
+            if inquiry.available(code, doc, raw, source):
+                valid.append(value)
         if len(valid) > 1:
             search[key] = valid
     require(factor in search, "04 §4：组合中已无合法对照")
@@ -187,7 +194,7 @@ def restore_controls(base, axes, precedents, matching):
 
 
 def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None, reference=None,
-            rejected=None, priorities=(), parent=None, inherited=None, precedents=(), diagnosis=None, eligible=None):
+            rejected=None, priorities=(), parent=None, inherited=None, precedents=(), diagnosis=None, eligible=None, retry=None):
     """同范围内的差异用于排序，跨范围只作检索。候选无论如何产生都由目标版本重解码。"""
     policies = STRATEGIES if policies is None else policies
     require(strategy in policies and number(limit, integer=True, minimum=1) <= 128, "04 §4：搜索策略或数量无效")
@@ -199,10 +206,9 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     if inherited:
         require(not any(digest(r["study"]) == digest(parent) for r in history)
                 and digest(inherited["study"]) == digest(parent), "04 §4：跨版续题来源冲突")
-    # 04 §4。已登记轴按规范键序，新轴按能力声明顺序。对象的写入顺序不属于实验设计。
-    additional = set(axes) - set(parent["search"])
-    declared = inquiry.capability(code, doc)["constraints"]["search_axes"] if additional else ()
-    order_axes = sorted(parent["search"].keys() & axes.keys()) + [k for k in declared if k in additional]
+    # 同分时沿用算法的声明顺序。新机制与已登记因素共用次序，不按字段名称分组。
+    declared = inquiry.capability(code, doc)["constraints"]["search_axes"]
+    order_axes = [k for k in declared if k in axes]
     require(set(order_axes) == set(axes), "04 §4：未登记的搜索轴")
     axes = {k:axes[k] for k in order_axes}
     action = disposition(parent, [inherited] if inherited else history)
@@ -216,8 +222,7 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                       basis="ablation")
     if anchor:
         base = anchor["recipe"]
-        axes = {k: [base[a][b]] + [v for v in vs if v != base[a][b]]
-                for k, vs in axes.items() for a,b in [k.split(".")]}
+        axes = inquiry.neighborhood(axes, base, parent["search"])
     if action in ("stop", "hold"):
         return []
     observed = defaultdict(list)
@@ -356,24 +361,20 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                                  marginal_only=len(keys) > 1, related=related,
                                  diagnosis=diagnosis, recovery=recovery,
                                  base_evidence=anchor and anchor["source"], basis=anchor["basis"] if anchor else "parent", recipe=raw, changes=list(keys), factor=factor, attempts=n,
-                                 routine=prior["priority"] == "lower" or factor in (
-                                     "pretrain.epochs","pretrain.batch_size","pretrain.lr","pretrain.weight_decay"), prior=prior["evidence_sha256"],
+                                 routine=factor.split(".")[1] in ("epochs", "batch_size", "lr", "weight_decay"), prior=prior["evidence_sha256"],
                                  review=review, gain=gain, instability=risk, hours=hours,
                                  score=score, exploration=bonus, evidence=[x[3] for x in samples]))
     selected = []
-    # 明确的推进条件优先于变异策略。先复核本题有正向证据的单因素，再拓宽邻域。
+    # 04 §4。预登记推进已在构造候选时限定。其他提议，包括复验，都只经过一次策略选择。
+    if retry:
+        rows.append(retry)
     ranked = rows if action == "advance" else policies[strategy](rows, Random(seed))
-    if strategy == "adaptive" and action != "advance":
-        # 保持同分时的单因素对照。已经明确的诊断优先于一般探索。
-        def order(r):
-            diagnostic = (diagnosis and diagnosis["prioritize_objective"]
-                          and r["factor"] == "pretrain.objective" and len(r["changes"]) == 1)
-            # 诊断只提示待检验的因素。具体取值沿用策略顺序，实测反例优先降权。
-            return (len(r["conflicts"]), not diagnostic, bool(r["related"]), len(r["changes"]), r["routine"])
-        ranked.sort(key=order)
-    if action == "pivot":
-        ranked = [r for r in rows if r["diagnostic_retests"]] + [r for r in ranked if not r["diagnostic_retests"]]
     for row in ranked:
+        if len(selected) == limit:
+            break
+        if row is retry:
+            selected.append(row)
+            continue
         try:
             effective, = native.resolve(code, task, [row["recipe"]], periods=doc["data"]["history"])
         except Blocked as exc:
@@ -425,8 +426,6 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                              study_sha256=plan["frozen"]["study_sha256"],
                              requested_resources=study["resources"], needs_hypothesis=True,
                              execution_authorized=False))
-        if len(selected) == limit:
-            break
     return selected
 
 
@@ -502,11 +501,15 @@ def follow_up(code, current, history, journal, *, eligible=None):
         # 04 §4。转向当轮不重复原轴。部分任务的双指标初始化收益与主效应共用复验队列。
         retained = [c for c in cases[key] if c["result"] == "retain" and r["primary"]["action"] == "pivot"
                     and c["comparison"][0].startswith(("candidate-", "ablation-"))]
-        factors = {doc["factor"]}
+        local = [c for c in retained if c["factor"] == doc["factor"]]
         for factor in ("initialization", "control_initialization"):
-            if {c["task"] for c in retained if c["factor"] == factor} < set(doc["data"]["tasks"]):
-                factors.add(factor)
-        local = [c for c in retained if c["factor"] in factors]
+            partial = [c for c in retained if c["factor"] == factor]
+            if not partial or len(partial) == len(doc["data"]["tasks"]):
+                continue
+            # 相同对照在另一题已有独立种子时，只消去已核实的那部分自动复验。
+            reviews = inquiry.initialization_review(r, clean, control=True) if factor == "control_initialization" else ()
+            reviewed = {v["task"] for v in reviews}
+            local.extend(c for c in partial if c["task"] not in reviewed)
         if not (requested or local):
             continue
         leads = requested or [c for c in local if c["state"] == "open"]

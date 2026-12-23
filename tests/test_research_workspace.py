@@ -299,11 +299,11 @@ def test_defective_evidence_withdraws_the_candidate(lab, tmp_path):
 
 
 def test_exhausted_space_then_unfinished_development(lab, tmp_path, monkeypatch):
+    # 从首轮起关闭自动扩展，确保上一题没有提前引入新机制。保留原登记的 7 轮对照。
+    monkeypatch.setattr(research_agent.inquiry, "extend", lambda code, doc, *args, **kwargs: doc)
     opening(lab)
     second = read(lab.root/"rounds"/"0002"/"next"/"study.json")
     save(lab.archive/"2"/"round-1.json", observation(second, configure=negative, raw_event=True))
-    # 只关掉从算法声明扩充邻域。5 轮落选后，登记过但尚未实测的 7 轮仍然可检验。
-    monkeypatch.setattr(research_agent.inquiry, "extend", lambda code, doc, *args, **kwargs: doc)
     assert lab.follow(lab.session())["status"] == "proposed"
     third = read(lab.root/"rounds"/"0003"/"next"/"study.json")
     assert third["factor"] == "pretrain.epochs" and third["recipe"]["pretrain"]["epochs"] == 7
