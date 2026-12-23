@@ -68,6 +68,10 @@ python3 -m tools.algorithm_map
 ```
 
 ```bash
+node --test tests/algorithm_map.cjs
+```
+
+```bash
 python3 -m pytest tests/test_algorithm_map.py
 ```
 
