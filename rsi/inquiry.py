@@ -183,6 +183,27 @@ def discover(code, study, tried, *, diagnostic=False):
         info = entry["parameters"][section][field]
         old = base[section][field]
         options = list(info["choices"])
+        if base["algorithm"]["name"] == "next":
+            # 04 §4。扩展用单因素消融。完整周目标只面向已核定覆盖的训练投影。
+            extended = "change" in study["search"].get("pretrain.objective", ())
+            if axis == "finetune.freeze_epochs":
+                if not extended:
+                    continue
+                options = [0, 1]
+            if axis == "finetune.history_aux":
+                if not extended or study.get("variants") or old != 0:
+                    continue
+                options = [.1]
+            if axis == "model.backbone":
+                family = old.rstrip("48")
+                # 只比较相同层数换注意力或相同注意力换层数。
+                options = [v for v in options if (v in ("block", "factored") if not extended else
+                           v.rstrip("48") == family or v[len(v.rstrip("48")):] == old[len(family):])]
+            if axis == "pretrain.objective":
+                if not extended:
+                    options = [v for v in options if v in ("distribution", "huber", "change", "window")]
+                if study["data"]["dataset"] != "yambda_5b" or study["data"]["history"] != 12:
+                    options = [v for v in options if v not in ("occurrence", "volume4")]
         # 04 §4。迁移诊断优先补足主干声明的变化目标，其余离散机制仍可进入邻域。
         if diagnostic and axis == "pretrain.objective":
             options.sort(key=lambda value: (value != "change", value != "window"))
@@ -307,7 +328,20 @@ def independent_repeats(record, history):
             yield other
 
 
-def initialization_review(record, history):
+def matched_control(record, other):
+    """04 §4。允许不同研究问题共用同一消融臂，必须逐项匹配其配方、人群与版本。"""
+    if not repeat_basis(record) or not repeat_basis(other) or other.get("halted"):
+        return False
+    def key(row):
+        doc = row["study"]
+        population = sorted((x["arm"], x["training"], x["population"], x["validation"]) for x in row["scale"]
+                            if x["arm"].startswith(("ablation-", "untrained-")))
+        return digest([row["provenance"], doc["data"], overlay.merge(doc["recipe"], doc["ablation"]),
+                       population, decisions.rule(doc), doc["feedback"]["metric"]])
+    return independent(key(record), record["study"]["seeds"], key(other), other["study"]["seeds"])
+
+
+def initialization_review(record, history, *, control=False):
     """04 §4。按任务复核独立种子组的随机对照。只影响后续选题，不覆盖原题处置。"""
     if not record or record["study"]["schema"] != research.V2:
         return []
@@ -315,7 +349,8 @@ def initialization_review(record, history):
     groups = [record]
     used = set(record["study"]["seeds"])
     overlaps = []
-    for peer in sorted(independent_repeats(record, history),
+    peers = (r for r in history if matched_control(record, r)) if control else independent_repeats(record, history)
+    for peer in sorted(peers,
                        key=lambda r: (sorted(r["study"]["seeds"]), r["evidence"])):
         if peer["provenance"] != record["provenance"]:
             continue
@@ -329,8 +364,9 @@ def initialization_review(record, history):
         evidence = []
         for r in groups:
             for f in r["findings"]:
-                if (f["task"] == task and f["factor"] == "initialization" and f["attributable"]
-                        and f["comparison"][0] == "candidate-"+task):
+                factor, arm = ("control_initialization", "ablation-") if control else ("initialization", "candidate-")
+                if (f["task"] == task and f["factor"] == factor and f["attributable"]
+                        and f["comparison"][0] == arm+task):
                     evidence.append(dict(evidence=r["evidence"], seeds=r["study"]["seeds"],
                                          auc=f["val_auc"]["direction"], ap=f["val_ap"]["direction"]))
         if len(evidence) != len(groups) or len(groups) < 2:

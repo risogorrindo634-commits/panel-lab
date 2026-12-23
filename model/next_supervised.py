@@ -17,7 +17,8 @@ from panel_io.reader import chunk_slices
 class NextMixer(NumericMixer):
     """布局与签名属于平台适配。核心只接收排列和分组。"""
 
-    def __init__(self, raw, cfg):
+    def __init__(self, raw, cfg, depth=6):
+        self.depth = depth
         if (not raw.n_numeric or raw.n_enum or raw.n_hist or raw.n_static_numeric
                 or raw.static_enum_n_values or not 1 <= raw.n_periods <= PERIODS):
             raise ModelError("01 §6、§10：NEXT 仅支持 1 至 64 期纯数值面板，不得遗漏历史、枚举或静态列")
@@ -36,7 +37,8 @@ class NextMixer(NumericMixer):
         for group, members in enumerate(self.groups):
             for i in members:
                 ids[i] = group
-        return dict(backbone=self.cfg.pwm_backbone, attention=self.attention, input=self.raw.to_json(),
+        return dict(**({} if self.depth == 6 else dict(depth=self.depth)),
+                    backbone=self.cfg.pwm_backbone, attention=self.attention, input=self.raw.to_json(),
                     order=list(self.order), group_ids=ids, members=self.groups, tasks=list(self.cfg.tasks),
                     readout="query_last_valid", activation="present_and_pad", statistic="observed_training_rows",
                     limit=SAMPLE_SIZE, seed=SAMPLE_SEED, pretraining=self.cfg.pwm_backbone == "next_full")

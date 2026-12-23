@@ -128,11 +128,12 @@ class Block(nn.Module):
 
 
 class Backbone(nn.Module):
-    def __init__(self, attention="joint"):
+    def __init__(self, attention="joint", depth=6):
         super().__init__()
         check(attention in ("joint", "factored"), "不支持的注意力结构")
         self.attention = attention
-        self.layers = nn.ModuleList(Block() for _ in range(6))
+        check(type(depth) is int and depth in (4, 6, 8), "未登记的层数")
+        self.layers = nn.ModuleList(Block() for _ in range(depth))
         self.norm = RMSNorm()
 
     def forward(self, tokens, valid):

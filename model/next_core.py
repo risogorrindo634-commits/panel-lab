@@ -61,6 +61,7 @@ class NumericMixer(FieldProjection):
         self.periods, self.width, self.order = periods, width, tuple(order)
         self.chunks, self.attention, self.history = chunks, attention, history
         self.mask_ratio = .15
+        self.period_mask = False
         idx = None if self.order == tuple(range(width)) else torch.tensor(order, dtype=torch.long)
         self.register_buffer("numeric_order", idx, persistent=False)
         self.register_buffer("signature", torch.tensor(list(signature), dtype=torch.uint8))
@@ -114,7 +115,9 @@ class NumericMixer(FieldProjection):
             raise ModelError("01 §6：NEXT 输入期数或列数变化")
         valid = present(batch)
         missing = ~valid[..., None].expand_as(x)
-        masked = (torch.rand_like(x) < self.mask_ratio) & ~missing if mask else None
+        # 04 §2。整期联合遮蔽避免同一原值从滚动均值、最大值等列被直接复制。
+        sample = x[..., :1] if self.period_mask else x
+        masked = (torch.rand_like(sample) < self.mask_ratio) & ~missing if mask else None
         tokens, u = self.project(x.masked_fill(missing, 0), missing, valid, chunks=self.chunks,
                                  masked=masked, supervise=supervise)
         return tokens, valid, u, masked
@@ -124,8 +127,8 @@ class NumericMixer(FieldProjection):
 
 
 class NextBody(Backbone):
-    def __init__(self, mixer):
-        super().__init__(mixer.attention)
+    def __init__(self, mixer, depth=6):
+        super().__init__(mixer.attention, depth)
         self.periods, self.slots = mixer.periods, mixer.slots
 
     def cost(self, batch_size):
@@ -141,10 +144,10 @@ class NextBody(Backbone):
 class NextCore(nn.Module):
     """共享部分先初始化。历史头追加在最后，保证与随机对照的读出逐元素一致。"""
 
-    def __init__(self, mixer):
+    def __init__(self, mixer, depth=6):
         super().__init__()
         self.mix = mixer
-        self.body = NextBody(mixer)
+        self.body = NextBody(mixer, depth)
         self.readout = QueryReadout(1)
         self.head = TaskHead()
         if mixer.history:

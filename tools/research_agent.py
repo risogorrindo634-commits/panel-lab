@@ -187,7 +187,9 @@ def selected_test(result, selected, *, manual=False):
             fallback = "本轮目标已被否定，须转向其他因素"
         else:
             fallback = "按策略与约束选中其他比较，目标诊断仍待检验"
-    if selected["basis"] == "retest":
+    if selected["basis"] == "local_control":
+        interpretation = "转向解冻策略。另以新种子复核原局部配方相对匹配随机组的增益，不翻转上轮结论。"
+    elif selected["basis"] == "retest":
         interpretation = "原配方和主判据固定，按任务复核新种子组与原组的指定比较，分别报告主效应和初始化效应。"
     elif doc["factor"].startswith(("model.", "finetune.")):
         interpretation = "分别报告预训练与随机臂相对各自消融的差值。两者同时改善不能单独归功于预训练。"
@@ -320,6 +322,7 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     diagnosis = inquiry.diagnosis(current)
     reviews = inquiry.initialization_review(current, valid)
     result["initialization_review"] = reviews
+    result["control_initialization_review"] = inquiry.initialization_review(current, valid, control=True)
     if reviews and current["primary"]["action"] == "explore" and any(r["result"] != "retain" for r in reviews):
         # 不能用最后一组种子的改善抹掉前一组的反例。先检查目标，不更改主判据或重复换种子。
         diagnosis = dict(diagnosis or dict(evidence=current["evidence"], reason="initialization_dispute"),

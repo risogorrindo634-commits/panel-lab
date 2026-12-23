@@ -63,6 +63,8 @@ def freeze(model, frozen):
     model.mix.mask_embed.requires_grad_(False)
     if hasattr(model, "pretext"):
         model.pretext.cell.requires_grad_(False)
+        if hasattr(model.pretext, "dynamics"):
+            model.pretext.dynamics.requires_grad_(False)
 
 
 def historical_forward(model, batch, *, pretrain, objective="distribution"):
@@ -72,6 +74,13 @@ def historical_forward(model, batch, *, pretrain, objective="distribution"):
     tokens, valid, u, masked = model.mix.encode(batch, supervise=True, mask=pretrain)
     hidden = model.body(tokens, valid)
     loss, terms = model.pretext(hidden, valid, u, masked, model.mix.bin_count, objective)
+    if objective in ("occurrence", "volume4"):
+        # 训练入口已核实完整观测周及 c_002 为按周 log1p(合格播放次数)。
+        # 还原使用原始列序，跟分词器的分组置换无关。严禁从窗口外补齐。
+        coverage = (batch.pad_mask[:, None] > .5).expand_as(valid)
+        volume = batch.numeric[..., 2].float().expm1().round() if objective == "volume4" else None
+        terms[objective] = model.pretext.dynamics(hidden[:, :, -1], valid, coverage, volume=volume)
+        loss = loss + .5 * terms[objective][0]
     logits = None
     if not pretrain:
         rep = model.readout(hidden, valid)[:, 0]
@@ -87,6 +96,8 @@ class HistoryTotals:
         self.rows = []
 
     def add(self, terms):
+        if not self.rows:
+            self.names += tuple(k for k in terms if k not in self.names)
         names = self.names
         self.rows.append((torch.stack([terms[k][0].detach() for k in names]),
                           torch.stack([terms[k][1] for k in names])))
@@ -102,6 +113,6 @@ class HistoryTotals:
         if not torch.isfinite(values).all():
             raise TrainError("03 §3：NEXT 历史目标出现非有限损失")
         names = self.names
-        v1, v2, c = values.tolist()
+        scores = values.tolist()
         return dict(steps=len(self.rows), counts=dict(zip(names, counts.tolist(), strict=True)),
-                    losses=dict(zip(names, (v1, v2, c), strict=True)), loss=v1 + 0.5*v2 + 0.5*c)
+                    losses=dict(zip(names, scores, strict=True)), loss=scores[0] + .5*sum(scores[1:]))

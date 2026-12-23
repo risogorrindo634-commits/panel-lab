@@ -84,6 +84,19 @@ class Next:
 
 
 @dataclass(frozen=True)
+class NextCapacity(Next):
+    """04 §4。已有配方的六层骨干标识保持原样，容量消融单独登记。"""
+    backbone: str = rule("block", choices=("block", "factored", "block4", "block8", "factored4", "factored8"))
+
+    def layout(self, enabled):
+        return dict(super().layout(enabled), pwm=self.backbone.rstrip("48"))
+
+    @property
+    def depth(self):
+        return int(self.backbone[-1]) if self.backbone[-1].isdigit() else 6
+
+
+@dataclass(frozen=True)
 class Schedule:
     epochs: int = rule(6, 1)
     batch_size: int = rule(64, 1)
@@ -104,7 +117,8 @@ class Pretrain(Schedule):
 @dataclass(frozen=True)
 class NextPretrain(Pretrain):
     """03 §5。变化目标只在支持按列分位箱的 NEXT 中开放。"""
-    objective: str = rule("distribution", choices=("distribution", "huber", "change", "window"))
+    objective: str = rule("distribution", choices=("distribution", "huber", "change", "window",
+                                                       "occurrence", "volume4", "balanced", "period_mask", "no_reconstruction"))
 
 
 @dataclass(frozen=True)
@@ -208,7 +222,8 @@ def native(payload, path, tasks):
             or (pre and spec.history != "distribution" and pre.objective != spec.history)):
         raise ConfigError("03 §5：算法目标与配方冲突")
     if (enabled != (ft.initialization == "pretrained") or ft.freeze_epochs > ft.epochs
-            or (ft.history_aux and (not enabled or ft.freeze_epochs == ft.epochs))):
+            or (ft.history_aux and (ft.freeze_epochs == ft.epochs or
+                (not enabled and not (isinstance(model, NextCapacity) and model.mode == "matched"))))):
         raise ConfigError("03 §5：初始化来源、冻结期或历史辅助不兼容")
     if spec.validate:
         spec.validate(model, pre, ft)
@@ -231,7 +246,7 @@ def native(payload, path, tasks):
     # 旧协议禁止全程冻结。原生冻结策略由阶段独立管理，不改变旧配方的通过范围。
     if staged:
         train.update(pretrain_epochs=pre.epochs if pre else 0, pretrain_lr=pre.lr if pre else 3e-4,
-                     history_aux=ft.history_aux)
+                     history_aux=ft.history_aux if pre else 0.)
     base = parse_recipe(dict(name=payload.get("name", spec.name), model=layout, train=train), path=path, tasks=tasks)
     checkpoint = None
     if "checkpoint" in payload:

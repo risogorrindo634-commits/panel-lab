@@ -22,7 +22,7 @@ def bind(code, scope, frozen, family, tasks):
     require(set(selected) <= set(tasks) and (doc["schema"] == research.V2 or selected == list(tasks)),
             "01 §8：任务不在已验投影内")
     expected = dict(dataset=scope["dataset"], tasks=selected, split="train", unit="week",
-                    granularity="period", history=12, anchors=scope["train_ends"], span=4, available_at=[15])
+                    granularity="period", history=12, anchors=scope["train_ends"], span=4, available_at=[scope["train_ends"][0] + 4])
     require(canonical(doc["data"]) == canonical(expected) and doc["level"] in ("L2", "L3")
             and len(nodes)*len(doc["seeds"]) == doc["resources"]["trials"], "01 §8–9：投影范围、配对任务或证据级别不符")
     goal = dict(scope, seeds=doc["seeds"], labels="train", test_queries=0, promoted=False,

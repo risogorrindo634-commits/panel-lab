@@ -7,12 +7,13 @@
 import re
 
 from launcher import core
+from panel_io import taste
 
 
 LEGACY = "pwm-yambda-v1"
 PUBLIC = "pwm-public-v1"
 MANIFEST = "m9-public-training-v1"
-TRANSFER = "next-yambda-holdout-v1"
+TRANSFER = taste.TRANSFER_SIZES[1]
 LEGACY_ENDS = (11, 13, 15, 17, 19)
 
 
@@ -33,7 +34,9 @@ def public(scope):
         return False
     required = {"route", "dataset", "task", "train_ends", "evidence_sha256"}
     if type(scope) is dict and "transfer" in scope:
-        _check(scope["transfer"] == TRANSFER and scope.get("train_ends") == [11]
+        _check(type(scope["transfer"]) is str and scope["transfer"] in taste.TRANSFER_MODES and type(scope.get("train_ends")) is list
+               and len(scope["train_ends"]) == 1 and type(scope["train_ends"][0]) is int
+               and scope["train_ends"][0] in taste.TRANSFER_ENDS
                and scope.get("dataset") == "yambda_5b", "未知迁移范围")
         required.add("transfer")
         if "continuation" in scope:
@@ -74,8 +77,10 @@ def from_evidence(evidence):
         base = dict(evidence)
         mode = base.pop("transfer")
         scope = dict(from_evidence(base), transfer=mode, evidence_sha256=core.record_digest(evidence))
-        _check(public(scope) and base["available_at"] == {"11": 15} and base["history_weeks"] == 12,
-               "迁移仅允许十二周首窗与已揭晓的四周监督")
+        end = scope["train_ends"][0]
+        _check(public(scope) and base["available_at"] == {str(end): end + 4} and base["history_weeks"] == 12
+               and base["training_cutoff"] <= min(taste.DEVELOPMENT["inference"]),
+               "迁移仅允许已核验的十二周单窗与已揭晓的四周监督")
         return scope
     _check(type(evidence) is dict and set(evidence) == {
         "schema_version", "dataset", "task", "data_version", "source_sha256", "population_sha256",
