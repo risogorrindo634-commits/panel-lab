@@ -7,12 +7,13 @@
 import re
 
 from launcher import core
+from panel_io import taste
 
 
 LEGACY = "pwm-yambda-v1"
 PUBLIC = "pwm-public-v1"
 MANIFEST = "m9-public-training-v1"
-TRANSFER = "next-yambda-holdout-v1"
+TRANSFER = taste.TRANSFER_SIZES[1]
 LEGACY_ENDS = (11, 13, 15, 17, 19)
 
 
@@ -33,7 +34,7 @@ def public(scope):
         return False
     required = {"route", "dataset", "task", "train_ends", "evidence_sha256"}
     if type(scope) is dict and "transfer" in scope:
-        _check(scope["transfer"] == TRANSFER and scope.get("train_ends") == [11]
+        _check(scope["transfer"] in taste.TRANSFER_SIZES.values() and scope.get("train_ends") == [11]
                and scope.get("dataset") == "yambda_5b", "未知迁移范围")
         required.add("transfer")
         if "continuation" in scope:

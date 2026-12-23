@@ -12,8 +12,17 @@ from panel_io.hashing import keep_fraction
 from panel_io.views import manifest, verify_view, view_digest
 
 
+def _selection(plan):
+    """01 §8。只剥离已登记的人群比例，原计划的任务、窗口和来源仍逐项对账。"""
+    selected = dict(plan)
+    percent = selected.pop("transfer_percent", 1)
+    first.require(type(percent) is int and percent in layout.TRANSFER_SIZES, "未知迁移采样比例")
+    return selected, percent
+
+
 def project(stream, selected, fitted, out):
     """训练用户先按历史入组和固定哈希抽样。后四周只进独立标签函数。"""
+    selected, percent = _selection(selected)
     users, values, present, labels = [], [], [], []
     for ids, base, detail in stream:
         q = base[:, :16, 2].astype(np.int64)
@@ -21,7 +30,7 @@ def project(stream, selected, fitted, out):
         first.require(q.shape == (len(ids), 16) and np.array_equal(q, base[:, :16, 2])
                       and (q >= 0).all() and (days >= 0).all() and np.array_equal(days.sum(2), q)
                       and all(panels.split_of(u) == "train" for u in ids), "01§8：训练分片或合格播放日计数错误")
-        keep = np.array([keep_fraction(u, .01, "ladder") for u in ids]) & (q[:, 8:12].sum(1) >= 20)
+        keep = np.array([keep_fraction(u, percent / 100, "ladder") for u in ids]) & (q[:, 8:12].sum(1) >= 20)
         if not keep.any():
             continue
         x, p = first.feature_block(base[keep, :12], detail[keep, :12], 11, training=True)
@@ -61,7 +70,7 @@ def project(stream, selected, fitted, out):
             tx.save(path / "receipt.json", dict(validated=panel, role=role, files=manifest(path)))
             first.require(verify_view(path, panel, role), "01§10：迁移投影回执错误")
             hashes.append(view_digest(path))
-    evidence = dict(selected, transfer="next-yambda-holdout-v1")
+    evidence = dict(selected, transfer=layout.TRANSFER_SIZES[percent])
     tx.save(out / "coverage.json", evidence)
     row = dict(anchor="W11", role="train", feature_end=11, eval_users_sha256=None, view_sha256=tx._digest(hashes))
     tx.save(out / "catalog.json", dict(evidence_sha256=tx._digest(evidence), views=[row]))
@@ -77,7 +86,7 @@ def prepare(*, trust, inputs, source, plan, output):
                   and all(not os.access(p, os.W_OK) for p in (source, source.parent, plan, plan.parent)),
                   "01§4：准备目录重合、登记可写或目标已存在")
     recorded, selected = tx.document(source), tx.document(plan)
-    first.require(tx._check_plan(recorded, selected) == [11] and recorded["dataset"] == first.DATASET
+    first.require(tx._check_plan(recorded, _selection(selected)[0]) == [11] and recorded["dataset"] == first.DATASET
                   and selected["available_at"] == {"11": 15}, "01§8：需要已登记的完整首窗")
     files = tx._files(inputs, recorded)
     initial = tx._seal(files, 1)

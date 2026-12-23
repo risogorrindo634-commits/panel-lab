@@ -24,6 +24,9 @@ DEVELOPMENT = {
 
 
 TRANSFER = "T11"
+# 01 §8、04 §4。沿用旧档位身份，新档位必须由只读准备计划选定并逐批绑定。
+TRANSFER_SIZES = {1: "next-yambda-holdout-v1", 10: "next-yambda-holdout-p10-v1",
+                  100: "next-yambda-holdout-p100-v1"}
 TRANSFER_TASKS = ("drop_50", "drop_75", "drop_days_50")
 
 

@@ -26,11 +26,11 @@ def legacy_recipe(monkeypatch):
     monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: reader(LEGACY))
 
 
-def example():
+def example(fraction=.01, lower=0.):
     groups = [[], []]
     for i in range(100000):
         u = f"u{i:010}"
-        if panels.split_of(u) == "train" and keep_fraction(u, .01, "ladder"):
+        if panels.split_of(u) == "train" and keep_fraction(u, fraction, "ladder") and not keep_fraction(u, lower, "ladder"):
             g = groups[int(keep_fraction(u, .25, "val_split"))]
             if len(g) < 8:
                 g.append(u)
@@ -301,3 +301,37 @@ def test_last_epoch_precision(tmp_path):
     ordinary = SimpleNamespace(contract_version=meta.contract_version, dataset=meta.dataset, anchor="weekly")
     assert _epoch_rows([first, last], ordinary) == standard
     assert _epoch_rows([EpochMetrics(1, 1., 1., 8)], meta)[0]["val_ap"] is None
+
+
+@pytest.mark.parametrize("percent", [10, 100])
+def test_larger_registered_transfer_population(tmp_path, percent):
+    # 01 §8。三个嵌套人群仍先按训练哈希分离，外圈样本不能进入旧档。
+    parts = [example(), example(.1, .01), example(1., .1)]
+    ids, base, detail = [np.concatenate(a) for a in zip(*parts)]
+    order = np.argsort(ids)
+    stream = [(ids[order], base[order], detail[order])]
+    fitted = dict(name="item_context", max_period=11, sha256="1"*64)
+    raw = dict(candidate(15), dataset="yambda_5b")
+    export = tmp_path/"export"
+    transfer_export.project(stream, dict(raw, transfer_percent=percent), fitted, export)
+    evidence, catalog = read(export/"coverage.json"), read(export/"catalog.json")
+    scope = training_scope.for_catalog(evidence, catalog)
+    mode = scope["transfer"]
+    assert mode == transfer_export.layout.TRANSFER_SIZES[percent]
+    assert training_scope.public(scope)
+    transfer_jobs._inspect(export/"views", mode)
+    assert pwm_training.proposal(ROOT, scope=scope)["classes"]["mode"] == mode
+    with pytest.raises(Blocked, match="人群"):
+        transfer_jobs._inspect(export/"views", training_scope.TRANSFER)
+    small = tmp_path/"small"
+    transfer_export.project(stream, raw, fitted, small)
+    with pytest.raises(Blocked, match="上一档"):
+        transfer_jobs._inspect(small/"views", mode)
+    with pytest.raises(core.LaunchError):
+        training_scope.public(dict(scope, transfer="unknown"))
+
+
+@pytest.mark.parametrize("value", [True, 1., "10", 0, 11, 101, None])
+def test_transfer_size_rejects_unknown(value):
+    with pytest.raises(first.MetaError, match="比例"):
+        transfer_export._selection({"transfer_percent": value})

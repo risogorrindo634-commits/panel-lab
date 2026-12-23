@@ -39,13 +39,16 @@ def freeze(export, root, catalog, evidence):
     save(root / "snapshots.json", {})
 
 
-def _inspect(views):
+def _inspect(views, mode=training_scope.TRANSFER):
     """独立执行端重验训练、留出、用户顺序、物理特征和坐标。宿主不读取用户数据。"""
     import pandas as pd
     from adapters.panels import split_of
     from panel_io.hashing import keep_fraction
     from panel_io.meta import PanelMeta, meta_fingerprint
 
+    sizes = {v: k for k, v in taste.TRANSFER_SIZES.items()}
+    require(type(mode) is str and mode in sizes, "01§8：未登记的迁移档位")
+    percent = sizes[mode]
     paths = [Path("W11") / t / r for t in TASKS for r in ROLES]
     expected = {p / name for p in paths for name in _files(*p.parts[-2:])}
     require({p.relative_to(views) for p in views.rglob("*") if p.is_symlink() or p.is_file()} == expected,
@@ -70,12 +73,15 @@ def _inspect(views):
             data = pd.read_parquet(base / FEATURE)
             ids = data.user_id.iloc[::12].tolist()
             require(ids and ids == sorted(set(ids)) and all(split_of(u) == "train"
-                    and keep_fraction(u, .01, "ladder") for u in ids)
+                    and keep_fraction(u, percent / 100, "ladder") for u in ids)
                     and data.user_id.tolist() == [u for u in ids for _ in range(12)]
                     and data.period.tolist() == list(range(12)) * len(ids)
                     and list(data) == ["user_id", "period", "present", *(c.name for c in meta.columns)],
                     "01§8：人群或时间轴不符")
             if role == "train":
+                # 04 §4。低档投影虽是高档子集，不允许仅改档位冒充扩量。
+                require(percent == 1 or any(not keep_fraction(u, percent / 1000, "ladder") for u in ids),
+                        "01§8：迁移人群没有超出上一档")
                 users = ids
                 val = [u for u in users if keep_fraction(u, .25, "val_split")]
                 holdout = data[data.user_id.isin(val)].reset_index(drop=True)
@@ -118,7 +124,7 @@ def _recipe(code):
 
 def proposal(code, scope, budget=None):
     """04§4：先核验既有研究身份。旧版只验复用，新版从冻结声明派生匹配对照。"""
-    require(training_scope.public(scope) and scope["transfer"] == training_scope.TRANSFER
+    require(training_scope.public(scope) and "transfer" in scope
             and "inputs_sha256" in scope, "00§5.3：缺少冻结的迁移范围")
     original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k not in ("transfer", "continuation")})
     if "continuation" in scope:
@@ -137,6 +143,7 @@ def proposal(code, scope, budget=None):
             require(device_pool.active(budget) and budget["goal_sha256"] == digest(plan["goal"])
                     and budget["classes_sha256"] == digest(plan["classes"]), "00 §4：配对研究登记不符")
         return plan
+    require(scope["transfer"] == training_scope.TRANSFER, "04§4：扩大人群须使用已登记的配对研究")
     ft = recipe["finetune"]
     common = dict(algorithm=dict(name="next", version=1), model=recipe["model"])
     pair = {TASKS[0]: dict(common, pretrain=dict(recipe["pretrain"], enabled=True),
@@ -155,7 +162,7 @@ def proposal(code, scope, budget=None):
 
 
 def build(code, round_id, hours, views, catalog, scope):
-    hashes = _inspect(views)
+    hashes = _inspect(views, scope["transfer"])
     require(digest(hashes) == catalog["views"][0]["view_sha256"] and hours > 0,
             "01§10：迁移视图摘要或预留不符")
     plan = proposal(code, scope)
