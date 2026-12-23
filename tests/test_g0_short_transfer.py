@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from launcher import research_link
-from rsi import experience, research, schema
+from launcher import research_link, transfer_jobs
+from rsi import development, experience, research, schema
 
 ROOT = Path(__file__).resolve().parents[1]
 FIRST = ROOT / "recipes/transfer/next/finetune/research_next_freeze_epochs_lr3e-4.json"
@@ -18,7 +18,7 @@ def test_same_short_protocol_and_real_controls(end):
     plan = research.compile_plan(ROOT, study)
     assert plan["frozen"] == frozen
     assert study["data"]["split"] == "train" and study["data"]["available_at"] == [end + 4]
-    assert study["seeds"] == [131, 137, 139] and len(plan["trials"]) == 54
+    assert study["seeds"] == [128, 129, 130] and len(plan["trials"]) == 54
     pair, nodes = plan["pair"], plan["nodes"]
     assert {v["anchor"] for v in nodes.values()} == {end}
     assert [k for k, v in pair.items() if v["pretrain"]["enabled"]] == ["candidate-drop_50"]
@@ -44,3 +44,24 @@ def test_cannot_promote_a_different_window_or_seed_to_replica():
         research_link.select(ROOT, schema.digest(shifted))
     with pytest.raises(schema.Blocked):
         research.design(shifted)
+
+
+@pytest.mark.parametrize("end", [11, 15])
+def test_competing_proposal_must_match_actual_parent_seeds(end):
+    """04 §4。能通过单独编译的新种子图，仍不能作为原批的同种子竞争提议。"""
+    original = transfer_jobs._recipe(ROOT)["study"]
+    parent = research.window_replica(original, end)
+    assert research_link.select(ROOT, schema.digest(parent))["study"] == parent
+    study = research.window_replica(schema.read(FIRST)["study"], end)
+    trace = dict(policy=dict(automatic=True), program=None, chosen="1"*64)
+    previous = dict(selection=trace, recipient=trace["chosen"], evidence="2"*64)
+    current = dict(study=parent, evidence=previous["evidence"], primary=dict(action="pivot"))
+    request = dict(selection=schema.digest(trace), study=study, reason="检验两轮冻结是否保留迁移收益")
+
+    def propose(doc):
+        return development.alternative(ROOT, dict(request, study=doc), previous, current, trace)
+
+    assert propose(study)["study_sha256"] == schema.digest(study)
+    changed = research.register(dict(study, seeds=[131, 137, 139]), study["variants"])
+    with pytest.raises(schema.Blocked, match="不得换种子"):
+        propose(changed)

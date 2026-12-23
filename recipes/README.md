@@ -100,7 +100,7 @@ python3 -m experiments.algorithms.frontier --context "$offer/context.json" --out
 
 ### G0 短微调跨期复验
 
-[W11](transfer/next/finetune/research_next_freeze_epochs_lr3e-4.json) 和 [W15](transfer/next/finetune/research_next_freeze_epochs_lr3e-4_5822aaf5ac.json) 的标签期分别为 W12–15、W16–19。两个训练窗独立登记，沿用相同的 10% 历史和 1% 监督抽样规则。每窗三个新种子 131、137、139。每个种子只预训练一次，窗间不复用权重。每窗 54 次训练、54 次推理。
+[W11](transfer/next/finetune/research_next_freeze_epochs_lr3e-4.json) 和 [W15](transfer/next/finetune/research_next_freeze_epochs_lr3e-4_5822aaf5ac.json) 的标签期分别为 W12–15、W16–19。两个训练窗独立登记，沿用相同的 10% 历史和 1% 监督抽样规则。沿用第 52 批的种子 128、129、130，与第 51 批分开。新窗首发沿用第 52 批的学习率复验，原来的第 50 批配方保留在 [微调目录](transfer/next/finetune/research_next_finetune_lr3e-4.json)。按完整研究摘要区分两组种子。每个种子只预训练一次，窗间不复用权重。短微调每窗 54 次训练、54 次推理。新窗的学习率对照另计 36 次训练、36 次推理。
 
 - 主消融比较两轮全冻结与仅冻结第一轮。单轮冻结是预登记的速度对照。三种策略各有相同更新条件的随机初始化对照，只取各自末轮。
 - G0 按任务看两轮全冻结相对匹配随机初始化的种子平均 ΔAUC。须两窗分别严格为正，逐种子并列报告 AP 和绝对成绩。另两种策略各自报告，不事后替换主候选。不能把只赢冻结随机组解释成超过充分训练的工作对照。

@@ -74,7 +74,7 @@ def test_learning_rate_retest(tmp_path):
     study = frozen["study"]
     assert research.compile_plan(ROOT, study)["frozen"] == frozen
     assert study["factor"] == "finetune.lr" and not study["variants"]
-    assert study["seeds"] == [101, 113, 127] and study["resources"]["cards"] == 16
+    assert study["seeds"] == [128, 129, 130] and study["resources"]["cards"] == 16
     assert study["matching"] == {"axis": "updates", "tolerance": 0.}
     assert study["feedback"]["rule"]["tasks"] == study["data"]["tasks"] == list(transfer_jobs.TASKS)
     ctx, plan = prepare(tmp_path)

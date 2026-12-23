@@ -100,7 +100,7 @@
       }
     },
     "registration": {
-      "design": "1d112dd5c0ff1aee1db7e76afe290471e57a01c18155ad337b46fac03b678316",
+      "design": "8096d9f3d8ffb01af308f71c6caa030aba226f45de83b4b229af1da758fd3af6",
       "plan": {
         "anchors": [
           11
@@ -113,9 +113,9 @@
         "scope": "full",
         "seconds": 7200,
         "seeds": [
-          131,
-          137,
-          139
+          128,
+          129,
+          130
         ],
         "stop": "固定末轮。W11 和 W15 分开登记、独立训练。任一窗口缺证不判稳定，不用早期峰值。",
         "tasks": [
@@ -125,7 +125,7 @@
         ],
         "trials": 54
       },
-      "sha256": "398821cd056ee498db0c1eee0a06c21719a2d4480ed42fc3fc4dd1ec14ae3da0"
+      "sha256": "12b597e14649764c1c875c2f132ae45cb93d8abb47c3df37aa04275b55baf3a1"
     },
     "resources": {
       "card_hours": 217,
@@ -141,9 +141,9 @@
       ]
     },
     "seeds": [
-      131,
-      137,
-      139
+      128,
+      129,
+      130
     ],
     "stages": {
       "finetune": [
@@ -178,5 +178,5 @@
       }
     ]
   },
-  "study_sha256": "1a70e5e6a535e6be98b7aa8c0c9ac04f3daa096e9602bafd3ea5b23b7ccc32c4"
+  "study_sha256": "1675a8dbbdfe321aee7d3656ca1a368d6c337d959a6202c6cb97067834ef29a1"
 }

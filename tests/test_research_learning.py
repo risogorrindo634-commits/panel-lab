@@ -230,7 +230,7 @@ def test_drive_retest_and_choice_provenance(tmp_path, monkeypatch):
     (code/"recipes/transfer/next/finetune/research_next_finetune_lr3e-4.json").unlink()
     doc = current()
     def values(row):
-        scores = {"candidate":.75, "ablation":.6, "random":.8 if row["seed"]==101 else .55, "untrained":.5}
+        scores = {"candidate":.75, "ablation":.6, "random":.8 if row["seed"]==doc["seeds"][0] else .55, "untrained":.5}
         score = scores[row["arm"].split("-")[0]]
         row.update(val_auc=score,val_ap=score)
     event = observation(doc,configure=values,raw_event=True)
