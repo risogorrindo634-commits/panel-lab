@@ -88,7 +88,7 @@ def workload(plan, inputs, seeds):
                                      pair=plan["pair"], classes=dict(nodes=plan["nodes"])))
 
 
-def precheck(code, result, chain):
+def known_workloads(result, chain):
     last = chain["closed"][-1]
     inputs = last["provenance"]["inputs"]
     known = {r["accepted"]["workload"] for r in chain["closed"] if r["accepted"]}
@@ -97,6 +97,12 @@ def precheck(code, result, chain):
         if item["provenance"]["inputs"] == inputs:
             pair, nodes = research.design(item["study"])
             known.add(workload(dict(pair=pair, nodes=nodes), inputs, item["study"]["seeds"]))
+    return known
+
+
+def precheck(code, result, chain):
+    inputs = chain["closed"][-1]["provenance"]["inputs"]
+    known = known_workloads(result,chain)
     eligible = []
     installed = research.installed_recipes(code)
     for candidate in result["candidates"]:
@@ -161,13 +167,48 @@ def prepare(code, study, rounds, out):
         print(i+1, study["factor"], frozen["study_sha256"])
 
 
+def selected_test(result, selected, *, manual=False):
+    """04 §4。记下实际检验的问题。诊断不是已经执行的消融，也不取代冻结主判据。"""
+    doc = selected["proposal"]
+    diagnosis = result.get("diagnosis")
+    fallback = None
+    preferred = diagnosis and diagnosis.get("preferred_objective")
+    if diagnosis and diagnosis["prioritize_objective"] and (
+            doc["factor"] != "pretrain.objective" or
+            (preferred and doc["recipe"]["pretrain"]["objective"] != preferred)):
+        parent = result["plan"]["frozen"]["study"]
+        if manual:
+            fallback = "人工选题，另保留原诊断"
+        elif selected["basis"] == "retest":
+            fallback = "先换独立种子核对原题的初始化争议"
+        elif result.get("program_design"):
+            fallback = "遵守预登记子图和阶段依赖"
+        elif parent["factor"] == "pretrain.objective" and selected["action"] == "pivot":
+            fallback = "本轮目标已被否定，须转向其他因素"
+        else:
+            fallback = "按策略与约束选中其他比较，目标诊断仍待检验"
+    if selected["basis"] == "retest":
+        interpretation = "原配方和主判据固定，按任务复核新种子组与原组相对随机初始化的方向。"
+    elif doc["factor"].startswith(("model.", "finetune.")):
+        interpretation = "分别报告预训练与随机臂相对各自消融的差值。两者同时改善不能单独归功于预训练。"
+    else:
+        interpretation = "按冻结判据比较配对消融，另列相对随机初始化的变化和留出探针，不能用探针替代下游结果。"
+    return dict(selected=selected["study_sha256"], factor=doc["factor"], comparison=doc["ablation"],
+                interpretation=interpretation,
+                question=doc["question"]["hypothesis"], counterexample=doc["question"]["counterexample"],
+                fallback=fallback, conflicts=selected.get("conflicts",[]))
+
+
 def select(result, code, chain, settings, events, choice):
     """04 §4。安装只影响能否送审与执行，不改变选题顺序。"""
     precheck(code, result, chain)
-    options = result["candidates"]
+    # 优先复验也占一个候选名额，不能因为插入复验而超过上限。
+    limit = 1 if result.get("program_design") else settings["limit"]
+    options = result["candidates"] = result["candidates"][:limit]
     if not options:
         return choice
     top = options[0]
+    manual = choice is not None
     if settings["automatic"]:
         choice = top["study_sha256"]
     if result.get("program_design"):
@@ -175,6 +216,9 @@ def select(result, code, chain, settings, events, choice):
     if top.get("origin"):
         settings = dict(settings, automatic=settings["automatic"] and top["origin"]["kind"] == "automatic"
                         and top["reproduced"])
+    chosen = choice or top["study_sha256"]
+    selected = next((c for c in options if c["study_sha256"] == chosen),None)
+    require(selected, "04 §4：所选候选未通过本轮决策或能力核验")
     ranked = [{k:c[k] for k in ("study_sha256", "workload", "installed", "basis", "base_evidence",
               "factor", "score", "attempts", "review", "gain", "instability", "retained", "diagnostic_retests")}
               for c in options]
@@ -182,7 +226,8 @@ def select(result, code, chain, settings, events, choice):
         parent=chain["closed"][-1]["evidence"], used=sorted(result["usable"]), journal=digest(events),
         knowledge=result["knowledge_sha256"], source=result["plan"]["frozen"]["source"],
         ticket=top.get("ticket"), origin=top.get("origin"), program=result.get("program_design"), precedents=result.get("precedents",[]), diagnosis=result.get("diagnosis"),
-        chosen=choice or top["study_sha256"], rejected=digest(result["rejected"]))
+        chosen=chosen, rejected=digest(result["rejected"]), recovery=selected.get("recovery",[]),
+        test=selected_test(result,selected,manual=manual))
     return choice
 
 
@@ -263,8 +308,15 @@ def recommend(args, code, doc, history, events, knowledge, chain):
               and c["result"] in ("retain","disputed","counterexample")]
     current = inherited or next((r for r in valid if digest(r["study"]) == digest(doc)),None)
     diagnosis = inquiry.diagnosis(current)
+    reviews = inquiry.initialization_review(current, valid)
+    result["initialization_review"] = reviews
+    if reviews and current["primary"]["action"] == "explore" and any(r["result"] != "retain" for r in reviews):
+        # 不能用最后一组种子的改善抹掉前一组的反例。先检查目标，不更改主判据或重复换种子。
+        diagnosis = dict(diagnosis or dict(evidence=current["evidence"], reason="initialization_dispute"),
+                         reviews=reviews, prioritize_objective=True,
+                         question="固定下游配方，改变预训练目标，分任务复核独立种子组的初始化争议")
     scheduled = getattr(args, "scheduled", None)
-    space = (inquiry.extend(code,doc,result["explored"], history=valid, diagnostic=bool(diagnosis))
+    space = (inquiry.extend(code,doc,result["explored"], history=valid, diagnostic=bool(diagnosis and diagnosis["prioritize_objective"]))
              if not scheduled and (args.discover or args.drive) and not result.get("blocked") else doc)
     require(args.scale_by or args.tolerance == 0, "04 §4：须登记匹配尺度")
     if args.scale_by:
@@ -273,12 +325,26 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     result["rejected"] = []
     past = [r for r in history if r["evidence"] not in result["journal"]["excluded"]]
     hints = inquiry.precedents(current, past) if current and not result.get("blocked") else []
-    result.update(precedents=hints, diagnosis=diagnosis)
+    result.update(precedents=hints, diagnosis=diagnosis,
+                  historical_axes=sorted({h["factor"] for h in hints
+                                          if h["source"] != result["plan"]["frozen"]["source"]}))
+
+    known = known_workloads(result,chain) if chain and not scheduled else set()
+
+    def eligible(study):
+        pair, nodes = research.design(study)
+        key = workload(dict(pair=pair,nodes=nodes),last["provenance"]["inputs"],study["seeds"])
+        if key in known:
+            result["rejected"].append(dict(workload=key, reason="03 §4.2：同一输入已登记相同训练"))
+            return False
+        known.add(key)
+        return True
 
     def propose(space):
+        # 先按执行端的实际工作量过滤，再计入候选上限。最终选题仍复核整份清单。
         return strategies.propose(code, space, valid, strategy=args.strategy, limit=args.limit,
                                   priorities=active, rejected=result["rejected"], parent=doc, inherited=inherited,
-                                  precedents=hints, diagnosis=diagnosis)
+                                  precedents=hints, diagnosis=diagnosis, eligible=eligible if chain else None)
 
     if scheduled:
         from rsi import program
@@ -294,12 +360,16 @@ def recommend(args, code, doc, history, events, knowledge, chain):
         space = inquiry.extend(code, space, result["explored"], history=valid)
         candidates = [] if result.get("blocked") else propose(space)
     result.update(search=space["search"], candidates=candidates)
+    result["unexplored"] = sorted(set(space["search"])-set(result["explored"])-set(result["historical_axes"]))
 
     if not scheduled and current and not result.get("blocked"):
-        retry = strategies.replicate(code, current, history, result["journal"]["cases"])
+        retry = strategies.replicate(code, current, history, result["journal"]["cases"],
+                                     excluded=result["journal"]["excluded"])
         if retry:
             retry.update(diagnosis=diagnosis, precedents=hints)
             result["candidates"].insert(0, retry)
+    if not chain:
+        result["candidates"] = result["candidates"][:args.limit]
     choice = args.choose
     if chain:
         require(result["knowledge_sha256"] == args.knowledge_sha256, "04 §4：知识库在读取期间变化")
@@ -323,9 +393,19 @@ def recommend(args, code, doc, history, events, knowledge, chain):
                                                 for row in trace["ranked"]])
                 adopted["reproduced"] = bool(original and result.get("selection")
                                               and science(original) == science(result["selection"]))
+                if adopted["reproduced"]:
+                    proposal = next(c for c in result["candidates"] if c["study_sha256"] == adopted["study_sha256"])
+                    adopted.update(recovery=proposal.get("recovery",[]), conflicts=proposal.get("conflicts",[]))
                 result.pop("selection",None)
                 result["candidates"] = [adopted]
                 choice = select(result, code, chain, settings, events, args.choose)
+    if result.get("selection"):
+        result["selected_test"] = result["selection"]["test"]
+    elif result["candidates"]:
+        chosen = choice or result["candidates"][0]["study_sha256"]
+        selected = next((c for c in result["candidates"] if c["study_sha256"] == chosen),None)
+        if selected:
+            result["selected_test"] = selected_test(result,selected,manual=bool(choice))
     return result, choice
 
 
@@ -459,6 +539,8 @@ def main(argv=None):
         audit_decisions(args, code, chain, knowledge, state, history)
         return
     result, choice = recommend(args, code, doc, history, state["events"], knowledge, chain)
+    if scheduled:
+        program.write_pending(code, args.out, *args.scheduled, station=True, choice=choice)
     if args.note:
         result["analysis"] = note(read(args.note), history)
     if args.levels and not scheduled:

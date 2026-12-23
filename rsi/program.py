@@ -189,16 +189,31 @@ def run(code, doc, history, events, args, *, station=False):
             pending = []
             report["status"] = action
         else:
-            pending = local[:1]
+            # 04 §4。同一就绪阶段的本地子图先全部交给宿主按实际工作量去重。
+            # 不越过 advance 的依赖、停止条件或跨域边界。最终每次仍只交接一图。
+            pending = local
             if not pending:
                 report["status"] = "await_scope"
             for p in other:
                 research.save_recipe(code,args.out/"scopes",p["frozen"])
+    if not station:
+        write_pending(code, args.out, report, pending)
+    return report, pending
+
+
+def write_pending(code, out, report, pending, *, station=False, choice=None):
+    """04 §4。批量预编可写多图。站点必须等查重和开发回接完成，只写最终交接的一图。"""
+    if station:
+        if choice:
+            pending = [p for p in pending if p["frozen"]["study_sha256"] == choice]
+            require(len(pending) == 1, "04 §4：站点选题与当前就绪子图不符")
+        elif pending:
+            report["status"] = "hold"
+            pending = []
     report["pending"] = [p["frozen"]["study_sha256"] for p in pending]
     for p in pending:
-        research.save_recipe(code, args.out, p["frozen"])
-    save(args.out/"program.json",report)
-    return report, pending
+        research.save_recipe(code, out, p["frozen"])
+    save(out/"program.json",report)
 
 
 def candidate(plan, record, design):

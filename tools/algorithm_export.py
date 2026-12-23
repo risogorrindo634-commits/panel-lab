@@ -4,7 +4,7 @@ from importlib.metadata import version
 from pathlib import Path
 import platform
 
-from rsi import experience, guard, research
+from rsi import experience, guard, research, station
 from rsi.schema import digest, file_hash, plain, read, require, save
 from tools.algorithms import capabilities
 from model.catalog import registry
@@ -18,6 +18,7 @@ def export(study, target, feedback=()):
     spec = registry().get(study["recipe"]["algorithm"])
     reports = []
     for inbox in feedback:
+        require(station.phase(inbox) != "stopped", "04 §4：中止批次不能作为迁移消融证据")
         record = experience.load(inbox)
         require(record["provenance"] and record["provenance"]["source"] == plan["frozen"]["source"]
                 and digest(record["study"]) == digest(study), "04 §4：消融与导出的研究不一致")

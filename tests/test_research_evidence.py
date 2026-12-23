@@ -299,3 +299,269 @@ def test_upgrading_does_not_restart_automatic_retest():
     after = mixed(retry["proposal"])
     assert strategies.replicate(ROOT,after,[after],inquiry.agenda([after]))
     assert strategies.replicate(ROOT,after,[first,after],inquiry.agenda([first,after])) is None
+
+
+def test_order_limit_and_discrete_neighbors(tmp_path):
+    """04 §4。控制完全相同，仅改变键序及已登记工作量。"""
+    doc = schema.read(ROOT/"recipes/research_next_objective_lr3e-4.json")["study"]
+    record = observed(doc,True)
+    args = args_at(tmp_path)
+    first, chosen = replay(args,[record])
+    reverse = deepcopy(record)
+    reverse["study"]["search"] = dict(reversed(list(doc["search"].items())))
+    assert schema.digest(reverse) == schema.digest(record)
+    again, key = replay(args,[reverse])
+    assert key == chosen and again["selection"] == first["selection"]
+    assert "sqrt" in first["search"]["model.tokenizer"]
+    one, two = first["candidates"][:2]
+    chain = dict(closed=[dict(accepted=dict(workload=one["workload"]), evidence=record["evidence"],
+                              provenance=record["provenance"],study=schema.digest(doc),closing={})])
+    args.limit = 1
+    result,key = agent.recommend(args,ROOT,doc,[record],[],ROOT/"doc/research",chain)
+    assert key == two["study_sha256"] and len(result["candidates"]) == 1
+    assert any(r.get("workload")==one["workload"] for r in result["rejected"])
+
+
+def test_pivot_uses_random_and_interaction(tmp_path):
+    doc = schema.read(ROOT/"recipes/research_next_tokenizer_lr3e-4.json")["study"]
+    def run(random):
+        def fill(row):
+            v = {"candidate":.66,"ablation":.70,"random":random,"untrained":.63}[row["arm"].split("-")[0]]
+            row.update(val_auc=v,val_ap=v)
+        record = observation(doc,configure=fill)
+        assert record["primary"]["action"] == "pivot"
+        return replay(args_at(tmp_path),[record])[0]
+    gain,loss = run(.5),run(.82)
+    assert gain["candidates"][0]["factor"] == "model.backbone"
+    assert loss["diagnosis"]["random_beats_ablation"] == doc["data"]["tasks"]
+    assert loss["candidates"][0]["factor"] == "pretrain.objective"
+    assert all(c["factor"] != doc["factor"] for r in (gain,loss) for c in r["candidates"])
+
+
+def test_stopped_is_neither_automatic_retest_nor_transfer(tmp_path,monkeypatch):
+    from rsi import strategies, handoff
+    from tools import algorithm_export
+
+    def mixed(row):
+        value = {"candidate":.75,"ablation":.65,"random":.83,"untrained":.6}[row["arm"].split("-")[0]]
+        row.update(val_auc=value,val_ap=.62 if value==.83 else value)
+    first = observation(current(), configure=mixed)
+    retry = strategies.replicate(ROOT,first,[first],inquiry.agenda([first]))
+    other = observation(retry["proposal"],configure=mixed)
+    other["halted"] = True
+    history = [first,other]
+    again = strategies.replicate(ROOT,first,history,inquiry.agenda(history))
+    assert set(again["proposal"]["seeds"]).isdisjoint(other["study"]["seeds"])
+    inbox = tmp_path/"inbox"
+    monkeypatch.setattr(handoff,"_immutable",lambda path:None)
+    schema.save(inbox/"round-1.json",observation(current(),raw_event=True))
+    schema.save(inbox/"research-stopped.json",dict(reason="模拟中止"))
+    with pytest.raises(schema.Blocked,match="中止"):
+        algorithm_export.export(current(),tmp_path/"export",[inbox])
+
+
+def test_retest_requires_independent_clean_evidence(tmp_path):
+    """04 §4。题目和主比较照旧，第二组胜出不能覆盖第一组的初始化反例。"""
+    from rsi import strategies
+
+    def fill(row):
+        v = {"candidate":.75,"ablation":.65,"random":.83,"untrained":.6}[row["arm"].split("-")[0]]
+        row.update(val_auc=v,val_ap=.62 if v==.83 else v)
+    first = observation(current(), configure=fill)
+    retry = strategies.replicate(ROOT,first,[first],inquiry.agenda([first]))
+    second = observed(retry["proposal"],True)
+    history = [first,second]
+    result,_ = replay(args_at(tmp_path),history)
+    assert second["primary"]["supported"] and first["primary"]["supported"]
+    assert result["diagnosis"]["reason"] == "initialization_dispute"
+    assert result["candidates"][0]["factor"] == "pretrain.objective"
+    for review in result["initialization_review"]:
+        assert review["result"] == "disputed" and not review["registrable"]
+        assert {c["evidence"] for c in review["comparisons"]} == {r["evidence"] for r in history}
+    retained = inquiry.initialization_review(second,[observed(current(),True)])
+    assert retained and all(r["result"] == "retain" for r in retained)
+
+    cases = inquiry.agenda(history)
+    case = next(c for c in cases if c["evidence"] == second["evidence"])
+    issue = dict(case=case["key"], previous=None, action="defect", evidence=second["evidence"], explanation="实现缺陷")
+    action = dict(issue, previous=schema.digest(issue), action="retest")
+    log = inquiry.journal(cases,[issue,action])
+    new = strategies.replicate(ROOT,first,history,log["cases"],excluded=log["excluded"])
+    assert set(new["proposal"]["seeds"]).isdisjoint(second["study"]["seeds"])
+    for flaw in ("source","population","overlap","halted"):
+        wrong = deepcopy(second)
+        if flaw == "source":
+            wrong["provenance"]["source"] = "c"*64
+        elif flaw == "population":
+            wrong["scale"][0]["population"] = "e"*64
+        elif flaw == "overlap":
+            wrong["study"]["seeds"][0] = first["study"]["seeds"][0]
+        else:
+            wrong["halted"] = True
+        assert not inquiry.initialization_review(first,[wrong])
+        if flaw != "source":
+            assert strategies.replicate(ROOT,first,[first,wrong],inquiry.agenda([first,wrong]))
+
+
+def test_diagnosis_uses_only_paired_signals():
+    record = observed(current(),True)
+    main = record["findings"][0]
+    for pair in main["behavior_pairs"]:
+        pair["error_reduction"].update(V2=-.1,C=.1)
+    assert inquiry.diagnosis(record)["probe_details"] == [dict(task=main["task"],signal="V2",issue="probe_loss")]
+    del main["behavior_pairs"][0]["error_reduction"]["V2"]
+    assert inquiry.diagnosis(record) is None
+    failed = observed(current(),False)
+    main = failed["findings"][0]
+    for pair in main["behavior_pairs"]:
+        pair["error_reduction"].update(V1=-.1,C=.1)
+    details = inquiry.diagnosis(failed)["probe_details"]
+    assert [d for d in details if d["task"] == main["task"]] == [dict(task=main["task"],signal="C",issue="no_transfer")]
+
+
+def test_repeat_identity_and_disjoint_groups(tmp_path):
+    """04 §4。登记原文仍绑定摘要，文案和可选邻域不决定实验是否重做。"""
+    def fill(row):
+        value = {"candidate":.75,"ablation":.65,"random":.83,"untrained":.6}[row["arm"].split("-")[0]]
+        row.update(val_auc=value,val_ap=.62 if value==.83 else value)
+    doc = current()
+    first = observation(doc,configure=fill)
+    other = dict(doc, seeds=[128,129,130], question=dict(doc["question"],hypothesis=doc["question"]["hypothesis"]+" "))
+    second = observation(research.register(other,doc["variants"]),configure=fill)
+    third = observation(research.register(dict(doc,seeds=[128,129,131]),doc["variants"]),configure=fill)
+    args = args_at(tmp_path)
+    args.limit = 1
+    result,_ = replay(args,[first,second])
+    assert len(result["initialization_review"]) == 3
+    assert result["candidates"][0]["factor"] == "pretrain.objective"
+    groups = inquiry.initialization_review(first,[second,third])
+    assert groups and groups == inquiry.initialization_review(first,[third,second])
+    assert all(len(r["comparisons"]) == 2 for r in groups)
+    for patch in (dict(matching=None),dict(feedback=dict(doc["feedback"],metric="val_ap")),
+                  dict(question=dict(doc["question"],stop="改动停止条件"))):
+        changed = dict(second,study=dict(second["study"],**patch))
+        assert not inquiry.initialization_review(first,[changed])
+
+
+def test_review_reopens_on_overlap_or_late_defect():
+    """04 §4。无效复验可按原件重放，但不能释放待办。"""
+    doc = current()
+    first = observed(doc,True)
+    for seeds in ([101,113,132],[128,129,130]):
+        second = observed(research.register(dict(doc,seeds=seeds),doc["variants"]),True)
+        cases = inquiry.agenda([first,second])
+        event = dict(case=cases[0]["key"],previous=None,action="retest",
+                     evidence=first["evidence"],explanation="核对初始化")
+        review = dict(event,previous=schema.digest(event),action="reviewed",evidence=second["evidence"])
+        events = [event,review]
+        if seeds[0] == 128:
+            assert inquiry.journal(cases,events)["cases"][0]["state"] == "reviewed"
+            events.append(dict(review,case=cases[-1]["key"],previous=schema.digest(review),action="defect"))
+        report = inquiry.journal(cases,events)
+        assert report["cases"][0]["state"] == "retest"
+        assert [t["event"] for t in report["trace"]] == events
+
+
+def _failed(name,random=.5):
+    doc = schema.read(ROOT/f"recipes/research_next_{name}.json")["study"]
+    def fill(row):
+        v = {"candidate":.66,"ablation":.70,"random":random,"untrained":.5}[row["arm"].split("-")[0]]
+        row.update(val_auc=v,val_ap=v)
+        if row["behavior"]:
+            row["behavior"]["losses"]["V1"] = .4
+    return observation(doc,configure=fill)
+
+
+@pytest.mark.parametrize("upgraded",[False,True])
+def test_recover_control_without_repeating_failed_factor(tmp_path,upgraded):
+    history = [_failed("tokenizer_lr3e-4"),_failed("objective_lr3e-4")]
+    if upgraded:
+        for r in history:
+            r["provenance"]["source"] = "b"*64
+        history.append(_failed("tokenizer_lr3e-4_3b06008d4c"))
+    args = args_at(tmp_path)
+    args.limit = 1
+    result,key = replay(args,history)
+    pick, = result["candidates"]
+    assert key.startswith("1a0524383e") and pick["installed"] and not pick["conflicts"]
+    assert pick["factor"] != history[-1]["study"]["factor"]
+    assert pick["recipe"]["model"]["tokenizer"] == "piecewise"
+    assert pick["recipe"]["pretrain"]["objective"] == "distribution"
+    assert history[0]["evidence"] in str(result["selection"]["recovery"])
+
+
+def test_diagnosis_follows_selected_experiment(tmp_path):
+    args = args_at(tmp_path)
+    args.limit = 1
+    result,key = replay(args,[_failed("objective_lr3e-4",random=.82)])
+    pick, = result["candidates"]
+    assert pick["factor"] != "pretrain.objective" and result["diagnosis"]["prioritize_objective"]
+    test = result["selection"]["test"]
+    assert test["selected"] == key and test["factor"] == pick["factor"]
+    assert test["fallback"] and test["question"] == pick["proposal"]["question"]["hypothesis"]
+    assert test["comparison"] == pick["proposal"]["ablation"]
+
+
+def test_station_checks_whole_eligible_stage_before_truncation(tmp_path):
+    old = observed(current(),True)
+    old["provenance"]["source"] = "b"*64
+    args = args_at(tmp_path)
+    args.program,args.checks,args.limit = False,None,1
+    keys = []
+    for i,order in enumerate(([5,2],[2,5],[5])):
+        args.out = tmp_path/str(i)
+        args.scaling = args.out/"grid.json"
+        schema.save(args.scaling,dict(axes={"pretrain.epochs":order},matching=current()["matching"],
+                                      max_trials=72,max_card_hours=290))
+        args.scheduled = program.run(ROOT,current(),[old],[],args,station=True)
+        assert not list(args.out.glob("research_*.json"))
+        result,key = replay(args,[old])
+        program.write_pending(ROOT,args.out,*args.scheduled,station=True,choice=key)
+        report = schema.read(args.out/"program.json")
+        assert report == result["program"]
+        assert report["pending"] == ([key] if key else [])
+        assert [schema.read(p)["study_sha256"] for p in args.out.glob("research_*.json")] == report["pending"]
+        if len(order)==1:
+            assert report["status"] == "hold"
+            assert result["blocked"] == "hold" and not key
+            continue
+        assert key and result["candidates"][0]["recipe"]["pretrain"]["epochs"] == 2
+        assert not result["selection"]["policy"]["automatic"]
+        keys.append(key)
+    assert keys[0] == keys[1]
+
+
+@pytest.mark.parametrize("factor,reason,objective", [
+    ("finetune.lr", "matched_transfer_gap", "change"),
+    ("model.backbone", "transfer_ap_gap", "window"),
+])
+def test_pivot_selects_matched_objective_after_merge(tmp_path, factor, reason, objective):
+    """04 §4。主干的专项诊断要能穿过排序、查重和交接，不能只改变诊断文字。"""
+    doc = (current() if factor == "finetune.lr" else
+           schema.read(ROOT/"recipes/research_next_backbone_lr3e-4_1a0524383e.json")["study"])
+
+    def configure(row):
+        arm = row["arm"].split("-")[0]
+        value = {"candidate":.55, "ablation":.6, "random":.7, "untrained":.65}[arm]
+        first = row["arm"] == "candidate-" + doc["data"]["tasks"][0]
+        row.update(val_auc=.8 if factor == "model.backbone" and first else value, val_ap=value)
+
+    record = observation(doc, configure=configure)
+    assert record["primary"]["action"] == "pivot"
+    args = args_at(tmp_path)
+    args.limit = 1
+    result, key = replay(args, [record])
+    chosen, = result["candidates"]
+    assert result["diagnosis"]["reason"] == reason
+    assert result["diagnosis"]["negative_interaction"]
+    assert chosen["factor"] == "pretrain.objective"
+    assert chosen["recipe"]["pretrain"]["objective"] == objective
+    assert result["selection"]["test"]["selected"] == key
+    assert not result["selected_test"]["fallback"]
+    # 站点已做过同工作量时，即使同一轴上还有别的目标，也要说明原诊断仍待检验。
+    chain = dict(closed=[dict(accepted=dict(workload=chosen["workload"]), closing={},
+                              provenance=record["provenance"], study=schema.digest(doc),
+                              evidence=record["evidence"])])
+    other, next_key = agent.recommend(args,ROOT,doc,[record],[],ROOT/"doc/research",chain)
+    assert next_key and next_key != key and other["selected_test"]["fallback"]
+    assert other["selected_test"]["selected"] == next_key
