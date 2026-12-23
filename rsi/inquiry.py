@@ -147,7 +147,9 @@ def discover(code, study, tried, *, diagnostic=False):
         axes = sorted(axes, key=lambda k: not k.startswith("pretrain."))
     for axis in axes:
         # 04 §4。已有目标轴也可能新增机制。诊断时只试未登记的邻值，原假设仍受转向约束。
-        revisit = diagnostic and axis == "pretrain.objective"
+        revisit = ((diagnostic and axis == "pretrain.objective")
+                   or (axis == "finetune.scheduler" and "layerwise" in study["search"].get(axis, ())
+                       and "progressive" not in study["search"][axis]))
         if (axis in study["search"] and not revisit) or axis in tried:
             continue
         section, field = axis.split(".")

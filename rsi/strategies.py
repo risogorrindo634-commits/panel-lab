@@ -143,6 +143,19 @@ def origin(parent, history):
     return None
 
 
+def transfer_priority(parent, row, precedents, action):
+    """04 §4。两种单因素都有历史对照后才提组合。其后只在变化目标上做匹配调度消融。"""
+    recipe = row["recipe"]
+    if recipe["algorithm"]["name"] != "next" or recipe["pretrain"]["objective"] != "change":
+        return False
+    if parent["factor"] == "finetune.lr" and action == "pivot":
+        pair = {"model.backbone": "factored", "pretrain.objective": "change"}
+        return (set(row["changes"]) == set(pair) and recipe["model"]["backbone"] == "factored"
+                and all(any(p["factor"] == k and p["value"] == v for p in precedents) for k, v in pair.items()))
+    return (row["changes"] == ["finetune.scheduler"]
+            and recipe["finetune"]["scheduler"] in ("layerwise", "progressive"))
+
+
 def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None, reference=None,
             rejected=None, priorities=(), parent=None, inherited=None, precedents=(), diagnosis=None):
     """同范围内的差异用于排序，跨范围只作检索。候选无论如何产生都由目标版本重解码。"""
@@ -276,12 +289,15 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     ranked = rows if action == "advance" else policies[strategy](rows, Random(seed))
     if strategy == "adaptive" and action != "advance":
         # 保持同分时的单因素对照。已经明确的诊断优先于一般探索。
+        # 04 §4。学习率转向后，用新目标检验结构的条件效应。旧版单因素只提供线索，
+        # 不提供本版收益。保持原有转向、去重和推进限制，消融两侧共用变化目标。
         def order(r):
             diagnostic = diagnosis and r["factor"].startswith("pretrain.") and len(r["changes"]) == 1
             # 04 §4。有迁移反例时先查新增的单因素目标，再调整轮数。反例过滤仍先于排序。
             new_target = (diagnostic and r["factor"] == "pretrain.objective"
                           and r["recipe"]["pretrain"]["objective"] not in parent["search"].get("pretrain.objective", ()))
-            return (not new_target, not diagnostic if diagnosis else False, len(r["conflicts"]),
+            return (not transfer_priority(parent, r, precedents, action),
+                    not new_target, not diagnostic if diagnosis else False, len(r["conflicts"]),
                     any(p["factor"] in r["changes"] for p in precedents), len(r["changes"]))
         ranked.sort(key=order)
     if action == "pivot":

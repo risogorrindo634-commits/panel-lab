@@ -2,7 +2,7 @@
 from dataclasses import replace
 
 from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
-from model.algorithm_config import Baseline, Next, NextPretrain, Window
+from model.algorithm_config import Baseline, Next, NextFinetune, NextPretrain, Window
 
 
 def build_next(ctx, layout, cfg):
@@ -48,7 +48,11 @@ def downstream(model, batch, ctx):
 def next_freeze(model, ctx):
     from model.next_steps import freeze
     if ctx.settings.staged:
-        freeze(model, ctx.epoch <= ctx.settings.finetune.freeze_epochs)
+        ft = ctx.settings.finetune
+        freeze(model, ctx.epoch <= ft.freeze_epochs)
+        if ft.scheduler == "progressive" and ctx.epoch > ft.freeze_epochs:
+            from model.next_steps import release_layers
+            release_layers(model, ctx.epoch - ft.freeze_epochs)
     elif ctx.settings.finetune.freeze_epochs:
         for module in (model.mix, model.body):
             module.requires_grad_(ctx.epoch > ctx.settings.finetune.freeze_epochs)
@@ -103,11 +107,23 @@ def panel_parts(ctx):
     return defaults
 
 
+def validate_schedule(model, pre, ft):
+    if ft.scheduler in ("layerwise", "progressive"):
+        from model.config import ConfigError
+        if model.mode != "matched" or ft.body_lr_scale != 1 or ft.optimizer != "adamw":
+            raise ConfigError("03 §5：逐层调度只支持匹配 NEXT、AdamW 和单位主干倍率")
+        if ft.epochs - ft.freeze_epochs < (3 if ft.scheduler == "progressive" else 1):
+            raise ConfigError("04 §4：微调剩余轮数不足以完成全部解冻")
+
+
 def next_optimizer(model, ctx):
     from model.next_steps import optimizer as matched
     from model.pipeline import optimizer
     settings = ctx.settings
     cfg = settings.pretrain if ctx.stage == Stage.PRETRAIN else settings.finetune
+    if ctx.stage == Stage.FINETUNE and cfg.scheduler in ("layerwise", "progressive"):
+        from model.next_steps import layer_optimizer
+        return layer_optimizer(model, cfg.lr, cfg.weight_decay)
     if settings.staged and cfg.optimizer == "adamw" and getattr(cfg, "body_lr_scale", 1.) == 1:
         return matched(model, cfg.lr, cfg.weight_decay)
     return optimizer(model, ctx)
@@ -117,14 +133,15 @@ def registry():
     from model.multiscale import multiscale
     base = AlgorithmSpec("baseline", 1, Baseline, routes=(("native-baseline", "baseline"),
                                                         ("native-combined", "combined")))
-    nxt = AlgorithmSpec("next", 1, Next, tuple(Stage), pretrain_schema=NextPretrain, factory=build_next, fit=fit_next,
+    nxt = AlgorithmSpec("next", 1, Next, tuple(Stage), pretrain_schema=NextPretrain,
+                        finetune_schema=NextFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
                         optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
                         staged_layouts=("next_full", "next_sft_random"),
                         signal_keys=lambda cfg: ("V1","V2","C"),
                         periods=(1, 64), fitted=("edges", "bin_count"), checkpoint_family="numeric-state-v1",
                         routes=(("native", "next"), ("native-matched", "matched")), matched_rate=True,
                         search_axes=("model.tokenizer", "model.backbone", "pretrain.objective",
-                                     "pretrain.epochs", "finetune.lr"),
+                                     "pretrain.epochs", "finetune.lr", "finetune.scheduler"),
                         pretrain_step=history, behavior_probe=behavior, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,
