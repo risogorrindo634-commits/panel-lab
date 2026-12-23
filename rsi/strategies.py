@@ -27,8 +27,10 @@ def adaptive(rows, rng):
     seen = set()
     first, later = [], []
     for row in ordered:
-        (later if row["factor"] in seen else first).append(row)
-        seen.add(row["factor"])
+        # 组合和单因素在最终排序中分组。组合不能提前用掉单因素的首次探索位置。
+        slot = (len(row["changes"]), row["factor"])
+        (later if slot in seen else first).append(row)
+        seen.add(slot)
     return first + later
 
 

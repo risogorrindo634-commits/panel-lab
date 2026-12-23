@@ -193,7 +193,6 @@ def test_unimplemented_alternative_only_goes_to_development(tmp_path):
     with pytest.raises(schema.Blocked):
         research.receive(ROOT,folder)
     args.alternative = None
-    args.previous_decision = hand
     with pytest.raises(schema.Blocked,match="待原开发票据"):
         replay(args,[record])
     for bad in (study,objective()):
@@ -238,6 +237,16 @@ def test_conflict_requires_both_sides():
     assert old["evidence"] not in row["conflicts"]
     assert old["evidence"] in row["related"]
     assert row["attempts"] == 1
+    negative, positive = hints
+    for hint in (negative,positive):
+        won, lost = (win["study"]["recipe"], old["study"]["recipe"])
+        if hint["keep"]:
+            lost = deepcopy(won)
+            lost["pretrain"]["objective"] = "window"
+        else:
+            won = current()["recipe"]
+        assert strategies.conflicts(lost,[hint],control=won) == [hint["evidence"]]
+        assert not strategies.conflicts(won,[hint],control=lost)
 
 
 @pytest.mark.parametrize("left,right,first", [
@@ -320,7 +329,6 @@ def test_preview_does_not_displace_pending_alternative(tmp_path):
     for drive in (False,True):
         args.drive = drive
         state,_ = cycle.restore(args.memory,None,[],None)
-        args.previous_decision = state["decision"]
         try:
             new,choice = replay(args,[record])
         except schema.Blocked as exc:
@@ -329,3 +337,12 @@ def test_preview_does_not_displace_pending_alternative(tmp_path):
             cycle.finish(new,state,args.memory,tmp_path/str(drive),choice)
             assert not drive, "竞争假设未采纳时自动唤醒不得回到原题"
     assert cycle.restore(args.memory,None,[],None)[0]["decision"]["ticket"] == ticket
+    # 只有显式手选可替代待办，选择来源不得记为自动。重新启动后核对处置。
+    args.choose = first["selection"]["chosen"]
+    manual,chosen = replay(args,[record])
+    assert manual["selection"]["supersedes"] == ticket
+    assert not manual["selection"]["policy"]["automatic"]
+    cycle.finish(manual,state,args.memory,tmp_path/"manual",chosen)
+    args.choose = None
+    after,chosen = replay(args,[record])
+    assert chosen == first["selection"]["chosen"] and "supersedes" not in after["selection"]

@@ -273,7 +273,7 @@ def audit_decisions(args, code, chain, knowledge, state, history):
                 reason = "须用当时安装及知识库复算"
             else:
                 prefix = dict(chain, closed=closed[:i], continuations=i-1)
-                opts = argparse.Namespace(**policy, auditing=True, memory=args.memory, drive=True, choose=None, discover=True, reference=None,
+                opts = argparse.Namespace(**policy, memory=args.memory, drive=True, choose=None, discover=True, reference=None,
                                           knowledge_sha256=args.knowledge_sha256)
                 result, chosen = recommend(opts,code,history[i-1]["study"],history[:i],events,knowledge,prefix)
                 if (result.get("blocked") or digest(result.get("selection")) != key or chosen != child["study"]
@@ -424,10 +424,10 @@ def recommend(args, code, doc, history, events, knowledge, chain):
                     issued[hand["ticket"]] = hand
                     if trace.get("alternative"):
                         pending_ticket = hand["ticket"]
-                if trace.get("supersedes") == pending_ticket:
+                if pending_ticket and trace.get("supersedes") == pending_ticket:
                     pending_ticket = None
             adopted = development.recover(code,chain,events,args.knowledge_sha256,history[-1],issued)
-            if pending_ticket and not getattr(args, "auditing", False):
+            if pending_ticket:
                 if args.choose and not adopted and result.get("selection"):
                     result["selection"]["supersedes"] = pending_ticket
                 else:
