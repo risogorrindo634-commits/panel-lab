@@ -76,7 +76,7 @@ def build(code, ticket, study, out):
     save(out/("resume_"+link["evidence"][:12]+".json"),result)
 
 
-def recover(code, chain, events, knowledge, record, issued):
+def recover(code, chain, events, knowledge, record, issued, *, superseded=()):
     """只消费当前父回传对应的已安装返回件，旧账、旧处置、不同输入或未采纳配方都不可接续。"""
     key = record["evidence"]
     path = code/"recipes"/("resume_"+key[:12]+".json")
@@ -86,6 +86,9 @@ def recover(code, chain, events, knowledge, record, issued):
     fields(result, "schema link ticket source recipient execution_authorized origin program")
     from rsi.recorded import valid_hash
     require(valid_hash(result["ticket"]) in issued, "04 §4：开发任务缺少本轮原交接")
+    # 04 §4。明确替代的提案仍保留原票据供追溯，迟到的开发返回没有选题资格。
+    if result["ticket"] in superseded:
+        return None
     recipient = valid_hash(result["recipient"])
     original = issued[result["ticket"]]
     require(original and original["ticket"] == result["ticket"] and result["origin"] == origin(original)

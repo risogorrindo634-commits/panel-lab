@@ -414,7 +414,7 @@ def recommend(args, code, doc, history, events, knowledge, chain):
             result["blocked"] = "hold"
         if not result.get("blocked") and not getattr(args, "replay", False) and not getattr(args,"alternative",None):
             # 同一父回传的待办按追加顺序恢复。普通预览和无关交接不能隐式撤销票据。
-            issued, pending_ticket = {}, None
+            issued, pending_ticket, superseded = {}, None, set()
             for path in sorted(args.memory.glob("*.json")):
                 hand = read(path)["body"]["decision"]
                 if hand.get("evidence") != last["evidence"]:
@@ -422,11 +422,14 @@ def recommend(args, code, doc, history, events, knowledge, chain):
                 trace = hand.get("selection", {})
                 if hand.get("ticket"):
                     issued[hand["ticket"]] = hand
+                    superseded.discard(hand["ticket"])
                     if trace.get("alternative"):
                         pending_ticket = hand["ticket"]
                 if pending_ticket and trace.get("supersedes") == pending_ticket:
+                    superseded.add(pending_ticket)
                     pending_ticket = None
-            adopted = development.recover(code,chain,events,args.knowledge_sha256,history[-1],issued)
+            adopted = development.recover(code,chain,events,args.knowledge_sha256,history[-1],issued,
+                                          superseded=superseded)
             if pending_ticket:
                 if args.choose and not adopted and result.get("selection"):
                     result["selection"]["supersedes"] = pending_ticket
