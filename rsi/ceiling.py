@@ -9,7 +9,7 @@
 报告里的 `headroom_auc` 是这个信息源相对该基线的距离，不是可达收益的承诺。阶段性科研目标的达成
 一律按真实实验读数算（`rsi/goals.py`），探针数字不计入。
 
-读取只经 `UsageLedger.open_labels`（use="finetune"、split="train"），算指标只调 `evaluator.metrics`。
+取数与测量在 tools.ceiling_probe。读取只经 `UsageLedger.open_labels`（use="finetune"、split="train"），算指标只调 `evaluator.metrics`。
 打分列来自标签，本模块不得被训练路径（train.py、predict.py、model/、gbdt/）导入。
 
 打分按「低于几个阈值」计数，越多越像减收。它假定正例率随细档单调，这对减收类任务成立，
@@ -29,15 +29,19 @@
 
 from __future__ import annotations
 
-# 独立计划副本只理解报告。面板、留出和评测器只在 tools.ceiling_probe 宿主可用。
+import math
+from pathlib import Path
+
 from rsi import priors
-from rsi.schema import require
+from rsi.schema import read, require
+from rsi.space import TASKS, WEEK_TARGETS
 
 
 SCHEMA = "ceiling-probe-v1"
 PREFIX = "ceiling-"
 # 与首轮强树的 val_fraction 一致（rsi/first_round.py），留出人群才能逐人对上。
 HOLDOUT_FRACTION = 0.25
+SOURCES = {"ratio": tuple(t for t in TASKS if t.startswith("ratio_")), "partial_07": WEEK_TARGETS}
 UNSUPPORTED = "该域暂不支持细档探针"
 SAME_WINDOW = "信息源覆盖任务的整个标签窗口，打分近似等于看答案，不能说明输入里还有可学信息"
 FUTURE = "信息源取自标签窗口之内，预测时拿不到，只能作诊断或训练内辅助监督，不得当作模型输入"
@@ -52,6 +56,80 @@ def exceeds_floor(headroom: float) -> bool:
     阶段性科研目标另见 `rsi/goals.py`，两个数不互相代入。
     """
     return headroom - priors.NOISE_FLOOR > 1e-12
+
+
+def covers_label_window(meta, task: str, columns) -> bool:
+    """信息源每一列的观察窗口都盖住任务的标签窗口时，打分等于看答案。"""
+    target = meta.tasks[task]
+    return all(meta.tasks[c].label_start <= target.label_start
+               and meta.tasks[c].label_end >= target.label_end for c in columns)
+
+
+def future_information(meta, task: str, columns) -> bool:
+    """01 §9：只要有一列的观察窗口与任务的标签窗口相交，预测时就拿不到它。
+
+    预测发生在锚点，标签窗口还没开始。`partial_07_*` 只盖首周，不满足 `covers_label_window`，
+    但首周也在标签窗口之内，同样是未来信息。两者分开记，别把「不是同窗口」读成「可以当输入」。
+    """
+    target = meta.tasks[task]
+    return any(meta.tasks[c].label_end >= target.label_start
+               and meta.tasks[c].label_start <= target.label_end for c in columns)
+
+
+def scope(meta, task: str, source: str, columns, holdout, baseline) -> dict:
+    """报告的适用范围。换数据集、窗口、任务、人群或基线的两份报告不能相减。"""
+    target = meta.tasks[task]
+    return dict(
+        dataset=meta.panel_id.split("/")[0], panel=meta.panel_id, task=task, source=source,
+        columns=list(columns),
+        window=dict(label_start=target.label_start, label_end=target.label_end,
+                    available_at=target.available_at),
+        source_windows={c: dict(label_start=meta.tasks[c].label_start,
+                                label_end=meta.tasks[c].label_end) for c in columns},
+        population=dict(purpose=holdout["purpose"], n_users=holdout["n_users"],
+                        sha256=holdout["sha256"],
+                        note="训练内 val_split 留出，应评人群由面板的 eval_users 定义"),
+        baseline=None if baseline is None else dict(
+            estimator="lightgbm", recipes=baseline["recipes"], seeds=baseline["seeds"],
+            recipe_sha256=baseline["recipe_sha256"]),
+        comparable_with="同数据集、同窗口、同任务、同留出人群、同基线口径的探针报告",
+    )
+
+
+def read_baseline(folders, *, task: str, panel: str, users_sha256: str) -> dict | None:
+    """04 §3：同批强树基线取自独立树训练的产物，探针自己不训练。
+
+    同一套方案按种子取平均，多套方案取最好的一套。任务、面板、留出人群必须逐项一致，
+    读过非常规数据的训练不能当基线。
+    """
+    groups: dict[str, dict[int, float]] = {}
+    for folder in folders:
+        report = read(Path(folder) / "train_report.json")
+        require(report.get("estimator") == "lightgbm",
+                "04 §3：基线必须是独立强树训练的产物", "PREMISE_FAILED")
+        require(report.get("task") == task and report.get("panel") == panel,
+                "04 §3：基线的任务或面板与探针不一致", "PREMISE_FAILED")
+        split = report.get("val_split")
+        require(isinstance(split, dict) and split.get("sha256") == users_sha256,
+                "01 §8、02 §5.1：基线的留出人群与探针不一致，数字不能相减", "PREMISE_FAILED")
+        stamp = report.get("ledger")
+        require(isinstance(stamp, dict) and stamp.get("unsafe_read") == [],
+                "03 §1：读过账本之外数据的训练不能当基线", "PREMISE_FAILED")
+        seed, key = report.get("seed"), report.get("recipe_sha256")
+        auc = (report.get("metrics") or {}).get("val_auc")
+        require(type(seed) is int and isinstance(key, str)
+                and type(auc) is float and math.isfinite(auc) and 0 <= auc <= 1,
+                "03 §1：基线的种子、方案摘要或验证指标缺失", "PREMISE_FAILED")
+        require(seed not in groups.setdefault(key, {}), "02 §6.1：同一方案同一种子重复提供", "PREMISE_FAILED")
+        groups[key][seed] = auc
+    if not groups:
+        return None
+    require(len({tuple(sorted(g)) for g in groups.values()}) == 1,
+            "02 §6.1：各基线方案须使用同一组种子", "PREMISE_FAILED")
+    means = {key: sum(g.values()) / len(g) for key, g in groups.items()}
+    best = max(means, key=means.get)
+    return dict(auc=means[best], recipe_sha256=best, recipes=len(means), seeds=sorted(groups[best]),
+                selection="各方案三种子均值里取最好，含挑选偏倚")
 
 
 def validate_report(report) -> None:

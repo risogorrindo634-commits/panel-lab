@@ -413,3 +413,7 @@ def test_future_information_sources_are_never_model_inputs(tmp_path):
         assert report["prediction_time_available"] is False
         assert ceiling.FUTURE in report["warnings"]
     assert partial["source_covers_label_window"] is False
+
+
+def test_ratio_probe_matches_panel_tasks():
+    assert ceiling.SOURCES["ratio"] == tuple(f"ratio_{k:02}" for k in EXTRA)

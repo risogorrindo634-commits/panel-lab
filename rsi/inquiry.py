@@ -179,6 +179,9 @@ def discover(code, study, tried, *, diagnostic=False):
         info = entry["parameters"][section][field]
         old = base[section][field]
         options = list(info["choices"])
+        # 04 §4。迁移诊断优先补足主干声明的变化目标，其余离散机制仍可进入邻域。
+        if diagnostic and axis == "pretrain.objective":
+            options.sort(key=lambda value: (value != "change", value != "window"))
         values = list(study["search"].get(axis, [old]))
         if not options and (axis in tried or len(values)>1):
             continue
@@ -334,13 +337,35 @@ def diagnosis(record):
     rows = [f for f in record["findings"] if f["task"] in tasks and f["attributable"]]
     init = [f for f in rows if f["factor"] == "initialization" and f["comparison"][0].startswith("candidate-")]
     main = [f for f in rows if f["factor"] == record["study"]["factor"]]
-    weak = [f["task"] for f in init if f[metric]["direction"] == "negative"]
+    transfer = None
+    if record["primary"]["action"] == "pivot":
+        if record["missing"] or record["unmatched"]:
+            return None
+        # 两个学习率都落后各自的随机组，才把负迁移归为跨学习率线索。
+        if record["study"]["factor"] == "finetune.lr":
+            control = [f for f in rows if f["factor"] == "control_initialization"]
+            if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (init, control)):
+                return None
+            if all(f[metric]["mean"] < 0 for f in init + control):
+                transfer = dict(reason="matched_transfer_gap", preferred_objective="change",
+                                initialization_loss=list(tasks),
+                                question="两档学习率均有匹配初始化差距，固定微调条件检验行为变化目标")
+        if record["study"]["factor"] == "model.backbone" and metric == "val_auc":
+            if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (main, init)):
+                return None
+            stable = {f["task"] for f in main if f[metric]["direction"] == "positive"}
+            gap = [f["task"] for f in init if f["task"] in stable and f["val_ap"]["mean"] < 0]
+            if gap:
+                transfer = dict(reason="transfer_ap_gap", preferred_objective="window", ap_gap=gap,
+                                initialization_loss=[f["task"] for f in init if f[metric]["mean"] < 0],
+                                question="结构改善排序但迁移精度下降，检验多期变化幅度监督")
+    weak = [f["task"] for f in init if f[metric].get("direction") == "negative"]
     # 留出诊断只比较观测坐标一致的逐种子误差差值；空探针不作反证。
     # 同一信号必须覆盖整组种子。只在配对内判断方向，禁止混加不同尺度的原始损失。
     conflict, details = [], []
     for f in main:
-        pairs = f["behavior_pairs"]
-        if len(pairs) != len(record["study"]["seeds"]):
+        pairs = f.get("behavior_pairs", [])
+        if not pairs or len(pairs) != len(record["study"]["seeds"]):
             continue
         errors = [p.get("error_reduction") or {"V1": p["one_step_error_reduction"]} for p in pairs]
         for signal in sorted(set.intersection(*(set(row) for row in errors))):
@@ -357,16 +382,20 @@ def diagnosis(record):
             details.append(dict(task=f["task"], signal=signal, issue=issue))
     interaction = [r["task"] for r in record.get("interactions",[]) if r["task"] in tasks
                    and r[metric]["interaction"]["direction"] == "negative"]
-    if not (weak or details or interaction):
+    if not (weak or details or interaction or transfer):
         return None
     reason = "initialization_loss" if weak else "probe_conflict" if details else "negative_interaction"
     # 转向时先恢复主消融。若随机臂逐种子仍强于恢复点，单换失败因素解释不了差距。
-    baseline = {f["task"]:f[metric]["deltas"] for f in main}
+    baseline = {f["task"]:f[metric]["deltas"] for f in main if "deltas" in f[metric]}
     stronger = [f["task"] for f in init if f["task"] in weak and f["task"] in baseline
                 and all(a < b for a,b in zip(f[metric]["deltas"],baseline[f["task"]],strict=True))]
-    priority = record["primary"]["action"] == "explore" or bool(stronger or conflict)
-    return dict(evidence=record["evidence"], reason=reason, initialization_loss=weak,
+    priority = record["primary"]["action"] == "explore" or bool(stronger or conflict or transfer)
+    result = dict(evidence=record["evidence"], reason=reason, initialization_loss=weak,
                 prioritize_objective=priority, random_beats_ablation=stronger,
                 probe_conflict=sorted({d["task"] for d in details}), probe_details=details, negative_interaction=interaction,
                 question=("固定下游配方，改变预训练目标，复核相对随机初始化的差值及留出行为误差"
                           if priority else "回退失败因素，固定已有目标，复核随机对照与新机制的交互"))
+    # 主干的专项诊断保留各信号配对和四臂交互，仍通过同一条选题链复核。
+    if transfer:
+        result.update(transfer)
+    return result

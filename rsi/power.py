@@ -30,8 +30,10 @@ from __future__ import annotations
 
 from rsi.schema import digest, fields, identifier, number, require
 
-# 02 §6.1。独立计划副本只按契约核验报告。测试同评测器对账，抽样与判定不在此执行。
+# 02 §6.1：宿主只用最少种子数做设计估算与报告。由跨包测试核对，判定仍只在评测器。
 MIN_SEEDS = 3
+
+
 SCHEMA = "mde-v1"
 #: rsi/decisions.py 的两种聚合方式。
 RULES = ("all_seeds", "mean")

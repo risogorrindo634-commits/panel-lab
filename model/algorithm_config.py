@@ -102,6 +102,12 @@ class Pretrain(Schedule):
 
 
 @dataclass(frozen=True)
+class NextPretrain(Pretrain):
+    """03 §5。变化目标只在支持按列分位箱的 NEXT 中开放。"""
+    objective: str = rule("distribution", choices=("distribution", "huber", "change", "window"))
+
+
+@dataclass(frozen=True)
 class Finetune(Schedule):
     initialization: str = rule("random", choices=("random", "pretrained", "upstream", "checkpoint"))
     objective: str = rule("bce", choices=("bce", "focal"))

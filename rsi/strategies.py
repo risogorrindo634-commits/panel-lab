@@ -321,7 +321,12 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
         def order(r):
             diagnostic = (diagnosis and diagnosis["prioritize_objective"]
                           and r["factor"] == "pretrain.objective" and len(r["changes"]) == 1)
-            return (not diagnostic if diagnosis else False, len(r["conflicts"]),
+            # 04 §4。迁移诊断优先新目标。改变轮数不能代替目标消融。
+            new_target = (diagnostic and r["recipe"]["pretrain"]["objective"]
+                          not in parent["search"].get("pretrain.objective", ()))
+            preferred = (diagnostic and diagnosis.get("preferred_objective")
+                         == r["recipe"]["pretrain"]["objective"])
+            return (not preferred, not new_target, not diagnostic if diagnosis else False, len(r["conflicts"]),
                     any(p["factor"] in r["changes"] for p in precedents), len(r["changes"]))
         ranked.sort(key=order)
     if action == "pivot":

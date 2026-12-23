@@ -64,13 +64,6 @@ def _imports_power(source: str) -> bool:
     return False
 
 
-def test_design_seeds_match_contract_and_evaluator():
-    """02 §6.1。计划副本、宿主和评测端的种子下限必须与契约一致。"""
-    from evaluator import verdict
-
-    assert power.MIN_SEEDS == tool.MIN_SEEDS == verdict.MIN_SEEDS == 3
-
-
 def test_judgement_never_reads_mde():
     """04 §4：MDE 只是提案阶段的参考，不能放宽或收紧判定。"""
     files = [*sorted((ROOT / "evaluator").rglob("*.py")), ROOT / "rsi/decisions.py", ROOT / "rsi/levels.py",
@@ -502,3 +495,9 @@ def test_partial_coverage_still_queues(tmp_path, capsys, checkout):
     assert frozen["manifest"]["power"]["partial_coverage"] is True
     assert frozen["manifest"]["power"]["detectable"] is None
     assert frozen["manifest"]["power"]["missing_windows"] == ["synth/A02"]
+
+
+def test_design_references_match_evaluator():
+    from evaluator import verdict
+
+    assert power.MIN_SEEDS == tool.MIN_SEEDS == verdict.MIN_SEEDS == 3

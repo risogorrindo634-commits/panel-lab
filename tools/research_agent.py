@@ -172,7 +172,10 @@ def selected_test(result, selected, *, manual=False):
     doc = selected["proposal"]
     diagnosis = result.get("diagnosis")
     fallback = None
-    if diagnosis and diagnosis["prioritize_objective"] and doc["factor"] != "pretrain.objective":
+    preferred = diagnosis and diagnosis.get("preferred_objective")
+    if diagnosis and diagnosis["prioritize_objective"] and (
+            doc["factor"] != "pretrain.objective" or
+            (preferred and doc["recipe"]["pretrain"]["objective"] != preferred)):
         parent = result["plan"]["frozen"]["study"]
         if manual:
             fallback = "人工选题，另保留原诊断"
