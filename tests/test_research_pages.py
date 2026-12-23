@@ -682,6 +682,16 @@ def test_phone_comparison_labels_share_the_original_table():
         assert f",'{group}')" in js and f".{group} td:" in css
 
 
+def test_home_targets_follow_goals():
+    """04 §4：首页写的阶段目标和长期目标与 rsi/goals.py 同一口径，改一处漏改另一处要失败。"""
+    from rsi import goals
+    js = (Path(__file__).resolve().parents[1] / "doc" / "research" / "viewer.js").read_text()
+    stage, final = js.split("const HOME_STAGE=", 1)[1].split("\n", 1)[0].split(", HOME_FINAL=")
+    stages = {item.key: item for item in goals.STAGES}
+    assert float(stage) == stages[goals.FOCUS].threshold
+    assert float(final) == stages["final"].threshold
+
+
 def test_linked_topics_are_bounded(monkeypatch):
     """07 §5.4：每一项新实验都必须绑定研究问题。超过已列出的问题数时拒绝。"""
     import hashlib
