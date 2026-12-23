@@ -446,3 +446,116 @@ test('各轮 E 一致时画一条共用基线，不一致时改为同轮配对',
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
 })
+
+// 只改页面里抄录的目标配置。逐批成绩受审计摘要保护，改成绩页面会拒绝加载。
+const editMission=change=>({'**/viewer.js*':text=>{
+  const [head,rest]=text.split('const missionCatalog=')
+  const end=rest.indexOf('\n'),catalog=JSON.parse(rest.slice(0,end))
+  change(catalog)
+  return head+'const missionCatalog='+JSON.stringify(catalog)+rest.slice(end)
+}})
+const stageCard=(page,key)=>page.locator('.ms-stage',{has:page.locator('header b',{hasText:key})}).first()
+
+// 04 §4、07§5：当前攻坚、核心问题从目标配置和已核验读数推导，不写死 G0；三层证据分开列。
+test('首页按读数推导当前目标，达成层级分开列',async()=>{
+  const {context,page,errors}=await open()
+  try{
+    assert.strictEqual(await page.locator('.ms-current header b').innerText(),'G0')
+    assert.match(await page.locator('.ms-hero').innerText(),/阶段二[\s\S]*预训练尚未稳定优于匹配条件下的随机初始化/)
+    for(const part of ['开发','独立验证','正式达成'])
+      assert.match(await stageCard(page,'G0').innerText(),new RegExp(part),part)
+    assert.match(await stageCard(page,'G0').innerText(),/未达成/)
+    assert.match(await page.locator('.ms-long').innerText(),/长期挑战[\s\S]*0\.200/)
+    await page.click('.ms-tile.bad')
+    await settle(page)
+    assert.strictEqual(await page.locator('.am-views [data-am-view="negative"]').getAttribute('aria-pressed'),'true')
+    assert.ok(await page.locator('.am-leaf').count()>0)
+    assert.strictEqual(await page.locator('.am-leaf:not(.st-negative)').count(),0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+  // 同一批读数，门槛放到它们以下，当前攻坚就该移到下一级。
+  const eased=await open({patch:editMission(c=>{c.stages.find(s=>s.key==='G0').threshold=-0.05})})
+  try{
+    assert.strictEqual(await eased.page.locator('.ms-current header b').innerText(),'G1')
+    assert.match(await stageCard(eased.page,'G0').innerText(),/已稳定复验/)
+    assert.doesNotMatch(await eased.page.locator('.ms-hero').innerText(),/尚未稳定优于/)
+    assert.deepStrictEqual(eased.errors,[])
+  }finally{await eased.context.close()}
+})
+
+// 反例：没有可比读数时写“暂无”，不写成零、未达成或正常。
+test('缺少匹配对照时首页写明暂无，不当成未达成',async()=>{
+  const {context,page,errors}=await open({patch:editMission(c=>{
+    c.pretraining.contrasts=[['pwm_next_absent','pwm_next_random','不存在的对照']]
+  })})
+  try{
+    const card=await stageCard(page,'G0').innerText()
+    assert.match(card,/暂无可比读数[\s\S]*尚无整批核验的对照/)
+    assert.doesNotMatch(card,/未达成|稳定复验|读数够到/)
+    assert.match(await page.locator('.ms-hero').innerText(),/还没有可比的随机初始化对照读数/)
+    assert.match(await page.locator('.ms-facts').innerText(),/暂无有效对照/)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 07§5.4：当前运行状态只说最近一次同步，历史范围另起一节，切换范围时统计一起换。
+test('科研评测分开当前状态与历史范围',async()=>{
+  const {context,page,errors}=await open({hash:'research-health'})
+  try{
+    const now=page.locator('.rh-now'),past=page.locator('.rh-history')
+    assert.match(await now.innerText(),/最近一次同步[\s\S]*页面没有实时数据源[\s\S]*当前科研目标[\s\S]*下一步研究方向/)
+    assert.doesNotMatch(await now.innerText(),/运行中|暂停同类追加|风险/)
+    assert.match(await past.innerText(),/历史评测范围[\s\S]*数据集[\s\S]*任务[\s\S]*时间窗口[\s\S]*契约版本[\s\S]*统计截止[\s\S]*有效样本/)
+    const facts=()=>page.locator('.rh-scope-facts').innerText()
+    const first=await facts(),state=await now.innerText()
+    await visit(page,'research-health/1.5/all')
+    assert.notStrictEqual(await facts(),first)
+    assert.match(await facts(),/契约版本\s*1\.5/)
+    assert.match(await page.locator('.rh-history .linehead').innerText(),/契约 1\.5/)
+    assert.strictEqual(await now.innerText(),state,'当前状态不随历史范围切换')
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+// 07§5：节点能追到实验和轮次；轮次能看到改进与反馈决策；缺失照实写。
+test('算法焦点、节点详情和轮次因果链互相追溯',async()=>{
+  const {context,page,errors}=await open({hash:'algorithm-map'})
+  try{
+    assert.match(await page.locator('.am-focus-band').innerText(),/当前攻坚 G0[\s\S]*正在攻坚的算法分支[\s\S]*最近的负向结果[\s\S]*值得优先探索的空白/)
+    await page.click('.am-doubts [data-am-view="doubt:control"]')
+    assert.ok(await page.locator('.am-leaf').count()>0)
+    assert.strictEqual(await page.locator('.am-leaf:not(.st-mixed)').count(),0)
+    await visit(page,'algorithm-map/d6.dist.next')
+    const panel=await page.locator('#am-panel').innerText()
+    const order=['算法原理','要解决的科研问题','对应研究假设','与已有算法的区别','实验与有效对照','最佳有效结果与基线',
+      '跨窗口、跨任务稳定性','当前结论与证据等级','失败原因与已有反例','后续建议','关联实验及研究轮次']
+    const at=order.map(t=>panel.indexOf(t))
+    assert.ok(at.every((x,i)=>x>=0&&(!i||x>at[i-1])),'详情顺序 '+at.join(','))
+    assert.match(panel,/尚未登记假设/)
+    const round=page.locator('#am-panel .am-rounds a').first()
+    const href=await round.getAttribute('href')
+    await round.click()
+    await settle(page)
+    const chain=await page.locator('.evo-chain').innerText()
+    const steps=['研究问题','为什么做','提出假设','算法改进','对照实验','实验结果','科研结论','下一轮决策']
+    const where=steps.map(t=>chain.indexOf(t))
+    assert.ok(where.every((x,i)=>x>=0&&(!i||x>where[i-1])),href+' 因果链顺序 '+where.join(','))
+    await visit(page,'routes/evolution/y11lr')
+    assert.match(await page.locator('.evo-chain').innerText(),/技术中止，没有可采信的读数[\s\S]*没有登记下一轮行动/)
+    assert.strictEqual(await page.locator('.evo-chain .evo-result').count(),0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('桌面与手机宽度下新增区块不产生横向滚动',async()=>{
+  for(const width of [1920,1440,1280,1024,390]){
+    const {context,page}=await open({viewport:{width,height:900}})
+    try{
+      for(const hash of ['home','research-health','algorithm-map','algorithm-map/d6.dist.next','routes/evolution/yf']){
+        await visit(page,hash)
+        const extra=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)
+        assert.ok(extra<=1,width+' '+hash+' 多出 '+extra+' 像素')
+      }
+    }finally{await context.close()}
+  }
+})

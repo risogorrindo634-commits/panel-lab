@@ -1,0 +1,16 @@
+{
+  "note": "仓库里没有别处可读的项目声明。阶梯、门槛和重点层级不写在这里，由 mission.py 从 rsi/goals.py 等来源抄进页面。",
+  "declared": "2026-12-23",
+  "source": "研究负责人指示",
+  "vision": "面向用户行为时序 Transformer 预训练模型的 AI 驱动自主算法研究与发现平台",
+  "stage": "阶段二 · 自主算法创新与发现",
+  "pretraining": {
+    "name": "NEXT",
+    "contrasts": [
+      ["pwm_next_initialized", "pwm_next_random", "迁移预训练权重"],
+      ["pwm_next_full", "pwm_next_random", "完整预训练方案"],
+      ["pwm_next_initialized_lr", "pwm_next_random_lr", "迁移权重 · 微调学习率 3e-4"],
+      ["pwm_next_full_lr", "pwm_next_random_lr", "完整方案 · 微调学习率 3e-4"]
+    ]
+  }
+}

@@ -108,7 +108,7 @@ function healthSummary(){
  const {risk,ledger:l,decisions:o}=d
  const text=top?safe(top.title)+'占 '+healthPct(top.fraction):'方向证据不足'
  const claim=o.covered?'复核到 '+o.findings.length+' 条新结论':'结论待核验'
- return '<a class="rh-short" href="#research-health"><span><b>RSI 科研评测</b> '+safe(d.scope.dataset)+' · '+d.scope.anchors.length+' 窗 · '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
+ return '<a class="rh-short" href="#research-health"><span><b>RSI 科研评测</b> 历史范围 '+safe(d.scope.dataset)+' · '+d.scope.anchors.length+' 窗 · '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
    '</span><span>'+text+' · '+hoursText(l.cardHours)+' · '+claim+'</span><strong>'+riskText(risk)+' ↗</strong></a>'
 }
 function healthPanelTitle(index,title,aside=''){
@@ -121,7 +121,7 @@ function healthStatusList(d,series){
    return healthLink(r,'timeline',healthTitle(r))+' · 契约 '+r.scope.contract+' · '+state+' · '+
      r.billed.length+' / '+r.rows.length+' 项结算 · '+hoursText(r.cost)
  }).join('　')
- return msg?'<p class="rh-live">'+msg+'。未核验的成绩不进入趋势和预警。</p>':''
+ return msg?'<p class="rh-live">全部范围的未完成批次（历史记录，不是实时状态）：'+msg+'。未核验的成绩不进入趋势和预警。</p>':''
 }
 
 function healthControls(series,d,span){
@@ -481,13 +481,19 @@ function healthPage(key,range){
  healthTrail=trailIndex()
  const map=healthMap()
  const latest=series.at(-1)
+ // 默认范围之后还有较新的范围时说清为什么没默认展示，避免把旧告警读成当前状态。
+ const newer=series.slice(series.findIndex(s=>s[0].scope.id===d.scope.id)+1)
+ const short=newer.filter(s=>s.filter(r=>r.complete).length<healthCatalog.policy.window).length
  const other=latest[0].scope.id!==d.scope.id?
    '<p class="rh-alt">另有 '+a('research-health/'+healthIndex(latest)+'/5',healthScopeLabel(latest[0])+' · '+healthRange(latest))+
-     '，分开统计。默认展示最近达到风险样本量的范围。</p>':''
+     '，分开统计。默认展示最近达到风险样本量的范围'+(short?'；更新的 '+short+' 个范围完整轮次不足 '+healthCatalog.policy.window+'，不判风险':'')+'。</p>':''
  const sub='训练内留出 · '+healthScopeLabel(d)+' · '+healthRange(d.rounds)
  const nav='<div class="rh-nav" role="navigation" aria-label="评测分节">'+healthSections.map(([k,name])=>healthJump(k,name)).join('')+'</div>'
- const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / '+sub,title,'AI 的科研能力和效率怎么样。先看四项速览，再点指标追到算法节点和实验记录。',healthControls(series,d,span))+
-   other+nav+healthBrief(d,map)+
+ const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / 当前状态与历史评测',title,'AI 的科研能力和效率怎么样。先看现在的状态，再看历史范围里的四项速览。')+
+   statusNow()+
+   '<section class="rh-history" aria-label="历史科研健康度"><div class="linehead"><h2>历史科研健康度</h2><span>历史评测范围 · '+sub+'</span></div>'+
+   '<p class="note">下面的读数和预警只针对所选历史范围内已登记的研究轮次，不表示现在设备上出了故障。</p>'+
+   healthControls(series,d,span)+healthScope(d,series,span)+other+'</section>'+nav+healthBrief(d,map)+
    healthBand('health','一　科研健康度','方向是否过度集中，收益和证据是否停滞，有没有无效重复，需要负责人做什么。',
      healthWellness(d,series)+healthStatusList(d,series)+healthOverview(d)+healthSignals(d)+
      '<div class="rh-correction" id="rh-sec-correction">'+healthCorrection(d)+'</div>'+healthDirections(d)+
@@ -555,11 +561,11 @@ function healthBrief(d,map){
    '<span>'+title+'</span><small>'+question+'</small><strong>'+value+'</strong><em>'+info+'</em></button>'
  const tone=risk.insufficient||risk.unknowns?'na':{normal:'ok',review:'warn',pause:'hit'}[risk.level]
  return '<div class="rh-briefs" aria-label="导师速览">'+
-   card('health','科研健康度','有没有走偏、停滞或空转？',riskText(risk),'三项预警触发 '+risk.fired+' 项 · 未知 '+risk.unknowns+' 项',tone)+
+   card('health','科研健康度','本历史范围有没有走偏、停滞或空转？',riskText(risk),'本范围近 '+risk.window.length+' 轮 · 三项预警触发 '+risk.fired+' 项 · 未知 '+risk.unknowns+' 项',tone)+
    card('explore','科研探索能力','看过多大的地方，还漏了什么？',healthPct(map.totals.explored/map.totals.total),
-     '算法地图已探索 '+map.totals.explored+' / '+map.totals.total+' · 高价值空白 '+map.gaps.length+' 个')+
+     '全部历史：算法地图已探索 '+map.totals.explored+' / '+map.totals.total+' · 高价值空白 '+map.gaps.length+' 个')+
    card('discover','算法发现能力','找到了多少站得住的东西？',map.independent+' 个机制',
-     '独立有效（稳定 '+map.stable+'）· 百卡时产出 '+(Number.isFinite(o.yieldRate)?num(o.yieldRate,2)+' 条':'证据不足'))+
+     '全部历史独立有效（稳定 '+map.stable+'）· 本范围百卡时产出 '+(Number.isFinite(o.yieldRate)?num(o.yieldRate,2)+' 条':'证据不足'))+
    card('improve','科研自我改进','研究方法本身在变好吗？','待评测','本阶段保留演进空间，暂不建设评测体系','na')+
    '</div>'
 }
@@ -586,7 +592,7 @@ function healthWellness(d,series){
    healthTile('无效重复',healthPct(o.suspectRate),Number.isFinite(o.suspectRate)?o.suspected?'需核对':'未发现':'证据不足',
      '疑似 '+o.suspected+' / 可判断 '+o.measurable+' 次。同配置复训 '+(l.repeated??0)+' 次（含必要对照），占卡时 '+healthPct(l.repeatShare)+'。',
      healthJump('costs','查看复训用途 ↓'),Number.isFinite(o.suspectRate)?o.suspected?'warn':'ok':'na')+
-   healthTile('人工介入建议',riskText(risk),todo.length?todo.length+' 类待办':'',healthAdvice(risk)+(todo.length?'另外：'+todo.join('；')+'。':''),
+   healthTile('人工介入建议',riskText(risk),todo.length?todo.length+' 类待办':'','本范围：'+healthAdvice(risk)+(todo.length?'全部范围待办：'+todo.join('；')+'。':''),
      healthRounds(stopped)+healthJump('correction','整理纠偏意见 ↓'),risk.level==='pause'?'hit':risk.level==='review'||stopped.length?'warn':'ok')+
    '</div>'
 }
