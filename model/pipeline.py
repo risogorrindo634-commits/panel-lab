@@ -18,7 +18,7 @@ class Layout:
 
 
 def rate(schedule, epoch):
-    if schedule.scheduler == "constant" or schedule.epochs == 1:
+    if schedule.scheduler in ("constant", "layerwise", "progressive") or schedule.epochs == 1:
         return schedule.lr
     phase = math.pi * (epoch - 1) / (schedule.epochs - 1)
     return schedule.lr * (.55 + .45 * math.cos(phase))

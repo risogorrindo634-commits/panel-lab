@@ -324,3 +324,20 @@ def test_duplicate_or_misnamed_recipe_is_rejected(tmp_path):
     short.rename(folder/"research_next_backbone_lr3e-4.json")
     with pytest.raises(schema.Blocked, match="名称"):
         research.installed_recipes(tmp_path)
+
+
+def test_transfer_priority_requires_two_prior_conditions():
+    from rsi.strategies import transfer_priority
+    old = {"factor": "finetune.lr"}
+    hints = [dict(factor="model.backbone", value="factored"),
+             dict(factor="pretrain.objective", value="change")]
+    row = dict(changes=[p["factor"] for p in hints],
+               recipe=dict(algorithm=dict(name="next"), model=dict(backbone="factored"),
+                           pretrain=dict(objective="change"), finetune=dict(scheduler="layerwise")))
+    assert transfer_priority(old, row, hints, "pivot")
+    assert not transfer_priority(old, row, hints[:1], "pivot")
+    assert not transfer_priority(old, row, hints, "advance")
+    row["changes"] = ["finetune.scheduler"]
+    assert transfer_priority({"factor": "model.backbone"}, row, hints, "pivot")
+    row["recipe"]["pretrain"]["objective"] = "distribution"
+    assert not transfer_priority({"factor": "model.backbone"}, row, hints, "pivot")

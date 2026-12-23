@@ -175,6 +175,19 @@ def restore_controls(base, axes, precedents, matching):
                           control=hint["control"], voting=False))
 
 
+def transfer_priority(parent, row, precedents, action):
+    """04 §4。两种单因素都有历史对照后才提组合。其后只在变化目标上做匹配调度消融。"""
+    recipe = row["recipe"]
+    if recipe["algorithm"]["name"] != "next" or recipe["pretrain"]["objective"] != "change":
+        return False
+    if parent["factor"] == "finetune.lr" and action == "pivot":
+        pair = {"model.backbone": "factored", "pretrain.objective": "change"}
+        return (set(row["changes"]) == set(pair) and recipe["model"]["backbone"] == "factored"
+                and all(any(p["factor"] == k and p["value"] == v for p in precedents) for k, v in pair.items()))
+    return (row["changes"] == ["finetune.scheduler"]
+            and recipe["finetune"]["scheduler"] in ("layerwise", "progressive"))
+
+
 def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, policies=None, reference=None,
             rejected=None, priorities=(), parent=None, inherited=None, precedents=(), diagnosis=None, eligible=None):
     """同范围内的差异用于排序，跨范围只作检索。候选无论如何产生都由目标版本重解码。"""
@@ -343,7 +356,9 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                           not in parent["search"].get("pretrain.objective", ()))
             preferred = (diagnostic and diagnosis.get("preferred_objective")
                          == r["recipe"]["pretrain"]["objective"])
-            return (not preferred, not new_target, not diagnostic if diagnosis else False, len(r["conflicts"]),
+            # 单因素历史可提出新的交互检验，不将不同配方的观测当作组合效应。
+            return (not preferred, not transfer_priority(parent, r, scoped, action),
+                    not new_target, not diagnostic if diagnosis else False, len(r["conflicts"]),
                     bool(r["related"]), len(r["changes"]), r["routine"])
         ranked.sort(key=order)
     if action == "pivot":
