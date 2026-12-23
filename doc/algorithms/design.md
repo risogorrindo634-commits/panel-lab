@@ -4,7 +4,7 @@
 
 ## 调用链与迁移风险
 
-* train 先向 UsageLedger 登记显式面板，通过 _supervised 切分并按训练用户开 norm_stats。树模型由独立后端处理。单网直接构造 PanelNet，按配方属性检查域特征、调历史学习、读出路由和成本。predict 重复结构检查，直接创建 PanelNet。两端无法一起替换构建器。
+* train 先向 UsageLedger 登记显式面板，通过 _supervised 切分并按训练用户开 norm_stats。树模型由独立后端处理。神经网络模型直接构造 PanelNet，按配方属性检查域特征、调历史学习、读出路由和成本。predict 重复结构检查，直接创建 PanelNet。两端无法一起替换构建器。
 * config 中 ModelConfig 同时容纳列卷积、投影、会话、日活、首周、复听、专家、顺序阈值、PWM 和 NEXT。TrainConfig 同时承载多锚点、EMA、历史辅助和冻结规则。新增行为通常涉及配置、net、loop、两个入口和计划白名单。旧配方的默认值与拒绝组合是历史实验的一部分。
 * net 中按字段选择静态、动态、历史、线性捷径、分组列令牌和多任务头。encoder 按列沿时间编码。norm 使用训练位置统计及分段点。PWM 有全交互、分轴、局部、跨周、投影和群组查询等变体。域字段的时延、上下文和标签资格保留在适配层。loop 直接访问窗口、首周、序数、NEXT 模块，承担多套损失及冻结。TensorBatch 含用户标识，不能原样交给插件。
 * NEXT 监督支持联合窗口，next_full 与 next_sft_random 仅单窗。next_supervised 按在场和补位标记抽至多 65536 行拟合匿名列分位数。next_history 计算一、二期分布与遮蔽重建。next_steps 控制无衰减组、冻结和历史辅助。两阶段同一对象传参，读出先于历史头初始化，微调前重置 seed+1。禁止任意跨窗复用。next_fields、next_attention、next_history 可直接复用，其余需拆开布局、统计、批次和优化。

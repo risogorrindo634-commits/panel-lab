@@ -15,7 +15,7 @@
 | NX − NI | 解冻后加入历史预测辅助项 | +0.001352 | +0.002588 |
 | NX − NJ | 整体变化 | −0.030584 | −0.037894 |
 
-第一行是新增的探索性比较。三次 AUC 差依次为 −0.028790、−0.025789、−0.022638。NR 和 NJ 都是随机初始化的六层块因果单网，但[训练循环](https://github.com/risogorrindo634-commits/panel-lab/blob/7d31c3bd2cd99b773a4dc1fb751a6f0891d2eac7/model/loop.py#L552-L568)和[微调前的随机种子处理](https://github.com/risogorrindo634-commits/panel-lab/blob/7d31c3bd2cd99b773a4dc1fb751a6f0891d2eac7/train.py#L392-L395)都要核对。NR 把初始学习率从 0.002 改成 0.0001，首轮冻结核心，偏置和归一化参数不衰减，微调前重设随机数状态。相加关系不能证明因素相互独立，也不能将首行差距归给学习率。
+第一行是新增的探索性比较。三次 AUC 差依次为 −0.028790、−0.025789、−0.022638。NR 和 NJ 都是随机初始化的六层块因果神经网络，但[训练循环](https://github.com/risogorrindo634-commits/panel-lab/blob/7d31c3bd2cd99b773a4dc1fb751a6f0891d2eac7/model/loop.py#L552-L568)和[微调前的随机种子处理](https://github.com/risogorrindo634-commits/panel-lab/blob/7d31c3bd2cd99b773a4dc1fb751a6f0891d2eac7/train.py#L392-L395)都要核对。NR 把初始学习率从 0.002 改成 0.0001，首轮冻结核心，偏置和归一化参数不衰减，微调前重设随机数状态。相加关系不能证明因素相互独立，也不能将首行差距归给学习率。
 
 ## W11 首窗的反例
 
