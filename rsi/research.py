@@ -172,7 +172,7 @@ def register(doc, variants=(), *, cards=None):
     return draft
 
 
-def respects_pivot(parent, study):
+def respects_pivot(parent, study, *, recovery=()):
     """04 §4。转向时逐任务核对实际取值。搜索空间中可选但未训练的值不是既有对照。"""
     axis = parent["factor"]
     if study["factor"] == axis:
@@ -180,6 +180,15 @@ def respects_pivot(parent, study):
     group, field = axis.split(".")
     # 两侧的随机初始化和快照臂继承各自配方。额外接收臂只可覆盖微调字段。
     allowed = {digest(parent["recipe"][group][field]), digest(parent["ablation"][group][field])}
+    # 原消融也可能是上一场的败方。只沿宿主从实测配对恢复的连续链回到既有对照。
+    # 自由提案不能自报回退路径，原轴的附加组也不能借回退引入新的取值。
+    control = parent["ablation"][group][field]
+    for step in recovery:
+        if step["factor"] == axis:
+            if digest(step["before"]) != digest(control):
+                return False
+            control = step["control"]
+    allowed.add(digest(control))
     if field in study["recipe"][group] and digest(study["recipe"][group][field]) not in allowed:
         return False
     if group == "finetune":

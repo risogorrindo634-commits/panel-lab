@@ -41,16 +41,18 @@ def issue(out, result, events):
                 issues=result["journal"]["cases"], rejected=result["rejected"], execution_authorized=False)
     if hand.get("selection",{}).get("alternative"):
         body["alternative"] = hand["selection"]["alternative"]
+    if hand.get("selection",{}).get("recovery"):
+        body["recovery"] = hand["selection"]["recovery"]
     hand["ticket"] = digest(body)
     save(out/"development.json", dict(body=body, sha256=hand["ticket"]))
 
 
-def compatible(old, new, action, program=None):
+def compatible(old, new, action, program=None, *, recovery=()):
     """交接不提供改变范围、种子以外的控制变量或预登记推进条件的捷径。"""
     require(new["schema"] == research.V2 and old["data"] == new["data"] and (program or new["level"] == old["level"])
             and action in ("advance","explore","pivot"), "04 §4：开发交接范围、级别或处置错误")
     if action == "pivot":
-        require(research.respects_pivot(old, new), "04 §4：否定后不得沿原轴推进或借接收臂绕过转向")
+        require(research.respects_pivot(old, new, recovery=recovery), "04 §4：否定后不得沿原轴推进或借接收臂绕过转向")
     if action == "advance":
         section, key = old["factor"].split(".")
         require(new["factor"] == old["factor"] and new["recipe"][section][key] == decisions.rule(old)["target"]
@@ -66,7 +68,7 @@ def build(code, ticket, study, out):
             and body["execution_authorized"] is False and digest(body["study"]) == body["link"]["parent"]
             and (body["proposal"] is None or body["proposal"] == study)
             and body["recipient"] in (None,digest(study)), "04 §4：任务或指定配方漂移")
-    compatible(body["study"], study, body["action"],body["program"])
+    compatible(body["study"], study, body["action"],body["program"], recovery=body.get("recovery", ()))
     frozen = research.compile_plan(code,study)["frozen"]
     link = body["link"]
     result = dict(schema="research-return-v2", link=link, ticket=ticket["sha256"],
@@ -101,14 +103,16 @@ def recover(code, chain, events, knowledge, record, issued, *, superseded=()):
     study = frozen["study"]
     action = record["primary"]["action"]
     require(original["recipient"] in (None,recipient), "04 §4：开发返回替换指定研究")
-    compatible(record["study"],study,action,result["program"])
+    # 采纳时从原始选择页取回回退链，不采信返回方给出的解释。
+    recovery = original.get("selection", {}).get("recovery", [])
+    compatible(record["study"],study,action,result["program"], recovery=recovery)
     require(frozen == research.compile_plan(code,study)["frozen"] and result["source"] == frozen["source"]
             and digest(study) == recipient, "00 §5.3：已采纳实现或接收配方漂移")
     return dict(factor=study["factor"], recipe=study["recipe"], changes=["development"], proposal=study,
                 study_sha256=recipient, parent_study=result["link"]["parent"], action=action,
                 evidence=[key], base_evidence=key, basis="adopted", review=True, retained=[],
                 diagnostic_retests=[], ticket=result["ticket"], origin=result["origin"],
-                program=result["program"], score=0, gain=None, instability=None, attempts=1,
+                program=result["program"], recovery=recovery, score=0, gain=None, instability=None, attempts=1,
                 routine=False, execution_authorized=False)
 
 

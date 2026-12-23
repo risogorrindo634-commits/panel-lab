@@ -413,7 +413,7 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
             kept, absorbed = recipients(doc, effective, ablation)
             study = research.register(draft, kept)
             if action == "pivot":
-                require(research.respects_pivot(parent, study), "04 §4：转向后不可在其他臂继续探索原轴")
+                require(research.respects_pivot(parent, study, recovery=recovery), "04 §4：转向后不可在其他臂继续探索原轴")
             plan = research.compile_plan(code, study)
         except Blocked as exc:
             if exc.code != "SCHEMA_INVALID":

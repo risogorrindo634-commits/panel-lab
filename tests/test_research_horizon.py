@@ -378,3 +378,40 @@ def test_late_return_cannot_restore_superseded_choice(tmp_path):
     next_choice = propose("after")
     assert next_choice["chosen"] == auto["chosen"] != proposal["chosen"]
     assert next_choice["ticket"] is None
+
+
+def test_pivot_recovery_must_follow_original_control(tmp_path):
+    """恢复到上一份已观测消融时，开发回接也必须保留同一来源。"""
+    from rsi import development
+    from test_research_evidence import _failed
+    from test_research_station import install
+
+    history = [_failed("tokenizer_lr3e-4"),_failed("objective_lr3e-4")]
+    for record in history:
+        record["provenance"]["source"] = "b"*64
+    history.append(_failed("tokenizer_lr3e-4_3b06008d4c"))
+    args = args_at(tmp_path)
+    args.limit = 1
+    code = install(tmp_path)
+    result,key = replay(args,history,code)
+    pick, = result["candidates"]
+    proposal = pick["proposal"]
+    parent = history[-1]["study"]
+    path = result["selection"]["recovery"]
+    assert not research.respects_pivot(parent,proposal)
+    assert research.respects_pivot(parent,proposal,recovery=path)
+    assert not research.respects_pivot(parent,proposal,recovery=[dict(path[0],before="unknown")])
+    # 隔离副本缺少该图，走完整开发交接。原安装和其他配方均不修改。
+    frozen = research.installed_recipes(code)[key]
+    for file in (code/"recipes").glob("research_*.json"):
+        if schema.read(file) == frozen:
+            file.unlink()
+            break
+    result,key = replay(args,history,code)
+    state,_ = cycle.restore(None,None,[],None)
+    cycle.finish(result,state,args.memory,tmp_path/"offer",key,code=code)
+    ticket = schema.read(tmp_path/"offer"/"development.json")
+    assert ticket["body"]["recovery"] == path
+    development.build(code,ticket,proposal,code/"recipes")
+    after,chosen = replay(args,history,code)
+    assert chosen == key and after["selection"]["recovery"] == path
