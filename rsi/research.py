@@ -172,6 +172,24 @@ def register(doc, variants=(), *, cards=None):
     return draft
 
 
+def respects_pivot(parent, study):
+    """04 §4。转向时逐任务核对实际取值。搜索空间中可选但未训练的值不是既有对照。"""
+    axis = parent["factor"]
+    if study["factor"] == axis:
+        return False
+    group, field = axis.split(".")
+    # 两侧的随机初始化和快照臂继承各自配方。额外接收臂只可覆盖微调字段。
+    allowed = {digest(parent["recipe"][group][field]), digest(parent["ablation"][group][field])}
+    if field in study["recipe"][group] and digest(study["recipe"][group][field]) not in allowed:
+        return False
+    if group == "finetune":
+        previous = {(v["task"], digest(v[group][field])) for v in parent.get("variants", []) if field in v[group]}
+        for arm in study.get("variants", []):
+            if field in arm[group] and (arm["task"], digest(arm[group][field])) not in previous:
+                return False
+    return True
+
+
 def check_budget_axis(doc):
     """04 §4。固定人群和批量时，不以无效批次碰巧抵消轮次差异来设计等步数实验。"""
     match = doc.get("matching")

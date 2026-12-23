@@ -222,6 +222,9 @@ def select(result, code, chain, settings, events, choice):
     ranked = [{k:c[k] for k in ("study_sha256", "workload", "installed", "basis", "base_evidence",
               "factor", "score", "attempts", "review", "gain", "instability", "retained", "diagnostic_retests")}
               for c in options]
+    for row, candidate in zip(ranked, options, strict=True):
+        if candidate.get("axis_history"):
+            row["axis_history"] = candidate["axis_history"]
     result["selection"] = dict(schema="research-selection-v1", policy=settings, ranked=ranked,
         parent=chain["closed"][-1]["evidence"], used=sorted(result["usable"]), journal=digest(events),
         knowledge=result["knowledge_sha256"], source=result["plan"]["frozen"]["source"],
@@ -270,7 +273,7 @@ def audit_decisions(args, code, chain, knowledge, state, history):
                 reason = "须用当时安装及知识库复算"
             else:
                 prefix = dict(chain, closed=closed[:i], continuations=i-1)
-                opts = argparse.Namespace(**policy, memory=args.memory, drive=True, choose=None, discover=True, reference=None,
+                opts = argparse.Namespace(**policy, auditing=True, memory=args.memory, drive=True, choose=None, discover=True, reference=None,
                                           knowledge_sha256=args.knowledge_sha256)
                 result, chosen = recommend(opts,code,history[i-1]["study"],history[:i],events,knowledge,prefix)
                 if (result.get("blocked") or digest(result.get("selection")) != key or chosen != child["study"]
@@ -410,15 +413,26 @@ def recommend(args, code, doc, history, events, knowledge, chain):
         if scheduled and not result.get("blocked") and not result["candidates"]:
             result["blocked"] = "hold"
         if not result.get("blocked") and not getattr(args, "replay", False) and not getattr(args,"alternative",None):
-            pages = (read(p)["body"]["decision"] for p in sorted(args.memory.glob("*.json")))
-            issued = {h["ticket"]:h for h in pages if h.get("ticket") and h["evidence"] == last["evidence"]}
+            # 同一父回传的待办按追加顺序恢复。普通预览和无关交接不能隐式撤销票据。
+            issued, pending_ticket = {}, None
+            for path in sorted(args.memory.glob("*.json")):
+                hand = read(path)["body"]["decision"]
+                if hand.get("evidence") != last["evidence"]:
+                    continue
+                trace = hand.get("selection", {})
+                if hand.get("ticket"):
+                    issued[hand["ticket"]] = hand
+                    if trace.get("alternative"):
+                        pending_ticket = hand["ticket"]
+                if trace.get("supersedes") == pending_ticket:
+                    pending_ticket = None
             adopted = development.recover(code,chain,events,args.knowledge_sha256,history[-1],issued)
-            latest = getattr(args, "previous_decision", None)
-            # 自动唤醒不能把尚未采纳的竞争假设悄悄改回原题。显式另选仍走原检查。
-            if (args.drive and not args.choose and latest and latest.get("ticket") in issued
-                    and latest.get("selection",{}).get("alternative")):
-                require(adopted and adopted["ticket"] == latest["ticket"],
-                        "04 §4：竞争假设仍待原开发票据采纳，本次不派发")
+            if pending_ticket and not getattr(args, "auditing", False):
+                if args.choose and not adopted and result.get("selection"):
+                    result["selection"]["supersedes"] = pending_ticket
+                else:
+                    require(adopted and adopted["ticket"] == pending_ticket,
+                            "04 §4：竞争假设仍待原开发票据采纳，预览或唤醒不能改写交接")
             if adopted:
                 require(adopted["program"] == result.get("program_design")
                         and (not scheduled or adopted["study_sha256"] == choice),
@@ -581,7 +595,6 @@ def main(argv=None):
     if args.audit:
         audit_decisions(args, code, chain, knowledge, state, history)
         return
-    args.previous_decision = state.get("decision")
     result, choice = recommend(args, code, doc, history, state["events"], knowledge, chain)
     if scheduled:
         program.write_pending(code, args.out, *args.scheduled, station=True, choice=choice)

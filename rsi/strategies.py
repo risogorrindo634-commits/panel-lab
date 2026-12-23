@@ -143,11 +143,13 @@ def origin(parent, history):
     return None
 
 
-def conflicts(recipe, precedents):
-    """04 §4。反例只作用于实测一侧的完整配方。未试的第三个值也不等于败方。"""
+def conflicts(recipe, precedents, *, control=None):
+    """04 §4。回退基点时找实测败方。候选排序还须核对胜方与本次实际消融一致。"""
     key = digest(recipe)
+    other = digest(control) if control is not None else None
     return [h["evidence"] for h in precedents if h["keep"] is not None
-            and key == (h["control_recipe"] if h["keep"] else h["recipe"])]
+            and key == (h["control_recipe"] if h["keep"] else h["recipe"])
+            and (other is None or other == (h["recipe"] if h["keep"] else h["control_recipe"]))]
 
 
 def restore_controls(base, axes, precedents, matching):
@@ -303,7 +305,10 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                     continue
                 # 多因素候选只将新增的一个机制归因，其他变化保留在匹配消融中。
                 factor = next((k for k in keys if not k.startswith("finetune.")), keys[0])
-                n = len(observed[factor, inquiry.conditions(doc, factor, raw)])
+                section, field = factor.split(".")
+                control = overlay.merge(raw, {section: {field: base[section][field]}})
+                history_rows = observed[factor, inquiry.conditions(doc, factor, raw)]
+                n = len(history_rows)
                 samples = []
                 for axis in keys:
                     section, field = axis.split(".")
@@ -320,9 +325,17 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                          and d["before"] == base["finetune"][factor.split(".")[1]] and d["value"] == values[0]]
                 review = bool(leads) or any(k in priorities and observed.get(
                     (k, inquiry.conditions(doc,k,raw))) for k in keys)
-                # 组合沿用历史边际量供解释，不能假定跨条件的主效应、波动和成本可叠加。
-                direct = len(keys) == 1
-                score = (gain-risk if direct else 0)+bonus*(1.5 if review else 1)/sqrt(1+(hours if direct else 0))
+                # 同配方已经排重。改用同版、同背景下该因素的历史分配探索机会，
+                # 不能把它填进新取值的实测收益。组合的历史边际量只供解释。
+                axis_history = None
+                score = bonus * (1.5 if review else 1)
+                if n and len(keys) == 1:
+                    axis_history = dict(gain=fmean(x[0] for x in history_rows),
+                                        instability=fmean(x[1] for x in history_rows),
+                                        hours=fmean(x[2] for x in history_rows),
+                                        evidence=sorted(x[3] for x in history_rows))
+                    score = (axis_history["gain"] - axis_history["instability"]
+                             + score / sqrt(1 + axis_history["hours"]))
                 # 只列出实际带入匹配消融两侧的有效组件，旧组件不能冒充新因素的收益。
                 retained = []
                 for component in components:
@@ -336,7 +349,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                            and inquiry.conditions(doc,p["factor"],raw) == p["conditions"]
                            and not (p["keep"] and p["recipe"] == digest(raw))]
                 rows.append(dict(retained=retained, diagnostic_retests=leads, precedents=list(precedents),
-                                 conflicts=conflicts(raw, scoped), marginal_only=not direct, related=related,
+                                 conflicts=conflicts(raw, scoped, control=control), axis_history=axis_history,
+                                 marginal_only=len(keys) > 1, related=related,
                                  diagnosis=diagnosis, recovery=recovery,
                                  base_evidence=anchor and anchor["source"], basis=anchor["basis"] if anchor else "parent", recipe=raw, changes=list(keys), factor=factor, attempts=n,
                                  routine=prior["priority"] == "lower" or factor in (
@@ -396,6 +410,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                          question=question, feedback=decisions.successor(parent))
             kept, absorbed = recipients(doc, effective, ablation)
             study = research.register(draft, kept)
+            if action == "pivot":
+                require(research.respects_pivot(parent, study), "04 §4：转向后不可在其他臂继续探索原轴")
             plan = research.compile_plan(code, study)
         except Blocked as exc:
             if exc.code != "SCHEMA_INVALID":
@@ -510,7 +526,7 @@ def follow_up(code, current, history, journal, *, eligible=None):
         elif peers := list(inquiry.independent_repeats(r,clean)):
             # 只指向复验原件，不替研究者作 reviewed 处置。升级不能重启换种子循环。
             row.update(status="observed", peers=sorted(p["evidence"] for p in peers))
-        elif action not in ("pivot","explore") or (action == "pivot" and parent["factor"] == doc["factor"]):
+        elif action not in ("pivot","explore") or (action == "pivot" and not research.respects_pivot(parent, doc)):
             row["status"] = "decision"
         elif key != current["evidence"]:
             pending.append((row,r,leads))

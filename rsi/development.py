@@ -50,7 +50,7 @@ def compatible(old, new, action, program=None):
     require(new["schema"] == research.V2 and old["data"] == new["data"] and (program or new["level"] == old["level"])
             and action in ("advance","explore","pivot"), "04 §4：开发交接范围、级别或处置错误")
     if action == "pivot":
-        require(new["factor"] != old["factor"], "04 §4：否定后不得沿原轴推进")
+        require(research.respects_pivot(old, new), "04 §4：否定后不得沿原轴推进或借接收臂绕过转向")
     if action == "advance":
         section, key = old["factor"].split(".")
         require(new["factor"] == old["factor"] and new["recipe"][section][key] == decisions.rule(old)["target"]
