@@ -1,20 +1,28 @@
-"""07§5。校验算法地图目录（doc/research/algorithm-map.json），供静态页构建时嵌入。
+"""07§5。校验算法地图目录（algorithm-map.json），并同步进研究页的 viewer.js。
 
 目录只登记结构、机制说明和“哪些对照算作证据”，不保存指标。节点颜色由页面在浏览器里
-读已核验快照推导（doc/research/algorithm-map-core.js）。本模块不算 AUC/AP，不作判定。
+读已核验快照推导（viewer.js 里的 algorithm-core 段）。本脚本不算 AUC/AP，不作判定。
 
-维护方法见 doc/research/algorithm-map.md。单独检查目录：
+放在 doc/research/ 而不是 tools/：tools/ 随包交付，新增或改动其中任何 .py 都会改变代码
+摘要，已冻结的研究配方随之失配（tests/test_research_frontier.py）。页面功能不该有这个副作用。
 
-    python3 -m tools.algorithm_map
+    python3 doc/research/algorithm_map.py            # 校验并同步
+    python3 doc/research/algorithm_map.py --check    # 只校验并核对是否已同步
+
+维护方法见 doc/research/algorithm-map.md。
 """
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
 from pathlib import Path
 
-SOURCE = Path(__file__).resolve().parents[1] / "doc" / "research"
+SOURCE = Path(__file__).resolve().parent
+if str(SOURCE.parents[1]) not in sys.path:
+    sys.path.append(str(SOURCE.parents[1]))
+BEGIN, END = "// <algorithm-catalog>\n", "// </algorithm-catalog>\n"
 PRIORITIES = ("P0", "P1", "P2", "P3")
 # 指标精度的小数。目录里只有引用历史文档的条目可以带，且必须能在原文逐字找到。
 METRIC = re.compile(r"\d\.\d{4,}")
@@ -238,22 +246,42 @@ def validate(catalog, source=SOURCE, *, study=None, read=Path.read_bytes):
     return catalog
 
 
-def embed(source, *, study=None, read=Path.read_bytes) -> bytes:
-    """校验后返回可以直接写进脚本的 JSON。尖括号与 & 一律转义，避免夹带标签。"""
-    from tools.research_pages import _unique
-    catalog = json.loads(read(Path(source) / "algorithm-map.json"), object_pairs_hook=_unique)
-    validate(catalog, source, study=study, read=read)
+def embed(catalog) -> str:
+    """可以直接写进脚本的单行 JSON。尖括号与 & 一律转义，避免夹带标签。"""
     text = json.dumps(catalog, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":"))
     for raw, safe in (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"), ("\u2028", "\\u2028"), ("\u2029", "\\u2029")):
         text = text.replace(raw, safe)
-    return text.encode()
+    return text
+
+
+def render(viewer: str, catalog) -> str:
+    """把目录放进 viewer.js 的标记段，其余内容原样保留。"""
+    require(viewer.count(BEGIN) == 1 and viewer.count(END) == 1, "viewer.js 里的目录标记必须各有一处")
+    head, rest = viewer.split(BEGIN)
+    _, tail = rest.split(END)
+    return head + BEGIN + "const algorithmCatalog=" + embed(catalog) + "\n" + END + tail
+
+
+def load(source=SOURCE, *, study=None):
+    from tools.research_pages import _unique
+    catalog = json.loads((Path(source) / "algorithm-map.json").read_bytes(), object_pairs_hook=_unique)
+    return validate(catalog, source, study=study)
 
 
 def main(argv=None):
-    source = Path(argv[0]) if argv else SOURCE
+    parser = argparse.ArgumentParser(description="校验算法地图目录并同步进 viewer.js")
+    parser.add_argument("--check", action="store_true", help="只校验并核对是否已同步，不写文件")
+    parser.add_argument("--study", type=Path, help="公开研究摘录 study-*.json，给了就核对早期对照边编号")
+    args = parser.parse_args(argv)
     try:
-        catalog = json.loads((source / "algorithm-map.json").read_bytes())
-        validate(catalog, source)
+        catalog = load(study=json.loads(args.study.read_bytes()) if args.study else None)
+        page = SOURCE / "viewer.js"
+        old = page.read_bytes().decode()
+        new = render(old, catalog)
+        if args.check:
+            require(new == old, "viewer.js 里的目录副本已过期，请运行 python3 doc/research/algorithm_map.py")
+        elif new != old:
+            page.write_bytes(new.encode())
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1

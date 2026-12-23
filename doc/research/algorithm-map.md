@@ -7,9 +7,11 @@
 | 文件 | 内容 |
 | --- | --- |
 | [algorithm-map.json](algorithm-map.json) | 节点目录。维度、技术路线、具体算法、原创假设、文献，以及每个节点“哪些对照算作证据”。**不存指标** |
-| [algorithm-map-core.js](algorithm-map-core.js) | 状态推导。只看已核验快照里逐种子读数的配对方向 |
-| [algorithm-map.js](algorithm-map.js)、[algorithm-map.css](algorithm-map.css) | 页面呈现 |
-| [algorithm_map.py](../../tools/algorithm_map.py) | 构建前校验目录。不合规就拒绝构建 |
+| [viewer.js](viewer.js) 的算法地图段 | 状态推导（`algorithm-core` 标记内，只看已核验快照里逐种子读数的配对方向）、页面呈现和目录副本 |
+| [study.css](study.css) 末尾 | 页面样式 |
+| [algorithm_map.py](algorithm_map.py) | 校验目录，并把它同步进 `viewer.js` |
+
+代码放在 `viewer.js` 和 `study.css` 里，脚本放在 `doc/research/`，是因为 `tools/` 随包交付：改动其中任何 `.py`（包括页面构建器）都会改变代码摘要，已冻结的研究配方随之失配。
 
 颜色在浏览器里按页面当前载入的快照推导。同一批对照的新结果回传后，发布端照常更新公开数据，地图随之变化，不用改目录。停发、未核验和排除计分的批次不进证据。读数完全相同的复用训练只计一次。
 
@@ -30,6 +32,14 @@
 “已探索”指前五种。假设（`H-*`）只按自己的 `evidence` 定色，部件的阳性不会点亮整条假设。
 
 ## 目录字段
+
+改完目录后运行下面这条命令。它先校验，再更新 `viewer.js` 里的副本。测试会拒绝两边不一致的提交。
+
+```bash
+python3 doc/research/algorithm_map.py
+```
+
+手上有公开研究摘录时加 `--study <study-*.json 的路径>`，一并核对 `edges` 证据引用的对照编号。
 
 编号一经发布不改、不复用，外部链接和交接记录会引用它。格式是维度 `d6`、路线 `d6.dist`、节点 `d6.dist.next`、假设 `H-A1`。节点改名只改 `name`。
 
@@ -64,7 +74,7 @@
 ## 检查
 
 ```bash
-python3 -m tools.algorithm_map
+python3 doc/research/algorithm_map.py --check
 ```
 
 ```bash

@@ -4,7 +4,10 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const fs=require('node:fs'),path=require('node:path')
-const core=require('../doc/research/algorithm-map-core.js')
+// 规则和页面是同一段代码：按标记从 viewer.js 里取出来执行。
+const viewer=fs.readFileSync(path.join(__dirname,'../doc/research/viewer.js'),'utf8')
+const block=viewer.split('// <algorithm-core>\n')[1].split('// </algorithm-core>\n')[0]
+const core=new Function(block+'return algorithmCore')()
 
 const up=[[.71,.31],[.72,.32],[.73,.33]],base=[[.70,.30],[.71,.31],[.72,.32]],higher=[[.74,.34],[.75,.35],[.76,.36]]
 const split=[[.71,.29],[.72,.30],[.73,.31]]

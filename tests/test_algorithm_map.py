@@ -1,16 +1,18 @@
 """07§5。算法地图目录的构建前校验，每条规则配一个故意违规的反例。"""
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 from pathlib import Path
 
 import pytest
 
-from tools import algorithm_map as amap
-
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "doc" / "research"
+_spec = importlib.util.spec_from_file_location("algorithm_map", SOURCE / "algorithm_map.py")
+amap = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(amap)
 SUMMARY = "doc/2026-12-17阶段总结.md"
 
 
@@ -60,9 +62,19 @@ def test_early_evidence_must_exist_in_reviewed_study(catalog):
 
 
 def test_embedded_catalog_cannot_close_the_script(catalog):
-    raw = amap.embed(SOURCE)
-    assert not any(mark in raw for mark in (b"<", b">", b"&"))
+    raw = amap.embed(catalog)
+    assert not any(mark in raw for mark in ("<", ">", "&", "\u2028", "\u2029"))
     assert json.loads(raw) == catalog
+
+
+def test_viewer_copy_is_in_sync(catalog):
+    viewer = (SOURCE / "viewer.js").read_bytes().decode()
+    assert amap.render(viewer, catalog) == viewer, "运行 python3 doc/research/algorithm_map.py"
+    # 反例：目录改了而副本没跟上，必须能查出来。
+    catalog["nodes"][0]["name"] += "（改）"
+    assert amap.render(viewer, catalog) != viewer
+    with pytest.raises(ValueError, match="目录标记"):
+        amap.render(viewer.replace(amap.END, ""), catalog)
 
 
 def test_report_papers_are_all_registered(catalog):
