@@ -318,10 +318,12 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
                     if axis != factor and raw[section][field] == component["value"]:
                         retained.append(component)
                 # 相同条件下保留有效设定，避免重引反例。旧版实验不能增加本版试验次数。
+                # 完全复现有局部支持的设置时不施加重复探索降权。异版仍不计入本版得分。
+                related = [p["evidence"] for p in scoped if p["factor"] in keys
+                           and inquiry.conditions(doc,p["factor"],raw) == p["conditions"]
+                           and not (p["keep"] and p["recipe"] == digest(raw))]
                 rows.append(dict(retained=retained, diagnostic_retests=leads, precedents=list(precedents),
-                                 conflicts=conflicts(raw, scoped), marginal_only=not direct,
-                                 related=[p["evidence"] for p in scoped if p["factor"] in keys
-                                          and inquiry.conditions(doc,p["factor"],raw) == p["conditions"]],
+                                 conflicts=conflicts(raw, scoped), marginal_only=not direct, related=related,
                                  diagnosis=diagnosis, recovery=recovery,
                                  base_evidence=anchor and anchor["source"], basis=anchor["basis"] if anchor else "parent", recipe=raw, changes=list(keys), factor=factor, attempts=n,
                                  routine=prior["priority"] == "lower" or factor in (
