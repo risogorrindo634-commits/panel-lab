@@ -43,7 +43,7 @@ def _fixture(base, profile="five"):
             rows.append(dict(anchor=anchor, role=role, feature_end=end, view_sha256=schema.digest(receipt),
                              tasks=names, eval_users_sha256=None if train else schema.digest(anchor)))
     catalog = dict(evidence_sha256=schema.digest(evidence), views=rows)
-    return dict(reference=schema.read(guard.SOURCE / "recipes/joint_VQ.json"), catalog=catalog, profile=profile,
+    return dict(reference=schema.read(guard.SOURCE / "recipes/supervised/joint/joint_VQ.json"), catalog=catalog, profile=profile,
                 views=root, evidence=evidence)
 
 
@@ -209,7 +209,7 @@ def test_anchor_consistency_across_all_projections(tmp_path):
 def test_cli_never_authorizes_or_overwrites_inputs(tmp_path):
     params = _fixture(tmp_path)
     base = tmp_path.resolve()
-    argv = ["--profile", "five", "--reference", str(guard.SOURCE / "recipes/joint_VQ.json"),
+    argv = ["--profile", "five", "--reference", str(guard.SOURCE / "recipes/supervised/joint/joint_VQ.json"),
             "--views", str(params["views"])]
     for k in ("catalog", "evidence"):
         schema.save(base / k, params[k])

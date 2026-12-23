@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tools.env_policy import recipe_relative
+
 torch = pytest.importorskip("torch")
 pytest.importorskip("safetensors")
 
@@ -39,7 +41,7 @@ ARMS = (
 
 def columns(tmp_path, arm, **changes):
     raw = json.loads(
-        (Path(__file__).parents[1] / "recipes" / f"{arm}.json").read_text()
+        (Path(__file__).parents[1] / "recipes" / recipe_relative(f"{arm}.json")).read_text()
     )
     raw["model"].update(
         input_layer="columns",

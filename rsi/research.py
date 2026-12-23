@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 
+from tools.env_policy import recipe_relative
 from rsi import decisions, guard, levels, native, overlay
 from rsi.schema import canonical, decode, digest, fields, identifier, number, read, require, save
 
@@ -24,25 +25,41 @@ def recipe_name(frozen, *, distinct=False):
     return f"research_{algorithm}_{factor}_lr{lr:e}{suffix}.json"
 
 
+def _locations(root, name):
+    # 兼容既有平铺安装，重复副本由 installed_recipes 拒绝。
+    return tuple(dict.fromkeys((root / recipe_relative(name), root / name)))
+
+
 def save_recipe(code, out, frozen):
-    """跨窗、种子或规模组合可能同名。已安装和本批文件都不得被另一题覆盖。"""
-    name = recipe_name(frozen)
-    for folder in (code/"recipes", out):
-        path = folder/name
-        if path.exists() and read(path)["study_sha256"] != frozen["study_sha256"]:
-            name = recipe_name(frozen, distinct=True)
-            break
-    target = code/"recipes"/name
-    require(not target.exists() or read(target)["study_sha256"] == frozen["study_sha256"],
-            "03 §5：安装目录已有同名的其他研究")
-    save(out/name, frozen)
+    """03 §5。安装到源码树时按机制归档。独立开发返回件保持原有平铺接口。"""
+    root = code / "recipes"
+    key = frozen["study_sha256"]
+    for distinct in (False, True):
+        name = recipe_name(frozen, distinct=distinct)
+        paths = _locations(root, name)
+        target = paths[0] if out.absolute() == root.absolute() else out / name
+        if any(p.exists() and read(p)["study_sha256"] != key for p in (*paths, target)):
+            continue
+        if out.absolute() == root.absolute():
+            target = next((p for p in paths if p.exists()), target)
+        save(target, frozen)
+        return
+    require(False, "03 §5：安装目录已有同名的其他研究")
+
+
+def research_files(folder):
+    """只查旧安装位置和指定的研究路线，运行期生成的 auto 不能成为候选。"""
+    yield from sorted(folder.glob("research_*.json"))
+    for path in sorted((folder / "transfer").rglob("research_*.json")):
+        require(path == folder / recipe_relative(path.name), "00§5.3：研究配方目录和名称不匹配")
+        yield path
 
 
 def installed_recipes(code):
     """00 §5.3。宿主和执行端按同一规则从安装目录重建索引，不信任文件名或短摘要。"""
     folder = code/"recipes"
     recipes = {}
-    for path in sorted(folder.glob("research_*.json")):
+    for path in research_files(folder):
         frozen = read(path)
         key = digest(frozen["study"])
         require(frozen.get("study_sha256") == key and key not in recipes

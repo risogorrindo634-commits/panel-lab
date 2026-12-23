@@ -248,7 +248,7 @@ def test_changed_ablation_or_tree_requires_another_plan(tmp_path):
     schema.save(source, value, replace=True)
     with pytest.raises(schema.Blocked):
         first._network_pair(recipes)
-    tree = recipes / "tree_history.json"
+    tree = recipes / "baseline/gbdt/tree_history.json"
     value = schema.read(tree)
     value.update(early_stopping=True)
     schema.save(tree, value, replace=True)

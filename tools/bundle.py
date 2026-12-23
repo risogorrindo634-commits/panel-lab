@@ -19,7 +19,7 @@ import sys
 import tempfile
 import zipfile
 
-from tools.env_policy import DELIVERED_DIRS, ENTRY_MODULES, delivered_python, host_only
+from tools.env_policy import DELIVERED_DIRS, ENTRY_MODULES, delivered_python, host_only, recipe_relative
 from tools.offline import MANIFEST, canonical, file_hash, safe_name, verify, read_lock
 
 
@@ -45,6 +45,9 @@ def source(repo: Path, ref: str) -> tuple[str, dict[str, bytes], dict[str, str]]
         # 运行账本、凭据与模型文件即使误提交也不能跟随代码发布。
         if not (delivered_python(name) or name in {"scheduler/queue.json", "orchestration/loops.json"}
                 or re.fullmatch("recipes/[^/]+[.]json", name)
+                # 00§6。目录和文件名必须同时匹配，不能递归放行开发样例或归档。
+                or (name.startswith("recipes/") and name.endswith(".json")
+                    and name == "recipes/" + recipe_relative(name.rsplit("/", 1)[-1]))
                 or (name.startswith(("contracts/", "adapters/")) and name.endswith(".md"))
                 or (name.startswith("evaluator/samples/") and name.endswith(".json"))):
             raise ValueError(f"00§6：交付目录有未授权文件 {name}")

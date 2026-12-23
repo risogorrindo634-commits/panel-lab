@@ -12,7 +12,24 @@
 - **`init_groups` 决定 `--init` 按哪些组继承**（`model/config.py` 的 `PARAM_GROUPS`）。
   A1（重置主体）和 A2（重置投影）两个消融因此只是这里的一个字段，不用改代码。
   `norm` 永远重拟合，不接受继承。
-- `auto/` 下是 Agent 层（M9）写的配方，人手写的放这一层。
+- [auto/](auto/) 只容纳工作区草稿。该目录不打包，草稿不能直接作为已安装研究。
+
+## 按路线查找
+
+先选研究路线，再选算法族。NEXT 候选较多，第三层按主消融因素分组。组合研究放在主因素所在目录，同一配方只保留一份。
+
+| 研究路线 | 算法族与入口 | 用途 |
+| --- | --- | --- |
+| 迁移研究 | NEXT · [预训练目标](transfer/next/objective/) | 分布、变化和多步预测 |
+| 迁移研究 | NEXT · [骨干](transfer/next/backbone/) · [数值编码](transfer/next/tokenizer/) | 注意力与字段表示 |
+| 迁移研究 | NEXT · [微调](transfer/next/finetune/) | 学习率、冻结、渐进解冻和历史辅助目标 |
+| 监督训练 | [联合模型](supervised/joint/) · [阈值](supervised/hinge/) · [残差](supervised/residual/) · [规模](supervised/scale/) | 历史神经网络和结构消融 |
+| 监督训练 | [活跃度](supervised/activity/) · [上下文](supervised/context/) · [周内](supervised/intraweek/) · [收听](supervised/listen/) · [会话](supervised/session/) | 行为序列与输入对照 |
+| 基线 | [GBDT](baseline/gbdt/) | 树特征族与网格起点 |
+
+顶层保留启动器直接读取的 [E](joint_E.json)、[J](joint_J.json)、起始研究、开发返回件、两份自检配方。
+旧版平铺研究仍可读取。向源码树安装新研究时，`rsi.research.save_recipe` 依据文件名选择目录，独立开发返回目录仍按原接口写出。
+`tools.env_policy.recipe_relative` 给出规范相对路径，打包时核对目录和文件名，运行时还要核对研究摘要。源码变动后使用当前实现重新编译，不得手改旧回执和旧安装。
 
 现有的：
 
@@ -27,17 +44,17 @@
 
 | 研究因素 | 学习率 0.0001 | 学习率 0.0003 |
 | --- | --- | --- |
-| 数值编码 | [tokenizer · lr1e-4](research_next_tokenizer_lr1e-4.json) | [tokenizer · lr3e-4](research_next_tokenizer_lr3e-4.json) |
-| 主干结构 | [backbone · lr1e-4](research_next_backbone_lr1e-4.json) | [backbone · lr3e-4](research_next_backbone_lr3e-4.json) |
-| 预训练目标 | [objective · lr1e-4](research_next_objective_lr1e-4.json) | [objective · lr3e-4](research_next_objective_lr3e-4.json) |
+| 数值编码 | [tokenizer · lr1e-4](transfer/next/tokenizer/research_next_tokenizer_lr1e-4.json) | [tokenizer · lr3e-4](transfer/next/tokenizer/research_next_tokenizer_lr3e-4.json) |
+| 主干结构 | [backbone · lr1e-4](transfer/next/backbone/research_next_backbone_lr1e-4.json) | [backbone · lr3e-4](transfer/next/backbone/research_next_backbone_lr3e-4.json) |
+| 预训练目标 | [objective · lr1e-4](transfer/next/objective/research_next_objective_lr1e-4.json) | [objective · lr3e-4](transfer/next/objective/research_next_objective_lr3e-4.json) |
 
 另有五份学习率 0.0003 的匹配计划。按保留条件选用，不能按文件出现顺序派发。
 
-- [平方根编码消融](research_next_tokenizer_lr3e-4_3b06008d4c.json)固定 block 主干和 distribution 目标，与 threshold 比较。
-- [复验微调学习率](research_next_finetune_lr3e-4.json)使用独立种子 128、129、130。
-- [分段编码下的主干消融](research_next_backbone_lr3e-4_1a0524383e.json)保留 distribution 目标。
-- [阈值编码下的主干消融](research_next_backbone_lr3e-4_8741f29b9e.json)保留 distribution 目标。
-- [分解主干下的目标消融](research_next_objective_lr3e-4_ea3575a064.json)保留 threshold 编码。
+- [平方根编码消融](transfer/next/tokenizer/research_next_tokenizer_lr3e-4_3b06008d4c.json)固定 block 主干和 distribution 目标，与 threshold 比较。
+- [复验微调学习率](transfer/next/finetune/research_next_finetune_lr3e-4.json)使用独立种子 128、129、130。
+- [分段编码下的主干消融](transfer/next/backbone/research_next_backbone_lr3e-4_1a0524383e.json)保留 distribution 目标。
+- [阈值编码下的主干消融](transfer/next/backbone/research_next_backbone_lr3e-4_8741f29b9e.json)保留 distribution 目标。
+- [分解主干下的目标消融](transfer/next/objective/research_next_objective_lr3e-4_ea3575a064.json)保留 threshold 编码。
 
 例如 `research_next_backbone_lr1e-4.json` 研究 NEXT 主干结构，微调学习率为 0.0001。不同窗口、种子或规模导致重名时，生成器才在末尾追加研究摘要前 10 位。签收仍核对完整研究摘要与实现版本。历史复算使用原安装包。升级时应从研究计划重新编译，不能在运行目录重命名。
 

@@ -1,0 +1,275 @@
+{
+  "schema": "panel-research-v2",
+  "source": "0fe1d84a2c2aed2cd18850fa815d7285963608c82b58f431c90b57b339ff503f",
+  "study": {
+    "schema": "panel-research-v2",
+    "level": "L3",
+    "question": {
+      "hypothesis": "其余条件匹配时，pretrain.objective 从 distribution 改为 window 可改善 val_auc",
+      "direction": "increase",
+      "counterexample": "匹配消融后 val_auc 未改善，或复验方向相反",
+      "stop": "按登记轮数取末轮，不按留出峰值选择。父链、数据、计量或执行失败即停发。"
+    },
+    "data": {
+      "dataset": "yambda_5b",
+      "tasks": [
+        "drop_50",
+        "drop_75",
+        "drop_days_50"
+      ],
+      "unit": "week",
+      "granularity": "period",
+      "anchors": [
+        11
+      ],
+      "history": 12,
+      "span": 4,
+      "available_at": [
+        15
+      ],
+      "split": "train"
+    },
+    "seeds": [
+      101,
+      113,
+      127
+    ],
+    "resources": {
+      "seconds": 7200,
+      "trials": 117,
+      "card_hours": 469,
+      "cards": 16
+    },
+    "stages": {
+      "pretrain": [],
+      "finetune": [
+        "pretrain"
+      ],
+      "inference": [
+        "finetune"
+      ]
+    },
+    "recipe": {
+      "algorithm": {
+        "name": "next",
+        "version": 1
+      },
+      "model": {
+        "tokenizer": "piecewise",
+        "backbone": "block",
+        "column_chunks": 2,
+        "mode": "matched"
+      },
+      "pretrain": {
+        "epochs": 5,
+        "batch_size": 32,
+        "lr": 0.0003,
+        "weight_decay": 0.0001,
+        "dropout": 0.1,
+        "optimizer": "adamw",
+        "scheduler": "constant",
+        "enabled": true,
+        "objective": "window",
+        "mask_ratio": 0.15
+      },
+      "finetune": {
+        "epochs": 10,
+        "batch_size": 32,
+        "lr": 0.0003,
+        "weight_decay": 0.0001,
+        "dropout": 0.1,
+        "optimizer": "adamw",
+        "scheduler": "constant",
+        "initialization": "pretrained",
+        "objective": "bce",
+        "freeze_epochs": 1,
+        "body_lr_scale": 1.0,
+        "history_aux": 0.0,
+        "val_fraction": 0.25
+      },
+      "inference": {
+        "predictor": "default"
+      }
+    },
+    "baseline": "random",
+    "factor": "pretrain.objective",
+    "ablation": {
+      "pretrain": {
+        "objective": "distribution"
+      }
+    },
+    "search": {
+      "finetune.freeze_epochs": [
+        1,
+        10
+      ],
+      "pretrain.objective": [
+        "window",
+        "distribution",
+        "huber"
+      ],
+      "pretrain.epochs": [
+        5,
+        2
+      ]
+    },
+    "feedback": {
+      "metric": "val_auc",
+      "rule": {
+        "schema": "paired-v1",
+        "tasks": [
+          "drop_50",
+          "drop_75",
+          "drop_days_50"
+        ],
+        "aggregation": "all_seeds",
+        "noninferior": "val_ap",
+        "success": "explore",
+        "failure": "pivot",
+        "target": null
+      },
+      "follow_up": "保留本次配对证据并在合法空间检验其他机制",
+      "reject": "停止沿本因素推进，转向其他机制并复核反例"
+    },
+    "matching": {
+      "axis": "updates",
+      "tolerance": 0.0
+    },
+    "variants": [
+      {
+        "task": "drop_50",
+        "finetune": {
+          "freeze_epochs": 1,
+          "epochs": 2
+        }
+      },
+      {
+        "task": "drop_75",
+        "finetune": {
+          "freeze_epochs": 1,
+          "epochs": 2
+        }
+      },
+      {
+        "task": "drop_days_50",
+        "finetune": {
+          "freeze_epochs": 1,
+          "epochs": 2
+        }
+      },
+      {
+        "task": "drop_50",
+        "finetune": {
+          "freeze_epochs": 1,
+          "epochs": 3
+        }
+      },
+      {
+        "task": "drop_75",
+        "finetune": {
+          "freeze_epochs": 1,
+          "epochs": 3
+        }
+      },
+      {
+        "task": "drop_days_50",
+        "finetune": {
+          "freeze_epochs": 1,
+          "epochs": 3
+        }
+      },
+      {
+        "task": "drop_50",
+        "finetune": {
+          "freeze_epochs": 1,
+          "epochs": 5
+        }
+      },
+      {
+        "task": "drop_75",
+        "finetune": {
+          "freeze_epochs": 1,
+          "epochs": 5
+        }
+      },
+      {
+        "task": "drop_days_50",
+        "finetune": {
+          "freeze_epochs": 1,
+          "epochs": 5
+        }
+      },
+      {
+        "task": "drop_50",
+        "finetune": {
+          "freeze_epochs": 1,
+          "scheduler": "layerwise"
+        }
+      },
+      {
+        "task": "drop_75",
+        "finetune": {
+          "freeze_epochs": 1,
+          "scheduler": "layerwise"
+        }
+      },
+      {
+        "task": "drop_days_50",
+        "finetune": {
+          "freeze_epochs": 1,
+          "scheduler": "layerwise"
+        }
+      },
+      {
+        "task": "drop_50",
+        "finetune": {
+          "freeze_epochs": 1,
+          "scheduler": "progressive"
+        }
+      },
+      {
+        "task": "drop_75",
+        "finetune": {
+          "freeze_epochs": 1,
+          "scheduler": "progressive"
+        }
+      },
+      {
+        "task": "drop_days_50",
+        "finetune": {
+          "freeze_epochs": 1,
+          "scheduler": "progressive"
+        }
+      }
+    ],
+    "registration": {
+      "plan": {
+        "level": "L3",
+        "scope": "full",
+        "dataset": [
+          "yambda_5b"
+        ],
+        "tasks": [
+          "drop_50",
+          "drop_75",
+          "drop_days_50"
+        ],
+        "anchors": [
+          11
+        ],
+        "seeds": [
+          101,
+          113,
+          127
+        ],
+        "epochs": 10,
+        "seconds": 7200,
+        "trials": 117,
+        "stop": "按登记轮数取末轮，不按留出峰值选择。父链、数据、计量或执行失败即停发。"
+      },
+      "sha256": "44e00eac5a979772e1cc4de889d560c6295f81ab854f8b3ef824a6385e40be30",
+      "design": "50326eca1e58acdcb79cf2ca3d42447f8cffa3f960672f49929b4fa34856946f"
+    }
+  },
+  "study_sha256": "bd8186a87e815966f00b71772dbb25331c72699debd6f16bd0e7adc80ec6cbbc"
+}

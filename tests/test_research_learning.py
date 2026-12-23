@@ -5,6 +5,8 @@ import sys
 
 import pytest
 
+from tools.env_policy import recipe_relative
+
 from rsi import experience, inquiry, levels, research, schema, strategies
 from test_research_agent import ROOT, STUDY
 from test_research_replication import observation
@@ -225,7 +227,7 @@ def test_drive_retest_and_choice_provenance(tmp_path, monkeypatch):
     from test_research_station import install
     code = install(tmp_path)
     # 模拟该站尚未采纳新版独立种子复验图。
-    (code/"recipes/research_next_finetune_lr3e-4.json").unlink()
+    (code/"recipes/transfer/next/finetune/research_next_finetune_lr3e-4.json").unlink()
     doc = current()
     def values(row):
         scores = {"candidate":.75, "ablation":.6, "random":.8 if row["seed"]==101 else .55, "untrained":.5}
@@ -295,19 +297,19 @@ def test_recipe_names_and_collisions(tmp_path):
     folder = tmp_path/"recipes"
     schema.save(folder/"next_transfer.json", schema.read(ROOT/"recipes/next_transfer.json"))
     name = "research_next_tokenizer_lr1e-4.json"
-    first = schema.read(ROOT/"recipes"/name)
+    first = schema.read(ROOT/"recipes"/recipe_relative(name))
     assert research.recipe_name(first) == name
     research.save_recipe(tmp_path, folder, first)
     other = deepcopy(first)
     other["study"]["question"]["hypothesis"] += "（独立复验）"
     other["study_sha256"] = schema.digest(other["study"])
     research.save_recipe(tmp_path, folder, other)
-    assert len(list(folder.glob("research_*.json"))) == 2
+    assert len(list(research.research_files(folder))) == 2
     for frozen in (first, other):
         assert research_link.select(tmp_path, frozen["study_sha256"]) == frozen
     with pytest.raises(schema.Blocked):
         research_link.select(tmp_path, other["study_sha256"][:10])
-    schema.save(folder/name, dict(first, study=other["study"]), replace=True)
+    schema.save(folder/recipe_relative(name), dict(first, study=other["study"]), replace=True)
     with pytest.raises(schema.Blocked):
         research_link.select(tmp_path, first["study_sha256"])
 
@@ -315,7 +317,7 @@ def test_recipe_names_and_collisions(tmp_path):
 def test_duplicate_or_misnamed_recipe_is_rejected(tmp_path):
     folder = tmp_path/"recipes"
     schema.save(folder/"next_transfer.json", schema.read(ROOT/"recipes/next_transfer.json"))
-    row = schema.read(ROOT/"recipes/research_next_objective_lr3e-4.json")
+    row = schema.read(ROOT/"recipes/transfer/next/objective/research_next_objective_lr3e-4.json")
     short = folder/research.recipe_name(row)
     schema.save(short, row)
     schema.save(folder/research.recipe_name(row, distinct=True), row)
@@ -341,3 +343,25 @@ def test_discovery_independent_of_unrelated_objective():
         assert "period_mask" in space["pretrain.objective"]
         spaces.append({k:set(v) for k,v in space.items()})
     assert spaces[0] == spaces[1]
+
+
+def test_nested_catalog_and_old_flat_installation(tmp_path):
+    root = tmp_path / "recipes"
+    schema.save(root / "next_transfer.json", schema.read(ROOT / "recipes/next_transfer.json"))
+    name = "research_next_tokenizer_lr1e-4.json"
+    frozen = schema.read(ROOT / "recipes" / recipe_relative(name))
+    schema.save(root / "auto" / name, frozen)
+    assert len(research.installed_recipes(tmp_path)) == 1
+    research.save_recipe(tmp_path, root, frozen)
+    file = root / "transfer/next/tokenizer" / name
+    assert schema.read(file) == frozen
+    schema.save(root / name, frozen)
+    with pytest.raises(schema.Blocked, match="重复安装"):
+        research.installed_recipes(tmp_path)
+    file.unlink()
+    assert research.installed_recipes(tmp_path)[frozen["study_sha256"]] == frozen
+    wrong = root / "transfer/next/backbone" / name
+    wrong.parent.mkdir()
+    (root / name).rename(wrong)
+    with pytest.raises(schema.Blocked, match="目录"):
+        research.installed_recipes(tmp_path)

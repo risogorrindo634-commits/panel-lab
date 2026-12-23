@@ -136,7 +136,7 @@ def build(code, round_id, max_card_hours, *, evidence, catalog, views, include_v
     code, views = plain(code), plain(views)
     matrix = projected = None
     if include_vq:
-        reference = first_round._document(code / "recipes/joint_VQ.json")
+        reference = first_round._document(code / "recipes/supervised/joint/joint_VQ.json")
         matrix = space.matrix(reference, "five")
         projected = projections.bind(reference, "five", evidence, catalog, views)
         catalog = _primary(catalog)

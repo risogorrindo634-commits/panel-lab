@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tools.env_policy import recipe_relative
+
 torch = pytest.importorskip("torch")
 
 from model.batch import TensorBatch
@@ -17,7 +19,7 @@ from model.ordinal import POSITIONS, objective
 
 def make(name):
     torch.manual_seed(17)
-    cfg = load_recipe(Path("recipes") / f"joint_{name}.json", tasks=("drop_50",)).model
+    cfg = load_recipe(Path("recipes") / recipe_relative(f"joint_{name}.json"), tasks=("drop_50",)).model
     cols = ColumnPlan(
         numeric=tuple(f"c_{i:03}" for i in range(281)),
         numeric_group_ids=(0,) * 281,
@@ -93,7 +95,7 @@ def test_grad_and_mask(name):
 
 
 def test_recipe_reject(tmp_path):
-    cfg = json.loads(Path("recipes/joint_TF.json").read_text())
+    cfg = json.loads(Path("recipes/supervised/joint/joint_TF.json").read_text())
     cfg["train"]["stream_order"] = "reversed"
     p = tmp_path / "bad.json"
     p.write_text(json.dumps(cfg))
@@ -112,7 +114,7 @@ def test_removed(name):
 
 
 def test_bad_combination(tmp_path):
-    cfg = json.loads(Path("recipes/joint_TH.json").read_text())
+    cfg = json.loads(Path("recipes/supervised/joint/joint_TH.json").read_text())
     cfg["model"]["use_shortcut"] = True
     path = tmp_path / "bad.json"
     path.write_text(json.dumps(cfg))

@@ -57,7 +57,7 @@ def test_change_of_representation_not_discounted_as_capacity():
     assert profile["priority"] == "normal" and profile["information"]
     assert "06§2#3@1.0" not in profile["priors_check"]["cited_analyses"]
     assert priors.profile("use_shortcut")["priority"] == "lower"
-    reference = schema.read(guard.SOURCE / "recipes/joint_VQ.json")
+    reference = schema.read(guard.SOURCE / "recipes/supervised/joint/joint_VQ.json")
     matrix = space.matrix(reference, "five")
     assert set(matrix["priors"]) == {e["factor"] for e in matrix["comparisons"]} == {"moe", "supervision"}
     assert matrix["priors"]["supervision"]["priority"] == "normal"

@@ -153,7 +153,7 @@ def test_pivot_control_deferred_until_compatible():
     assert retry is None and queue[0]["status"] == "decision"
     # 当轮必须换轴。后续允许复验时只更换种子，不替研究者指定解冻实验。
     from test_research_learning import observed
-    other = observed(schema.read(ROOT/"recipes/research_next_backbone_lr3e-4_1a0524383e.json")["study"], False)
+    other = observed(schema.read(ROOT/"recipes/transfer/next/backbone/research_next_backbone_lr3e-4_1a0524383e.json")["study"], False)
     retry, queue = follow([first, other])
     assert retry["basis"] == "retest" and retry["base_evidence"] == first["evidence"]
     assert set(retry["proposal"]["seeds"]).isdisjoint(doc["seeds"])
