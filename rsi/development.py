@@ -39,16 +39,20 @@ def issue(out, result, events):
                 study=result["plan"]["frozen"]["study"], recipient=hand["recipient"],
                 required=["causal", "mask", "gradient", "signals", "controls", "preflight"],
                 issues=result["journal"]["cases"], rejected=result["rejected"], execution_authorized=False)
+    if hand.get("selection",{}).get("alternative"):
+        body["alternative"] = hand["selection"]["alternative"]
+    if hand.get("selection",{}).get("recovery"):
+        body["recovery"] = hand["selection"]["recovery"]
     hand["ticket"] = digest(body)
     save(out/"development.json", dict(body=body, sha256=hand["ticket"]))
 
 
-def compatible(old, new, action, program=None):
+def compatible(old, new, action, program=None, *, recovery=()):
     """交接不提供改变范围、种子以外的控制变量或预登记推进条件的捷径。"""
     require(new["schema"] == research.V2 and old["data"] == new["data"] and (program or new["level"] == old["level"])
             and action in ("advance","explore","pivot"), "04 §4：开发交接范围、级别或处置错误")
     if action == "pivot":
-        require(new["factor"] != old["factor"], "04 §4：否定后不得沿原轴推进")
+        require(research.respects_pivot(old, new, recovery=recovery), "04 §4：否定后不得沿原轴推进或借接收臂绕过转向")
     if action == "advance":
         section, key = old["factor"].split(".")
         require(new["factor"] == old["factor"] and new["recipe"][section][key] == decisions.rule(old)["target"]
@@ -64,7 +68,7 @@ def build(code, ticket, study, out):
             and body["execution_authorized"] is False and digest(body["study"]) == body["link"]["parent"]
             and (body["proposal"] is None or body["proposal"] == study)
             and body["recipient"] in (None,digest(study)), "04 §4：任务或指定配方漂移")
-    compatible(body["study"], study, body["action"],body["program"])
+    compatible(body["study"], study, body["action"],body["program"], recovery=body.get("recovery", ()))
     frozen = research.compile_plan(code,study)["frozen"]
     link = body["link"]
     result = dict(schema="research-return-v2", link=link, ticket=ticket["sha256"],
@@ -74,7 +78,7 @@ def build(code, ticket, study, out):
     save(out/("resume_"+link["evidence"][:12]+".json"),result)
 
 
-def recover(code, chain, events, knowledge, record, issued):
+def recover(code, chain, events, knowledge, record, issued, *, superseded=()):
     """只消费当前父回传对应的已安装返回件，旧账、旧处置、不同输入或未采纳配方都不可接续。"""
     key = record["evidence"]
     path = code/"recipes"/("resume_"+key[:12]+".json")
@@ -84,6 +88,9 @@ def recover(code, chain, events, knowledge, record, issued):
     fields(result, "schema link ticket source recipient execution_authorized origin program")
     from rsi.recorded import valid_hash
     require(valid_hash(result["ticket"]) in issued, "04 §4：开发任务缺少本轮原交接")
+    # 04 §4。明确替代的提案仍保留原票据供追溯，迟到的开发返回没有选题资格。
+    if result["ticket"] in superseded:
+        return None
     recipient = valid_hash(result["recipient"])
     original = issued[result["ticket"]]
     require(original and original["ticket"] == result["ticket"] and result["origin"] == origin(original)
@@ -96,12 +103,47 @@ def recover(code, chain, events, knowledge, record, issued):
     study = frozen["study"]
     action = record["primary"]["action"]
     require(original["recipient"] in (None,recipient), "04 §4：开发返回替换指定研究")
-    compatible(record["study"],study,action,result["program"])
+    # 采纳时从原始选择页取回回退链，不采信返回方给出的解释。
+    recovery = original.get("selection", {}).get("recovery", [])
+    compatible(record["study"],study,action,result["program"], recovery=recovery)
     require(frozen == research.compile_plan(code,study)["frozen"] and result["source"] == frozen["source"]
             and digest(study) == recipient, "00 §5.3：已采纳实现或接收配方漂移")
     return dict(factor=study["factor"], recipe=study["recipe"], changes=["development"], proposal=study,
                 study_sha256=recipient, parent_study=result["link"]["parent"], action=action,
                 evidence=[key], base_evidence=key, basis="adopted", review=True, retained=[],
                 diagnostic_retests=[], ticket=result["ticket"], origin=result["origin"],
-                program=result["program"], score=0, gain=None, instability=None, attempts=1,
+                program=result["program"], recovery=recovery, score=0, gain=None, instability=None, attempts=1,
                 routine=False, execution_authorized=False)
+
+
+def alternative(code, request, previous, current, trace):
+    """04 §4。另立竞争假设，引用已经落页且本轮可复算的选择。不得借此修改旧票据。"""
+    fields(request,"selection reason study" + (" development_only" if "development_only" in request else ""))
+    pending = request.get("development_only",False)
+    require(type(pending) is bool,"04 §4：开发标志须为布尔值")
+    require(trace and trace == previous.get("selection") and trace["policy"]["automatic"]
+            and request["selection"] == digest(trace) and not trace["program"]
+            and previous["recipient"] == trace["chosen"] and previous["evidence"] == current["evidence"]
+            and isinstance(request["reason"],str) and request["reason"].strip(),
+            "04 §4：替代提议缺少可复算的当前自动选择或研究理由")
+    action = current["primary"]["action"]
+    parent, study = current["study"], request["study"]
+    require(action in ("explore","pivot"), "04 §4：停止、待核验或预登记推进不能另换提议")
+    # 尚未实现的算法可以交给独立开发端，但不能伪造编译成功或生成执行请求。
+    if pending:
+        research.design(study)
+    else:
+        research.compile_plan(code,study)
+    compatible(parent,study,action)
+    require(study["seeds"] == parent["seeds"] and study["matching"] == parent.get("matching")
+            and study["feedback"]["metric"] == parent["feedback"]["metric"]
+            and all(decisions.rule(study)[k] == decisions.rule(parent)[k]
+                    for k in ("tasks","aggregation","noninferior"))
+            and study["resources"]["seconds"] <= parent["resources"]["seconds"]
+            and study["resources"]["cards"] <= parent["resources"]["cards"],
+            "04 §4、03 §4：替代提议不得换种子、放宽主判据或扩大单次资源范围")
+    return dict(factor=study["factor"],recipe=study["recipe"],changes=["alternative"],proposal=study,
+                study_sha256=digest(study),parent_study=digest(parent),action=action,development_only=pending,
+                evidence=[current["evidence"]],base_evidence=current["evidence"],basis="alternative",
+                review=True,retained=[],diagnostic_retests=[],score=0,gain=None,instability=None,
+                attempts=0,routine=False,execution_authorized=False)

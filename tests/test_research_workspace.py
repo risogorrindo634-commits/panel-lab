@@ -302,8 +302,12 @@ def test_exhausted_space_then_unfinished_development(lab, tmp_path, monkeypatch)
     opening(lab)
     second = read(lab.root/"rounds"/"0002"/"next"/"study.json")
     save(lab.archive/"2"/"round-1.json", observation(second, configure=negative, raw_event=True))
-    # 只关掉从算法声明扩充邻域。登记空间里的两个因素由真实搜索逻辑依负例排除。
+    # 只关掉从算法声明扩充邻域。5 轮落选后，登记过但尚未实测的 7 轮仍然可检验。
     monkeypatch.setattr(research_agent.inquiry, "extend", lambda code, doc, *args, **kwargs: doc)
+    assert lab.follow(lab.session())["status"] == "proposed"
+    third = read(lab.root/"rounds"/"0003"/"next"/"study.json")
+    assert third["factor"] == "pretrain.epochs" and third["recipe"]["pretrain"]["epochs"] == 7
+    save(lab.archive/"3"/"round-1.json", observation(third, configure=negative, raw_event=True))
     assert lab.follow(lab.session())["status"] == "needs_hypothesis"
     brief = lab.session()
     assert brief["state"] == "needs_hypothesis" and "新假设" in brief["advice"]

@@ -142,7 +142,10 @@ def finish(result, state, memory, out, choice=None, *, code=guard.SOURCE):
         record["selection"] = result["selection"]
     if inherited:
         record["inherited"] = inherited
-    if selected:
+    if selected and selected.get("development_only"):
+        # 04 §4。只生成独立开发票据。没有重编、采纳和回接，不能通过 receive。
+        record.update(status="needs_implementation", delivery="await_adoption",workload=selected["workload"])
+    elif selected:
         # 单独目录保存下一题，绝不替换运行中或已安装的计划。
         plan = research.compile_plan(code, selected["proposal"])
         require(plan["frozen"]["study_sha256"] == record["recipient"]
