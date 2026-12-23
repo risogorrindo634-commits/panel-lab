@@ -321,8 +321,10 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     if reviews and current["primary"]["action"] == "explore" and any(r["result"] != "retain" for r in reviews):
         # 不能用最后一组种子的改善抹掉前一组的反例。先检查目标，不更改主判据或重复换种子。
         diagnosis = dict(diagnosis or dict(evidence=current["evidence"], reason="initialization_dispute"),
-                         reviews=reviews, prioritize_objective=True,
+                         reviews=reviews,
                          question="固定下游配方，改变预训练目标，分任务复核独立种子组的初始化争议")
+    if diagnosis:
+        diagnosis["prioritize_objective"] = args.strategy == "adaptive" and strategies.objective_hint(current, diagnosis)
     scheduled = getattr(args, "scheduled", None)
     space = (inquiry.extend(code,doc,result["explored"], history=valid, diagnostic=bool(diagnosis and diagnosis["prioritize_objective"]))
              if not scheduled and (args.discover or args.drive) and not result.get("blocked") else doc)
@@ -348,11 +350,18 @@ def recommend(args, code, doc, history, events, knowledge, chain):
         known.add(key)
         return True
 
+    retry = None
+    if not scheduled and current and not result.get("blocked"):
+        retry, result["follow_up"] = strategies.follow_up(code,current,history,result["journal"],
+                                                         eligible=eligible if chain else None)
+        if retry:
+            retry.update(diagnosis=diagnosis, precedents=hints)
+
     def propose(space):
         # 先按执行端的实际工作量过滤，再计入候选上限。最终选题仍复核整份清单。
         return strategies.propose(code, space, valid, strategy=args.strategy, limit=args.limit,
                                   priorities=active, rejected=result["rejected"], parent=doc, inherited=inherited,
-                                  precedents=hints, diagnosis=diagnosis, eligible=eligible if chain else None)
+                                  precedents=hints, diagnosis=diagnosis, eligible=eligible if chain else None, retry=retry)
 
     if scheduled:
         from rsi import program
@@ -375,16 +384,9 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     result.update(search=space["search"], candidates=candidates)
     result["unexplored"] = sorted(set(space["search"])-set(result["explored"])-set(result["historical_axes"]))
 
-    if not scheduled and current and not result.get("blocked"):
-        retry, result["follow_up"] = strategies.follow_up(code,current,history,result["journal"],
-                                                         eligible=eligible if chain else None)
-        if retry:
-            retry.update(diagnosis=diagnosis, precedents=hints)
-            # 旧题的局部信号不能挤掉当轮已有的明确机制诊断。明确要求的复验仍优先。
-            local = any(row.get("study") == retry["study_sha256"] and not row["requested"]
-                        for row in result["follow_up"])
-            position = int(bool(local and diagnosis and diagnosis["prioritize_objective"]))
-            result["candidates"].insert(position, retry)
+    for row in result.get("follow_up", []):
+        if row["status"] == "proposed" and retry not in candidates:
+            row["status"] = "pending"
     if not chain:
         result["candidates"] = result["candidates"][:args.limit]
     choice = args.choose

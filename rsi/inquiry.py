@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from statistics import fmean
+from math import prod
 
 from rsi import decisions, guard, native, overlay, research
 from rsi.schema import Blocked, decode, digest, fields, require
@@ -217,10 +218,26 @@ def discover(code, study, tried, *, diagnostic=False):
     require(source == guard.code_digest(code), "00 §5：能力探索期间代码漂移")
 
 
+def neighborhood(axes, base, registered):
+    """03 §4。先为每个因素保留基点和一项对照，原登记值优先，余量再给扩展值。"""
+    require(prod(map(len, registered.values())) <= 4096, "03 §4：搜索笛卡尔积过大，请拆分问题")
+    result = {}
+    for axis, values in axes.items():
+        group, name = axis.split(".")
+        first = base[group][name]
+        options = [first] + [v for v in values if v != first]
+        if 2 * prod(map(len, result.values())) <= 4096:
+            result[axis] = options[:2]
+    for pool in (registered, axes):
+        for axis in result:
+            capacity = min(32, 4096 // prod(len(v) for k,v in result.items() if k != axis))
+            values = result[axis]
+            result[axis] = (values + [v for v in pool.get(axis, ()) if v not in values])[:capacity]
+    return result
+
+
 def extend(code, study, tried, limit=2, history=(), *, diagnostic=False):
     """扩充当前搜索邻域。保持既有对照，保留笛卡尔积预算。"""
-    from math import prod
-
     axes = {k: list(v) for k, v in study["search"].items()}
     # 单独保留整体落选问题中有双指标支持的组件。历史数值须在当前基点重新解码。
     for record in history:
@@ -242,18 +259,13 @@ def extend(code, study, tried, limit=2, history=(), *, diagnostic=False):
             if exc.code != "SCHEMA_INVALID":
                 raise
             continue
-        enlarged = dict(axes, **{axis: options + [new]})
-        if prod(map(len, enlarged.values())) <= 4096:
-            axes = enlarged
+        axes[axis] = options + [new]
     for key, values in discover(code, study, tried, diagnostic=diagnostic):
         if key not in axes and len(axes) - len(study["search"]) >= limit:
             continue
-        options = list(axes.get(key, []))
-        capacity = 4096 // prod(len(v) for k,v in axes.items() if k != key)
+        options = axes.setdefault(key, [])
         options.extend(v for v in values if v not in options)
-        if capacity >= 2:
-            axes[key] = options[:min(capacity,32)]
-    draft = dict(study, search=axes)
+    draft = dict(study, search=neighborhood(axes, study["recipe"], study["search"]))
     if study["schema"] == research.V2:
         draft = research.register(draft, study["variants"])
     research.compile_plan(code, draft)
@@ -373,28 +385,24 @@ def diagnosis(record):
     if record["primary"]["action"] == "pivot":
         if record["missing"] or record["unmatched"]:
             return None
-        # 两个学习率都落后各自的随机组，才把负迁移归为跨学习率线索。
-        if record["study"]["factor"] == "finetune.lr":
-            control = [f for f in rows if f["factor"] == "control_initialization"]
-            if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (init, control)):
+        # 只看实际四臂和逐任务配对。三臂研究没有第二组初始化比较。
+        control = [f for f in rows if f["factor"] == "control_initialization"]
+        if any(f["factor"] == "control_initialization" for f in record["findings"]):
+            if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (main, init, control)):
                 return None
             if all(f[metric]["mean"] < 0 for f in init + control):
-                transfer = dict(reason="matched_transfer_gap",
-                                initialization_loss=list(tasks),
-                                question="两档学习率均有匹配初始化差距，固定微调条件比较预训练目标")
-        if record["study"]["factor"] == "model.backbone" and metric == "val_auc":
-            if any(sorted(f["task"] for f in group) != sorted(tasks) for group in (main, init)):
-                return None
+                transfer = dict(reason="matched_transfer_gap", initialization_loss=list(tasks),
+                                question="两侧均落后于各自的随机初始化，迁移差距能否复现")
             stable = {f["task"] for f in main if f[metric]["direction"] == "positive"}
             gap = [f["task"] for f in init if f["task"] in stable and f["val_ap"]["mean"] < 0]
-            if gap:
+            if metric == "val_auc" and gap:
                 transfer = dict(reason="transfer_ap_gap", ap_gap=gap,
                                 initialization_loss=[f["task"] for f in init if f[metric]["mean"] < 0],
-                                question="结构改善排序但迁移精度下降，复核目标对迁移的影响")
+                                question="主比较改善排序但迁移精度下降，两者能否同时复现")
     weak = [f["task"] for f in init if f[metric].get("direction") == "negative"]
     # 留出诊断只比较观测坐标一致的逐种子误差差值；空探针不作反证。
     # 同一信号必须覆盖整组种子。只在配对内判断方向，禁止混加不同尺度的原始损失。
-    conflict, details = [], []
+    details = []
     for f in main:
         pairs = f.get("behavior_pairs", [])
         if not pairs or len(pairs) != len(record["study"]["seeds"]):
@@ -403,8 +411,6 @@ def diagnosis(record):
         for signal in sorted(set.intersection(*(set(row) for row in errors))):
             direction = f[metric]["direction"]
             if direction == "positive" and all(row[signal] < 0 for row in errors):
-                if f["task"] not in conflict:
-                    conflict.append(f["task"])
                 issue = "probe_loss"
             elif direction == "negative" and all(row[signal] > 0 for row in errors):
                 # 探针改善没有迁移时先回退失败因素，不把它当成更换预训练目标的理由。
@@ -421,13 +427,10 @@ def diagnosis(record):
     baseline = {f["task"]:f[metric]["deltas"] for f in main if "deltas" in f[metric]}
     stronger = [f["task"] for f in init if f["task"] in weak and f["task"] in baseline
                 and all(a < b for a,b in zip(f[metric]["deltas"],baseline[f["task"]],strict=True))]
-    priority = record["primary"]["action"] == "explore" or bool(stronger or conflict or transfer)
     result = dict(evidence=record["evidence"], reason=reason, initialization_loss=weak,
-                prioritize_objective=priority, random_beats_ablation=stronger,
+                random_beats_ablation=stronger,
                 probe_conflict=sorted({d["task"] for d in details}), probe_details=details, negative_interaction=interaction,
-                question=("固定下游配方，改变预训练目标，复核相对随机初始化的差值及留出行为误差"
-                          if priority else "回退失败因素，固定已有目标，复核随机对照与新机制的交互"))
-    # 主干的专项诊断保留各信号配对和四臂交互，仍通过同一条选题链复核。
+                question="相对随机初始化的差距、留出行为误差及交互能否复现")
     if transfer:
         result.update(transfer)
     return result
