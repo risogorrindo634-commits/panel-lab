@@ -29,7 +29,7 @@ def parse(spec):
 
 
 def test_registered_recipes_isolate_history_objective():
-    folder = Path(__file__).resolve().parents[1] / "recipes"
+    folder = Path(__file__).resolve().parents[1] / "recipes/supervised/joint"
     names = ("base", "change", "eligible", "drop")
     variants = [load_recipe(folder / f"joint_window_{name}.json", tasks=("drop_50",)) for name in names]
     base, full, eligible, drop = variants
