@@ -345,3 +345,43 @@ def test_panel_parts_are_local_and_reconstructible():
     assert type(default.enc) is type(model.enc) and type(default.readout) is type(model.readout)
     assert isinstance(model.body, torch.nn.Identity) and isinstance(restored.head, torch.nn.Sequential)
     assert not isinstance(default.body, torch.nn.Identity) and isinstance(default.head, torch.nn.Linear)
+
+
+@pytest.mark.parametrize("scheduler", ["layerwise", "progressive"])
+@pytest.mark.parametrize("pretrained", [True, False])
+def test_next_transfer_schedule(scheduler, pretrained):
+    from model.columns import ColumnPlan
+    data = spec("next")
+    data["finetune"].update(epochs=5, scheduler=scheduler, weight_decay=.01)
+    if not pretrained:
+        data["pretrain"] = {"enabled": False}
+        data["finetune"]["initialization"] = "random"
+    flow = Pipeline.resolve(parse_recipe(data, path=None))
+    model = flow.build(ColumnPlan(numeric=("a", "b"), numeric_group_ids=(0, 0), n_periods=3), "合成")
+    opt = flow.start(model, Stage.FINETUNE)
+    for epoch in range(1, 6):
+        flow.epoch(model, opt, Stage.FINETUNE, epoch)
+        active = 6 if scheduler == "layerwise" and epoch > 1 else min((epoch-1)*2, 6)
+        assert [layer.training for layer in model.body.layers] == [False]*(6-active) + [True]*active
+        assert model.mix.training == (active == 6)
+        assert not model.mix.mask_embed.requires_grad
+        rates = {id(p): g["lr"] for g in opt.param_groups for p in g["params"]}
+        for i, layer in enumerate(model.body.layers):
+            p = next(layer.parameters())
+            assert p.requires_grad == layer.training
+            assert rates[id(p)] == pytest.approx(.0001 * .8**(6-i))
+        assert rates[id(next(model.mix.parameters()))] == pytest.approx(.0001 * .8**7)
+        assert max(rates.values()) == pytest.approx(.0001)
+    early = next(model.body.layers[0].parameters())
+    before = early.detach().clone()
+    early.sum().backward()
+    opt.step()
+    assert not torch.equal(early, before)
+
+
+@pytest.mark.parametrize("patch", [dict(epochs=3), dict(body_lr_scale=.5), dict(optimizer="adam")])
+def test_next_progressive_rejects_unmatched(patch):
+    data = spec("next")
+    data["finetune"].update(dict(epochs=5, scheduler="progressive") | patch)
+    with pytest.raises(ConfigError, match="解冻|逐层"):
+        parse_recipe(data, path=None)

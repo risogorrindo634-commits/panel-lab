@@ -118,6 +118,12 @@ class Finetune(Schedule):
 
 
 @dataclass(frozen=True)
+class NextFinetune(Finetune):
+    """04 §4。逐层调度只改变微调，保留原配方的键和默认值。"""
+    scheduler: str = rule("constant", choices=("constant", "layerwise", "progressive", "cosine"))
+
+
+@dataclass(frozen=True)
 class Checkpoint:
     export: bool = False
     source_sha256: str = ""

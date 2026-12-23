@@ -21,6 +21,34 @@ def optimizer(model, lr, weight_decay):
                               dict(params=plain, weight_decay=0.)], lr=lr)
 
 
+def layer_optimizer(model, lr, weight_decay):
+    """04 §4。读出倍率为一，从最上层向输入端每层再乘 0.8。冻结前一次性纳入参数。"""
+    depth = len(model.body.layers)
+    groups = {}
+    for name, param in model.named_parameters():
+        if not param.requires_grad:
+            continue
+        distance = 0
+        if name.startswith("body.layers."):
+            distance = depth - int(name.split(".")[2])
+        elif name.startswith("mix."):
+            distance = depth + 1
+        elif name.startswith("body."):
+            distance = 1
+        decay = 0. if name.endswith("bias") or param.ndim == 1 else weight_decay
+        groups.setdefault((distance, decay), []).append(param)
+    return torch.optim.AdamW([dict(params=params, lr_scale=.8 ** distance, weight_decay=decay)
+                              for (distance, decay), params in groups.items()], lr=lr)
+
+
+def release_layers(model, step):
+    """04 §4。常规解冻后仅留顶层两层、四层、全部六层。最后一步才解冻字段编码。"""
+    if step < 3:
+        for part in (model.mix, *list(model.body.layers)[:-2 * step]):
+            part.requires_grad_(False)
+            part.eval()
+
+
 def freeze(model, frozen):
     """冻结期间关闭核心 dropout，仍保留读出和二分类头的梯度。"""
     modules = [model.mix, model.body]
