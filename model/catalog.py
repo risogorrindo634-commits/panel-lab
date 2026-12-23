@@ -2,16 +2,35 @@
 from dataclasses import replace
 
 from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
-from model.algorithm_config import Baseline, Next, NextFinetune, NextPretrain, Window
+from model.algorithm_config import Baseline, Next, NextCapacity, NextFinetune, NextPretrain, Window
 
 
 def build_next(ctx, layout, cfg):
     from model.net import NextNetwork
-    model = NextNetwork(cfg, layout.fingerprint, plan=layout.columns)
+    model = NextNetwork(cfg, layout.fingerprint, plan=layout.columns,
+                        depth=getattr(ctx.settings.model, "depth", 6))
     if not ctx.settings.legacy:
         model.mix.tokenizer = ctx.settings.model.tokenizer
     if ctx.settings.pretrain:
         model.mix.mask_ratio = ctx.settings.pretrain.mask_ratio
+        objective = ctx.settings.pretrain.objective
+        model.mix.period_mask = objective == "period_mask"
+        if objective in ("occurrence", "volume4"):
+            from model.next_dynamics import Dynamics
+            model.pretext.dynamics = Dynamics()
+        if objective == "balanced":
+            model.pretext.balance(model.mix.plan.numeric_group_ids)
+    if not ctx.settings.legacy and ctx.settings.finetune.history_aux and (
+            ctx.settings.checkpoint or not ctx.settings.pretrain):
+        # 04 §4。共享的仅是输入和骨干，四臂的微调辅助头均从同种子初始值出发。
+        from model.next_history import HistoryHeads
+        if not hasattr(model, "pretext"):
+            model.pretext = HistoryHeads(model.mix.groups)
+            model.mix.history = True
+        elif ctx.settings.checkpoint.export:
+            # 仅保留一次过渡用的初值，不注册第二个头，也不计入参数量或推理权重。
+            model.pretext.fresh = {k: v.detach().cpu().clone()
+                                   for k, v in model.pretext.value.state_dict().items()}
     return model
 
 
@@ -70,6 +89,11 @@ def last(x, present, *, dim):
 def transfer(model, ctx):
     # 保留初始化时的下游头，不重采样。历史头在解冻后的辅助学习中按实际目标复用。
     aux = ctx.settings.finetune.history_aux
+    if hasattr(model.pretext, "fresh"):
+        model.pretext.value.load_state_dict(model.pretext.fresh)
+        del model.pretext.fresh
+        return model, dict(inherited=["mix", "body"], initialized=["readout", "head"],
+                           reinitialized=["pretext.value"], ignored=["pretext.cell"])
     return model, dict(inherited=["mix", "body"] + (["pretext.value"] if aux else []),
                        initialized=["readout", "head"], reinitialized=[],
                        ignored=["pretext.cell"] + ([] if aux else ["pretext.value"]))
@@ -84,7 +108,19 @@ def history_totals():
     return HistoryTotals()
 
 
+def history_keys(cfg):
+    keys = ("V1", "V2")
+    if cfg.objective != "no_reconstruction":
+        keys += ("C",)
+    if cfg.objective in ("occurrence", "volume4"):
+        keys += (cfg.objective,)
+    return keys
+
+
 def summary(cfg):
+    if cfg.objective in ("occurrence", "volume4", "balanced", "period_mask", "no_reconstruction"):
+        return dict(objective=cfg.objective, mask_probability=cfg.mask_ratio, sigma=.75,
+                    weights={k: 1. if k == "V1" else .5 for k in history_keys(cfg)})
     if cfg.objective == "window":
         from model.next_history import WINDOW_WEIGHT
         return dict(objective=cfg.objective, mask_probability=cfg.mask_ratio, sigma=.75,
@@ -133,15 +169,16 @@ def registry():
     from model.multiscale import multiscale
     base = AlgorithmSpec("baseline", 1, Baseline, routes=(("native-baseline", "baseline"),
                                                         ("native-combined", "combined")))
-    nxt = AlgorithmSpec("next", 1, Next, tuple(Stage), pretrain_schema=NextPretrain,
+    nxt = AlgorithmSpec("next", 1, NextCapacity, tuple(Stage), pretrain_schema=NextPretrain,
                         finetune_schema=NextFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
                         optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
                         staged_layouts=("next_full", "next_sft_random"),
-                        signal_keys=lambda cfg: ("V1","V2","C"),
+                        signal_keys=history_keys,
                         periods=(1, 64), fitted=("edges", "bin_count"), checkpoint_family="numeric-state-v1",
                         routes=(("native", "next"), ("native-matched", "matched")), matched_rate=True,
                         search_axes=("model.tokenizer", "model.backbone", "pretrain.objective",
-                                     "pretrain.epochs", "finetune.lr", "finetune.scheduler"),
+                                     "pretrain.epochs", "finetune.lr", "finetune.scheduler", "finetune.history_aux",
+                                     "finetune.freeze_epochs"),
                         pretrain_step=history, behavior_probe=behavior, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,
