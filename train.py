@@ -41,7 +41,7 @@ from model.config import (
 from model.errors import TrainError
 from model.backend import resolve_device, train_epochs
 from panel_io.tables import canonical_user_digest
-from panel_io.taste import HISTORY_TRANSFER, is_transfer
+from panel_io.taste import EXPANDED_ANCHORS, is_transfer
 from panel_io.bridge import training_order
 from panel_io.hashing import SALTS
 from panel_io.integrity import TARGET_CONTRACT_SET
@@ -290,6 +290,10 @@ def _prepare(args, payload, panels, pretrain, ledger):
         raise TrainError("00 §5.3：同窗学习禁止跨窗共享")
     if staged and set(primary.tasks) != {args.task}:
         raise TrainError("01 §8、03 §1.1：NEXT 两阶段仅接受只挂载主任务标签的训练视图")
+    # 01 §6、§8。只有已核实全周覆盖和原始计数定义的视图允许解释沉默周。
+    if (settings.pretrain and settings.pretrain.objective in ("occurrence", "volume4")
+            and not (is_transfer(primary) and validated[0]["prepared_view"])):
+        raise TrainError("01 §8：动态目标必须绑定完整周覆盖的迁移训练视图")
     if checkpoint and not validated[0]["prepared_view"]:
         raise TrainError("03 §1.1：共享快照要求经过核验的训练视图")
     if staged and ((args.init is not None and not from_checkpoint) or args.unsafe_read):
@@ -335,7 +339,7 @@ def _open_data(args, panels, ledger, run):
     # 01 §8–9、03 §1。同窗同人，仅复用已登记训练窗的可见历史；从不外接预训练语料。
     # 不把带标签的批次去掉标签后充当预训练流。预训练单独登记 features 及截止期。
     history_reader = None
-    expanded = is_transfer(primary) and primary.anchor == HISTORY_TRANSFER
+    expanded = is_transfer(primary) and primary.anchor in EXPANDED_ANCHORS
     if expanded and (not validated[0]["prepared_view"] or not settings.staged or recipe.train.val_fraction != .25):
         raise TrainError("01 §8：扩量只接受固定留出的同窗训练投影")
     eligible = UserFilter(eligible=unique_users)

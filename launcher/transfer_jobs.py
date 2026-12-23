@@ -1,6 +1,6 @@
 """负责人指定的独立开发分支。00§5.3、03§1.1、§4.2：训练内迁移验收。
 
-使用同一设备账本、签发和独占调度。只分发一个首窗，旧配方单种子，新计划逐种子配对，不产生判定请求。
+使用同一设备账本、签发和独占调度。每个问题只分发一个已核验训练窗，旧配方单种子，新计划逐种子配对，不产生判定请求。
 """
 from pathlib import Path
 
@@ -24,9 +24,11 @@ def freeze(export, root, catalog, evidence):
     """只复制固定清单。未检查角色前不遍历或散列推理目录里的未知文件。"""
     from launcher.freeze import _copy
 
+    scope = training_scope.for_catalog(evidence, catalog)
+    window, = training_scope.anchors(scope)
     for task in TASKS:
         for role in ROLES:
-            sub = Path("views") / "W11" / task / role
+            sub = Path("views") / window / task / role
             src = plain(export / sub)
             expected = _files(task, role)
             require({str(p.relative_to(src)) for p in src.rglob("*") if p.is_file() or p.is_symlink()} == expected,
@@ -38,8 +40,9 @@ def freeze(export, root, catalog, evidence):
     save(root / "snapshots.json", {})
 
 
-def _inspect(views, mode=training_scope.TRANSFER):
+def _inspect(views, mode=training_scope.TRANSFER, end=11):
     """独立执行端重验训练、留出、用户顺序、物理特征和坐标。宿主不读取用户数据。"""
+    import numpy as np
     import pandas as pd
     from adapters.panels import split_of
     from panel_io.hashing import keep_fraction
@@ -48,8 +51,10 @@ def _inspect(views, mode=training_scope.TRANSFER):
     sizes = taste.TRANSFER_MODES
     require(type(mode) is str and mode in sizes, "01§8：未登记的迁移档位")
     percent, supervised = sizes[mode]
-    anchor = taste.HISTORY_TRANSFER if supervised != percent else taste.TRANSFER
-    paths = [Path("W11") / t / r for t in TASKS for r in ROLES]
+    require(type(end) is int and end in taste.TRANSFER_ENDS, "01§8：迁移时点越界")
+    anchor = taste.transfer_anchor(mode, end)
+    sparse = mode in taste.SPARSE_SIZES.values()
+    paths = [Path(f"W{end}") / t / r for t in TASKS for r in ROLES]
     expected = {p / name for p in paths for name in _files(*p.parts[-2:])}
     require({p.relative_to(views) for p in views.rglob("*") if p.is_symlink() or p.is_file()} == expected,
             "01§8：含有未登记的迁移输入")
@@ -61,7 +66,7 @@ def _inspect(views, mode=training_scope.TRANSFER):
         meta = PanelMeta.load(base, allow_view=True)
         require(taste.is_transfer(meta) and list(meta.tasks) == [task], "01§8：任务投影错位")
         mounts = core.panel_mounts(base, role, task=task)
-        require(len(mounts) == 2 and mounts[0]["panel"] == taste.YAMBDA_LARGE + "/" + anchor and mounts[0]["cutoff"] == 11,
+        require(len(mounts) == 2 and mounts[0]["panel"] == taste.YAMBDA_LARGE + "/" + anchor and mounts[0]["cutoff"] == end,
                 "01§9：训练范围不一致")
         fingerprints.add(meta_fingerprint(meta))
         hashes.append(view_digest(base))
@@ -82,8 +87,20 @@ def _inspect(views, mode=training_scope.TRANSFER):
                 # 04 §4。低档投影虽是高档子集，不允许仅改档位冒充扩量。
                 require(percent == 1 or any(not keep_fraction(u, percent / 1000, "ladder") for u in ids),
                         "01§8：迁移人群没有超出上一档")
-                users = [u for u in ids if keep_fraction(u, supervised / 100, "ladder")]
-                require(all(not keep_fraction(u, .25, "val_split") or keep_fraction(u, supervised / 100, "ladder")
+                # 01 §8。用同窗可见计数独立恢复资格，不信任提交的标签名单。
+                q = np.expm1(data.c_002.to_numpy(dtype=np.float64).reshape(-1, 12))
+                seen = data.present.to_numpy().reshape(-1, 12)
+                require(np.isfinite(q).all() and (q >= 0).all() and np.isin(seen, [0, 1]).all()
+                        and (np.abs(q[q < 21] - np.rint(q[q < 21])) < 1e-4).all()
+                        and (seen == (data.c_000.to_numpy().reshape(-1, 12) > 0)).all()
+                        and (q[seen == 0] == 0).all() and seen.any(1).all(),
+                        "01§8：历史计数或出席记录异常")
+                eligible = np.rint(q[:, -4:]).sum(1) >= 20
+                require((not eligible.all()) == sparse, "01§8：低活跃人群与登记档位不符")
+                users = [u for u, ok in zip(ids, eligible, strict=True)
+                         if ok and keep_fraction(u, supervised / 100, "ladder")]
+                labeled = set(users)
+                require(all(not keep_fraction(u, .25, "val_split") or u in labeled
                             for u in ids), "01§8：扩量预训练含额外留出用户")
                 val = [u for u in users if keep_fraction(u, .25, "val_split")]
                 holdout = data[data.user_id.isin(val)].reset_index(drop=True)
@@ -138,6 +155,12 @@ def proposal(code, scope, budget=None):
                 "03 §4.2：续接交付版本或预算链不符")
     else:
         recipe = _recipe(code)
+        if "schema" in recipe and scope["train_ends"] != recipe["study"]["data"]["anchors"]:
+            # 00 §5.3。只有精确平移且已随版本冻结的副本能首发。禁止隐式换时点或训练参数。
+            from launcher import research_link
+            from rsi import research
+            target = research.window_replica(recipe["study"], scope["train_ends"][0])
+            recipe = research_link.select(code, digest(target))
     if "schema" in recipe:
         from launcher import research_plan
         plan = research_plan.bind(code, scope, recipe, device_pool.plan_family(original), TASKS)
@@ -145,7 +168,7 @@ def proposal(code, scope, budget=None):
             require(device_pool.active(budget) and budget["goal_sha256"] == digest(plan["goal"])
                     and budget["classes_sha256"] == digest(plan["classes"]), "00 §4：配对研究登记不符")
         return plan
-    require(scope["transfer"] == training_scope.TRANSFER, "04§4：扩大人群须使用已登记的配对研究")
+    require(scope["transfer"] == training_scope.TRANSFER and scope["train_ends"] == [11], "04§4：扩大人群须使用已登记的配对研究")
     ft = recipe["finetune"]
     common = dict(algorithm=dict(name="next", version=1), model=recipe["model"])
     pair = {TASKS[0]: dict(common, pretrain=dict(recipe["pretrain"], enabled=True),
@@ -164,7 +187,7 @@ def proposal(code, scope, budget=None):
 
 
 def build(code, round_id, hours, views, catalog, scope):
-    hashes = _inspect(views, scope["transfer"])
+    hashes = _inspect(views, scope["transfer"], scope["train_ends"][0])
     require(digest(hashes) == catalog["views"][0]["view_sha256"] and hours > 0,
             "01§10：迁移视图摘要或预留不符")
     plan = proposal(code, scope)
@@ -224,7 +247,7 @@ def request(ctx, job, *, create=True):
             "00§5.3：迁移节点不在已核准图内")
     task, key = job["task_order"][0], job["fingerprint"]
     train = job["role"] == "train"
-    view = plain(ctx.paths["views"] / "W11" / task / ("train" if train else "inference"))
+    view = plain(ctx.paths["views"] / training_scope.anchors(ctx.training_scope)[0] / task / ("train" if train else "inference"))
     require(view_digest(view) == job["view_sha256"], "01§10：迁移视图摘要不符")
     state = ctx.paths["state"]
     registry = _registry(ctx, key)

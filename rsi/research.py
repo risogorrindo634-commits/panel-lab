@@ -111,16 +111,27 @@ def design(doc):
     identifier(base["algorithm"]["name"])
     number(base["algorithm"]["version"], integer=True, minimum=1)
     ft = base["finetune"]
+    auxiliary = current and doc["factor"] == "finetune.history_aux" and base["algorithm"]["name"] == "next"
+    if auxiliary:
+        require(type(ft["history_aux"]) in (int, float) and not doc["variants"] and ft["history_aux"] > 0 and doc["ablation"] == {"finetune": {"history_aux": 0.}},
+                "04 §4：历史辅助只接受对零权重的独立四臂消融")
     require(base["pretrain"]["enabled"] is True and ft["initialization"] == "pretrained"
-            and ft["history_aux"] == 0 and ft["val_fraction"] == .25
+            and (ft["history_aux"] == 0 or auxiliary) and ft["val_fraction"] == .25
             and base["inference"] == {"predictor": "default"}, "01 §8：匹配初始化或留出设置不符")
-    # 明确关闭历史辅助才能把随机对照的差异限制为初始化与预训练计算。
+    # 04 §4。除单独登记的历史辅助四臂问题外，继续保持纯初始化对照。
     factor = doc["factor"]
     other = overlay.merge(base, doc["ablation"])
+    if factor == "model.backbone" and base["algorithm"]["name"] == "next":
+        # 04 §4。不能在同一消融中把层数改变解释为注意力收益。
+        left, right = base["model"]["backbone"], other["model"]["backbone"]
+        require(isinstance(left, str) and isinstance(right, str)
+                and (left.rstrip("48") == right.rstrip("48")
+                     or left[len(left.rstrip("48")):] == right[len(right.rstrip("48")):]),
+                "04 §4：容量和注意力须分开比较")
     overlay.freeze(base, other, [factor])
     prefixes = ("model.", "pretrain.", "finetune.") if current else ("model.", "pretrain.")
     require(factor.startswith(prefixes) and factor not in ("pretrain.enabled", "finetune.initialization",
-            "finetune.val_fraction", "finetune.history_aux")
+            "finetune.val_fraction",)
             and type(doc["search"]) is dict and factor in doc["search"], "04 §4：缺少匹配消融轴")
     for key, values in doc["search"].items():
         require(key.count(".") == 1 and key.split(".")[0] in ("model", "pretrain", "finetune")
@@ -139,6 +150,15 @@ def trial_count(doc):
     require(type(variants) is list, "04 §4：接收配置须逐项登记")
     groups = 3 + int(doc["schema"] == V2 and doc["factor"].startswith(("model.", "finetune.")))
     return (groups*len(doc["data"]["tasks"])+2*len(variants))*len(doc["seeds"])*len(doc["data"]["anchors"])
+
+
+def window_replica(doc, end):
+    """04 §4。只平移已登记的单窗，保持其余变量。实际覆盖与可用时点由执行端重验。"""
+    data = doc["data"]
+    require(doc["schema"] == V2 and len(data["anchors"]) == 1 and type(end) is int
+            and data["available_at"] == [data["anchors"][0] + data["span"]],
+            "01 §8：平移要求独立单窗且可用时间与预测跨度一致")
+    return register(dict(doc, data=dict(data, anchors=[end], available_at=[end + data["span"]])), doc["variants"])
 
 
 def registration(doc):
@@ -191,7 +211,7 @@ def expand(doc, base, other):
         def add(arm, task, raw, random=False):
             name = arm+"-"+task + (f"-w{anchor}" if len(anchors) > 1 else "")
             ft = raw["finetune"]
-            require(ft["val_fraction"] == .25 and ft["history_aux"] == 0
+            require(ft["val_fraction"] == .25 and (ft["history_aux"] == 0 or doc["factor"] == "finetune.history_aux")
                     and ft["initialization"] == "pretrained", "01 §8：接收方不可更换留出、监督或初始化")
             key = digest([raw["model"], raw["pretrain"]])
             identity = digest([task, raw["model"], None if random else key, ft])

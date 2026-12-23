@@ -132,7 +132,7 @@ def window_score(first, second, u, valid, masked, bins):
     return loss.masked_fill(~live, 0.)
 
 
-def _term(logits, coord, eligible, bins, objective):
+def _term(logits, coord, eligible, bins, objective, weights=None):
     if objective == "huber":
         # 05 §2。对齐每列真实箱数，在相同观察位置回归归一化秩。
         values = F.smooth_l1_loss(expected_rank(logits, bins), coord / bins, reduction="none")
@@ -140,6 +140,9 @@ def _term(logits, coord, eligible, bins, objective):
         values = cell_loss(logits, coord, bins)
     else:
         raise ValueError("03 §5：未登记的历史目标")
+    if weights is not None:
+        # 04 §4。每组总权重相等，分母仍为实际参与的格数以便跨批结算。
+        values = values * weights
     n = eligible.expand_as(values).sum()
     return values.masked_fill(~eligible, 0.0).sum() / n.clamp_min(1), n
 
@@ -151,6 +154,14 @@ class HistoryHeads(nn.Module):
         super().__init__()
         self.value = ValueHead(sum(map(len, groups)))
         self.cell = MaskedCellHead(groups)
+        self.register_buffer("weights", None, persistent=False)
+
+    def balance(self, ids):
+        """使用真实语义组，不能把宽组为分块所做的拆分误当作多个独立组。"""
+        from collections import Counter
+        counts = Counter(ids)
+        self.weights = torch.tensor([len(ids) / (len(counts) * counts[i]) for i in ids],
+                                    dtype=torch.float32, device=self.value.horizon_embed.device)
 
     def _load_from_state_dict(self, state, prefix, *args):
         incoming = state.get(prefix + "cell.inverse")
@@ -166,6 +177,11 @@ class HistoryHeads(nn.Module):
         empty = (zero, zero.new_zeros((), dtype=torch.long))
         terms = {k: empty for k in ("V1", "V2", "C")}
         window = objective == "window"
+        weights = self.weights if objective == "balanced" else None
+        if objective in ("occurrence", "volume4", "period_mask", "balanced", "no_reconstruction"):
+            if objective == "no_reconstruction":
+                masked = None
+            objective = "distribution"
         first = None
         for h in (1, 2):
             if states.shape[1] > h:
@@ -184,9 +200,9 @@ class HistoryHeads(nn.Module):
                     start_mask = None if masked is None else masked[:, :-h]
                     terms[f"V{h}"] = change_term(logits, u[:, :-h], u[:, h:], allowed, start_mask, bins)
                 else:
-                    terms[f"V{h}"] = _term(logits, u[:, h:], allowed, bins, objective)
+                    terms[f"V{h}"] = _term(logits, u[:, h:], allowed, bins, objective, weights)
         if masked is not None:
             cell = "distribution" if window or objective == "change" else objective
-            terms["C"] = _term(self.cell(hidden), u, masked, bins, cell)
+            terms["C"] = _term(self.cell(hidden), u, masked, bins, cell, weights)
         total = terms["V1"][0] + 0.5*terms["V2"][0] + 0.5*terms["C"][0]
         return total, terms

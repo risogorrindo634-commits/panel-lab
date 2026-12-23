@@ -19,36 +19,52 @@ def _selection(plan):
     first.require(type(percent) is int and percent in layout.TRANSFER_SIZES, "未知迁移采样比例")
     supervised = selected.pop("supervised_percent", percent)
     first.require(type(supervised) is int and supervised in (1, percent), "未登记的监督比例")
-    return selected, percent, supervised
+    sparse = selected.pop("include_sparse", False)
+    first.require(type(sparse) is bool and (not sparse or supervised == 1), "低活跃历史须固定 1% 监督")
+    return selected, percent, supervised, sparse
 
 
 def project(stream, selected, fitted, out):
     """训练用户先按历史入组和固定哈希抽样。后四周只进独立标签函数。"""
-    selected, percent, supervised = _selection(selected)
-    expanded = supervised != percent
-    anchor = layout.HISTORY_TRANSFER if expanded else layout.TRANSFER
+    selected, percent, supervised, sparse = _selection(selected)
+    ends = selected.get("train_ends")
+    first.require(type(ends) is list and len(ends) == 1 and type(ends[0]) is int
+                  and ends[0] in layout.TRANSFER_ENDS and selected["available_at"] == {str(ends[0]): ends[0]+4},
+                  "01 §8：迁移需要完整且已揭晓的单窗")
+    end = ends[0]
+    stop = end + 5
+    expanded = sparse or supervised != percent
+    mode = (layout.SPARSE_SIZES if sparse else layout.HISTORY_SIZES if expanded else layout.TRANSFER_SIZES)[percent]
+    anchor = layout.transfer_anchor(mode, end)
     users, values, present, labels = [], [], [], []
     for ids, base, detail in stream:
-        q = base[:, :16, 2].astype(np.int64)
-        days = detail[:, :16, 7:14]
-        first.require(q.shape == (len(ids), 16) and np.array_equal(q, base[:, :16, 2])
+        q = base[:, :stop, 2].astype(np.int64)
+        days = detail[:, :stop, 7:14]
+        first.require(q.shape == (len(ids), stop) and np.array_equal(q, base[:, :stop, 2])
                       and (q >= 0).all() and (days >= 0).all() and np.array_equal(days.sum(2), q)
                       and all(panels.split_of(u) == "train" for u in ids), "01§8：训练分片或合格播放日计数错误")
-        keep = np.array([keep_fraction(u, percent / 100, "ladder") for u in ids]) & (q[:, 8:12].sum(1) >= 20)
+        keep = np.array([keep_fraction(u, percent / 100, "ladder") for u in ids])
+        qualified = q[:, end-3:end+1].sum(1) >= 20
+        # 04 §4。仅凭可见的历史事件入组，排除整个观测窗内从未出现的用户。
+        keep &= (base[:, end-11:end+1, 0] > 0).any(1) if sparse else qualified
         # 01 §8。外圈留出用户完全不落盘。外圈训练用户只有前十二周的特征。
-        labeled = keep & np.array([keep_fraction(u, supervised / 100, "ladder") for u in ids])
+        labeled = keep & qualified & np.array([keep_fraction(u, supervised / 100, "ladder") for u in ids])
         if expanded:
             keep &= labeled | np.array([not keep_fraction(u, .25, "val_split") for u in ids])
         if not keep.any():
             continue
-        x, p = first.feature_block(base[keep, :12], detail[keep, :12], 11, training=True)
+        # 01 §8。只为整月形状补零，回填金丝雀也不接收锚点之后的行为。
+        history = base[keep, :end+1]
+        if (end + 1) % 4:
+            history = np.pad(history, ((0, 0), (0, (-end-1) % 4), (0, 0)))
+        x, p = first.feature_block(history, detail[keep, :end+1], end, training=True)
         values.append(x)
         present.append(p)
         users.extend(np.asarray(ids)[keep])
         if labeled.any():
-            aux = panels.auxiliary_targets(q[labeled], days[labeled], 11)
+            aux = panels.auxiliary_targets(q[labeled], days[labeled], end)
             labels.append(pd.DataFrame(dict(user_id=np.asarray(ids)[labeled],
-                                            drop_50=panels.target(q[labeled], 11),
+                                            drop_50=panels.target(q[labeled], end),
                                             drop_75=aux["drop_75"], drop_days_50=aux["drop_days_50"])))
     first.require(users and users == sorted(set(users)), "01§8：迁移训练用户为空、重复或乱序")
     first.require(labels, "01§8：缺少监督用户")
@@ -60,12 +76,12 @@ def project(stream, selected, fitted, out):
                   and not y.isna().any().any(), "01§8：任务未揭晓或训练、留出缺类")
     columns = first.first_columns()
     meta = dict(contract_version="1.9", schema_version="panel-2", period_unit="week", n_periods=12,
-                dataset=first.DATASET, anchor=anchor, feature_start=0, feature_end=11,
+                dataset=first.DATASET, anchor=anchor, feature_start=end-11, feature_end=end,
                 columns=columns, static=[], fitted=[fitted])
     hashes = []
     for task in layout.TRANSFER_TASKS:
         for role in ("train", "inference"):
-            path = out / "views" / "W11" / task / role
+            path = out / "views" / f"W{end}" / task / role
             (path / "features").mkdir(parents=True)
             take = val if role == "inference" else np.ones(len(users), dtype=bool)
             tx._write_part(path, 0, [c["name"] for c in columns], np.asarray(users)[take], x[take], p[take])
@@ -76,15 +92,15 @@ def project(stream, selected, fitted, out):
                 (path / "eval_users").mkdir()
                 pd.DataFrame({"user_id": np.asarray(users)[val]}).to_parquet(
                     path / "eval_users" / (task + ".parquet"), index=False)
-            spec = dict(name=task, label_start=12, label_end=15, available_at=15)
+            spec = dict(name=task, label_start=end+1, label_end=end+4, available_at=end+4)
             tx.save(path / "meta.json", dict(meta, tasks=[spec]))
             panel = first.DATASET + "/" + anchor
             tx.save(path / "receipt.json", dict(validated=panel, role=role, files=manifest(path)))
             first.require(verify_view(path, panel, role), "01§10：迁移投影回执错误")
             hashes.append(view_digest(path))
-    evidence = dict(selected, transfer=(layout.HISTORY_SIZES if expanded else layout.TRANSFER_SIZES)[percent])
+    evidence = dict(selected, transfer=mode)
     tx.save(out / "coverage.json", evidence)
-    row = dict(anchor="W11", role="train", feature_end=11, eval_users_sha256=None, view_sha256=tx._digest(hashes))
+    row = dict(anchor=f"W{end}", role="train", feature_end=end, eval_users_sha256=None, view_sha256=tx._digest(hashes))
     tx.save(out / "catalog.json", dict(evidence_sha256=tx._digest(evidence), views=[row]))
 
 
@@ -98,8 +114,9 @@ def prepare(*, trust, inputs, source, plan, output):
                   and all(not os.access(p, os.W_OK) for p in (source, source.parent, plan, plan.parent)),
                   "01§4：准备目录重合、登记可写或目标已存在")
     recorded, selected = tx.document(source), tx.document(plan)
-    first.require(tx._check_plan(recorded, _selection(selected)[0]) == [11] and recorded["dataset"] == first.DATASET
-                  and selected["available_at"] == {"11": 15}, "01§8：需要已登记的完整首窗")
+    ends = tx._check_plan(recorded, _selection(selected)[0])
+    first.require(len(ends) == 1 and ends[0] in layout.TRANSFER_ENDS and recorded["dataset"] == first.DATASET
+                  and selected["available_at"] == {str(ends[0]): ends[0]+4}, "01§8：需要已登记的完整单窗")
     files = tx._files(inputs, recorded)
     initial = tx._seal(files, 1)
     first.require(tx._digest(initial) == recorded["source_sha256"], "01§10：来源摘要不符")

@@ -32,11 +32,27 @@ HISTORY_TRANSFER = "U11"
 HISTORY_SIZES = {10: "next-yambda-holdout-p10-s1-v1", 100: "next-yambda-holdout-p100-s1-v1"}
 TRANSFER_MODES = {mode: (pct, pct) for pct, mode in TRANSFER_SIZES.items()}
 TRANSFER_MODES.update({mode: (pct, 1) for pct, mode in HISTORY_SIZES.items()})
+# 01 §8。低活跃样本只进入特征流。单窗起点由已冻结坐标、终点由首次判定时点确定。
+SPARSE_SIZES = {p: f"next-yambda-history-p{p}-s1-observed-v1" for p in TRANSFER_SIZES}
+TRANSFER_MODES.update({mode: (p, 1) for p, mode in SPARSE_SIZES.items()})
+TRANSFER_ENDS = range(END, min(DEVELOPMENT["inference"]) - 4 + 1)
+TRANSFER_ANCHORS = {f"{prefix}{e}" for e in TRANSFER_ENDS for prefix in "TUV"}
+EXPANDED_ANCHORS = {a for a in TRANSFER_ANCHORS if a[0] in "UV"}
+
+
+def transfer_anchor(mode, end):
+    """01 §8。旧 T11、U11 名称不变。V 额外包含有历史、未达主任务门槛的训练用户。"""
+    if mode not in TRANSFER_MODES or type(end) is not int or end not in TRANSFER_ENDS:
+        raise ValueError("01 §8：迁移档位或时点越界")
+    prefix = "V" if mode in SPARSE_SIZES.values() else "U" if mode in HISTORY_SIZES.values() else "T"
+    return f"{prefix}{end}"
+
+
 TRANSFER_TASKS = ("drop_50", "drop_75", "drop_days_50")
 
 
 def is_transfer(meta):
-    return meta.contract_version == "1.9" and meta.dataset == YAMBDA_LARGE and meta.anchor in (TRANSFER, HISTORY_TRANSFER)
+    return meta.contract_version == "1.9" and meta.dataset == YAMBDA_LARGE and meta.anchor in TRANSFER_ANCHORS
 
 
 def is_development_layout(meta):
@@ -56,17 +72,17 @@ def check_development(meta, role):
         aliases = (meta.anchor,)
     transfer = is_transfer(meta)
     if transfer:
-        if (role not in ("train", "inference") or e != END or len(meta.tasks) != 1
+        if (role not in ("train", "inference") or e not in TRANSFER_ENDS or len(meta.tasks) != 1
                 or not set(meta.tasks) <= set(TRANSFER_TASKS)):
             raise ValueError("01§8：迁移任务、角色或训练时点未登记")
-        aliases = (TRANSFER, HISTORY_TRANSFER)
+        aliases = tuple(f"{prefix}{e}" for prefix in "TUV")
     if (not aliases or meta.anchor not in (*aliases, f"W{e}") or meta.dataset != YAMBDA_LARGE
             or (not transfer and meta.contract_version not in ("1.1", "1.6")) or meta.schema_version != "panel-2"
             or meta.feature_start != e - 11 or meta.n_periods != 12 or meta.period_unit != "week"
             or meta.static or len(meta.columns) != WIDTH or (not transfer and set(meta.tasks) != {"drop_50"})):
         raise ValueError("01§3、§5、02§5：首轮开发视图的角色、时间窗、版本或列布局不符")
     task = next(iter(meta.tasks.values()))
-    if transfer and (task.available_at != 15 or task.eval_users is not None):
+    if transfer and (task.available_at != e + 4 or task.eval_users is not None):
         raise ValueError("01§8：只接受训练内四周结果及隔离视图")
     if (task.label_start != e + 1 or task.label_end != e + 4 or task.available_at < task.label_end
             or (role == "train" and task.available_at > min(DEVELOPMENT["inference"]))):

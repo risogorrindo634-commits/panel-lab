@@ -91,9 +91,9 @@ def inherit(model, directory: Path, flow, view, anchor, validation, seed):
         raise TrainError("00 §5.3：多窗上游尚未获得逐窗核验")
     old = origins[0]
     panel = anchor["panel"]
-    # 01 §8–9。U11 的历史范围由接收方从同一投影独立重建。监督身份始终另行比对。
+    # 01 §8–9。扩量视图的历史范围由接收方从同一投影独立重建。监督身份始终另行比对。
     from panel_io import taste
-    history = anchor.get("history") if panel == taste.YAMBDA_LARGE + "/" + taste.HISTORY_TRANSFER else anchor
+    history = anchor.get("history") if panel in {taste.YAMBDA_LARGE + "/" + a for a in taste.EXPANDED_ANCHORS} else anchor
     if not history:
         raise TrainError("01 §8：没有扩量预训练用户摘要")
     mounted = dict(panel=panel, dataset=panel.split("/")[0], view_sha256=old["view_sha256"])

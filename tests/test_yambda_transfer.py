@@ -381,7 +381,8 @@ def test_supervised_size_is_explicit(value):
         transfer_export._selection({"transfer_percent": 10, "supervised_percent": value})
 
 
-def test_fixed_labels_broader_history_and_signed_recipient(tmp_path):
+@pytest.mark.parametrize("objective", ["distribution", "occurrence", "volume4"])
+def test_fixed_labels_broader_history_and_signed_recipient(tmp_path, objective):
     from panel_io.tables import canonical_user_digest
     from rsi.schema import save
     key = tmp_path/"key"
@@ -395,6 +396,10 @@ def test_fixed_labels_broader_history_and_signed_recipient(tmp_path):
                             dict(candidate(15), dataset="yambda_5b", transfer_percent=10, supervised_percent=1),
                             dict(name="item_context", max_period=11, sha256="1"*64), export)
     shared = read(ROOT/"doc/algorithms/recipes/next.json")
+    shared["pretrain"]["objective"] = objective
+    if objective == "volume4":
+        shared["model"]["backbone"] = "factored4"
+        shared["finetune"]["history_aux"] = .1
     parent = tmp_path/"drop_50"
     for task in ("drop_50", "drop_75"):
         recipe = dict(shared, checkpoint=dict(export=True))
