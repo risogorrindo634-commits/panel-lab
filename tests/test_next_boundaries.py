@@ -16,7 +16,7 @@ from model.next_dynamics import Dynamics
 from model.next_steps import historical_forward, HistoryTotals
 from model.pipeline import Pipeline
 from panel_io.hashing import keep_fraction
-from rsi import development, inquiry, research, schema, strategies
+from rsi import inquiry, research, schema, strategies
 from test_next_history import PLAN
 from test_research_learning import ROOT, current, observation
 from test_yambda_transfer import example, candidate
@@ -121,7 +121,7 @@ def test_depth_and_auxiliary_four_arms(backbone):
         research.register(bad)
 
 
-def test_pivot_control_can_replicate_once():
+def test_pivot_control_deferred_until_compatible():
     doc = current()
     def configure(row):
         arm = row["arm"].split("-")[0]
@@ -130,18 +130,25 @@ def test_pivot_control_can_replicate_once():
         row.update(val_auc=value, val_ap=value)
     first = observation(doc, configure=configure)
     assert first["primary"]["action"] == "pivot"
-    assert strategies.local_leads(first, [first]) == {("control_initialization", "drop_75")}
-    retry = strategies.replicate(ROOT, first, [first], inquiry.agenda([first]))
+    def follow(history):
+        journal = inquiry.journal(inquiry.agenda(history), [])
+        return strategies.follow_up(ROOT, history[-1], history, journal)
+
+    retry, queue = follow([first])
+    assert retry is None and queue[0]["status"] == "decision"
+    # 当轮必须换轴。后续允许复验时只更换种子，不替研究者指定解冻实验。
+    from test_research_learning import observed
+    other = observed(schema.read(ROOT/"recipes/research_next_backbone_lr3e-4_1a0524383e.json")["study"], False)
+    retry, queue = follow([first, other])
+    assert retry["basis"] == "retest" and retry["base_evidence"] == first["evidence"]
     assert set(retry["proposal"]["seeds"]).isdisjoint(doc["seeds"])
-    assert retry["proposal"]["feedback"]["rule"] == doc["feedback"]["rule"]
-    development.compatible(doc, retry["proposal"], "pivot")
-    assert retry["proposal"]["factor"] == "finetune.freeze_epochs"
+    for field in ("recipe", "ablation", "feedback", "resources"):
+        assert retry["proposal"][field] == doc[field]
     second = observation(retry["proposal"], configure=configure)
     both = [first, second]
-    assert not strategies.replicate(ROOT, second, both, inquiry.agenda(both))
+    assert not follow(both)[0]
     assert any(r["task"] == "drop_75" and r["result"] == "retain"
                for r in inquiry.initialization_review(second, both, control=True))
-    assert not strategies.replicate(ROOT, first, both, inquiry.agenda(both), excluded=[first["evidence"]])
 
 
 @pytest.mark.parametrize("end", [11, 13, 15, 19])
