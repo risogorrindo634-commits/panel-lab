@@ -219,3 +219,113 @@ def test_explicit_pivot_and_stop_apply_to_alternatives(tmp_path):
     changed["primary"]["action"] = "stop"
     with pytest.raises(schema.Blocked,match="停止"):
         development.alternative(ROOT,request,result["continuation"],changed,trace)
+
+
+def test_conflict_requires_both_sides():
+    """旧版 huber 输给 distribution，不能冒充 huber 输给 change。"""
+    old = observed(objective(), False)
+    old["provenance"]["source"] = "f"*64
+    doc = objective()
+    doc["recipe"]["pretrain"]["objective"] = "change"
+    doc["ablation"] = {"pretrain":{"objective":"window"}}
+    doc["search"]["pretrain.objective"] = ["change","window","huber","distribution"]
+    doc = research.register(doc)
+    win = observed(doc, True)
+    hints = inquiry.precedents(win, [old,win])
+    rows = strategies.propose(ROOT, doc, [old,win], precedents=hints)
+    row = next(x for x in rows if x["recipe"] == old["study"]["recipe"])
+    assert row["proposal"]["ablation"] == {"pretrain":{"objective":"change"}}
+    assert old["evidence"] not in row["conflicts"]
+    assert old["evidence"] in row["related"]
+    assert row["attempts"] == 1
+
+
+@pytest.mark.parametrize("left,right,first", [
+    ((.01,1),(.20,1),"pretrain.objective"),
+    ((.20,1),(.01,1),"model.tokenizer"),
+    ((.10,2),(.10,1),"pretrain.objective"),
+    ((.10,1),(.10,2),"model.tokenizer"),
+])
+def test_axis_learning_after_dedup(left,right,first):
+    """历史收益与成本须影响未试取值排序，不能成为新配方的实测收益。"""
+    def measure(doc, delta, hours):
+        def fill(row):
+            value = {"candidate":.8, "ablation":.8-delta, "random":.55,
+                     "untrained":.5}[row["arm"].split("-")[0]]
+            row.update(val_auc=value,val_ap=value)
+        return dict(observation(doc,configure=fill), hours=hours)
+
+    doc = current()
+    doc.update(factor="model.tokenizer", ablation={"model":{"tokenizer":"sqrt"}},
+               search={"model.tokenizer":["piecewise","sqrt","threshold"],
+                       "pretrain.objective":["distribution","huber","change"]})
+    a = research.register(doc)
+    b = research.register(dict(a, factor="pretrain.objective", ablation={"pretrain":{"objective":"huber"}}))
+    history = [measure(a,*left),measure(b,*right)]
+    hints = inquiry.precedents(history[-1],history)
+    rows = strategies.propose(ROOT,b,history,precedents=hints)
+    singles = [x for x in rows if len(x["changes"]) == 1]
+    assert len(singles) == 2 and all(x["attempts"] == 1 and not x["gain"] for x in singles)
+    assert singles[0]["factor"] == first and singles[0]["score"] > singles[1]["score"]
+    for row in singles:
+        original = next(r for r in history if r["study"]["factor"] == row["factor"])
+        assert row["axis_history"]["evidence"] == [original["evidence"]]
+        assert row["axis_history"]["hours"] == original["hours"]
+
+
+@pytest.mark.parametrize("extra", [False,True])
+def test_pivot_checks_new_values_in_every_arm(tmp_path,extra):
+    from rsi import development
+
+    args = args_at(tmp_path)
+    args.limit = 1
+    fail = observed(current(),False)
+    result,key = replay(args,[fail])
+    state,_ = cycle.restore(None,None,[],None)
+    cycle.finish(result,state,args.memory,tmp_path/"initial",key)
+    trace = result["selection"]
+    doc = objective()
+    doc["question"].update(hypothesis="检验另一种预训练目标",counterexample="配对收益不一致")
+    doc["recipe"]["finetune"]["lr"] = .0001
+    valid = research.register(doc)
+    request = dict(selection=schema.digest(trace),reason="核验目标",study=valid)
+    development.alternative(ROOT,request,result["continuation"],fail,trace)
+    doc["recipe"]["finetune"]["lr"] = .0001 if extra else .0006
+    arms = [{"task":"drop_50","finetune":{"lr":.0006}}] if extra else []
+    study = research.register(doc,arms)
+    for pending in (False,True):
+        with pytest.raises(schema.Blocked,match="转向|原轴"):
+            development.alternative(ROOT,dict(request,study=study,development_only=pending),
+                                    result["continuation"],fail,trace)
+
+
+def test_preview_does_not_displace_pending_alternative(tmp_path):
+    args = args_at(tmp_path)
+    args.limit = 1
+    record = observed(current(),True)
+    state,_ = cycle.restore(None,None,[],None)
+    first,key = replay(args,[record])
+    cycle.finish(first,state,args.memory,tmp_path/"initial",key)
+    state,_ = cycle.restore(args.memory,None,[],None)
+    study = objective()
+    study["recipe"]["algorithm"]["name"] = "novel_state"
+    args.alternative = tmp_path/"idea.json"
+    schema.save(args.alternative,dict(selection=schema.digest(first["selection"]),reason="检验全新状态编码",
+                                      study=research.register(study),development_only=True))
+    result,key = replay(args,[record])
+    cycle.finish(result,state,args.memory,tmp_path/"fork",key)
+    ticket = result["continuation"]["ticket"]
+    args.alternative = None
+    args.discover = False
+    for drive in (False,True):
+        args.drive = drive
+        state,_ = cycle.restore(args.memory,None,[],None)
+        args.previous_decision = state["decision"]
+        try:
+            new,choice = replay(args,[record])
+        except schema.Blocked as exc:
+            assert "待原开发票据" in str(exc)
+        else:
+            cycle.finish(new,state,args.memory,tmp_path/str(drive),choice)
+            assert not drive, "竞争假设未采纳时自动唤醒不得回到原题"
+    assert cycle.restore(args.memory,None,[],None)[0]["decision"]["ticket"] == ticket
