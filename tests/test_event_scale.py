@@ -11,6 +11,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools.env_policy import recipe_relative
+
 pytest.importorskip("pyarrow")
 from adapters.layout import JOINT_ANCHORS
 from adapters.panels import build
@@ -127,7 +129,7 @@ def run_network(example, mode, recipe, tmp_path, seed):
     import predict
 
     root = example / mode / "5b"
-    source = Path(__file__).parents[1] / "recipes" / f"{recipe}.json"
+    source = Path(__file__).parents[1] / "recipes" / recipe_relative(f"{recipe}.json")
     raw = json.loads(source.read_text())
     raw["train"].update(epochs=1, joint=True, stream_order="global", batch_size=64)
     path, out = tmp_path / "joint.json", tmp_path / "net"

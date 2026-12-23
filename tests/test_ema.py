@@ -27,8 +27,8 @@ def test_invalid_samples(tmp_path, value):
 
 def test_only_training_changes():
     recipes = Path(__file__).resolve().parents[1] / "recipes"
-    base = load_recipe(recipes / "joint_BQ.json", tasks=("drop_50",))
-    smooth = load_recipe(recipes / "joint_VQ.json", tasks=("drop_50",))
+    base = load_recipe(recipes / "supervised/joint/joint_BQ.json", tasks=("drop_50",))
+    smooth = load_recipe(recipes / "supervised/joint/joint_VQ.json", tasks=("drop_50",))
     assert base.model == smooth.model
     assert base.sha256 != smooth.sha256
     assert "ema_samples" not in base.train.to_json()

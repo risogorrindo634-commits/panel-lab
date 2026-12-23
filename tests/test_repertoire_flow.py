@@ -8,6 +8,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools.env_policy import recipe_relative
+
 pytest.importorskip("pyarrow")
 pytest.importorskip("torch")
 pytest.importorskip("safetensors")
@@ -82,7 +84,7 @@ def test_end_to_end(views, scale, tmp_path, arm):
         else:
             assert not (path / "labels.parquet").exists()
     config = json.loads(
-        (Path(__file__).parents[1] / f"recipes/joint_{arm}.json").read_text()
+        (Path(__file__).parents[1] / "recipes" / recipe_relative(f"joint_{arm}.json")).read_text()
     )
     config["train"].update(epochs=1, batch_size=32)
     recipe = tmp_path / "recipe.json"

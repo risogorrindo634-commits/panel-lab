@@ -8,7 +8,7 @@ import zipfile
 import pytest
 
 from tools import bundle, doctor, offline
-from tools.env_policy import WRITABLE_DIRS
+from tools.env_policy import WRITABLE_DIRS, recipe_relative
 
 
 LOCK = b"# profile: development\n# os: Linux\n# arch: aarch64\n# python: 3.12.1\nnumpy==1.0\n"
@@ -303,9 +303,9 @@ def test_algorithm_examples_do_not_enter_release(repo):
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1]
-    # 防止新增的样例留在交付目录，只有自动生成的宿主目录允许嵌套。
+    # 防止新增的样例留在交付目录，非宿主的子目录须与具体配方类别一致。
     recipes = root / "recipes"
-    assert all(p.parent == recipes or p.is_relative_to(recipes / "auto")
+    assert all(p == recipes / recipe_relative(p.name) or p.is_relative_to(recipes / "auto")
                for p in recipes.rglob("*.json"))
     directory = root / "doc/algorithms/recipes"
     examples = {p.relative_to(root): p.read_bytes() for p in directory.rglob("*.json")}
@@ -344,6 +344,34 @@ def test_queue_policy_delivery(repo, name):
     _commit(repo)
     assert name in bundle.source(repo, "HEAD")[1]
     (directory/"extra.json").write_bytes(b'{}')
+    _commit(repo)
+    with pytest.raises(ValueError, match="00§6"):
+        bundle.source(repo, "HEAD")
+
+
+@pytest.mark.parametrize("relative", [
+    "transfer/next/objective/research_next_objective_lr3e-4.json",
+    "transfer/next/finetune/research_next_freeze_epochs_lr3e-4_9eba8f7c92.json",
+    "supervised/joint/joint_VQ.json", "baseline/gbdt/tree_statistics.json",
+])
+def test_release_catalog_round_trip(repo, relative):
+    path = repo / "recipes" / relative
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"{}\n")
+    _commit(repo)
+    with zipfile.ZipFile(code(repo, "catalog")) as archive:
+        assert archive.read("recipes/" + relative) == path.read_bytes()
+
+
+@pytest.mark.parametrize("relative", [
+    "transfer/next/backbone/research_next_objective_lr3e-4.json",
+    "transfer/next/objective/draft.json", "supervised/joint/joint_E.json",
+    "supervised/joint/nested/joint_K.json", "baseline/gbdt/credentials.json",
+])
+def test_reject_misplaced_recipes(repo, relative):
+    path = repo / "recipes" / relative
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"{}")
     _commit(repo)
     with pytest.raises(ValueError, match="00§6"):
         bundle.source(repo, "HEAD")

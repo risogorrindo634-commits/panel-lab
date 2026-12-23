@@ -10,7 +10,7 @@ from model.config import parse_recipe
 from panel_io.repertoire import TASKS
 from rsi import guard, schema, space, windows
 
-REFERENCE = guard.SOURCE / "recipes/joint_VQ.json"
+REFERENCE = guard.SOURCE / "recipes/supervised/joint/joint_VQ.json"
 
 
 def _vq():

@@ -403,7 +403,7 @@ def test_pivot_recovery_must_follow_original_control(tmp_path):
     assert not research.respects_pivot(parent,proposal,recovery=[dict(path[0],before="unknown")])
     # 隔离副本缺少该图，走完整开发交接。原安装和其他配方均不修改。
     frozen = research.installed_recipes(code)[key]
-    for file in (code/"recipes").glob("research_*.json"):
+    for file in research.research_files(code/"recipes"):
         if schema.read(file) == frozen:
             file.unlink()
             break

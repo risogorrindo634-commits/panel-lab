@@ -115,3 +115,25 @@ def delivered_python(name: str) -> bool:
         return name in ENTRY_MODULES
     return (directory in DELIVERED_DIRS and directory not in READONLY_DIRS and directory != "recipes"
             and name.endswith(".py") and not host_only(name))
+
+
+def recipe_relative(name: str) -> str:
+    """03 §5、07 §1。只映射已登记文件名，未知名字沿用平铺规则，不给任意子目录放行。"""
+    import re
+
+    if name in ("joint_E.json", "joint_J.json"):
+        # 首轮启动器按臂名直接打开这两个固定对照。
+        return name
+    if re.fullmatch(r"tree_(?:qualified_statistics|qualified|history|statistics)\.json", name):
+        return "baseline/gbdt/" + name
+    legacy = re.fullmatch(r"(activity|context|hinge|intraweek|joint|listen|residual|scale|session)_[A-Z]{1,2}\.json", name)
+    if legacy or re.fullmatch(r"joint_window_(?:base|change|drop|eligible)\.json", name):
+        return "supervised/" + name.split("_")[0] + "/" + name
+    research = re.fullmatch(
+        r"research_next_(objective|backbone|tokenizer|finetune|freeze_epochs|scheduler|history_aux)"
+        r"_lr[0-9]+(?:\.[0-9]+)?e[+-][0-9]+(?:_[0-9a-f]{10})?\.json", name)
+    if research:
+        factor = research.group(1)
+        family = factor if factor in {"objective", "backbone", "tokenizer"} else "finetune"
+        return f"transfer/next/{family}/{name}"
+    return name

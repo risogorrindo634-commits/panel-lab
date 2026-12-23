@@ -4,6 +4,8 @@ from copy import deepcopy
 
 import pytest
 
+from tools.env_policy import recipe_relative
+
 from rsi import decisions, inquiry, program, research, schema
 from tools import research_agent as agent
 from test_research_learning import current, observed
@@ -27,7 +29,7 @@ def replay(args, history, code=ROOT):
 def test_installed_never_replaces_research_choice(tmp_path):
     doc = current()
     first = observed(doc,True)
-    second = observed(schema.read(ROOT/"recipes/research_next_tokenizer_lr3e-4.json")["study"],False)
+    second = observed(schema.read(ROOT/"recipes/transfer/next/tokenizer/research_next_tokenizer_lr3e-4.json")["study"],False)
     for record in (first, second):
         record["provenance"]["source"] = "b"*64
     result, choice = replay(args_at(tmp_path),[first,second])
@@ -303,7 +305,7 @@ def test_upgrading_does_not_restart_automatic_retest():
 
 def test_order_limit_and_discrete_neighbors(tmp_path):
     """04 §4。控制完全相同，仅改变键序及已登记工作量。"""
-    doc = schema.read(ROOT/"recipes/research_next_objective_lr3e-4.json")["study"]
+    doc = schema.read(ROOT/"recipes/transfer/next/objective/research_next_objective_lr3e-4.json")["study"]
     record = observed(doc,True)
     args = args_at(tmp_path)
     first, chosen = replay(args,[record])
@@ -323,7 +325,7 @@ def test_order_limit_and_discrete_neighbors(tmp_path):
 
 
 def test_pivot_uses_random_and_interaction(tmp_path):
-    doc = schema.read(ROOT/"recipes/research_next_tokenizer_lr3e-4.json")["study"]
+    doc = schema.read(ROOT/"recipes/transfer/next/tokenizer/research_next_tokenizer_lr3e-4.json")["study"]
     def run(random):
         def fill(row):
             v = {"candidate":.66,"ablation":.70,"random":random,"untrained":.63}[row["arm"].split("-")[0]]
@@ -463,7 +465,7 @@ def test_review_reopens_on_overlap_or_late_defect():
 
 
 def _failed(name,random=.5):
-    doc = schema.read(ROOT/f"recipes/research_next_{name}.json")["study"]
+    doc = schema.read(ROOT/"recipes"/recipe_relative(f"research_next_{name}.json"))["study"]
     def fill(row):
         v = {"candidate":.66,"ablation":.70,"random":random,"untrained":.5}[row["arm"].split("-")[0]]
         row.update(val_auc=v,val_ap=v)
@@ -541,7 +543,7 @@ def test_station_checks_whole_eligible_stage_before_truncation(tmp_path):
 def test_pivot_selects_matched_objective_after_merge(tmp_path, factor, reason):
     """04 §4。主干的专项诊断要能穿过排序、查重和交接，不能只改变诊断文字。"""
     doc = (current() if factor == "finetune.lr" else
-           schema.read(ROOT/"recipes/research_next_backbone_lr3e-4_1a0524383e.json")["study"])
+           schema.read(ROOT/"recipes/transfer/next/backbone/research_next_backbone_lr3e-4_1a0524383e.json")["study"])
 
     def configure(row):
         arm = row["arm"].split("-")[0]

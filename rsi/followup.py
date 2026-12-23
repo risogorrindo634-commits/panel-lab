@@ -79,7 +79,7 @@ def propose(code, graph, packet, packet_sha256, ledger):
     require(summary["graph_sha256"] == study["graph_sha256"] and
             summary["checked"] == digest([study["graph_sha256"], packet_sha256, rows]),
             "07§4.4：原始清单或反馈在核对期间改变")
-    reference = first_round._document(code / "recipes/joint_VQ.json")
+    reference = first_round._document(code / "recipes/supervised/joint/joint_VQ.json")
     base = space.matrix(reference, "five")
     expanded = study["matrix_sha256"] is not None
     parents = _parents(study, base, expanded, code)

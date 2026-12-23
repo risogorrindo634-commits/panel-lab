@@ -10,6 +10,7 @@ import sys
 from rsi import guard, priors, windows
 from rsi.policy import SEEDS
 from rsi.recorded import bounded, training_choice, valid_hash
+from tools.env_policy import recipe_relative
 from rsi.schema import TARGET_CONTRACT_SET, Blocked, canonical, digest, fields, identifier, number, plain, read, legacy_recipe as recipe, require, save
 
 
@@ -60,7 +61,7 @@ def _grid(recipes):
     """04§3：四组特征相同调参范围，全部训练行，不在评测后追加配置。"""
     rows = []
     for family in FAMILIES:
-        value = _document(recipes / f"tree_{family}.json")
+        value = _document(recipes / recipe_relative(f"tree_{family}.json"))
         expected = tree_recipe(family, 31)
         require(digest(value) == digest(expected), "02§7：树起始配方有变化，须先另立搜索计划")
         for size in (31, 63):

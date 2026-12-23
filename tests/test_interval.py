@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from tools.env_policy import recipe_relative
+
 from adapters.interval import check, counts
 from panel_io.repertoire import INTERVAL_WIDTH, WIDTH
 
@@ -92,7 +94,7 @@ def test_direct_recipes_without_torch():
     modes = {"DM": "masked", "DF": "fine", "DZ": "ties", "DB": "boundary",
              "DN": "count", "DQ": "qualified"}
     for arm, mode in modes.items():
-        recipe = Path(__file__).parents[1] / "recipes" / f"joint_{arm}.json"
+        recipe = Path(__file__).parents[1] / "recipes" / recipe_relative(f"joint_{arm}.json")
         assert load_recipe(recipe, tasks=("drop_50",)).model.direct == mode
 
 
@@ -103,7 +105,7 @@ def make(arm, *, column=False):
     from model.net import PanelNet
 
     torch.manual_seed(17)
-    recipe = Path(__file__).parents[1] / "recipes" / f"joint_{arm}.json"
+    recipe = Path(__file__).parents[1] / "recipes" / recipe_relative(f"joint_{arm}.json")
     cfg = load_recipe(recipe, tasks=("drop_50",)).model
     if column:
         cfg = replace(cfg, input_layer="columns", hinge=False, use_shortcut=True, n_bins=0)
@@ -164,7 +166,7 @@ def test_column_mask_and_layout(tmp_path):
         assert torch.equal(net(x), net(z)) == (arm == "DM")
     with pytest.raises(ModelError, match="01 §3"):
         make("DF").direct(b.numeric, b.present)
-    data = json.loads((Path(__file__).parents[1] / "recipes/joint_DF.json").read_text())
+    data = json.loads((Path(__file__).parents[1] / "recipes/supervised/joint/joint_DF.json").read_text())
     path = tmp_path / "invalid.json"
     for diff in (dict(ordinal="off"), dict(repertoire="baseline"), dict(direct="baseline")):
         path.write_text(json.dumps(dict(data, model=dict(data["model"], **diff))))
