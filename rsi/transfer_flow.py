@@ -87,8 +87,13 @@ def _verify(folder, log, request, recipe_file, parent):
     if log["exit_code"] == 0 and request["role"] == "train":
         report = read(folder / "train_report.json")
         artifact_check.check_usage(report)
+        if request.get("tree_control"):
+            require(parent is None and not request.get("random_init") and log["devices"] == 0
+                    and report.get("estimator") == "lightgbm" and read(recipe_file)["estimator"] == "lightgbm",
+                    "04§3：树对照不得用于网络、继承权重或使用加速卡")
         require(report["task"] == request["task"] and report["seed"] == request["seed"]
-                and bool(report.get("pretraining")) is (parent is None and not request.get("random_init", False)),
+                and bool(report.get("pretraining")) is (parent is None and not request.get("random_init", False)
+                                                         and not request.get("tree_control", False)),
                 "01 §8、03 §5：训练阶段或任务不符")
         if parent:
             checkpoint = report["pipeline"]["transfer"]

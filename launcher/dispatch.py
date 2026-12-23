@@ -91,7 +91,15 @@ def _closing(ctx, book, control):
                 require(expected == plan["goal"]["resources"]["trials"]
                         and book["graph"]["study_sha256"] == ctx.permit["study_sha256"]
                         and digest(book["graph"]) == digest(ctx.tune), "03§4：迁移清账须绑定批准的整图")
-            require(trials == expected and len(book["done"]) == 2*expected, "03§4：迁移图结算不全")
+            if "tree_reference" in plan["goal"]:
+                expected = plan["classes"]["tree_search"]["trials"]
+                require(len(book["done"]) == trials == expected
+                        and book["graph"]["study_sha256"] == ctx.permit["study_sha256"]
+                        and digest(book["graph"]) == digest(ctx.tune)
+                        and all(j["backend"] == "cpu" and j["role"] == "train" for j in ctx.tune["jobs"])
+                        and book["round_hours"] == 0, "03§4：同输入树清账不完整")
+            else:
+                require(trials == expected and len(book["done"]) == 2*expected, "03§4：迁移图结算不全")
         require(book["phase"] == "pwm_train" and len(book["history"]) == 1
                 and book["history"][0]["graph"] == book["graph"]["graph_sha256"]
                 and set(book["done"]) == {j["fingerprint"] for j in book["graph"]["jobs"]}
@@ -239,6 +247,10 @@ def _execute(ctx, ticket, grant):
             ctx = copy(ctx)
             expires = ctx.lease_end if getattr(ctx, "device_scope", False) else min(ctx.lease_end, ctx.record["expires"])
             ctx.record = dict(ctx.record, expires=expires)
+        elif getattr(ctx, "device_scope", False) and ctx.record["expires"] is None:
+            # 03§4.2：设备授权没有累计截止日，CPU 沙箱仍受单次执行时限约束。
+            ctx = copy(ctx)
+            ctx.record = dict(ctx.record, expires=int(time.time()) + r["seconds"] + 1)
         log = round_jobs.execute(ctx, r["job"], r["seconds"])
         if ("nodes" in book["proposal"].get("classes", {}) and r["job"]["role"] == "train"
                 and log["exit_code"] == 0):

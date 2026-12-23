@@ -54,6 +54,13 @@ def preflight(ctx, box):
     from rsi import research
     from rsi.schema import canonical, require
     plan = transfer_jobs.proposal(ctx.paths["code"], ctx.training_scope, ctx.budget)
+    if "tree_search" in plan["classes"]:
+        # 04§3：不在验签进程导入 LightGBM，也不把树当成可迁移网络。
+        rows = [[plan["goal"]["task"], recipe] for recipe in plan["pair"].values()]
+        entry = ("import json,sys; sys.path.insert(0,sys.argv[1]); "
+                 "from launcher.tree_reference import capabilities; capabilities(json.loads(sys.argv[2]))")
+        _probe(ctx, box, entry, canonical(rows))
+        return
     if "nodes" not in plan["classes"]:
         return
     rows = [[v["task"], research.placeholder(plan["pair"][k])] for k, v in plan["classes"]["nodes"].items()]
@@ -62,15 +69,19 @@ def preflight(ctx, box):
     # 仅传不可执行的规范 JSON。避免把模型、研究者的 Python 或其依赖导入签名进程。
     entry = ("import json,sys; sys.path.insert(0,sys.argv[1]); "
              "from launcher.research_plan import check_capabilities; check_capabilities(*json.loads(sys.argv[2]))")
+    for start in range(0, len(rows), 24):
+        _probe(ctx, box, entry, canonical([rows[start:start+24], list(study["search"])]))
+
+
+def _probe(ctx, box, entry, payload):
+    from rsi.schema import require
     root = ctx.paths["code"]
     require(not box.devices, "03 §4：配方预检超出隔离边界")
     with tempfile.TemporaryDirectory(dir=ctx.paths["state"]) as tmp:
         req = SimpleNamespace(out=Path(tmp), panels=(), recipe=None, model=None)
-        for start in range(0, len(rows), 24):
-            payload = canonical([rows[start:start+24], list(study["search"])])
-            require(len(payload) <= 65536, "03 §4：单批配方过长")
-            cmd = [sys.executable, "-IB", "-c", entry, str(root), payload.decode()]
-            require(box.run(cmd, req, root).returncode == 0, "03 §5：算法隔离预检失败")
+        require(len(payload) <= 65536, "03 §4：单批配方过长")
+        cmd = [sys.executable, "-IB", "-c", entry, str(root), payload.decode()]
+        require(box.run(cmd, req, root).returncode == 0, "03 §5：算法隔离预检失败")
 
 
 def jobs(plan, context, hashes, tasks):

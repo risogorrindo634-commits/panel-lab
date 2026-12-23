@@ -145,7 +145,14 @@ def proposal(code, scope, budget=None):
     """04§4：先核验既有研究身份。旧版只验复用，新版从冻结声明派生匹配对照。"""
     require(training_scope.public(scope) and "transfer" in scope
             and "inputs_sha256" in scope, "00§5.3：缺少冻结的迁移范围")
-    original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k not in ("transfer", "continuation")})
+    original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k not in ("transfer", "continuation", "tree_reference")})
+    if "tree_reference" in scope:
+        from launcher import tree_reference
+        plan = tree_reference.proposal(code, scope, device_pool.plan_family(original), TASKS)
+        if budget is not None:
+            require(device_pool.active(budget) and budget["goal_sha256"] == digest(plan["goal"])
+                    and budget["classes_sha256"] == digest(plan["classes"]), "00§4：树网格与原登记不符")
+        return plan
     if "continuation" in scope:
         from launcher import research_link
         link = scope["continuation"]
@@ -192,7 +199,10 @@ def build(code, round_id, hours, views, catalog, scope):
             "01§10：迁移视图摘要或预留不符")
     plan = proposal(code, scope)
     context = digest([round_id, hours, catalog, plan])
-    if "nodes" in plan["classes"]:
+    if "tree_search" in plan["classes"]:
+        from launcher import tree_reference
+        jobs = tree_reference.jobs(plan, context, hashes, TASKS)
+    elif "nodes" in plan["classes"]:
         from launcher import research_plan
         jobs = research_plan.jobs(plan, context, hashes, TASKS)
     else:
@@ -247,6 +257,10 @@ def request(ctx, job, *, create=True):
             "00§5.3：迁移节点不在已核准图内")
     task, key = job["task_order"][0], job["fingerprint"]
     train = job["role"] == "train"
+    tree = "tree_reference" in ctx.training_scope
+    require(job["backend"] == ("cpu" if tree else "npu") and (not tree or (
+        train and not job["model"] and task == ctx.training_scope["task"]
+        and ctx.pair[job["arm"]]["estimator"] == "lightgbm")), "04§3：任务类型与设备不匹配")
     view = plain(ctx.paths["views"] / training_scope.anchors(ctx.training_scope)[0] / task / ("train" if train else "inference"))
     require(view_digest(view) == job["view_sha256"], "01§10：迁移视图摘要不符")
     state = ctx.paths["state"]
@@ -268,7 +282,7 @@ def request(ctx, job, *, create=True):
     return core.LaunchRequest(role=job["role"], task=task, panels=[view], formal=True,
                               out=state / "outputs" / key, key=ctx.key, registry=registry, seed=job["seed"],
                               recipe=recipe, init=parent if train else None, model=None if train else parent,
-                              question_id=key, extra_args=["--quiet", "--require-npu"])
+                              question_id=key, extra_args=["--quiet"] if tree else ["--quiet", "--require-npu"])
 
 
 def verify(ctx, job, row, *, success=True):
@@ -278,14 +292,17 @@ def verify(ctx, job, row, *, success=True):
     role = "train" if req.role == "train" else "inference"
     parent = req.init or req.model
     source = file_hash(parent / core.ACCESS_LOG) if parent else None
+    tree = "tree_reference" in ctx.training_scope
     transfer_flow._verify(req.out, log, dict(role=req.role, task=req.task, seed=req.seed, source_sha256=source,
-                            random_init=req.role == "train" and ctx.pair[job["arm"]]["finetune"]["initialization"] == "random"),
+                            tree_control=tree,
+                            random_init=not tree and req.role == "train" and ctx.pair[job["arm"]]["finetune"]["initialization"] == "random"),
                           req.recipe, core.load_log(parent) if parent else None)
     require(log["env_id"] == ctx.record["env_id"] and log["integrity"] == "verified"
-            and log["question_id"] == req.question_id and log["devices"] == 1
+            and log["question_id"] == req.question_id and log["devices"] == int(not tree)
             and log["mounts"] == core.panel_mounts(req.panels[0], role, task=req.task)
             and row == dict(receipt=digest(log), exit_code=log["exit_code"], cost=log["card_hours"])
-            and 0 < log["card_hours"] <= 2 and (not success or log["exit_code"] == 0),
+            and (log["card_hours"] == 0 and 0 < log["wall_seconds"] <= ctx.record["site"]["seconds"]+1
+                 if tree else 0 < log["card_hours"] <= 2) and (not success or log["exit_code"] == 0),
             "03§1.1、§4：隔离、签名、用量或结算不符")
     trials = plain(req.registry / core.TRIALS_FILE)
     if role == "train":
@@ -297,10 +314,11 @@ def verify(ctx, job, row, *, success=True):
         require(not trials.exists(), "03§4：推理含额外训练")
     if log["exit_code"] == 0:
         report = read(req.out / (req.role + "_report.json"))
-        require(report["device"].split(":")[0] == "npu" and log["self_report"] == (dict(
+        require(report["device"].split(":")[0] == job["backend"] and log["self_report"] == (dict(
             checked=True, undeclared=[], not_mounted=[]) if role == "train" else dict(checked=False)), "03§1：设备或自报读取不符")
         if role == "train":
-            require(0 < report["memory"]["peak_bytes"] * 10 <= ctx.record["memory_bytes"] * 9
+            require((report["memory"]["peak_bytes"] is None if tree else
+                     0 < report["memory"]["peak_bytes"] * 10 <= ctx.record["memory_bytes"] * 9)
                     and not report["early_stopping"]["enabled"] and not report["ledger"]["unsafe_read"],
                     "03§4：迁移训练显存或监督边界不符")
         else:
@@ -321,7 +339,9 @@ def publish(ctx, book):
     registered = dict(graph=graph, proposal=book["proposal"], budget=ctx.budget)
     name = "register-" + graph["graph_sha256"]
     trials = len(book["proposal"]["pair"]) * len(book["proposal"]["goal"]["seeds"])
-    require(not book["pending"] and len(done) == len(graph["jobs"]) == 2*trials and not graph["comparisons"]
+    tree = "tree_reference" in book["proposal"]["goal"]
+    predictions = 0 if tree else trials
+    require(not book["pending"] and len(done) == len(graph["jobs"]) == trials + predictions and not graph["comparisons"]
             and dispatch._message(ctx, name) == registered
             and digest(read(ctx.paths["state"] / (name + ".json"))) == book["registration"],
             "03§4：迁移登记或结算不完整")
@@ -332,7 +352,10 @@ def publish(ctx, book):
         log = verify(ctx, job, done[key])
         require(dispatch._message(ctx, "settled-" + key) == log, "03§4：缺迁移结算签名")
         rows.append(dict(task=log["task"], role=log["role"], receipt=digest(log), hours=log["card_hours"]))
-        if "nodes" in book["proposal"]["classes"]:
+        if tree:
+            from launcher import tree_reference
+            rows[-1].update(tree_reference.measurement(ctx, job, log, book["proposal"]), job=key)
+        elif "nodes" in book["proposal"]["classes"]:
             from launcher.research_plan import measurements
             if job["role"] == "train":
                 rows[-1].update(measurements(ctx, job, log, book["proposal"]))
@@ -342,9 +365,12 @@ def publish(ctx, book):
     require(abs(math.fsum(r["hours"] for r in rows) - book["round_hours"]) < 1e-8
             and abs(book["hours"] - ctx.budget["prior_card_hours"] - book["round_hours"]) < 1e-8,
             "03§4：训练及推理费用未全部入账")
-    packet = dict(graph=graph["graph_sha256"], rows=rows, trials=trials, predictions=trials, queries=0,
+    packet = dict(graph=graph["graph_sha256"], rows=rows, trials=trials, predictions=predictions, queries=0,
                   card_hours=book["round_hours"], promoted=False, registrable=False)
-    if "nodes" in book["proposal"]["classes"]:
+    if tree:
+        packet.update(schema="transfer-tree-report-v1", env=ctx.record["env_id"],
+                      study_sha256=book["proposal"]["goal"]["study_sha256"])
+    elif "nodes" in book["proposal"]["classes"]:
         from rsi import guard, research
         goal = book["proposal"]["goal"]
         doc = book["proposal"]["classes"]["study"]
