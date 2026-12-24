@@ -501,14 +501,16 @@ def test_full_reference_independent_path_protected_from_local_failures():
 # ---------------------------------------------------------------- P1-2 / P1-3 强对照、预算核验与证据链测试
 
 
-def _mk_receipt_row(seed, *, val_auc, val_ap, arch_sha, recipe_sha,
+def _mk_receipt_row(seed, *, val_auc, val_ap, arch_sha, recipe,
                     task="drop_50", anchor=15, scope="1" * 64,
                     device="npu:910b", origin_device="npu:910b", phase="random",
-                    users=4096, pre_steps=0, sup_steps=100, chain_updates=None,
+                    users=4096, pre_steps=0, chain_updates=None,
                     card_hours=0.20, chain_hours=None, pretrain_card_hours=None,
                     pretrain_job=None, shared_pretrain_tasks=0,
                     source="a" * 64, inputs="b" * 64, env="ascend-ext", evidence="c" * 64,
                     tag="row"):
+    ft, recipe_sha = recipe["finetune"], schema.digest(recipe)
+    sup_steps = strong_control.expected_updates(users, ft["batch_size"], ft["epochs"])
     return dict(
         seed=seed, task=task, anchor=anchor, scope=scope,
         val_auc=val_auc, val_ap=val_ap, users=users,
@@ -518,6 +520,7 @@ def _mk_receipt_row(seed, *, val_auc, val_ap, arch_sha, recipe_sha,
         device=device, origin_device=origin_device, phase=phase,
         pretrain_job=pretrain_job, shared_pretrain_tasks=shared_pretrain_tasks,
         pretrain_updates=pre_steps, finetune_updates=sup_steps, supervised_steps=sup_steps,
+        finetune_epochs=ft["epochs"], finetune_batch=ft["batch_size"],
         chain_updates=chain_updates if chain_updates is not None else (pre_steps + sup_steps),
         card_hours=card_hours, chain_hours=chain_hours, pretrain_card_hours=pretrain_card_hours,
         seconds=card_hours * 3600.0,
@@ -529,7 +532,7 @@ def _mk_receipt_row(seed, *, val_auc, val_ap, arch_sha, recipe_sha,
 
 
 def _build_verified_b(full_ref, *, budget_tag, sel_seeds, ver_seeds, ver_aucs, ver_aps,
-                      sup_steps=100, card_hours=0.20, device="npu:910b", anchor=15,
+                      card_hours=0.20, device="npu:910b", anchor=15,
                       scope="1" * 64, task="drop_50"):
     arch = strong_control.architecture_identity(full_ref["model"])
     cands = [c for c in strong_control.search_candidates(full_ref) if c["budget_tag"] == budget_tag][:3]
@@ -541,9 +544,9 @@ def _build_verified_b(full_ref, *, budget_tag, sel_seeds, ver_seeds, ver_aucs, v
         cand_rows[c["name"]] = {
             s: _mk_receipt_row(
                 s, val_auc=base_auc + 0.001 * i, val_ap=0.39 + 0.001 * i,
-                arch_sha=arch["sha256"], recipe_sha=c["recipe_sha256"],
+                arch_sha=arch["sha256"], recipe=c["recipe"],
                 task=task, anchor=anchor, scope=scope, device=device,
-                sup_steps=sup_steps, card_hours=card_hours, tag=f"sel_{budget_tag}_{c['name']}",
+                card_hours=card_hours, tag=f"sel_{budget_tag}_{c['name']}",
             )
             for i, s in enumerate(sel_seeds)
         }
@@ -551,13 +554,12 @@ def _build_verified_b(full_ref, *, budget_tag, sel_seeds, ver_seeds, ver_aucs, v
         cand_rows, candidate_recipes=cand_recipes, candidates=names,
         selection_seeds=sel_seeds, budget_tag=budget_tag, expected_architecture=arch,
     )
-    chosen_sha = selection["selected_recipe_sha256"]
     ver_rows = {
         s: _mk_receipt_row(
             s, val_auc=ver_aucs[i], val_ap=ver_aps[i],
-            arch_sha=arch["sha256"], recipe_sha=chosen_sha,
+            arch_sha=arch["sha256"], recipe=selection["selected_recipe"],
             task=task, anchor=anchor, scope=scope, device=device,
-            sup_steps=sup_steps, card_hours=card_hours, tag=f"ver_{budget_tag}",
+            card_hours=card_hours, tag=f"ver_{budget_tag}",
         )
         for i, s in enumerate(ver_seeds)
     }
@@ -571,25 +573,24 @@ def test_p1_2_real_budget_verification_and_counterexamples():
     full_ref = full_reference_recipe(doc, micro=4)
     arch = strong_control.architecture_identity(full_ref["model"])
     seeds = [201, 202, 203]
-    e_sha = schema.digest(full_ref)
 
     _, b_sup_ver, b_sup_rows = _build_verified_b(
         full_ref, budget_tag="equal_supervision", sel_seeds=[101, 102, 103], ver_seeds=seeds,
         ver_aucs=[0.740, 0.741, 0.742], ver_aps=[0.390, 0.391, 0.392],
-        sup_steps=100, card_hours=0.20,
+        card_hours=0.20,
     )
     _, b_tot_ver, b_tot_rows = _build_verified_b(
         full_ref, budget_tag="equal_total_compute", sel_seeds=[101, 102, 103], ver_seeds=seeds,
         ver_aucs=[0.744, 0.745, 0.746], ver_aps=[0.395, 0.396, 0.397],
-        sup_steps=200, card_hours=0.40,
+        card_hours=0.40,
     )
 
-    # 1. 正常通过：joint 全链成本（E: 100 预训练 + 100 微调, 0.40 卡时）匹配 B_sup (100 步) 与 B_total (0.40 卡时)。
+    # 1. 正常通过：joint 全链成本（E: 100 预训练 + 40 微调, 0.40 卡时）匹配 B_sup (同为 10 轮样本遍数) 与 B_total (0.40 卡时)。
     e_joint = {
         s: _mk_receipt_row(
             s, val_auc=0.755 + 0.001 * i, val_ap=0.410 + 0.001 * i,
-            arch_sha=arch["sha256"], recipe_sha=e_sha, phase="joint",
-            pre_steps=100, sup_steps=100, card_hours=0.40, chain_hours=0.40, tag="E_joint",
+            arch_sha=arch["sha256"], recipe=full_ref, phase="joint",
+            pre_steps=100, card_hours=0.40, chain_hours=0.40, tag="E_joint",
         )
         for i, s in enumerate(seeds)
     }
@@ -597,7 +598,12 @@ def test_p1_2_real_budget_verification_and_counterexamples():
         task="drop_50", seeds=seeds, architecture=arch,
         arms=dict(E=e_joint), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
     )
-    assert rep_ok["budget_comparisons"]["equal_supervision"]["matched"] is True
+    sup_blk = rep_ok["budget_comparisons"]["equal_supervision"]
+    assert sup_blk["matched"] is True and sup_blk["tolerance"]["axis"] == "supervised_samples"
+    # E 沿用 1024 批量，B 用 32。样本遍数相同即可配对，更新次数如实分列。
+    check = sup_blk["per_seed_checks"][201]
+    assert check["e_value"] == check["b_value"] == 4096 * 10
+    assert (check["e_updates"], check["b_updates"]) == (40, 1280)
     assert rep_ok["budget_comparisons"]["equal_total_compute"]["matched"] is True
     assert rep_ok["contrasts"]["E-B"]["val_auc"]["mean"] == pytest.approx(0.015)
     assert rep_ok["budget_comparisons"]["equal_total_compute"]["contrast"]["val_auc"]["mean"] == pytest.approx(0.011)
@@ -607,9 +613,9 @@ def test_p1_2_real_budget_verification_and_counterexamples():
     e_reuse = {
         s: _mk_receipt_row(
             s, val_auc=0.755 + 0.001 * i, val_ap=0.410 + 0.001 * i,
-            arch_sha=arch["sha256"], recipe_sha=e_sha, phase="reuse",
+            arch_sha=arch["sha256"], recipe=full_ref, phase="reuse",
             pretrain_job=schema.digest(["pre", s]), shared_pretrain_tasks=3,
-            pre_steps=0, sup_steps=100, chain_updates=200,
+            pre_steps=0, chain_updates=200,
             card_hours=0.20, chain_hours=0.40, pretrain_card_hours=0.20, tag="E_reuse",
         )
         for i, s in enumerate(seeds)
@@ -649,18 +655,30 @@ def test_p1_2_real_budget_verification_and_counterexamples():
     assert tot_blk["contrast"] is None
     assert rep_heavy["guard"]["pretraining_breakthrough_claimable"] is False
 
-    # 反例 2：等监督步数不匹配（E=150 vs B_sup=100）-> 保留 raw_metrics，禁止 E-B 结论与突破标志。
+    # 反例 2：等监督样本遍数不匹配（E=15 轮 vs B_sup=10 轮）-> 保留 raw_metrics，禁止 E-B 结论与突破标志。
     e_more_steps = deepcopy(e_joint)
     for s in seeds:
-        e_more_steps[s].update(finetune_updates=150, supervised_steps=150)
+        e_more_steps[s].update(finetune_updates=60, supervised_steps=60, finetune_epochs=15)
     rep_steps = strong_control.six_arm_report(
         task="drop_50", seeds=seeds, architecture=arch,
         arms=dict(E=e_more_steps), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
     )
     assert rep_steps["budget_comparisons"]["equal_supervision"]["matched"] is False
     assert rep_steps["budget_comparisons"]["equal_supervision"]["raw_metrics"] is not None
+    assert rep_steps["budget_comparisons"]["equal_supervision"]["status"] == "budget_mismatch"
     assert rep_steps["contrasts"]["E-B"] is None
     assert rep_steps["guard"]["pretraining_breakthrough_claimable"] is False
+
+    # 反例 2b：回执更新次数与登记的轮数、批量不符 -> 样本遍数无法核验，不能凭登记轮数放行。
+    e_forged = deepcopy(e_joint)
+    for s in seeds:
+        e_forged[s].update(finetune_updates=20, supervised_steps=20)
+    rep_forged = strong_control.six_arm_report(
+        task="drop_50", seeds=seeds, architecture=arch,
+        arms=dict(E=e_forged), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
+    )
+    assert rep_forged["budget_comparisons"]["equal_supervision"]["status"] == "insufficient_evidence"
+    assert rep_forged["contrasts"]["E-B"] is None
 
     # 反例 3：共享预训练遗漏依赖链成本（reuse 但 chain_hours == card_hours，未计预训练卡时）-> 拒绝等总算力结论。
     e_omitted = deepcopy(e_reuse)
@@ -716,24 +734,73 @@ def test_p1_2_real_budget_verification_and_counterexamples():
         strong_control.budget_policy(equal_total_tolerance=0.25)
 
 
+def test_strong_b_needs_enough_updates():
+    """04 §4：完整参考方案的 1024 批量只给监督训练约 40 次更新，不能充当充分训练的 B 臂。"""
+    doc = schema.read(ROOT / "recipes/research_next_group_size_lr3e-4.json")["study"]
+    full_ref = full_reference_recipe(doc, micro=4)
+    assert full_ref["finetune"]["batch_size"] == 1024
+    users = 3264  # 第 61 批 W15 每轮监督用户上限
+    cases = dict(designs(doc, doc["seeds"]))
+
+    def updates(name):
+        pair, _ = research.design(cases[name])
+        return [strong_control.expected_updates(users, r["finetune"]["batch_size"], r["finetune"]["epochs"])
+                for arm, r in pair.items() if arm.startswith("random") and not arm.startswith("random-")]
+
+    assert set(updates("strong-b-full-reference")) == {1020, 2040}
+    # 256 宽结构原本就是 32，不额外登记批量，研究摘要不变。
+    assert set(updates("strong-b-256-block-g0")) == {1020, 1530}
+    assert all("batch_size" not in v["finetune"] for v in cases["strong-b-256-block-g0"]["variants"])
+    grid = {c["recipe"]["finetune"]["batch_size"] for c in strong_control.search_candidates(full_ref)}
+    assert grid == {32, 128, 1024}
+
+    arch = strong_control.architecture_identity(full_ref["model"])
+    seeds = [101, 102, 103]
+
+    def select(*sizes):
+        # 批量越大分数越高，检查门槛只看是否搜索过充分训练，不替选参作决定。
+        recipes = {f"b{n}": strong_control.starter_recipe(full_ref, batch_size=n) for n in sizes}
+        rows = {name: {s: _mk_receipt_row(s, val_auc=.7 + rec["finetune"]["batch_size"] / 1e5, val_ap=.4,
+                                          arch_sha=arch["sha256"], recipe=rec, users=users, tag=name)
+                       for s in seeds} for name, rec in recipes.items()}
+        return strong_control.select_candidate(rows, candidate_recipes=recipes, candidates=list(recipes),
+                                               selection_seeds=seeds), rows, recipes
+
+    with pytest.raises(schema.Blocked, match="最多只有 40 次更新"):
+        select(1024)
+    selection, rows, recipes = select(32, 1024)
+    assert selection["selected"] == "b1024" and selection["candidate_updates"] == {"b32": 1020, "b1024": 40}
+    # 反例：把充分训练的候选从已冻结记录里抹掉，重算摘要后仍被拒绝。
+    forged = {k: v for k, v in deepcopy(selection).items() if k != "selection_sha256"}
+    forged["candidate_updates"]["b32"] = 40
+    forged["selection_sha256"] = schema.digest(forged)
+    with pytest.raises(schema.Blocked, match="训练充分"):
+        strong_control.verify_selection(forged, {}, verification_seeds=[201])
+    # 反例：回执自报的批量与冻结配方不符。
+    for row in rows["b32"].values():
+        row.update(finetune_batch=64, finetune_updates=510, supervised_steps=510)
+    with pytest.raises(schema.Blocked, match="轮数或批量"):
+        strong_control.select_candidate(rows, candidate_recipes=recipes, candidates=list(recipes),
+                                        selection_seeds=seeds)
+
+
 def test_p1_3_tamper_evident_verification_counterexamples_and_rsi_integration():
     """P1-3：禁止布尔值声明复验、强绑定全要素反例测试，以及 RSI 自动分析与决策接入验证。"""
     doc = schema.read(ROOT / "recipes/research_next_group_size_lr3e-4.json")["study"]
     full_ref = full_reference_recipe(doc, micro=4)
     arch = strong_control.architecture_identity(full_ref["model"])
     seeds = [201, 202, 203]
-    e_sha = schema.digest(full_ref)
 
     selection, b_sup_ver, b_sup_rows = _build_verified_b(
         full_ref, budget_tag="equal_supervision", sel_seeds=[101, 102, 103], ver_seeds=seeds,
         ver_aucs=[0.740, 0.741, 0.742], ver_aps=[0.390, 0.391, 0.392],
-        sup_steps=100, card_hours=0.20,
+        card_hours=0.20,
     )
     e_joint = {
         s: _mk_receipt_row(
             s, val_auc=0.755 + 0.001 * i, val_ap=0.410 + 0.001 * i,
-            arch_sha=arch["sha256"], recipe_sha=e_sha, phase="joint",
-            pre_steps=100, sup_steps=100, card_hours=0.40, chain_hours=0.40, tag="E_joint",
+            arch_sha=arch["sha256"], recipe=full_ref, phase="joint",
+            pre_steps=100, card_hours=0.40, chain_hours=0.40, tag="E_joint",
         )
         for i, s in enumerate(seeds)
     }
@@ -794,7 +861,7 @@ def test_p1_3_tamper_evident_verification_counterexamples_and_rsi_integration():
     _, b_w11_ver, _ = _build_verified_b(
         full_ref, budget_tag="equal_supervision", sel_seeds=[101, 102, 103], ver_seeds=seeds,
         ver_aucs=[0.740, 0.741, 0.742], ver_aps=[0.390, 0.391, 0.392],
-        sup_steps=100, card_hours=0.20, anchor=11, scope="9" * 64,
+        card_hours=0.20, anchor=11, scope="9" * 64,
     )
     with pytest.raises(schema.Blocked, match="跨窗口|窗口"):
         strong_control.six_arm_report(
@@ -979,6 +1046,8 @@ def test_p1_3_end_to_end_automatic_b_closed_loop_through_rsi(tmp_path, monkeypat
     assert rep_after["b_pipeline"]["equal_total_compute"]["status"] == "verified"
     assert rep_after["budget_comparisons"]["equal_supervision"]["matched"] is True
     assert rep_after["budget_comparisons"]["equal_total_compute"]["matched"] is True
+    pair_checks = rep_after["budget_comparisons"]["equal_supervision"]["per_seed_checks"][201]
+    assert (pair_checks["e_updates"], pair_checks["b_updates"]) == (10, 320)
     assert rep_after["contrasts"]["D-C"]["val_auc"]["mean"] == pytest.approx(0.022)
     assert rep_after["contrasts"]["E-D"]["val_auc"]["mean"] == pytest.approx(0.008)
     assert rep_after["contrasts"]["E-B"]["val_auc"]["mean"] == pytest.approx(0.015)
