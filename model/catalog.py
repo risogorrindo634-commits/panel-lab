@@ -2,22 +2,26 @@
 from dataclasses import replace
 
 from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
-from model.algorithm_config import Baseline, Next, NextCapacity, NextFinetune, NextPretrain, Window
+from model.algorithm_config import Baseline, Next, NextAligned, NextFinetune, NextPretrain, Window
 
 
 def build_next(ctx, layout, cfg):
     from model.net import NextNetwork
     model = NextNetwork(cfg, layout.fingerprint, plan=layout.columns,
-                        depth=getattr(ctx.settings.model, "depth", 6))
+                        depth=getattr(ctx.settings.model, "depth", 6),
+                        dim=getattr(ctx.settings.model, "width", 256),
+                        group_size=getattr(ctx.settings.model, "group_size", 0),
+                        event_token=getattr(ctx.settings.model, "event_token", False))
     if not ctx.settings.legacy:
         model.mix.tokenizer = ctx.settings.model.tokenizer
     if ctx.settings.pretrain:
         model.mix.mask_ratio = ctx.settings.pretrain.mask_ratio
         objective = ctx.settings.pretrain.objective
+        model.mix.mask_unit = objective
         model.mix.period_mask = objective == "period_mask"
-        if objective in ("occurrence", "volume4"):
+        if objective in ("occurrence", "volume4", "events", "shift4"):
             from model.next_dynamics import Dynamics
-            model.pretext.dynamics = Dynamics()
+            model.pretext.dynamics = Dynamics(model.mix.dim, objective)
         if objective == "balanced":
             model.pretext.balance(model.mix.plan.numeric_group_ids)
     if not ctx.settings.legacy and ctx.settings.finetune.history_aux and (
@@ -25,7 +29,7 @@ def build_next(ctx, layout, cfg):
         # 04 §4。共享的仅是输入和骨干，四臂的微调辅助头均从同种子初始值出发。
         from model.next_history import HistoryHeads
         if not hasattr(model, "pretext"):
-            model.pretext = HistoryHeads(model.mix.groups)
+            model.pretext = HistoryHeads(model.mix.groups, model.mix.dim)
             model.mix.history = True
         elif ctx.settings.checkpoint.export:
             # 仅保留一次过渡用的初值，不注册第二个头，也不计入参数量或推理权重。
@@ -35,8 +39,9 @@ def build_next(ctx, layout, cfg):
 
 
 def history(model, batch, ctx):
-    from model.next_steps import historical_forward
-    loss, terms, _ = historical_forward(model, batch, pretrain=True, objective=ctx.settings.pretrain.objective)
+    from model.next_batch import forward
+    loss, terms, _ = forward(model, batch, getattr(ctx.settings.model, "micro_batch", 0),
+                             objective=ctx.settings.pretrain.objective)
     return Step(loss, sum(n for _, n in terms.values()).item(), loss.detach(), terms=terms)
 
 
@@ -48,14 +53,11 @@ def behavior(model, batch, ctx):
 
 
 def downstream(model, batch, ctx):
-    from model.next_steps import historical_forward
+    from model.next_batch import forward
     from model.objectives import focal, masked_bce
     ft = ctx.settings.finetune
-    terms = None
-    if ctx.epoch > ft.freeze_epochs and ft.history_aux:
-        extra, terms, logits = historical_forward(model, batch._replace(label=None), pretrain=False)
-    else:
-        logits = model(batch._replace(label=None))
+    extra, terms, logits = forward(model, batch._replace(label=None), getattr(ctx.settings.model, "micro_batch", 0),
+                                   auxiliary=ctx.epoch > ft.freeze_epochs and ft.history_aux > 0)
     main, n = masked_bce(logits, batch)
     objective = ctx.settings.spec.loss or (focal if ft.objective == "focal" else None)
     loss = objective(logits, batch)[0] if objective else main
@@ -112,15 +114,15 @@ def history_keys(cfg):
     keys = ("V1", "V2")
     if cfg.objective != "no_reconstruction":
         keys += ("C",)
-    if cfg.objective in ("occurrence", "volume4"):
+    if cfg.objective in ("occurrence", "volume4", "events", "shift4"):
         keys += (cfg.objective,)
     return keys
 
 
 def summary(cfg):
-    if cfg.objective in ("occurrence", "volume4", "balanced", "period_mask", "no_reconstruction"):
+    if cfg.objective in ("events", "shift4", "group_mask", "block_mask", "occurrence", "volume4", "balanced", "period_mask", "no_reconstruction"):
         return dict(objective=cfg.objective, mask_probability=cfg.mask_ratio, sigma=.75,
-                    weights={k: 1. if k == "V1" else .5 for k in history_keys(cfg)})
+                    weights={k: 1. if k in ("V1", "events") else .5 for k in history_keys(cfg)})
     if cfg.objective == "window":
         from model.next_history import WINDOW_WEIGHT
         return dict(objective=cfg.objective, mask_probability=cfg.mask_ratio, sigma=.75,
@@ -169,7 +171,7 @@ def registry():
     from model.multiscale import multiscale
     base = AlgorithmSpec("baseline", 1, Baseline, routes=(("native-baseline", "baseline"),
                                                         ("native-combined", "combined")))
-    nxt = AlgorithmSpec("next", 1, NextCapacity, tuple(Stage), pretrain_schema=NextPretrain,
+    nxt = AlgorithmSpec("next", 1, NextAligned, tuple(Stage), pretrain_schema=NextPretrain,
                         finetune_schema=NextFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
                         optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
                         staged_layouts=("next_full", "next_sft_random"),
@@ -178,7 +180,9 @@ def registry():
                         routes=(("native", "next"), ("native-matched", "matched")), matched_rate=True,
                         search_axes=("model.tokenizer", "model.backbone", "pretrain.objective",
                                      "pretrain.epochs", "finetune.lr", "finetune.scheduler", "finetune.history_aux",
-                                     "finetune.freeze_epochs"),
+                                     "finetune.freeze_epochs", "model.group_size", "model.width", "model.event_token",
+                                     "finetune.body_lr_scale", "pretrain.scheduler", "pretrain.lr",
+                                     "pretrain.batch_size", "finetune.batch_size"),
                         pretrain_step=history, behavior_probe=behavior, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,

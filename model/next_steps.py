@@ -74,18 +74,27 @@ def historical_forward(model, batch, *, pretrain, objective="distribution"):
     tokens, valid, u, masked = model.mix.encode(batch, supervise=True, mask=pretrain)
     hidden = model.body(tokens, valid)
     loss, terms = model.pretext(hidden, valid, u, masked, model.mix.bin_count, objective)
-    if objective in ("occurrence", "volume4"):
+    if objective in ("occurrence", "volume4", "events", "shift4"):
         # 训练入口已核实完整观测周及 c_002 为按周 log1p(合格播放次数)。
         # 还原使用原始列序，跟分词器的分组置换无关。严禁从窗口外补齐。
         coverage = (batch.pad_mask[:, None] > .5).expand_as(valid)
-        volume = batch.numeric[..., 2].float().expm1().round() if objective == "volume4" else None
+        volume = batch.numeric[..., 2].float().expm1().round() if objective in ("volume4", "shift4") else None
         terms[objective] = model.pretext.dynamics(hidden[:, :, -1], valid, coverage, volume=volume)
-        loss = loss + .5 * terms[objective][0]
+        loss = loss + (1. if objective == "events" else .5) * terms[objective][0]
     logits = None
     if not pretrain:
         rep = model.readout(hidden, valid)[:, 0]
         logits = model.head(rep).squeeze(-1)
     return loss, terms, logits
+
+
+def weighted(values):
+    return sum(v * (1. if k in ("V1", "events") else .5) for k, v in values)
+
+
+def total_loss(terms):
+    """04 §2。反向与轮末报告使用相同权重，分母逐项统计。"""
+    return weighted((k, v) for k, (v, _) in terms.items())
 
 
 class HistoryTotals:
@@ -115,4 +124,4 @@ class HistoryTotals:
         names = self.names
         scores = values.tolist()
         return dict(steps=len(self.rows), counts=dict(zip(names, counts.tolist(), strict=True)),
-                    losses=dict(zip(names, scores, strict=True)), loss=scores[0] + .5*sum(scores[1:]))
+                    losses=dict(zip(names, scores, strict=True)), loss=weighted(zip(names, scores, strict=True)))

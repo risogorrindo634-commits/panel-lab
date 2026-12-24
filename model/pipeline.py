@@ -20,6 +20,14 @@ class Layout:
 def rate(schedule, epoch):
     if schedule.scheduler in ("constant", "layerwise", "progressive") or schedule.epochs == 1:
         return schedule.lr
+    if schedule.scheduler == "warmup_hold_decay":
+        # 04 §4。以完整轮为单位，前 20% 线性预热，保持至 60%，余弦衰减至十分之一。
+        warm = max(1, math.ceil(.2 * schedule.epochs))
+        hold = min(schedule.epochs - 1, math.ceil(.6 * schedule.epochs))
+        if epoch <= hold:
+            return schedule.lr * min(1., epoch / warm)
+        phase = math.pi * (epoch - hold) / (schedule.epochs - hold)
+        return schedule.lr * (.55 + .45 * math.cos(phase))
     phase = math.pi * (epoch - 1) / (schedule.epochs - 1)
     return schedule.lr * (.55 + .45 * math.cos(phase))
 
@@ -91,7 +99,12 @@ class Pipeline:
         ctx = self.context(Stage.INFERENCE)
         x = self.features(batch, ctx)
         fn = self.spec.prediction_step
-        logits = fn(model, x, ctx) if fn else model(x)
+        size = getattr(self.settings.model, "micro_batch", 0)
+        if size:
+            from model.next_batch import slices
+            logits = torch.cat([model(part) for part in slices(x, size)])
+        else:
+            logits = fn(model, x, ctx) if fn else model(x)
         if logits.shape != batch.pad_mask.shape:
             raise TrainError("02 §1：主任务须每用户一个分数")
         return logits
@@ -119,6 +132,9 @@ class Pipeline:
             for module in model.modules():
                 if isinstance(module, torch.nn.Dropout):
                     module.p = schedule.dropout
+        if hasattr(self.settings.model, "micro_batch"):
+            from model.next_batch import preflight
+            preflight(model, schedule.batch_size, self.settings.model.micro_batch)
         return (self.spec.optimizer or optimizer)(model, ctx)
 
     def epoch(self, model, opt, stage, epoch):
@@ -195,7 +211,9 @@ class Pipeline:
         totals = self.spec.totals()
         model.eval()
         for batch in iter_tensor_batches(reader, device):
-            totals.add(self.spec.behavior_probe(model, self.features(batch, ctx), ctx))
+            from model.next_batch import slices
+            for part in slices(self.features(batch, ctx), getattr(self.settings.model, "micro_batch", 0)):
+                totals.add(self.spec.behavior_probe(model, part, ctx))
         summary = totals.summary()
         return dict(counts=summary["counts"], losses={k: v if summary["counts"][k] else None
                     for k, v in summary["losses"].items()}, users=reader.n_users)
@@ -222,6 +240,12 @@ class Pipeline:
             info["column_tokens"] = model.memory_estimate(batch_size)
         if hasattr(model, "component_cost"):
             info.update(model.component_cost(batch_size))
+        if hasattr(self.settings.model, "micro_batch"):
+            from model.next_batch import estimate
+            info["next_batches"] = {
+                stage: estimate(model, cfg.batch_size, self.settings.model.micro_batch)
+                for stage, cfg in (("pretrain", self.settings.pretrain), ("finetune", self.settings.finetune))
+                if cfg is not None}
         return info
 
     def signals(self, epochs):

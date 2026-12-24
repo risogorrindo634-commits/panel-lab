@@ -189,9 +189,22 @@ def discover(code, study, tried, *, diagnostic=False):
     for axis in axes:
         section, field = axis.split(".")
         info = entry["parameters"][section][field]
+        if field not in base[section]:
+            # 03 §5。历史登记不得自动补键，新增轴由显式扩展的配方启用。
+            continue
         old = base[section][field]
         options = list(info["choices"])
         if base["algorithm"]["name"] == "next":
+            # 03 §5。旧图也签入了整份邻域。保留原轴和值的顺序，避免改变已安装的后续问题。
+            if "group_size" not in base["model"]:
+                if axis in ("finetune.body_lr_scale", "pretrain.scheduler", "pretrain.lr",
+                            "pretrain.batch_size", "finetune.batch_size"):
+                    continue
+                options = [v for v in options if v not in ("warmup_hold_decay", "events", "shift4",
+                                                           "group_mask", "block_mask")]
+            if axis == "model.width" and old == 256:
+                # 04 §4。先检验 512，沿保留的宽骨干再提出 768。
+                options = [v for v in options if v != 768]
             # 04 §4、01 §8。只保留匹配消融与完整周覆盖要求。
             if axis == "finetune.history_aux":
                 if study.get("variants") or old != 0:
@@ -199,9 +212,11 @@ def discover(code, study, tried, *, diagnostic=False):
                 options = [.1]
             if axis == "model.backbone":
                 options = [v for v in options if research.matched_backbone(old, v)]
-            if axis == "pretrain.objective" and (
+            if axis in ("pretrain.objective", "model.event_token") and (
                     study["data"]["dataset"] != "yambda_5b" or study["data"]["history"] != 12):
-                options = [v for v in options if v not in ("occurrence", "volume4")]
+                if axis == "model.event_token":
+                    continue
+                options = [v for v in options if v not in ("occurrence", "volume4", "events", "shift4")]
         values = list(study["search"].get(axis, [old]))
         if not options and (axis in tried or len(values)>1):
             continue
@@ -256,6 +271,8 @@ def extend(code, study, tried, limit=2, history=(), *, diagnostic=False):
         ):
             continue
         section, field = axis.split(".")
+        if field not in study["recipe"][section]:
+            continue
         new = old["recipe"][section][field]
         options = axes.get(axis, [study["recipe"][section][field]])
         if new in options or len(options) >= 32:

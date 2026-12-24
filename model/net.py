@@ -209,8 +209,8 @@ class ModelReport:
 class NextNetwork(ModelReport, NextCore):
     """03 §1。平台适配只保留布局、签名和资源核算，计算由可迁移核心完成。"""
 
-    def __init__(self, cfg, meta_fingerprint, *, plan, depth=6):
-        super().__init__(NextMixer(plan, cfg, depth), depth)
+    def __init__(self, cfg, meta_fingerprint, *, plan, depth=6, **options):
+        super().__init__(NextMixer(plan, cfg, depth, **options), depth)
         self.cfg, self.plan, self.meta_fingerprint = cfg, plan, meta_fingerprint
         self.n_periods, self.n_numeric = plan.n_periods, plan.n_numeric
         self.base_width = plan.n_numeric

@@ -169,6 +169,10 @@ def main(argv: list[str] | None = None) -> int:
         if cfg.tasks and cfg.tasks[0] != args.task:
             raise PredictError("03 §1：预测仅使用训练主任务")
         flow = restore(model_dir, config_payload)
+        if getattr(flow.settings.model, "event_token", False):
+            from panel_io.taste import is_transfer
+            if not prepared or not is_transfer(meta):
+                raise PredictError("01 §8：事件槽仅接受已核验完整周覆盖的迁移推理视图")
         by_user, device = _score_neural(args, cfg, ledger, meta, data_usage,
                                         flow=flow, pwm_layout=config_payload.get("pwm_layout"))
 
