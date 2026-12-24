@@ -130,3 +130,20 @@ def test_full_reference_entry_and_matched_windows(end):
     changed = research.register(dict(study, seeds=[134, 135, 137]), study["variants"])
     with pytest.raises(schema.Blocked):
         research_link.select(ROOT, schema.digest(changed))
+
+
+@pytest.mark.parametrize("end", taste.TRANSFER_ENDS)
+def test_reference_micro_batch_preserves_logical_updates(end):
+    """03 §4.1、04 §4。整批更新和四臂都保持匹配，历史登记仍可独立回放。"""
+    old = schema.read(FIRST.with_name("research_next_history_aux_lr3e-5_4549954d22.json"))["study"]
+    previous = research.window_replica(old, end)
+    assert research_link.select(ROOT, schema.digest(previous))["study"] == previous
+    expected = deepcopy(previous)
+    assert expected["recipe"]["model"]["micro_batch"] == 4
+    expected["recipe"]["model"]["micro_batch"] = 64
+    current = research.window_replica(transfer_jobs._recipe(ROOT)["study"], end)
+    assert current == research.register(expected, expected["variants"])
+    left, right = (research.compile_plan(ROOT, x)["pair"] for x in (previous, current))
+    assert left.keys() == right.keys()
+    for arm, recipe in left.items():
+        assert right[arm] == dict(recipe, model=dict(recipe["model"], micro_batch=64))
