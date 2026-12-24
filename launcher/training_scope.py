@@ -39,10 +39,13 @@ def public(scope):
                and scope["train_ends"][0] in taste.TRANSFER_ENDS
                and scope.get("dataset") == "yambda_5b", "未知迁移范围")
         required.add("transfer")
-        if "tree_reference" in scope:
-            _check("continuation" not in scope and type(scope["tree_reference"]) is str
-                   and re.fullmatch("[0-9a-f]{64}", scope["tree_reference"]), "独立树要求已安装研究的完整摘要，不能混用续接")
-            required.add("tree_reference")
+        references = {"tree_reference", "incumbent_reference"}.intersection(scope)
+        if references:
+            _check(len(references) == 1 and "continuation" not in scope, "独立对照不能混用或续接")
+            ref, = references
+            _check(type(scope[ref]) is str and re.fullmatch("[0-9a-f]{64}", scope[ref]),
+                   "独立对照要求已安装研究的完整摘要")
+            required.add(ref)
         if "continuation" in scope:
             # 00 §5.3。续接只附加身份，不得替换任何输入字段。
             link = scope["continuation"]
@@ -139,3 +142,9 @@ def for_catalog(evidence, catalog):
     scope = from_evidence(evidence)
     validate_rows(scope, catalog)
     return dict(scope, inputs_sha256=core.record_digest([r["view_sha256"] for r in catalog["views"]]))
+
+
+def references(tree, incumbent):
+    """04§3：对照只能选择一项，完整身份由 public 和已安装研究复算。"""
+    _check(tree is None or incumbent is None, "独立树和主力单网必须分批")
+    return {k: v for k, v in (("tree_reference", tree), ("incumbent_reference", incumbent)) if v is not None}

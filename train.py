@@ -37,6 +37,7 @@ from model.config import (
     model_payload,
     parse_recipe,
     recipe_payload,
+    recipe_sha256,
 )
 from model.errors import TrainError
 from model.backend import resolve_device, train_epochs
@@ -341,8 +342,17 @@ def _open_data(args, panels, ledger, run):
     # 不把带标签的批次去掉标签后充当预训练流。预训练单独登记 features 及截止期。
     history_reader = None
     expanded = is_transfer(primary) and primary.anchor in EXPANDED_ANCHORS
-    if expanded and (not validated[0]["prepared_view"] or not settings.staged or recipe.train.val_fraction != .25):
-        raise TrainError("01 §8：扩量只接受固定留出的同窗训练投影")
+    if expanded:
+        if not validated[0]["prepared_view"] or recipe.train.val_fraction != .25:
+            raise TrainError("01 §8：扩量只接受固定留出的同窗训练投影")
+        if not settings.staged:
+            # 04 §3：E 只能读取原监督行。训练层核对单窗 E 的模型与训练参数，
+            # 不按展示名称或备注判定。已签发任务的完整配方仍由启动器复核。
+            config = {k: recipe.raw.get(k) for k in ("model", "train")}
+            if not (settings.legacy and not settings.pretrain and not args.init and not args.unsafe_read
+                    and args.task == "drop_50" and set(primary.tasks) == {args.task}
+                    and recipe_sha256(config) == "cb8e223e9728dfec0bc3b0802c70fbff772916eef06f7d3a5783b582b5175852"):
+                raise TrainError("01 §8、04 §3：扩量视图的单阶段对照须匹配单窗 E 参数且不继承权重")
     eligible = UserFilter(eligible=unique_users)
     if expanded and (settings.pretrain or run.from_checkpoint):
         # 01 §8。签名快照接收方也经账本重建无标签人群摘要。分箱和归一化仍只用监督训练用户。

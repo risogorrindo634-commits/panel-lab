@@ -145,13 +145,17 @@ def proposal(code, scope, budget=None):
     """04§4：先核验既有研究身份。旧版只验复用，新版从冻结声明派生匹配对照。"""
     require(training_scope.public(scope) and "transfer" in scope
             and "inputs_sha256" in scope, "00§5.3：缺少冻结的迁移范围")
-    original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k not in ("transfer", "continuation", "tree_reference")})
-    if "tree_reference" in scope:
-        from launcher import tree_reference
-        plan = tree_reference.proposal(code, scope, device_pool.plan_family(original), TASKS)
+    original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k not in ("transfer", "continuation", "tree_reference", "incumbent_reference")})
+    if "tree_reference" in scope or "incumbent_reference" in scope:
+        from launcher import incumbent, tree_reference
+        family = device_pool.plan_family(original)
+        if "incumbent_reference" in scope:
+            plan = incumbent.proposal(code, scope, family, TASKS, original["pair"]["joint_E"])
+        else:
+            plan = tree_reference.proposal(code, scope, family, TASKS)
         if budget is not None:
             require(device_pool.active(budget) and budget["goal_sha256"] == digest(plan["goal"])
-                    and budget["classes_sha256"] == digest(plan["classes"]), "00§4：树网格与原登记不符")
+                    and budget["classes_sha256"] == digest(plan["classes"]), "00§4：对照与原登记不符")
         return plan
     if "continuation" in scope:
         from launcher import research_link
@@ -199,7 +203,11 @@ def build(code, round_id, hours, views, catalog, scope):
             "01§10：迁移视图摘要或预留不符")
     plan = proposal(code, scope)
     context = digest([round_id, hours, catalog, plan])
-    if "tree_search" in plan["classes"]:
+    if "incumbent_reference" in scope:
+        from launcher import research_plan
+        jobs = research_plan.paired_jobs(plan, context, hashes, TASKS, {
+            "joint_E": dict(task=scope["task"], parent=None)})
+    elif "tree_search" in plan["classes"]:
         from launcher import tree_reference
         jobs = tree_reference.jobs(plan, context, hashes, TASKS)
     elif "nodes" in plan["classes"]:
@@ -295,7 +303,9 @@ def verify(ctx, job, row, *, success=True):
     tree = "tree_reference" in ctx.training_scope
     transfer_flow._verify(req.out, log, dict(role=req.role, task=req.task, seed=req.seed, source_sha256=source,
                             tree_control=tree,
-                            random_init=not tree and req.role == "train" and ctx.pair[job["arm"]]["finetune"]["initialization"] == "random"),
+                            random_init=not tree and req.role == "train" and (
+                                "incumbent_reference" in ctx.training_scope or
+                                ctx.pair[job["arm"]]["finetune"]["initialization"] == "random")),
                           req.recipe, core.load_log(parent) if parent else None)
     require(log["env_id"] == ctx.record["env_id"] and log["integrity"] == "verified"
             and log["question_id"] == req.question_id and log["devices"] == int(not tree)
@@ -355,6 +365,13 @@ def publish(ctx, book):
         if tree:
             from launcher import tree_reference
             rows[-1].update(tree_reference.measurement(ctx, job, log, book["proposal"]), job=key)
+        elif "incumbent_reference" in book["proposal"]["goal"]:
+            from launcher import incumbent
+            rows[-1].update(arm=job["arm"], job=key)
+            if job["role"] == "train":
+                rows[-1].update(incumbent.measurement(ctx, job, log, book["proposal"]))
+            else:
+                rows[-1].update(parent=job["model"])
         elif "nodes" in book["proposal"]["classes"]:
             from launcher.research_plan import measurements
             if job["role"] == "train":
@@ -367,8 +384,9 @@ def publish(ctx, book):
             "03§4：训练及推理费用未全部入账")
     packet = dict(graph=graph["graph_sha256"], rows=rows, trials=trials, predictions=predictions, queries=0,
                   card_hours=book["round_hours"], promoted=False, registrable=False)
-    if tree:
-        packet.update(schema="transfer-tree-report-v1", env=ctx.record["env_id"],
+    if tree or "incumbent_reference" in book["proposal"]["goal"]:
+        schema = "transfer-tree-report-v1" if tree else "transfer-incumbent-report-v1"
+        packet.update(schema=schema, env=ctx.record["env_id"],
                       study_sha256=book["proposal"]["goal"]["study_sha256"])
     elif "nodes" in book["proposal"]["classes"]:
         from rsi import guard, research

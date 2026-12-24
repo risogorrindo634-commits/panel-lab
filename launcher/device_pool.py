@@ -151,8 +151,9 @@ def plan_family(plan):
         from panel_io import integrity
         scope = {k: plan["goal"][k] for k in ("dataset", "route", "inputs_sha256", "task", "train_ends",
                                              "evidence_sha256", "transfer")}
-        if "tree_reference" in plan["goal"]:
-            scope["tree_reference"] = plan["goal"]["tree_reference"]
+        for ref in ("tree_reference", "incumbent_reference"):
+            if ref in plan["goal"]:
+                scope[ref] = plan["goal"][ref]
         if "continuation" in plan["goal"]:
             scope["continuation"] = plan["goal"]["continuation"]
         expected = transfer_jobs.proposal(integrity.repo_root(), scope)
@@ -344,16 +345,17 @@ def verify_delivery(spec, draft, directory, frozen):
     _check(core.canonical(draft) == core.canonical(expected), "部署配置、清账或训练范围与冻结结果不符")
 
 
-def assemble(site, nodes, *, request=None, tree_reference=None):
+def assemble(site, nodes, *, request=None, tree_reference=None, incumbent_reference=None):
     """00§5.3：由无密钥的部署进程把现场事实整理为两端共用的只读配置。"""
     from pathlib import Path
 
     from launcher import service
 
     site = dict(site)
-    if tree_reference is not None:
+    refs = training_scope.references(tree_reference, incumbent_reference)
+    if refs:
         _check(request is None and site["template"]["training_only"] == training_scope.PUBLIC,
-               "独立树不能与网络续接或旧范围混用")
+               "独立对照不能与网络续接或旧范围混用")
     previous = site.pop("previous_inbox", None)
     _check((previous is None) == (request is None) and (request is None or
            site["template"]["training_only"] == training_scope.PUBLIC), "续接需要部署指定的独立前批来件")
@@ -375,8 +377,8 @@ def assemble(site, nodes, *, request=None, tree_reference=None):
         # 只消费系统指定投影的覆盖摘要。交给签发端的是精确的有序窗口和摘要。
         scope = training_scope.for_catalog(read(export/"coverage.json"), catalog)
         names = training_scope.validate_rows(scope, catalog)
-        if tree_reference is not None:
-            scope = dict(scope, tree_reference=tree_reference)
+        if refs:
+            scope = dict(scope, **refs)
             training_scope.public(scope)
         if request is not None:
             from launcher import research_link
@@ -403,10 +405,12 @@ def main():
     parser.add_argument("--site", type=Path)
     parser.add_argument("--nodes", nargs="+", type=Path)
     parser.add_argument("--follow", action="store_true", help="从标准输入读取小型研究摘要请求")
-    parser.add_argument("--tree-reference", help="04§3：按已安装研究摘要另立同窗训练内强树批次")
+    controls = parser.add_mutually_exclusive_group()
+    controls.add_argument("--incumbent-reference", help="04§3：按已安装研究摘要另立同窗主力单网 E 批次")
+    controls.add_argument("--tree-reference", help="04§3：按已安装研究摘要另立同窗训练内强树批次")
     args = parser.parse_args()
-    if args.tree_reference is not None and (args.follow or not args.site):
-        parser.error("04§3：同输入树只接受独立的设备批次")
+    if (args.tree_reference is not None or args.incumbent_reference is not None) and (args.follow or not args.site):
+        parser.error("04§3：同输入对照只接受独立的设备批次")
     if bool(args.site) != bool(args.nodes) or (args.follow and not args.site):
         parser.error("03§4.2：部署端需要站点和实际探测结果")
     service.start_isolated(0)
@@ -418,7 +422,7 @@ def main():
             _check(len(raw) <= 4096 and type(request := json.loads(raw)) is dict
                    and raw == core.canonical(request)+b"\n", "续接只接受规范的小型摘要请求")
         result = assemble(json.loads(intake._trusted(args.site)), [json.loads(intake._trusted(p)) for p in args.nodes],
-                          request=request, tree_reference=args.tree_reference)
+                          request=request, **training_scope.references(args.tree_reference, args.incumbent_reference))
     else:
         result = discover()
     print(core.canonical(result).decode())

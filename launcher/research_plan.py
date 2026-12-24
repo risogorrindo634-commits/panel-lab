@@ -54,6 +54,12 @@ def preflight(ctx, box):
     from rsi import research
     from rsi.schema import canonical, require
     plan = transfer_jobs.proposal(ctx.paths["code"], ctx.training_scope, ctx.budget)
+    if "incumbent_reference" in plan["goal"]:
+        entry = ("import json,sys; sys.path.insert(0,sys.argv[1]); "
+                 "from model.config import parse_recipe; "
+                 "parse_recipe(json.loads(sys.argv[2]), path=None, tasks=('drop_50',))")
+        _probe(ctx, box, entry, canonical(plan["pair"]["joint_E"]))
+        return
     if "tree_search" in plan["classes"]:
         # 04§3：不在验签进程导入 LightGBM，也不把树当成可迁移网络。
         rows = [[plan["goal"]["task"], recipe] for recipe in plan["pair"].values()]
@@ -85,8 +91,15 @@ def _probe(ctx, box, entry, payload):
 
 
 def jobs(plan, context, hashes, tasks):
-    from rsi.schema import digest, require
-    nodes = plan["classes"]["nodes"]
+    from rsi.schema import require
+    result = paired_jobs(plan, context, hashes, tasks, plan["classes"]["nodes"])
+    require(len(result) == 2*plan["goal"]["resources"]["trials"], "03 §4：训练次数与任务图不符")
+    return result
+
+
+def paired_jobs(plan, context, hashes, tasks, nodes):
+    """03§1.1：每个种子独立训练，推理只引用本次训练。"""
+    from rsi.schema import digest
     result = []
     for seed in plan["goal"]["seeds"]:
         parents = {}
@@ -101,7 +114,6 @@ def jobs(plan, context, hashes, tasks):
                 result.append(dict(job, fingerprint=digest([context, job])))
                 if not j:
                     parents[name] = result[-1]["fingerprint"]
-    require(len(result) == 2*plan["goal"]["resources"]["trials"], "03 §4：训练次数与任务图不符")
     return result
 
 

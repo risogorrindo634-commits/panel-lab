@@ -25,7 +25,8 @@ def phase(folder):
     return "closed" if any(folder.glob("closing-*.json")) else "await_closing"
 
 
-def inspect(folder, series, *, tree_code=None):
+def inspect(folder, series, *, tree_code=None, incumbent_code=None):
+    require(tree_code is None or incumbent_code is None, "04§3：主力单网和强树须独立验收")
     folder = plain(folder)
     handoff._immutable(folder)
     read = lambda name: handoff._input(folder, name)
@@ -55,7 +56,10 @@ def inspect(folder, series, *, tree_code=None):
             return dict(status="accepted", accepted=accepted)
         return None
     event = read("round-1.json")
-    if tree_code is None:
+    if incumbent_code is not None:
+        from rsi import incumbent
+        record = incumbent.verify(incumbent_code, event)
+    elif tree_code is None:
         record = experience.analyze(event)
     else:
         from rsi import same_input

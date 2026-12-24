@@ -91,6 +91,12 @@ def _closing(ctx, book, control):
                 require(expected == plan["goal"]["resources"]["trials"]
                         and book["graph"]["study_sha256"] == ctx.permit["study_sha256"]
                         and digest(book["graph"]) == digest(ctx.tune), "03§4：迁移清账须绑定批准的整图")
+            if "incumbent_reference" in plan["goal"]:
+                expected = len(plan["goal"]["seeds"])
+                require(book["graph"]["study_sha256"] == ctx.permit["study_sha256"]
+                        and digest(book["graph"]) == digest(ctx.tune)
+                        and all(j["backend"] == "npu" for j in ctx.tune["jobs"]),
+                        "03§4：主力单网清账须绑定批准的单卡任务图")
             if "tree_reference" in plan["goal"]:
                 expected = plan["classes"]["tree_search"]["trials"]
                 require(len(book["done"]) == trials == expected

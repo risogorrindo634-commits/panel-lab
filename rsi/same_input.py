@@ -50,32 +50,41 @@ def verify(code, event):
     return dict(study=design, evidence=digest(body), provenance=proof)
 
 
-def compare(network, control, tree):
-    """先核每个入选和未入选的臂，按原登记顺序破同分，禁止逐种子事后选优。"""
+def aligned(network, control, reference, fraction):
+    """01§8、04§3：先对齐监督行、任务、环境和留出，单网与树共用。"""
     record = experience.analyze(network)
-    doc, design = record["study"], tree["study"]
+    doc, design = record["study"], reference["study"]
     data, task, seeds = doc["data"], design["task"], design["seeds"]
     goal = control["summary"]["proposal"]["goal"]
     origin = network["summary"]["proposal"]["goal"]
-    require(tree["evidence"] == digest(control["packet"]) and record["provenance"]
+    require(reference["evidence"] == digest(control["packet"]) and record["provenance"]
             and network["budget_id"] == control["budget_id"] and design["reference"] == digest(doc)
             and seeds == doc["seeds"] and task in data["tasks"] and data["dataset"] == goal["dataset"]
             and data["anchors"] == goal["train_ends"] and data["split"] == "train"
             and data["history"] == 12 and data["span"] == 4
             and data["available_at"] == [data["anchors"][0]+data["span"]]
             and all(origin[k] == goal[k] for k in ("dataset", "transfer", "inputs_sha256", "evidence_sha256"))
-            and record["provenance"]["env"] == tree["provenance"]["env"]
-            and doc["recipe"]["finetune"]["val_fraction"] == design["search"]["fraction"],
+            and record["provenance"]["env"] == reference["provenance"]["env"]
+            and doc["recipe"]["finetune"]["val_fraction"] == fraction,
             "01§8：研究、输入范围、留出或环境不匹配")
     arm = "candidate-"+task
     finding, = [f for f in record["findings"] if f["comparison"] == [arm, "random-"+task]]
     require(finding["attributable"], "04§4：预训练缺少可归因的匹配随机对照")
     net = {r["seed"]:r for r in network["packet"]["rows"] if r["role"] == "train" and r["arm"] == arm}
-    rows = {(r["arm"], r["seed"]): r for r in control["packet"]["rows"]}
+    rows = {(r["arm"], r["seed"]): r for r in control["packet"]["rows"] if r["role"] == "train"}
     for (_, s), row in rows.items():
         require(net[s]["training"] == row["population"] and all(row[k] == net[s][k]
                 for k in ("task", "anchor", "validation", "population", "users")),
                 "01§8：对照监督样本、种子、留出或时点不一致")
+    return record, finding, net, rows
+
+
+def compare(network, control, tree):
+    """先核每个入选和未入选的臂，按原登记顺序破同分，禁止逐种子事后选优。"""
+    design = tree["study"]
+    require(design["schema"] == "transfer-tree-v1", "04§3：非强树对照")
+    record, finding, net, rows = aligned(network, control, tree, design["search"]["fraction"])
+    data, task, seeds = record["study"]["data"], design["task"], design["seeds"]
     arms = [a["arm"] for a in design["search"]["grid"]]
     scores = {a:{s:rows[a,s]["val_auc"] for s in seeds} for a in arms}
     best = training_choice(scores, candidates=arms, seeds=seeds)
