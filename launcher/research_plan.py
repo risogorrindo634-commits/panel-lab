@@ -50,19 +50,21 @@ def check_capabilities(rows, axes=()):
 
 
 def preflight(ctx, box):
-    from launcher import transfer_jobs
+    from launcher import graph_check, transfer_jobs
     from rsi import research
-    from rsi.schema import canonical, require
+    from rsi.schema import canonical
     plan = transfer_jobs.proposal(ctx.paths["code"], ctx.training_scope, ctx.budget)
-    if "tree_search" in plan["classes"]:
-        # 04§3：不在验签进程导入 LightGBM，也不把树当成可迁移网络。
-        rows = [[plan["goal"]["task"], row["recipe"]] for row in plan["classes"]["tree_search"]["grid"]]
+    arms = graph_check.links(plan)
+    # 04§3：不在验签进程导入 LightGBM，也不把树当成可迁移网络。
+    rows = [[arms[k]["task"], v] for k, v in plan["pair"].items() if graph_check.cpu(v)]
+    if rows:
         entry = ("import json,sys; sys.path.insert(0,sys.argv[1]); "
                  "from launcher.tree_reference import capabilities; capabilities(json.loads(sys.argv[2]))")
         _probe(ctx, box, entry, canonical(rows))
     if "nodes" not in plan["classes"]:
         return
-    rows = [[v["task"], research.placeholder(plan["pair"][k])] for k, v in plan["classes"]["nodes"].items()]
+    rows = [[v["task"], research.placeholder(plan["pair"][k])] for k, v in arms.items()
+            if not graph_check.cpu(plan["pair"][k])]
     study = plan["classes"]["study"]
     rows.extend([task, recipe] for task in study["data"]["tasks"] for recipe in research.search_recipes(study))
     # 仅传不可执行的规范 JSON。避免把模型、研究者的 Python 或其依赖导入签名进程。
@@ -81,27 +83,6 @@ def _probe(ctx, box, entry, payload):
         require(len(payload) <= 65536, "03 §4：单批配方过长")
         cmd = [sys.executable, "-IB", "-c", entry, str(root), payload.decode()]
         require(box.run(cmd, req, root).returncode == 0, "03 §5：算法隔离预检失败")
-
-
-def jobs(plan, context, hashes, tasks):
-    from rsi.schema import digest, require
-    nodes = plan["classes"]["nodes"]
-    result = []
-    for seed in plan["goal"]["seeds"]:
-        parents = {}
-        for name, node in nodes.items():
-            task = node["task"]
-            i = tasks.index(task)
-            for j, role in enumerate(("train", "predict")):
-                parent = parents[name] if j else parents[node["parent"]] if node["parent"] else None
-                job = dict(phase="pwm_train", role=role, arm=name, seed=None if j else seed, backend="npu",
-                           recipe_sha256=None if j else digest(plan["pair"][name]), task_order=[task],
-                           model=parent, view_sha256=hashes[2*i+j])
-                result.append(dict(job, fingerprint=digest([context, job])))
-                if not j:
-                    parents[name] = result[-1]["fingerprint"]
-    require(len(result) == 2*plan["goal"]["resources"]["trials"], "03 §4：训练次数与任务图不符")
-    return result
 
 
 def measurements(ctx, job, log, plan):

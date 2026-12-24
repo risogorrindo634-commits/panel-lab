@@ -61,6 +61,8 @@
 | 两份哈希清单和 `ENV_LOCK` 存在就必须一致，缺了只作开发用途 | 00§5.1、03§2 | `panel_io/integrity.py`，评测器和 RSI 驱动启动时调用，`doctor` 报告；`tests/test_integrity.py` 有反例 |
 | `ENV_LOCK` 必须写明档位；只有外网档可写 `npu: none`，且实际也不能有卡 | 00§5.1@1.1、03§2@1.1 | `panel_io/integrity.py`；`tests/test_integrity.py` 末尾有反例 |
 | 外网档只从提交生成、只写到仓库外的新目录、生成后按正式口径自核并设只读 | 00§5.1@1.1 | `tools/publish.py`；`tests/test_publish.py` 有工作区改动、覆盖旧目录、有卡缺 CANN、篡改等反例 |
+| 任务图由普通代码提出，内核按登记计划逐项重算后才签发，附加训练只能新增臂 | 00§5.1、03§1.1、03§5 | `launcher/graph_check.py`；`tests/test_graph_check.py` 有越权字段、换视图、断父链、改写登记、自报工作量等反例 |
+| 内核依赖的核验原语与内核同级保护 | 00§5.2#10@1.3 | `tools/merge_scope.py` 的 `PROTECTED_EXTRA`；`tests/test_merge_scope.py` |
 | 自动发现设备，增减卡位不换账，执行凭据逐批核对 | 03§4.2@1.5 | `launcher/device_pool.py`、`tools/mandate.py` 与 `tests/test_m9_device_pool.py` |
 | 旧限额授权按预算编号跨轮合并计数，内容不可改，到期即停 | 03§4.2@1.2 | `rsi/dag_ledger.py` 的 `capacity`；`tests/test_m9_ledger.py` 末尾有反例 |
 | 外网包的契约集版本必须是 1.9，旧版或未知版本拒收 | 00§5.2#9@1.3 | `rsi/handoff.py`；`tests/test_m9_handoff.py` 有 1.1–1.8、1.10、空版本反例 |
@@ -151,7 +153,7 @@ Agent 在研究范围内自主设计、排队和发起试验。所有公开数�
 | 级别 | 范围 | 谁放行 |
 | --- | --- | --- |
 | `ordinary` 普通 | 模型、配方、非受保护代码、测试和文档 | 主干 `audit-v2` 自动分级通过，自动合并（00§5.2#2@1.3 的「经审定的变更类别和自动闸门」） |
-| `protected` 受保护 | 受保护包（`launcher`、`evaluator`、`panel_io`、`adapters`）、`PROTECTED_VERSION`、发布链（`tools/publish.py`、`bundle.py`、`offline.py`）、`pyproject.toml`（仅简介及排版除外）、`tools/env_policy.py` 与 `tools/doctor.py`、预算计量单写者 `tools/mandate.py` | 变更受保护包须将 `PROTECTED_VERSION` 恰好加一。按 [治理说明](GOVERNANCE.md) 核对等价或证明故障调用条件，其余外网变更由负责人按当前差异采纳，无额外审计服务（00§5.2#2） |
+| `protected` 受保护 | 受保护包（`launcher`、`evaluator`、`panel_io`、`adapters`）、`PROTECTED_VERSION`、发布链（`tools/publish.py`、`bundle.py`、`offline.py`）、`pyproject.toml`（仅简介及排版除外）、`tools/env_policy.py` 与 `tools/doctor.py`、预算计量单写者 `tools/mandate.py`、内核依赖的核验原语（`rsi/schema.py`、`recorded.py`、`guard.py`、`artifact_check.py`、`handoff.py`、`transfer_flow.py`） | 变更受保护包须将 `PROTECTED_VERSION` 恰好加一。按 [治理说明](GOVERNANCE.md) 核对等价或证明故障调用条件，其余外网变更由负责人按当前差异采纳，无额外审计服务（00§5.2#2） |
 | `owner` 研究负责人 | `contracts/`、`.github/`、`tools/merge_scope.py`、`tools/check.py`、本文件 | 研究负责人合入。契约只接受审批版原文同步（00§7）；闸门和合并规则不能由待审版本自行放行（00§5.2#10@1.3） |
 
 合并须满足以下条件，缺项时保留 PR：
@@ -182,6 +184,7 @@ Agent 在研究范围内自主设计、排队和发起试验。所有公开数�
   工作流按 `PROTECTED_VERSION` 生成，回网档仍由内网发布（00§5.2#1–2@1.3）。
   `launcher/` 全部受保护。普通调度策略在 `scheduler/queue.json`，轮询与续期在 `orchestration/loops.json`。
   只改这两个常规文件的内容按普通改动处理。执行账号只读声明，不导入调度或编排包。
+  训练臂、依赖和附加对照由普通代码 `rsi/graphs.py` 构造，`launcher/graph_check.py` 逐项重算后才签发。
   就绪通知、任务依赖、租约、签名派发、预留、结算和中断恢复仍由内核核验（00§5.1、03§4.2）。
 - 启动器在 `launcher/`（03§1.1），评测器已按 02§6 前提 2 核对 `access_log.json`（`evaluator/access.py`）：
   签名密钥和登记目录只从 `panel-eval compare --key / --registry` 显式参数来，缺了就按两档处理——
@@ -214,21 +217,14 @@ M9 的 `rsi/` 目前只开放受监督的合成闭环，自动晋级、真实锁
 python3 -m rsi.workspace runs/research
 ```
 
-按输出的 `state`、`advice`、`checkpoint`、`batches`、`in_flight`、`defects`、`warnings` 接续，流程如下：
-
-1. 定位工作区，用上面的简报恢复记忆。
-2. 核对研究计划、历史结论、反例、未解决问题和在途实验。
-3. 从证据和空白里提出可证伪的假设。
-4. 照 `command` 运行研究轮次搜索候选；现有空间不够时自己设计并实现新算法。
-5. 设计对照与消融，在授权范围内执行（第七节）。
-6. 分析结果，先找混杂和泄漏，再下判断。
-7. 记交接、定下一轮方向，继续迭代。
+按输出的 `state`、`advice` 接续。标准流程、状态含义、记忆加载顺序、交接时机、待审 PR 的处理和开放式创新原则都在[自主科研工作流](doc/algorithms/research.md#自主科研工作流)，那里按科研需要随普通 PR 更新，本节只留不随方法变化的规矩。
 
 必须守住：
 
 - 记忆按需加载：简报 → 当前题目最近一轮的 `handoff.json` 和 `context.json` → 需要时再检索历史。不整读全部历史。
 - 开发开始、研究采纳、提交执行端、确认失败、放弃、分析定下工作对照、长任务和会话结束前，各记一页交接（`--stage`、`--intent`、`--next`）。
+- 单个待审 PR、失败实验或未决事项只暂缓依赖它的研究。记下原因（`--stage blocked --pull <编号>`），转做其他可执行的方向，合入并核对发布后再恢复。
 - 研究记忆和交接记录不是执行凭据。完成只认服务只读投递的回传件；状态不明先向执行端核实，不重复提交或重训。
 - 简报不授予执行权。授权范围、合并级别和三条红线照旧。
 
-状态含义、记忆加载顺序、更新时机和开放式创新原则见[自主科研工作流](doc/algorithms/research.md#自主科研工作流)。
+会话由 [deployment/research-loop.md](deployment/research-loop.md) 定时接续，研究页由 `pages` 工作流同步。七天无人值守验收只认其中的心跳统计和真实回传，未满不得标为通过。

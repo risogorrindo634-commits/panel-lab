@@ -504,3 +504,128 @@ def test_indexed_old_offer_is_not_analyzed(lab):
     assert hand["recipient"] == brief["study"]["sha256"] == digest(other)
     assert brief["pending_review"][0]["study"] == digest(other)
     assert brief["state"] == "not_comparable"
+
+
+@pytest.fixture
+def trunk(tmp_path):
+    """带主干和待审分支的最小仓库。只供合入判断，不参与研究编译。"""
+    code = tmp_path/"trunk"
+    code.mkdir()
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(code), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q", "-b", "main")
+    git("commit", "-q", "--allow-empty", "-m", "起点")
+    git("checkout", "-q", "-b", "feature")
+    git("commit", "-q", "--allow-empty", "-m", "待审能力 (#7)")
+    return code, git
+
+
+@pytest.mark.parametrize("how", ["merge", "squash"])
+def test_blocked_pull_only_holds_its_own_study(trunk, how):
+    code, git = trunk
+    mark = dict(stage="blocked", pull=7, study_sha256="a"*64, intent="待审", next_action="恢复复验",
+                branch="feature", commit=git("rev-parse", "feature"), protected="25")
+    assert [b["resumable"] for b in workspace.blocked([mark], code)] == [False]
+    git("checkout", "-q", "main")
+    # 提到编号、编号前缀相同或仅关闭 PR，都不是合入。
+    git("commit", "-q", "--allow-empty", "-m", "说明 #7 的背景")
+    git("commit", "-q", "--allow-empty", "-m", "其他 (#77)")
+    assert not workspace.merged(code, 7, mark["commit"])
+    if how == "merge":
+        git("merge", "-q", "--no-ff", "feature", "-m", "合入待审能力")
+    else:
+        git("commit", "-q", "--allow-empty", "-m", "待审能力 (#7)")
+    assert workspace.blocked([mark], code)[0]["resumable"]
+    done = dict(mark, stage="submitted", batch="x")
+    assert workspace.blocked([mark, dict(mark, stage="analyzing")], code)
+    assert workspace.blocked([mark, dict(done, study_sha256="b"*64)], code)
+    assert not workspace.blocked([mark, done], code)
+
+
+def test_blocked_study_resumes_without_losing_context(lab, monkeypatch):
+    """待审 PR 不清除研究上下文，不能抢跑依赖它的实验，合入后自动提示恢复。"""
+    study, hand = opening(lab)
+    waiting = lab.session()["study"]["sha256"]
+    state = dict(done=False)
+    monkeypatch.setattr(workspace, "merged", lambda code, pull, head: state["done"])
+    lab.record("blocked", pull=272, study=waiting, intent="并行树能力待审", next_action="合入后重编译并提交")
+    brief = lab.session()
+    assert brief["state"] == "blocked" and brief["blocked"][0]["pull"] == 272
+    assert "其他" in brief["advice"] and any("不影响其他方向" in w for w in brief["warnings"])
+    with pytest.raises(schema.Blocked, match="尚未合入"):
+        lab.record("submitted", study=waiting, batch=lab.archive/"2")
+    # 另一项研究照常登记和提交。
+    lab.record("submitted", study="b"*64, batch=lab.archive/"3")
+    lab.record("analyzing", study=waiting)
+    assert lab.session()["state"] == "blocked"
+    state["done"] = True
+    brief = lab.session()
+    assert brief["state"] == "resumable" and any("合入后重编译并提交" in w for w in brief["warnings"])
+    assert not brief["execution_authorized"]
+    lab.record("submitted", study=waiting, batch=lab.archive/"2")
+    brief = lab.session()
+    assert brief["blocked"] == [] and brief["state"] == "submitted"
+
+
+@pytest.mark.parametrize("options", [dict(stage="blocked"), dict(stage="blocked", pull=0),
+                                     dict(stage="blocked", pull=True), dict(stage="analyzing", pull=3)])
+def test_blocked_record_names_one_pull(lab, options):
+    opening(lab)
+    with pytest.raises(schema.Blocked, match="PR 编号"):
+        lab.record(**options)
+
+
+def _held(rows):
+    return {(b["pull"], b["study_sha256"][0]): (b["merged"], b["resumable"]) for b in rows}
+
+
+def test_blocked_records_are_kept_per_pull_and_study(monkeypatch, tmp_path):
+    """00§5.2：同一 PR 挡住多题时各自保存。同一题依赖多个 PR 时全部合入才恢复。"""
+    done = set()
+    monkeypatch.setattr(workspace, "merged", lambda code, pull, head: pull in done)
+
+    def mark(pull, study, stage="blocked"):
+        return dict(stage=stage, pull=pull, study_sha256=study*64, intent=f"等 {pull}", next_action=f"恢复 {study}",
+                    branch="x", commit="c", protected="25")
+
+    # a、b 同等 PR 7，b 还等 PR 8，c 只等 PR 8。
+    marks = [mark(7, "a"), mark(7, "b"), mark(8, "b"), mark(8, "c")]
+    held = lambda *more: _held(workspace.blocked([*marks, *more], tmp_path))
+    assert held() == {k: (False, False) for k in ((7, "a"), (7, "b"), (8, "b"), (8, "c"))}
+    assert {b["then"] for b in workspace.blocked(marks, tmp_path)} == {"恢复 a", "恢复 b", "恢复 c"}
+    # 同一题重复登记只更新自己，不多出一条。
+    assert len(held(mark(7, "a"))) == 4
+    done.add(7)
+    assert held() == {(7, "a"): (True, True), (7, "b"): (True, False), (8, "b"): (False, False), (8, "c"): (False, False)}
+    # 提交或放弃一题只了结该题，包括它的全部 PR，不动其他题。
+    for stage in ("submitted", "abandoned"):
+        assert set(held(mark(None, "a", stage))) == {(7, "b"), (8, "b"), (8, "c")}
+        assert set(held(mark(None, "b", stage))) == {(7, "a"), (8, "c")}
+    assert set(held(mark(None, "a", "abandoned"), mark(7, "a"))) == {(7, "a"), (7, "b"), (8, "b"), (8, "c")}
+    done.add(8)
+    assert all(v == (True, True) for v in held().values()) and len(held()) == 4
+
+
+def test_studies_sharing_a_pull_resume_together(lab, monkeypatch):
+    """走真实记录与简报：后登记的题不覆盖前一题，合入后两题都提示恢复，缺一个 PR 仍不得提交。"""
+    opening(lab)
+    first, second, done = lab.session()["study"]["sha256"], "b"*64, set()
+    monkeypatch.setattr(workspace, "merged", lambda code, pull, head: pull in done)
+    for pull, study in ((272, first), (272, second), (280, first)):
+        lab.record("blocked", pull=pull, study=study)
+    assert lab.session()["state"] == "blocked"
+    done.add(272)
+    brief = lab.session()
+    assert brief["state"] == "blocked"                          # 本题还差 PR 280
+    assert _held(brief["blocked"]) == {(272, first[0]): (True, False), (272, "b"): (True, True), (280, first[0]): (False, False)}
+    assert any("可恢复研究 "+second[:12] in w for w in brief["warnings"])
+    assert not any("可恢复研究 "+first[:12] in w for w in brief["warnings"])
+    with pytest.raises(schema.Blocked, match=r"PR \[280\] 尚未合入"):
+        lab.record("submitted", study=first, batch=lab.archive/"2")
+    lab.record("submitted", study=second, batch=lab.archive/"3")
+    assert set(_held(lab.session()["blocked"])) == {(272, first[0]), (280, first[0])}
+    done.add(280)
+    brief = lab.session()
+    assert brief["state"] == "resumable" and sum("可恢复研究 "+first[:12] in w for w in brief["warnings"]) == 2

@@ -34,7 +34,11 @@ LEVELS = ("ordinary", "protected", "owner")
 OWNER_PATHS: tuple[str, ...] = ("contracts/", ".github/", "tools/merge_scope.py", "AGENTS.md", "tools/check.py")
 #: 受保护包之外、同样按受保护改动处理的路径：版本号、发布链和白名单（00§5.2#2@1.3、03§2）。
 PROTECTED_EXTRA: tuple[str, ...] = ("PROTECTED_VERSION", "tools/publish.py", "tools/bundle.py", "tools/offline.py",
-                                    "tools/env_policy.py", "tools/doctor.py", "pyproject.toml", "tools/mandate.py")
+                                    "tools/env_policy.py", "tools/doctor.py", "pyproject.toml", "tools/mandate.py",
+                                    # 信任内核直接依赖的核验原语：解码与摘要、源码身份、读取记录、交接和父链。
+                                    # 它们在 rsi/ 里，但改松任何一处都会架空 launcher 的核验（00§5.2#10@1.3）。
+                                    "rsi/schema.py", "rsi/recorded.py", "rsi/guard.py", "rsi/artifact_check.py",
+                                    "rsi/handoff.py", "rsi/transfer_flow.py")
 VERSION_FILE = "PROTECTED_VERSION"
 
 

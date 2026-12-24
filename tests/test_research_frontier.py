@@ -1,4 +1,5 @@
 """04 §4。备选包不允许带入执行能力，不能用文件名顶替完整配方。"""
+import json
 from pathlib import Path
 
 import pytest
@@ -46,3 +47,24 @@ def test_installed_sources():
     source = guard.code_digest(ROOT)
     for key, plan in research.installed_recipes(ROOT).items():
         assert plan["source"] == source and schema.digest(plan["study"]) == key
+
+
+def test_rebind_only_changes_source(tmp_path, monkeypatch):
+    """00§5.3：刷新来源不改排版和其他字段。研究内容被改过时拒绝，不替它盖章。"""
+    folder = tmp_path / "recipes"
+    folder.mkdir()
+    study = dict(factor="x")
+    doc = dict(source="a"*64, study=study, study_sha256=schema.digest(study))
+    path = folder / "next_transfer.json"
+    path.write_text(json.dumps(doc, indent=2) + "\n")
+    monkeypatch.setattr(research.guard, "code_digest", lambda code: "b"*64)
+    before = path.read_text()
+    assert research.rebind(tmp_path) == dict(source="b"*64, changed=1)
+    assert path.read_text() == before.replace("a"*64, "b"*64)
+    assert research.rebind(tmp_path)["changed"] == 0 and [p.name for p in folder.iterdir()] == [path.name]
+    for bad in (dict(doc, study=dict(factor="y")), dict(doc, note="a"*64)):
+        path.write_text(json.dumps(bad))
+        raw = path.read_bytes()
+        with pytest.raises(schema.Blocked):
+            research.rebind(tmp_path)
+        assert path.read_bytes() == raw

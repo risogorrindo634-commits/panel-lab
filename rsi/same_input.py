@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 from statistics import fmean
 
-from rsi import experience, goals, guard, handoff, station, window_controls
+from rsi import experience, goals, graphs, guard, handoff, station, window_controls
 from rsi.recorded import bounded, training_choice, valid_hash
 from rsi.schema import canonical, digest, fields, number, require
 
@@ -85,7 +85,7 @@ def combined_plan(plan, pair):
     search = first_round.tree_search(grid, doc["data"]["anchors"][0])
     search["trials"] = count = len(grid)*len(seeds)
     expected = {**pair, **{r["arm"]: r["recipe"] for r in grid}}
-    require(doc["schema"] == research.V2 and valid_hash(goal["parallel_tree"])
+    require(doc["schema"] == research.V2 and valid_hash(graphs.attached_tree(goal))
             and goal["task"] == "drop_50" and goal["task"] in doc["data"]["tasks"]
             and goal["train_ends"] == doc["data"]["anchors"] and goal["dataset"] == doc["data"]["dataset"]
             and goal["seeds"] == seeds and len(set(seeds)) == len(seeds) >= 3
@@ -175,7 +175,7 @@ def report(code, series, pairs):
                     "04§3：缺同图强树或发布版本不符")
             windows.append(record["same_input"])
         else:
-            require("parallel_tree" not in network["summary"]["proposal"]["goal"],
+            require(graphs.attached_tree(network["summary"]["proposal"]["goal"]) is None,
                     "04§3：同图结果不得另选独立树")
             control = events[1]
             windows.append(compare(network, control, verify(code, control)))

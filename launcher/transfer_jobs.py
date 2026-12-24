@@ -2,12 +2,13 @@
 
 使用同一设备账本、签发和独占调度。每个问题只分发一个已核验训练窗，旧配方单种子，新计划逐种子配对，不产生判定请求。
 """
+from copy import deepcopy
 from pathlib import Path
 
-from launcher import core, device_pool, training_scope
+from launcher import core, device_pool, graph_check, training_scope
 from panel_io import taste
 from panel_io.views import view_digest
-from rsi import pwm_pilot, transfer_flow
+from rsi import graphs, pwm_pilot, transfer_flow
 from rsi.schema import canonical, digest, fields, file_hash, number, plain, read, require, save
 
 TASKS = taste.TRANSFER_TASKS
@@ -145,7 +146,7 @@ def proposal(code, scope, budget=None):
     """04§4：先核验既有研究身份。旧版只验复用，新版从冻结声明派生匹配对照。"""
     require(training_scope.public(scope) and "transfer" in scope
             and "inputs_sha256" in scope, "00§5.3：缺少冻结的迁移范围")
-    original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k not in ("transfer", "continuation", "tree_reference", "parallel_tree")})
+    original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k not in ("transfer", *training_scope.BOUND)})
     if "tree_reference" in scope:
         from launcher import tree_reference
         plan = tree_reference.proposal(code, scope, device_pool.plan_family(original), TASKS)
@@ -171,14 +172,15 @@ def proposal(code, scope, budget=None):
     if "schema" in recipe:
         from launcher import research_plan
         plan = research_plan.bind(code, scope, recipe, device_pool.plan_family(original), TASKS)
-        if "parallel_tree" in scope:
-            from launcher import tree_reference
-            tree_reference.attach(code, plan, TASKS)
+        if "extension" in scope:
+            plan = graph_check.merge(plan, graphs.extend(code, dict(scope), deepcopy(plan), scope["extension"]["kind"]))
+            require(device_pool.workload(plan, attached=True) == scope["extension"]["workload"],
+                    "03§4.2：附加训练与登记的工作量不符")
         if budget is not None:
             require(device_pool.active(budget) and budget["goal_sha256"] == digest(plan["goal"])
                     and budget["classes_sha256"] == digest(plan["classes"]), "00 §4：配对研究登记不符")
         return plan
-    require("parallel_tree" not in scope and scope["transfer"] == training_scope.TRANSFER and scope["train_ends"] == [11], "04§4：扩大人群须使用已登记的配对研究")
+    require("extension" not in scope and scope["transfer"] == training_scope.TRANSFER and scope["train_ends"] == [11], "04§4：扩大人群须使用已登记的配对研究")
     ft = recipe["finetune"]
     common = dict(algorithm=dict(name="next", version=1), model=recipe["model"])
     pair = {TASKS[0]: dict(common, pretrain=dict(recipe["pretrain"], enabled=True),
@@ -196,24 +198,26 @@ def proposal(code, scope, budget=None):
     return dict(goal=goal, pair=pair, classes=classes)
 
 
+def extended(code, scope, kind):
+    """03§4.2：部署端只指定编排名称。工作量由受保护端从实际配方计算，不能手填。"""
+    require("transfer" in scope and not {"tree_reference", "extension"}.intersection(scope),
+            "04§3：仅可在迁移网络上附加一次训练")
+    plan = proposal(code, scope)
+    require("nodes" in plan["classes"], "04§4：附加训练要求已登记的配对研究")
+    plan = graph_check.merge(plan, graphs.extend(code, dict(scope), deepcopy(plan), kind))
+    return dict(scope, extension=dict(kind=kind, workload=device_pool.workload(plan, attached=True)))
+
+
 def build(code, round_id, hours, views, catalog, scope):
     hashes = _inspect(views, scope["transfer"], scope["train_ends"][0])
     require(digest(hashes) == catalog["views"][0]["view_sha256"] and hours > 0,
             "01§10：迁移视图摘要或预留不符")
     plan = proposal(code, scope)
     context = digest([round_id, hours, catalog, plan])
-    if "parallel_tree" in scope:
-        from launcher import research_plan, tree_reference
-        jobs = (research_plan.jobs(plan, context, hashes, TASKS)
-                + tree_reference.jobs(plan, context, hashes, TASKS))
-    elif "tree_search" in plan["classes"]:
-        from launcher import tree_reference
-        jobs = tree_reference.jobs(plan, context, hashes, TASKS)
-    elif "nodes" in plan["classes"]:
-        from launcher import research_plan
-        jobs = research_plan.jobs(plan, context, hashes, TASKS)
-    else:
-        jobs = _legacy_jobs(plan, context, hashes)
+    legacy = not {"nodes", "attached"}.intersection(plan["classes"])
+    # 00§5.1：顺序和依赖由普通代码给出。副本交出，返回的图逐项独立复算后才进入登记。
+    jobs = _legacy_jobs(plan, context, hashes) if legacy else graphs.jobs(deepcopy(plan), context, list(hashes), TASKS)
+    graph_check.check(plan, jobs, context, hashes, TASKS)
     graph = dict(round_id=round_id, max_card_hours=hours, proposal_sha256=context,
                  study_sha256=digest([context, jobs]), matrix_sha256=None, jobs=jobs, comparisons=[])
     return dict(graph, graph_sha256=digest(graph))
@@ -264,11 +268,10 @@ def request(ctx, job, *, create=True):
             "00§5.3：迁移节点不在已核准图内")
     task, key = job["task_order"][0], job["fingerprint"]
     train = job["role"] == "train"
-    tree = ("tree_reference" in ctx.training_scope or
-            ("parallel_tree" in ctx.training_scope and ctx.pair[job["arm"]].get("estimator") == "lightgbm"))
-    require(job["backend"] == ("cpu" if tree else "npu") and (not tree or (
-        train and not job["model"] and task == ctx.training_scope["task"]
-        and ctx.pair[job["arm"]]["estimator"] == "lightgbm")), "04§3：任务类型与设备不匹配")
+    # 04§3：设备由已登记配方决定。上面已确认任务属于核验过的整图、配方与重新推导的一致。
+    tree = graph_check.cpu(ctx.pair[job["arm"]])
+    require(job["backend"] == ("cpu" if tree else "npu") and (not tree or (train and not job["model"])),
+            "04§3：任务类型与设备不匹配")
     view = plain(ctx.paths["views"] / training_scope.anchors(ctx.training_scope)[0] / task / ("train" if train else "inference"))
     require(view_digest(view) == job["view_sha256"], "01§10：迁移视图摘要不符")
     state = ctx.paths["state"]
@@ -300,8 +303,7 @@ def verify(ctx, job, row, *, success=True):
     role = "train" if req.role == "train" else "inference"
     parent = req.init or req.model
     source = file_hash(parent / core.ACCESS_LOG) if parent else None
-    tree = ("tree_reference" in ctx.training_scope or
-            ("parallel_tree" in ctx.training_scope and ctx.pair[job["arm"]].get("estimator") == "lightgbm"))
+    tree = graph_check.cpu(ctx.pair[job["arm"]])
     transfer_flow._verify(req.out, log, dict(role=req.role, task=req.task, seed=req.seed, source_sha256=source,
                             tree_control=tree,
                             random_init=not tree and req.role == "train" and ctx.pair[job["arm"]]["finetune"]["initialization"] == "random"),
@@ -347,11 +349,8 @@ def publish(ctx, book):
     graph, done = book["graph"], book["done"]
     registered = dict(graph=graph, proposal=book["proposal"], budget=ctx.budget)
     name = "register-" + graph["graph_sha256"]
-    trials = len(book["proposal"]["pair"]) * len(book["proposal"]["goal"]["seeds"])
+    trials, predictions = graph_check.counts(graph["jobs"])
     tree = "tree_reference" in book["proposal"]["goal"]
-    predictions = 0 if tree else trials
-    if "parallel_tree" in book["proposal"]["goal"]:
-        predictions -= book["proposal"]["classes"]["tree_search"]["trials"]
     require(not book["pending"] and len(done) == len(graph["jobs"]) == trials + predictions and not graph["comparisons"]
             and dispatch._message(ctx, name) == registered
             and digest(read(ctx.paths["state"] / (name + ".json"))) == book["registration"],
@@ -363,7 +362,7 @@ def publish(ctx, book):
         log = verify(ctx, job, done[key])
         require(dispatch._message(ctx, "settled-" + key) == log, "03§4：缺迁移结算签名")
         rows.append(dict(task=log["task"], role=log["role"], receipt=digest(log), hours=log["card_hours"]))
-        if tree or job["backend"] == "cpu":
+        if job["backend"] == "cpu":
             from launcher import tree_reference
             rows[-1].update(tree_reference.measurement(ctx, job, log, book["proposal"]), job=key)
         elif "nodes" in book["proposal"]["classes"]:

@@ -1,5 +1,7 @@
 """00 §5.3、04 §4。研究声明编译为已有的同窗快照任务。无启动、计量或签发权限。"""
 import argparse
+import json
+import os
 from pathlib import Path
 
 from tools.env_policy import recipe_relative
@@ -72,6 +74,30 @@ def installed_recipes(code):
             "00 §5.3：起始研究摘要错误或重复安装")
     recipes[key] = initial
     return recipes
+
+
+def rebind(code):
+    """00 §5.3。交付源码变化后刷新全部已安装研究的来源摘要。
+
+    只替换 source，研究声明、登记和文件名保持不变。两个分支同时改动交付源码时，合并主干后
+    重跑本函数即可消除冲突，不必逐份手工合并。算法兼容性仍由部署前的沙箱预检核对。
+    """
+    source = guard.code_digest(code)
+    changed = 0
+    folder = code / "recipes"
+    for path in (*research_files(folder), folder / "next_transfer.json"):
+        frozen = read(path)
+        require(frozen.get("study_sha256") == digest(frozen["study"]), "00 §5.3：研究内容与摘要不符，拒绝刷新来源")
+        if frozen["source"] != source:
+            # 只换这一处摘要，保留原排版，合入差异里看得清没有动别的内容。
+            raw, old = path.read_bytes(), frozen["source"].encode()
+            require(raw.count(old) == 1, "00 §5.3：来源摘要在文件中不唯一，拒绝替换")
+            fresh = path.with_name("." + path.name)
+            fresh.write_bytes(raw.replace(old, source.encode()))
+            require(read(fresh) == dict(frozen, source=source), "00 §5.3：刷新后的内容不符")
+            os.replace(fresh, path)
+            changed += 1
+    return dict(source=source, changed=changed)
 
 
 def matched_backbone(left, right):
@@ -398,10 +424,11 @@ def receive(code, folder, *, memory=None, journal=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--rebind", action="store_true", help="只刷新已安装研究的来源摘要，合并主干后使用")
     source.add_argument("--plan", type=Path)
     source.add_argument("--handoff", type=Path, help="复算科研宿主交接目录，仅接受当前版本原件")
     for key in ("code", "out"):
-        parser.add_argument("--"+key, type=Path, required=True)
+        parser.add_argument("--"+key, type=Path, required=key == "code")
     parser.add_argument("--memory", type=Path)
     parser.add_argument("--journal", type=Path)
     parser.add_argument("--register", action="store_true", help="以当前计划生成新的 v2 草案")
@@ -410,6 +437,10 @@ def main():
     parser.add_argument("--match", choices=("parameters","updates","card_hours"))
     parser.add_argument("--tolerance", type=float, default=0.)
     args = parser.parse_args()
+    if args.rebind:
+        print(json.dumps(rebind(args.code.resolve())))
+        return
+    require(args.out is not None, "03 §1：编译研究须指定 --out")
     require(args.cards is None or args.register, "04 §4：改变并发上限须显式重新登记")
     require(not (args.handoff and args.register), "04 §4：重新登记须显式提供新问题")
     require(not args.journal or args.memory, "04 §4：复核处置须指定研究索引")
