@@ -810,3 +810,29 @@ test('路线总览在手机和桌面宽度下展开后都没有横向滚动',asy
     }finally{await context.close()}
   }
 })
+
+// 07§5.4：研究主机自动送出的回传摘录。旧快照没有这一项时不显示，主机停止同步要直接说出来。
+test('评测页显示自动回传并区分没有新结果与没有同步',async()=>{
+  const at=Date.parse('2026-12-22T03:00:00Z')/1000,effect=(mean,direction)=>({mean,direction,deltas:[mean,mean,mean]})
+  const run=(batch,evidence,action)=>({evidence:evidence.repeat(64),study:'0'.repeat(64),batch,date:'2026-12-22T02:00:00Z',dataset:'yambda_5b',
+    anchor:15,seeds:[1,2,3],level:'L3',algorithm:'next',factor:'finetune.freeze_epochs',action,supported:false,trials:54,hours:9,findings:[
+      {task:'drop_50',factor:'finetune.freeze_epochs',left:'candidate-drop_50',right:'ablation-drop_50',attributable:true,auc:effect(.0127,'positive'),ap:effect(0,'flat')},
+      {task:'drop_50',factor:'initialization',left:'candidate-drop_50',right:'random-drop_50',attributable:true,auc:effect(-.02,'mixed'),ap:effect(0,'flat')}]})
+  const feed=over=>({schema:'research-feed-v1',at,waiting:1,excluded:['b'.repeat(64)],runs:[run(60,'b','pivot'),run(61,'a','pivot')],...over})
+  const show=async research=>{
+    const {context,page,errors}=await open({hash:'research-health',patch:{'**/latest.json*':raw=>JSON.stringify({...JSON.parse(raw),research})}})
+    try{
+      const box=page.locator('.rh-feed'),text=await box.count()?await box.innerText():''
+      assert.deepStrictEqual(errors,[])
+      return text
+    }finally{await context.close()}
+  }
+  const text=await show(feed())
+  assert.match(text,/研究主机同步于 2026-12-22 11:00:00[\s\S]*共 2 批，在途 1 批[\s\S]*不是正式判定/)
+  assert.match(text,/第 61 批[\s\S]*\+0\.0127[\s\S]*各种子均升[\s\S]*-0\.0200[\s\S]*种子方向不一[\s\S]*转向[\s\S]*第 60 批[\s\S]*不计入/)
+  assert.doesNotMatch(text,/没有同步/)
+  assert.match(await show(feed({at:at-13*3600})),/已 14 小时没有同步，请检查主机定时任务/)
+  assert.match(await show(feed({runs:[]})),/还没有回传件/)
+  assert.strictEqual(await show({schema:'other'}),'')
+  assert.strictEqual(await show(undefined),'')
+})

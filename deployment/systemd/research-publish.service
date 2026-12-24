@@ -1,0 +1,9 @@
+[Unit]
+Description=panel-lab 研究结果自动同步到公开页面
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/panel-lab
+# 不经过智能体。从已核验回传件生成公开摘录，有变化才推送 public-pages，失败时线上保留旧版。
+ExecStart=/bin/bash -lc 'exec python3 deployment/pages_sync.py --repo . --workspace runs/research --push --verify https://risogorrindo634-commits.github.io/panel-lab'
+TimeoutStartSec=45min

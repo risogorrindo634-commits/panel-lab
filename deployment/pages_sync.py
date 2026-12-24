@@ -1,10 +1,13 @@
 """07§5。让公开研究页跟上主干和最新公开快照，并核对线上文件。主机和 GitHub Actions 共用。
 
-    python3 deployment/pages_sync.py --repo . [--system 新摘录.json] [--followup 新批次.json] --push --verify
+    python3 deployment/pages_sync.py --repo . --workspace runs/research --push --verify <网址>     # 研究主机，定时
+    python3 deployment/pages_sync.py --repo . [--system 新摘录.json] [--followup 新批次.json] --push --verify <网址>
 
 页面源码一律取自远端主干，不取当前工作区。数据取自 `public-pages` 上已核验的快照，可另附一份
 新的公开摘录。内容核验仍由 `tools.research_pages` 完成，核验不过时保留线上旧版并报错。
-本文件不随训练包安装，不读回传原件、密钥或标签，也不判断研究结论。
+给出 `--workspace` 时，由主干版 `rsi.public_feed` 重新核验回传件并只取白名单字段，写进 `latest.json`
+的 `research`。它不进构建器：构建器属于冻结配方绑定的交付代码，改动会使旧回执失去可比性。
+本文件不随训练包安装，自己不读回传原件、密钥或标签，也不判断研究结论。
 """
 import argparse
 import hashlib
@@ -85,7 +88,28 @@ def build(code, inputs, out):
                              *inputs, "--out", str(out)], cwd=code, capture_output=True, text=True)
     if result.returncode:
         raise SyncError("构建核验未通过，保留线上旧版：" + (result.stderr or result.stdout).strip()[-600:])
-    return digests(out)
+
+
+def attach(code, public, out, scratch, workspace=None):
+    """附上研究回传摘录。没有工作区时核验并沿用线上那份，免得工作流重建页面时把它丢掉。"""
+    old = json.loads((public / "latest.json").read_bytes()).get("research")
+    if old is None and workspace is None:
+        return None, []
+    args = ["--out", str(scratch / "research-new.json")]
+    if old is not None:
+        (scratch / "research-old.json").write_text(json.dumps(old), encoding="utf-8")
+        args += ["--previous", str(scratch / "research-old.json")]
+    if workspace is not None:
+        args += ["--workspace", str(workspace)]
+    result = subprocess.run([sys.executable, "-B", "-m", "rsi.public_feed", *args], cwd=code,
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise SyncError("研究回传摘录未生成，保留线上旧版：" + (result.stderr or result.stdout).strip()[-600:])
+    feed = json.loads((scratch / "research-new.json").read_bytes())
+    latest = json.loads((out / "latest.json").read_bytes())
+    (out / "latest.json").write_text(json.dumps(dict(latest, research=feed), ensure_ascii=False, sort_keys=True,
+                                                separators=(",", ":")) + "\n", encoding="utf-8")
+    return feed, json.loads(result.stdout)["changed"]
 
 
 def digests(folder):
@@ -105,7 +129,7 @@ def commit(repo, parent, out, message):
         return git(repo, "commit-tree", tree, "-p", parent, data=message.encode(), env=env).decode().strip()
 
 
-def publish(repo, remote, *, system=None, followup=(), push=False, attempts=3):
+def publish(repo, remote, *, system=None, followup=(), workspace=None, push=False, attempts=3):
     """重建并推送。期间有别的发布时按最新快照重来，不强推，不覆盖别人的数据。"""
     for attempt in range(1, attempts + 1):
         git(repo, "fetch", "--no-tags", remote, f"+refs/heads/main:refs/remotes/{remote}/main",
@@ -116,9 +140,17 @@ def publish(repo, remote, *, system=None, followup=(), push=False, attempts=3):
             export(repo, main, tmp / "code")
             export(repo, live, tmp / "public")
             (tmp / "scratch").mkdir()
-            files = build(tmp / "code", compose(tmp / "public", tmp / "scratch", system, followup), tmp / "out")
+            build(tmp / "code", compose(tmp / "public", tmp / "scratch", system, followup), tmp / "out")
+            feed, changed = attach(tmp / "code", tmp / "public", tmp / "out", tmp / "scratch", workspace)
+            files = digests(tmp / "out")
             latest = json.loads((tmp / "out/latest.json").read_bytes())
-            result = dict(source=main, files=files, data_at=latest.get("system", {}).get("at"), attempts=attempt)
+            times = [part["at"] for part in (latest.get("system"), feed) if part and "at" in part]
+            result = dict(source=main, files=files, data_at=max(times, default=None), attempts=attempt)
+            if feed:
+                result.update(research_runs=len(feed["runs"]), research_last=feed["runs"][-1]["date"] if feed["runs"] else None)
+            if changed:
+                # 已公开的读数不改写。出入说明核验代码或原件变过，留给研究会话查。
+                result["research_changed"] = changed
             if files == digests(tmp / "public"):
                 return dict(result, state="unchanged", commit=live)
             new = commit(repo, live, tmp / "out", f"按 {main[:7]} 自动重建研究页\n")
@@ -171,6 +203,7 @@ def main():
     parser.add_argument("--remote", default="origin")
     parser.add_argument("--system", type=Path, help="tools.system_monitor 生成的公开摘录")
     parser.add_argument("--followup", type=Path, action="append", default=[], help="按登记顺序追加的公开批次摘录")
+    parser.add_argument("--workspace", type=Path, help="研究工作区。从已核验的回传件自动生成公开摘录，只在研究主机上用")
     parser.add_argument("--push", action="store_true", help="有变化时推送静态分支，省略时只报告是否过期")
     parser.add_argument("--verify", metavar="URL", help="核对线上文件，超时后请求重新构建并再核对一次")
     parser.add_argument("--timeout", type=int, default=600)
@@ -181,7 +214,8 @@ def main():
     if args.rebuild == []:
         parser.error("--rebuild 后缺少命令")
     try:
-        result = publish(args.repo.resolve(), args.remote, system=args.system, followup=args.followup, push=args.push)
+        result = publish(args.repo.resolve(), args.remote, system=args.system, followup=args.followup,
+                         workspace=args.workspace and args.workspace.resolve(), push=args.push)
         if args.verify and result["state"] != "outdated":
             if result["state"] == "published" and args.rebuild:
                 rebuild(args.rebuild)

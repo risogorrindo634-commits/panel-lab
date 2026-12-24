@@ -117,6 +117,45 @@ def test_new_data_moves_forward_only(site):
             site.api.publish(site.repo, "origin", push=True, **bad)
 
 
+COLLECTOR = '''"""替身采集器：命令行与 rsi.public_feed 相同。"""
+import argparse, json
+from pathlib import Path
+p = argparse.ArgumentParser()
+for k in ("workspace", "previous", "out"): p.add_argument("--" + k, type=Path)
+a = p.parse_args()
+if a.workspace and (a.workspace / "bad").exists(): raise SystemExit("回传件核验不过")
+feed = json.loads(((a.workspace / "feed.json") if a.workspace else a.previous).read_text())
+a.out.write_text(json.dumps(feed)); print(json.dumps(dict(changed=feed.get("changed", []))))
+'''
+
+
+def test_returns_reach_the_page_and_survive_rebuilds(site):
+    """研究主机送出回传摘录后，工作流用新源码重建时不能把它丢掉。核验不过时线上不动。"""
+    (site.repo / "rsi").mkdir()
+    (site.repo / "rsi/__init__.py").write_text("")
+    (site.repo / "rsi/public_feed.py").write_text(COLLECTOR)
+    site.source("v2")
+    work = site.tmp / "work"
+    work.mkdir()
+    feed = dict(at=900, runs=[dict(date="2026-12-24T00:00:00Z")])
+    (work / "feed.json").write_text(json.dumps(feed))
+    result = site.api.publish(site.repo, "origin", workspace=work, push=True)
+    assert result["state"] == "published" and result["data_at"] == 900 and result["research_runs"] == 1
+    assert json.loads(site.show("latest.json"))["research"] == feed
+    assert site.api.publish(site.repo, "origin", workspace=work, push=True)["state"] == "unchanged"
+    site.source("v3")
+    assert site.api.publish(site.repo, "origin", push=True)["state"] == "published"          # 工作流没有工作区
+    assert json.loads(site.show("latest.json"))["research"] == feed and site.show("index.html") == "v3"
+    (work / "bad").write_text("")
+    head = git(site.remote, "rev-parse", "public-pages")
+    with pytest.raises(site.api.SyncError, match="保留线上旧版.*核验不过"):
+        site.api.publish(site.repo, "origin", workspace=work, push=True)
+    assert git(site.remote, "rev-parse", "public-pages") == head
+    (work / "bad").unlink()
+    (work / "feed.json").write_text(json.dumps(dict(feed, at=901, changed=["x"])))
+    assert site.api.publish(site.repo, "origin", workspace=work, push=True)["research_changed"] == ["x"]
+
+
 def test_rejected_build_keeps_the_live_page(site):
     before = git(site.remote, "rev-parse", "public-pages")
     with pytest.raises(site.api.SyncError, match="保留线上旧版.*已审范围"):
