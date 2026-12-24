@@ -151,6 +151,8 @@ def plan_family(plan):
         from panel_io import integrity
         scope = {k: plan["goal"][k] for k in ("dataset", "route", "inputs_sha256", "task", "train_ends",
                                              "evidence_sha256", "transfer")}
+        if "parallel_tree" in plan["goal"]:
+            scope["parallel_tree"] = plan["goal"]["parallel_tree"]
         if "tree_reference" in plan["goal"]:
             scope["tree_reference"] = plan["goal"]["tree_reference"]
         if "continuation" in plan["goal"]:
@@ -215,7 +217,8 @@ def workload(plan):
 def job_hours(plan, seconds):
     """既有任务图格式保留本批最坏预留值，只用于核验计划，不是累计上限。"""
     _check(type(seconds) is int and 0 < seconds <= 7200, "周模型单次用时越界")
-    nodes = len(plan["pair"]) * len(plan["goal"]["seeds"])
+    # 03§4.2：CPU 拟合计次数和墙钟，不占网络预留。
+    nodes = len(plan.get("classes", {}).get("nodes", plan["pair"])) * len(plan["goal"]["seeds"])
     if "tree_reference" in plan["goal"]:
         # 与单阶段批次一致的保守图上限。CPU 的实际卡时、领单预留均为零。
         return nodes * (seconds+1) / 3600
@@ -344,13 +347,16 @@ def verify_delivery(spec, draft, directory, frozen):
     _check(core.canonical(draft) == core.canonical(expected), "部署配置、清账或训练范围与冻结结果不符")
 
 
-def assemble(site, nodes, *, request=None, tree_reference=None):
+def assemble(site, nodes, *, request=None, tree_reference=None, with_tree=False):
     """00§5.3：由无密钥的部署进程把现场事实整理为两端共用的只读配置。"""
     from pathlib import Path
 
     from launcher import service
 
     site = dict(site)
+    if with_tree:
+        _check(tree_reference is None and site["template"]["training_only"] == training_scope.PUBLIC,
+               "并行树要求独立的公开网络研究")
     if tree_reference is not None:
         _check(request is None and site["template"]["training_only"] == training_scope.PUBLIC,
                "独立树不能与网络续接或旧范围混用")
@@ -381,6 +387,9 @@ def assemble(site, nodes, *, request=None, tree_reference=None):
         if request is not None:
             from launcher import research_link
             scope = research_link.follow(site, scope, previous, request)
+        if with_tree:
+            from launcher import tree_reference
+            scope = tree_reference.parallel_scope(code, scope)
         site = dict(site, template=dict(site["template"], training_only=scope))
     else:
         _check(scope == training_scope.LEGACY, "未知部署范围")
@@ -404,7 +413,10 @@ def main():
     parser.add_argument("--nodes", nargs="+", type=Path)
     parser.add_argument("--follow", action="store_true", help="从标准输入读取小型研究摘要请求")
     parser.add_argument("--tree-reference", help="04§3：按已安装研究摘要另立同窗训练内强树批次")
+    parser.add_argument("--with-tree", action="store_true", help="04§3：在同一任务图追加配对 CPU 强树")
     args = parser.parse_args()
+    if args.with_tree and (not args.site or args.tree_reference is not None):
+        parser.error("04§3：并行树须绑定网络站点，不能与独立树混用")
     if args.tree_reference is not None and (args.follow or not args.site):
         parser.error("04§3：同输入树只接受独立的设备批次")
     if bool(args.site) != bool(args.nodes) or (args.follow and not args.site):
@@ -418,7 +430,7 @@ def main():
             _check(len(raw) <= 4096 and type(request := json.loads(raw)) is dict
                    and raw == core.canonical(request)+b"\n", "续接只接受规范的小型摘要请求")
         result = assemble(json.loads(intake._trusted(args.site)), [json.loads(intake._trusted(p)) for p in args.nodes],
-                          request=request, tree_reference=args.tree_reference)
+                          request=request, tree_reference=args.tree_reference, **({"with_tree": True} if args.with_tree else {}))
     else:
         result = discover()
     print(core.canonical(result).decode())

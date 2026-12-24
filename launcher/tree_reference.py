@@ -81,3 +81,37 @@ def measurement(ctx, job, log, plan):
                 validation=valid_hash(val["sha256"]), users=number(val["n_train"], integer=True, minimum=1),
                 val_auc=bounded(metrics["val_auc"]), val_ap=bounded(metrics["val_ap"]),
                 seconds=number(log["wall_seconds"]), recipe_sha256=job["recipe_sha256"])
+
+
+def parallel_scope(code, scope):
+    """负责人指定的同图对照。先从网络原登记推导工作量，部署方不能手填网格。"""
+    from launcher import device_pool, transfer_jobs
+    from rsi.schema import require
+    require("transfer" in scope and "tree_reference" not in scope and "parallel_tree" not in scope,
+            "04§3：仅可在迁移网络上追加一次强树")
+    network = transfer_jobs.proposal(code, scope)
+    tree = _matched(code, network, transfer_jobs.TASKS)
+    return dict(scope, parallel_tree=device_pool.workload(tree))
+
+
+def _matched(code, network, tasks):
+    from rsi.schema import require
+    goal = network["goal"]
+    require("source" in network["classes"] and "nodes" in network["classes"]
+            and network["classes"]["study"]["recipe"]["finetune"].get("label_fraction", 1) == 1,
+            "04§3：并行树要求已安装 v2 网络和完整匹配监督行")
+    scope = {k: goal[k] for k in ("route", "dataset", "task", "train_ends", "inputs_sha256",
+                                  "evidence_sha256", "transfer")}
+    return proposal(code, dict(scope, tree_reference=goal["study_sha256"]),
+                    network["classes"]["parent_family"], tasks)
+
+
+def attach(code, plan, tasks):
+    from launcher import device_pool
+    from rsi.schema import require
+    tree = _matched(code, plan, tasks)
+    require(plan["goal"]["parallel_tree"] == device_pool.workload(tree)
+            and not set(tree["pair"]).intersection(plan["pair"]), "04§3：并行树工作量漂移或臂名冲突")
+    plan["classes"]["tree_search"] = tree["classes"]["tree_search"]
+    plan["classes"]["recipes"].update(tree["classes"]["recipes"])
+    plan["pair"].update(tree["pair"])

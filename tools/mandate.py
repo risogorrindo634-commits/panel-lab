@@ -41,6 +41,9 @@ def transition(previous, action, record, instruction):
                  receipt=instruction["receipt"])
     if device_pool.active(scope):
         event["workload_sha256"] = record["budget"]["workload_sha256"]
+        frozen = record["template"]["training_only"]
+        if isinstance(frozen, dict) and "parallel_tree" in frozen:
+            event["parallel_tree"] = frozen["parallel_tree"]
     return event
 
 
@@ -63,7 +66,11 @@ def _unseen(directory, event):
         prior = json.loads(path.read_bytes())
         valid(sha(prior) == expected and prior["seq"] == seq and device_pool.continues(prior["scope"], successor)
               and re.fullmatch("[0-9a-f]{64}", prior.get("workload_sha256", "")), "历史登记链异常")
-        valid(prior["workload_sha256"] != event["workload_sha256"], "同一训练方案已经登记，禁止换批重复执行")
+        # 03§4.2：并行附带的树和独立树按同一工作量查重，不因组合方式改变而重开。
+        seen = {prior["workload_sha256"], prior.get("parallel_tree")}
+        valid(event["workload_sha256"] not in seen and
+              ("parallel_tree" not in event or event["parallel_tree"] not in seen),
+              "同一训练方案已经登记，禁止换批重复执行")
         expected, successor = prior["previous"], prior["scope"]
     valid(expected == sha(None), "历史登记起点不符")
 

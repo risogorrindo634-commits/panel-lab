@@ -31,7 +31,7 @@ def _charge(ctx, job, reservation, reply, settled, row):
     cost = number(row["cost"])
     seconds = number(reservation["seconds"], integer=True, minimum=1)
     if job.get("backend") == "cpu":
-        require("tree_reference" in ctx.training_scope and job["role"] == "train"
+        require(("tree_reference" in ctx.training_scope or "parallel_tree" in ctx.training_scope) and job["role"] == "train"
                 and settled["devices"] == 0 and cost == settled["card_hours"] == reservation["reserve"] == 0
                 and 0 < number(settled["wall_seconds"]) <= seconds+1 <= ctx.record["site"]["seconds"]+1,
                 "03§4.2：独立树预留、耗时或结算不符")
@@ -89,7 +89,7 @@ def _balance(ctx, book):
         reply = dispatch._message(ctx, "reply-" + ticket)
         require(grant and decision, "03§4.2：缺派单或启动决定")
         r = grant["reservation"]
-        allowed = ctx.workers[:1] if "tree_reference" in book["proposal"]["goal"] else ctx.workers[1:]
+        allowed = ctx.workers[:1] if jobs[key]["backend"] == "cpu" else ctx.workers[1:]
         require(r["ticket"] == ticket and r["job"] == jobs[key] and r["worker"] in allowed
                 and r["registration"] == book["registration"] and grant["pair"] == book["proposal"]["pair"]
                 and decision["reservation"] == digest(r), "03§4.2：派单、设备或启动决定不匹配")

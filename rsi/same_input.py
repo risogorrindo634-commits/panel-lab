@@ -67,16 +67,65 @@ def compare(network, control, tree):
             and record["provenance"]["env"] == tree["provenance"]["env"]
             and doc["recipe"]["finetune"]["val_fraction"] == design["search"]["fraction"],
             "01§8：研究、输入范围、留出或环境不匹配")
+    return _paired(record, network, task, seeds, data["anchors"][0], design["search"]["grid"],
+                   control["packet"]["rows"], tree["evidence"])
+
+
+def combined_plan(plan, pair):
+    """04§3：从预登记常量复算八臂，防止回放时漏掉落后配置或调换破同分顺序。"""
+    from rsi import first_round, research
+    goal, classes = plan["goal"], plan["classes"]
+    doc = classes["study"]
+    seeds = doc["seeds"]
+    grid = []
+    for family in first_round.FAMILIES:
+        for size in (31, 63):
+            recipe = dict(first_round.tree_recipe(family, size), joint=False)
+            grid.append(dict(arm=f"{family}_{size}", recipe=recipe, recipe_sha256=digest(recipe)))
+    search = first_round.tree_search(grid, doc["data"]["anchors"][0])
+    search["trials"] = count = len(grid)*len(seeds)
+    expected = {**pair, **{r["arm"]: r["recipe"] for r in grid}}
+    require(doc["schema"] == research.V2 and valid_hash(goal["parallel_tree"])
+            and goal["task"] == "drop_50" and goal["task"] in doc["data"]["tasks"]
+            and goal["train_ends"] == doc["data"]["anchors"] and goal["dataset"] == doc["data"]["dataset"]
+            and goal["seeds"] == seeds and len(set(seeds)) == len(seeds) >= 3
+            and goal["labels"] == "train" and not goal["test_queries"] and not goal["promoted"]
+            and doc["recipe"]["finetune"]["val_fraction"] == search["fraction"]
+            and doc["recipe"]["finetune"].get("label_fraction", 1) == 1
+            and digest(classes["tree_search"]) == digest(search)
+            and classes["recipes"] == {k: digest(v) for k,v in expected.items()},
+            "04§3：同图主任务、强树网格或留出登记不符")
+    return expected, count
+
+
+def combined_result(event, record, nodes):
+    plan = event["summary"]["proposal"]
+    goal, grid = plan["goal"], plan["classes"]["tree_search"]["grid"]
+    seeds, task = goal["seeds"], goal["task"]
+    controls = [r for r in event["packet"]["rows"] if r["arm"] not in nodes]
+    require(len(controls) == len(seeds)*len(grid)
+            and {(r["arm"], r["seed"]) for r in controls} == {(a["arm"], s) for a in grid for s in seeds},
+            "04§3：同图强树漏臂或种子重复")
+    for r in controls:
+        require(r["role"] == "train" and r["task"] == task and r["hours"] == 0 and number(r["seconds"]) > 0
+                and r["recipe_sha256"] == digest(plan["pair"][r["arm"]]),
+                "03§4：同图强树角色、配方或用量不符")
+        bounded(r["val_auc"])
+        bounded(r["val_ap"])
+    return _paired(record, event, task, seeds, goal["train_ends"][0], grid, controls, record["evidence"])
+
+
+def _paired(record, network, task, seeds, end, grid, controls, evidence):
     arm = "candidate-"+task
     finding, = [f for f in record["findings"] if f["comparison"] == [arm, "random-"+task]]
     require(finding["attributable"], "04§4：预训练缺少可归因的匹配随机对照")
     net = {r["seed"]:r for r in network["packet"]["rows"] if r["role"] == "train" and r["arm"] == arm}
-    rows = {(r["arm"], r["seed"]): r for r in control["packet"]["rows"]}
+    rows = {(r["arm"], r["seed"]): r for r in controls}
     for (_, s), row in rows.items():
         require(net[s]["training"] == row["population"] and all(row[k] == net[s][k]
                 for k in ("task", "anchor", "validation", "population", "users")),
                 "01§8：对照监督样本、种子、留出或时点不一致")
-    arms = [a["arm"] for a in design["search"]["grid"]]
+    arms = [a["arm"] for a in grid]
     scores = {a:{s:rows[a,s]["val_auc"] for s in seeds} for a in arms}
     best = training_choice(scores, candidates=arms, seeds=seeds)
     result = {}
@@ -84,8 +133,8 @@ def compare(network, control, tree):
         x, y = [net[s][metric] for s in seeds], [rows[best,s][metric] for s in seeds]
         result[metric] = dict(network=fmean(x), tree=fmean(y), random_delta=finding[metric],
                               tree_delta=experience.effects([a-b for a,b in zip(x,y,strict=True)]))
-    return dict(anchor=data["anchors"][0], task=task, seeds=seeds, selected=best,
-                network=record["evidence"], control=tree["evidence"], **result)
+    return dict(anchor=end, task=task, seeds=seeds, selected=best,
+                network=record["evidence"], control=evidence, **result)
 
 
 def progress(windows):
@@ -103,7 +152,10 @@ def report(code, series, pairs):
     windows, protocols, seen, jobs_seen = [], set(), set(), set()
     for net_dir, tree_dir in pairs:
         events = []
-        for folder, source in ((net_dir, None), (tree_dir, code)):
+        sources = [(net_dir, None)]
+        if tree_dir is not None:
+            sources.append((tree_dir, code))
+        for folder, source in sources:
             receipt = station.inspect(folder, series, tree_code=source)
             require(receipt and receipt["status"] == "closed" and receipt["accepted"],
                     "03§4.2：需要同账本完整签收和清账")
@@ -115,9 +167,17 @@ def report(code, series, pairs):
             seen.update(receipts)
             jobs_seen.update(jobs)
             events.append(event)
-        network, control = events
-        tree = verify(code, control)
-        windows.append(compare(network, control, tree))
+        network = events[0]
+        if tree_dir is None:
+            record = experience.analyze(network)
+            require("same_input" in record and record["provenance"]["source"] == guard.code_digest(code),
+                    "04§3：缺同图强树或发布版本不符")
+            windows.append(record["same_input"])
+        else:
+            require("parallel_tree" not in network["summary"]["proposal"]["goal"],
+                    "04§3：同图结果不得另选独立树")
+            control = events[1]
+            windows.append(compare(network, control, verify(code, control)))
         proposal = network["summary"]["proposal"]
         doc = proposal["classes"]["study"]
         data = doc["data"]
@@ -137,6 +197,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--code", type=Path, required=True)
     parser.add_argument("--series", required=True)
-    parser.add_argument("--pair", nargs=2, action="append", type=Path, required=True)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--pair", nargs=2, action="append", type=Path)
+    group.add_argument("--joint", action="append", type=Path, help="已签收并清账的同图目录，每窗一次")
     args = parser.parse_args()
-    print(canonical(report(args.code, args.series, args.pair)).decode())
+    print(canonical(report(args.code, args.series, args.pair or [(p, None) for p in args.joint])).decode())

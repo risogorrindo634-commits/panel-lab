@@ -103,9 +103,12 @@ def _public_views(views, catalog, evidence, scope):
     return inputs
 
 
-def build(*, code, round_id, max_card_hours, evidence, views, catalog, continuation=None, tree_reference=None):
+def build(*, code, round_id, max_card_hours, evidence, views, catalog, continuation=None, tree_reference=None, parallel_tree=None):
     """01§8：按冻结范围只打开训练投影，不构造预测或评测请求。"""
     scope = training_scope.LEGACY
+    if parallel_tree is not None:
+        require(tree_reference is None and "transfer" in evidence and evidence.get("schema_version") == training_scope.MANIFEST,
+                "04§3：并行树须使用已登记的迁移投影")
     if tree_reference is not None:
         require(continuation is None and "transfer" in evidence and evidence.get("schema_version") == training_scope.MANIFEST,
                 "04§3：同输入树只接受独立的单窗迁移训练投影")
@@ -116,6 +119,8 @@ def build(*, code, round_id, max_card_hours, evidence, views, catalog, continuat
         scope = training_scope.for_catalog(evidence, catalog)
         if "transfer" in scope:
             from launcher import transfer_jobs
+            if parallel_tree is not None:
+                scope = dict(scope, parallel_tree=parallel_tree)
             if tree_reference is not None:
                 scope = dict(scope, tree_reference=tree_reference)
             if continuation is not None:

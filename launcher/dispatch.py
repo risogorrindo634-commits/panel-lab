@@ -91,7 +91,12 @@ def _closing(ctx, book, control):
                 require(expected == plan["goal"]["resources"]["trials"]
                         and book["graph"]["study_sha256"] == ctx.permit["study_sha256"]
                         and digest(book["graph"]) == digest(ctx.tune), "03§4：迁移清账须绑定批准的整图")
-            if "tree_reference" in plan["goal"]:
+            if "parallel_tree" in plan["goal"]:
+                fits = plan["classes"]["tree_search"]["trials"]
+                require(trials == expected + fits and len(book["done"]) == trials + expected
+                        and sum(j["backend"] == "cpu" and j["role"] == "train" for j in ctx.tune["jobs"]) == fits,
+                        "03§4：并行树拟合、网络训练或独立推理结算不全")
+            elif "tree_reference" in plan["goal"]:
                 expected = plan["classes"]["tree_search"]["trials"]
                 require(len(book["done"]) == trials == expected
                         and book["graph"]["study_sha256"] == ctx.permit["study_sha256"]
@@ -253,7 +258,7 @@ def _execute(ctx, ticket, grant):
             ctx.record = dict(ctx.record, expires=int(time.time()) + r["seconds"] + 1)
         log = round_jobs.execute(ctx, r["job"], r["seconds"])
         if ("nodes" in book["proposal"].get("classes", {}) and r["job"]["role"] == "train"
-                and log["exit_code"] == 0):
+                and r["job"]["backend"] == "npu" and log["exit_code"] == 0):
             service._signed(ctx, "hardware-"+r["job"]["fingerprint"],
                             dict(receipt=digest(log), device=getattr(ctx, "npu", None),
                                  env=ctx.record.get("env_id")), exclusive=True)
