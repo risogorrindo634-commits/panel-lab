@@ -38,11 +38,11 @@ LAYOUTS = {1: (
     (None, "doc/snapshots/*"),      # 快照不收录自己，否则每存一页摘要就变一次
     (None, "doc/operations/*"),
     ("experience", "doc/*"),
-    ("experience", CONTRACTS+"/*_lessons.md"),
+    ("experience", "%s/*_lessons.md" % CONTRACTS),
     # 经验库的结构化索引虽是代码，内容是历史结论。留在策略里会让"旧策略 + 旧经验"的组合混入新经验。
     ("experience", "rsi/priors.py"),
     ("experience", "rsi/seed_history.py"),
-    ("strategy", CONTRACTS+"/*"),
+    ("strategy", "%s/*" % CONTRACTS),
     ("strategy", "rsi/*"),
     ("strategy", "scheduler/*"),
     ("strategy", "orchestration/*"),
