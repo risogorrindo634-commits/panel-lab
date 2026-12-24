@@ -1473,7 +1473,9 @@ body.am-locked{overflow:hidden}
 /* ——— 首页目标阶梯与科研成果（07§5） ——— */
 .ms-hero h1.ms-vision{font-size:clamp(26px,3vw,38px);line-height:1.35;max-width:22em;letter-spacing:0}
 .ms-core{margin-top:22px;padding:16px 18px;border-left:3px solid var(--rust);background:var(--paper);border-radius:0 12px 12px 0}
-.ms-core>span{display:block;font-size:12px;letter-spacing:.08em;color:var(--soft)}
+.ms-next-link{display:inline-flex;align-items:center;min-height:36px;padding:0 13px;border-radius:9px;background:var(--rust);color:var(--paper);font-size:14px;font-weight:600;letter-spacing:0}
+.ms-next-link:hover{background:var(--ink);text-decoration:none}
+.ms-core>span{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;letter-spacing:.08em;color:var(--soft)}
 .ms-core strong{display:block;font-size:clamp(18px,1.8vw,22px);line-height:1.5;margin:4px 0 8px}
 .ms-core p{margin:0 0 8px;color:var(--soft);font-size:14px}
 .ms-core .links{margin:0}

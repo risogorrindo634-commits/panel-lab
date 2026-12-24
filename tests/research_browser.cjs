@@ -12,9 +12,9 @@ const NOW=new Date('2026-12-22T04:00:00Z')
 const NAV=['home','algorithm-map','routes','research-health','benchmark','system-monitor']
 // 已经发出去过的深链接。删掉任何一条都会让别人收藏的地址失效。
 // 「研究历程」的四个视图和它们的旧地址都归在同一个一级菜单下。
-const JOURNEY=['routes','routes/graph','routes/line/readout','routes/map','routes/predictability','process','process/timeline','process/decisions',
+const JOURNEY=['routes','routes/next','routes/graph','routes/line/readout','routes/map','routes/predictability','process','process/timeline','process/decisions',
   'timeline','decisions','process/lineage','lineage']
-const LINKS=['process','timeline','decisions','routes/branches','research-health/1.5/5','research-health/memory',
+const LINKS=['routes/next','process','timeline','decisions','routes/branches','research-health/1.5/5','research-health/memory',
   'research-health/explore','home/list','method','models','models/failed','round','research-health/1','pwm','pwm/agenda','pwm/yambda',
   'pwm/windows','pwm/window-study/y9','pwm/grouping','pwm/bridge','pwm/baseline-guide','routes/map',
   'routes/predictability','process/timeline','process/lineage','process/decisions',
@@ -175,6 +175,42 @@ test('算法地图的展开、筛选和证据跳转',async()=>{
     }
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
+})
+
+test('总览首屏和研究历程直达同一份 NEXT 研究，移除旧入口',async()=>{
+  for(const viewport of [{width:1280,height:800},{width:375,height:740}]){
+    const {context,page,errors}=await open({viewport})
+    try{
+      const link=page.locator('.ms-hero a[href="#routes/next"]')
+      assert.ok(await link.isVisible())
+      const box=await link.boundingBox()
+      assert.ok(box.y>=0&&box.y+box.height<=viewport.height)
+      await link.click()
+      await settle(page)
+      assert.strictEqual(await page.locator('h1').innerText(),'NEXT 研究')
+      assert.strictEqual(await page.locator('.process-tabs [aria-current]').innerText(),'研究路线')
+      assert.strictEqual(await page.locator('.process-tabs a[href="#routes/next"]').count(),0)
+      assert.strictEqual(await page.locator('.ml-views a[href="#routes/next"]').count(),0)
+      assert.ok(await page.locator('a[href="#routes/line/pretrain"]').first().isVisible())
+      assert.strictEqual(await page.locator('nav [aria-current]').getAttribute('data-page'),'routes')
+      assert.match(await page.locator('#paper').innerText(),/第 61 批[\s\S]*训练内留出/)
+      assert.strictEqual(await page.locator('#series-picker').count(),0)
+      await page.locator('.process-tabs a[href="#routes"]').click()
+      await settle(page)
+      assert.strictEqual(await page.locator('.ml-views [aria-current]').innerText(),'路线总览')
+      assert.strictEqual(await page.locator('.ml-views a[href="#routes/next"]').count(),0)
+      await page.locator('#ml-pretrain a[href="#routes/next"]').click()
+      await settle(page)
+      assert.strictEqual(await page.locator('h1').innerText(),'NEXT 研究')
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+      for(const hash of ['routes','algorithm-map','process','pwm/agenda','home']){
+        await visit(page,hash)
+        assert.strictEqual(await page.locator('a[href="#pwm/next-full"]').count(),0)
+      }
+      assert.doesNotMatch((await visit(page,'pwm/next-full')).title,/NEXT 研究|历史分布预训练/)
+      assert.deepStrictEqual(errors,[])
+    }finally{await context.close()}
+  }
 })
 
 test('研究历程的四个视图互相切换，旧地址仍归在研究历程下',async()=>{
@@ -664,8 +700,8 @@ test('研究摘录里找不到原句时，早期关系不画也不进路径',asy
   }finally{await context.close()}
 })
 
-// 07§5：默认视图是科研主线。首层只给结论，实验编号和内部代号收在第三层。
-test('科研主线首屏直接给出结论、发现和下一步，不露实验编号',async()=>{
+// 07§5：默认视图是路线总览。首层只给结论，实验编号和内部代号收在第三层。
+test('路线总览首屏直接给出结论、发现和下一步，不露实验编号',async()=>{
   const {context,page,errors}=await open({hash:'routes'})
   try{
     const top=await page.locator('.ml-top').innerText()
@@ -736,7 +772,7 @@ test('两个视图来回切换，单条主线和演进图深链接直达',async(
     assert.match(await page.locator('.ml-read').innerText(),/原假设[\s\S]*可以同时成立/)
     await page.click('[data-evo-view="potential"]')
     assert.strictEqual(await page.evaluate(()=>location.hash),'#routes/graph','在图里筛选后仍留在图里')
-    await page.locator('.ml-views a',{hasText:'科研主线'}).click()
+    await page.locator('.ml-views a',{hasText:'路线总览'}).click()
     await settle(page)
     assert.strictEqual(await page.locator('.ml-line').count()>0,true)
     await visit(page,'routes/evolution/pool')
@@ -758,7 +794,7 @@ test('反例：读数和登记声称的方向对不上时不给数字',async()=>
   }finally{await context.close()}
 })
 
-test('科研主线在手机和桌面宽度下展开后都没有横向滚动',async()=>{
+test('路线总览在手机和桌面宽度下展开后都没有横向滚动',async()=>{
   for(const width of [1920,1280,1024,390,360]){
     const {context,page}=await open({hash:'routes',viewport:{width,height:900}})
     try{

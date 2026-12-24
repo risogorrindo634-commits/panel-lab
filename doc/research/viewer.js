@@ -14,6 +14,8 @@ const time = (t,n=8) => new Date((t+28800)*1000).toISOString().slice(11,11+n)
 const stamp = s => new Date(Date.parse(s)+28800000).toISOString().slice(0,19).replace('T',' ')
 const publicPath=key=>/^(timeline|decisions|lineage)(\/|$)/.test(key)?'process/'+key:key
 const a = (route,txt,cl='') => `<a class="${cl}" href="#${safe(publicPath(route))}">${safe(txt)}</a>`
+const nextRoute='routes/next',nextTitle='NEXT 研究'
+const nextLink=(cl='')=>a(nextRoute,nextTitle+' →',cl)
 const ext = (url,txt) => `<a href="${safe(url)}" target="_blank" rel="noopener noreferrer">${safe(txt)} ↗</a>`
 const badge = (txt,cl='') => `<span class="badge ${cl}">${safe(txt)}</span>`
 const arrow = '<span class="go" aria-hidden="true">↗</span>'
@@ -1754,8 +1756,8 @@ function nextMethods(){
  const evidence=item?'<h2>'+safe(windowTitle(item.spec))+'</h2>'+sysQueue(item)+'<div class="links">'+a('pwm/window-study/'+item.spec.key,'核对本批对照与结果')+origin+
     a('system-monitor/'+item.spec.key,'查看训练成本')+'</div>':'<p>尚无本设计的真实执行快照。安装和探针不计作训练。</p>'
  const path=repo+'/blob/1e03fd31ec869f7963dc7b1b5c0268b902e1e471/doc/pwm/'
- return '<section class="paper">'+intro('用户状态演化模型 / NEXT','历史分布预训练',
-   '用同一人群的配对实验检验历史学习。合成验证和训练内差值都不能替代跨期判定。')+evidence+
+ return '<section class="paper">'+intro('研究历程   /   研究路线   /   Transformer 时序预训练与迁移',nextTitle,
+   '从冻结策略到字段分组，比较同一人群、同一批种子下的预训练与随机初始化。训练内结果只用于选择下一步实验。',a('routes/line/pretrain','← 返回预训练路线'))+
    '<h2>第 61 批 · 冻结骨干的效果取决于任务</h2>'+
    '<p>Yambda 5B · W15 训练内留出 · 3 个种子 · 54 次训练和 54 次独立推理 · 1.245 卡时。表中两组差值均以两轮全冻结为候选。</p>'+
    table(['任务','全冻结 AUC','全冻结 AP','对匹配随机 ΔAUC','对只冻首轮 ΔAUC','对只冻首轮 ΔAP'],[
@@ -1765,6 +1767,7 @@ function nextMethods(){
    '<p>仅第一项任务稳定胜出。保留该任务的全冻结候选，停止向全部任务推广。下一题使用首轮冻结，比较每 8 列一组与语义组。各自配对随机初始化，检验收益来自结构还是预训练。</p>'+
    '<div class="links">'+ext(repo+'/blob/main/doc/algorithms/next-alignment.md','查看回传摘要、树对照与限制')+
     a('algorithm-map/d3.groups.grain','字段粒度')+a('algorithm-map/d4.block.capacity-next','容量')+a('algorithm-map/d6.dist.events','事件监督')+'</div>'+
+   '<h2>早期配对实验与执行快照</h2>'+evidence+
    '<h2>01　预测未来字段能否改善下游任务？</h2>'+
    '<p>在观测窗内用每期的状态预测后续字段和事件，恢复被遮住的数值。用独立任务查询汇总历史。保持模型结构一致，分别比较随机初始化、预训练后微调、微调保留辅助目标。</p>'+
    '<p>合成留出中，随机初始化的损失低于无辅助的预训练对照。小样本不足以认定预训练有效。真实任务仍需在相同用户、截止时间和配对种子下与原神经网络模型、两套强树比较。</p>'+
@@ -1808,7 +1811,6 @@ function agendaPage(focus){
    </article>`}).join('')
  return `${backToRoutes('用户状态演化模型','研究方向')}
   <h1>用户状态演化的研究进展</h1>
-  <div class="links">${a('pwm/next-full','NEXT · 历史分布预训练、配对实验和合成验证 →')}</div>
   <p class="lead">目标是每个判定期与独立锁定期相对两种强树的 ΔAUC 都大于 0.200。训练内留出分数只用于开发。</p>
   ${windowTrail()}
   <h2>早期五窗研究</h2>
@@ -2073,6 +2075,7 @@ function mlLine(line, R, g, open) {
   <header><h3 id="ml-h-${line.id}">${safe(line.title)}</h3><span class="ml-value v-${line.value}">${safe(line.valueText)}</span></header>
   <div class="ml-body">
    <div class="ml-say">
+    ${line.id==='pretrain' ? nextLink('ms-next-link') : ''}
     <p class="ml-q">问题：${safe(line.question)}</p>
     <p class="ml-finding">${safe(line.finding)}</p>
     ${line.caveat ? `<p class="ml-caveat">限制：${safe(line.caveat.text)}</p>` : ''}
@@ -2098,11 +2101,11 @@ function mlPage(focus) {
  const R = mlReadings(), g = trailGraph()
  const covered = new Set(mainlineCatalog.lines.flatMap(l => l.nodes.flatMap(n => n.rounds)).concat(Object.keys(mainlineCatalog.unfiled)))
  const fresh = g.rounds.filter(n => !covered.has(n.key))
- const banner = fresh.length ? `<p class="ml-fresh">${fresh.length} 轮新结果还没归纳进主线：${fresh.map(n => a('routes/evolution/' + n.key, evoName(n))).join(' ')}</p>` : ''
+ const banner = fresh.length ? `<p class="ml-fresh">${fresh.length} 轮新结果还没归入研究路线：${fresh.map(n => a('routes/evolution/' + n.key, evoName(n))).join(' ')}</p>` : ''
  return `<div class="ml">${banner}${mlTop(R)}
- <h2 class="ml-title">科研主线</h2>
+ <h2 class="ml-title">各路线的研究进展</h2>
  ${mainlineCatalog.lines.map(line => mlLine(line, R, g, focus === line.id)).join('')}
- <p class="note ml-note">ΔAUC 是同种子配对差的平均，只来自训练内留出，不等于跨期或锁定评测结论。主线由研究 Agent 读实验记录后归纳（${safe(mainlineCatalog.asOf)}），数值由页面从已核验读数现算。下一步${safe(mainlineCatalog.priorities.basis)}（${safe(mainlineCatalog.priorities.source)}，${safe(mainlineCatalog.priorities.declared)}），每批结果登记后复核。${a('routes/graph', '查看全部实验关系图 →')}</p></div>`
+ <p class="note ml-note">ΔAUC 是同种子配对差的平均，只来自训练内留出，不等于跨期或锁定评测结论。路线由研究 Agent 读实验记录后归纳（${safe(mainlineCatalog.asOf)}），数值由页面从已核验读数现算。下一步${safe(mainlineCatalog.priorities.basis)}（${safe(mainlineCatalog.priorities.source)}，${safe(mainlineCatalog.priorities.declared)}），每批结果登记后复核。${a('routes/graph', '查看全部实验关系图 →')}</p></div>`
 }
 
 function mlEvents(main) {
@@ -2119,12 +2122,11 @@ function mlEvents(main) {
 }
 
 const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py'
-// 两个视图：默认科研主线；evolution / node / path 深链接和 routes/graph 进全部实验关系图。
-const routeViews=graph=>`<div class="ml-views" role="group" aria-label="研究路线视图"><a href="#routes"${graph?'':' aria-current="page"'}>科研主线</a><a href="#routes/graph"${graph?' aria-current="page"':''}>全部实验关系图</a></div>`
+// 两个视图：默认路线总览；evolution / node / path 深链接和 routes/graph 进全部实验关系图。
+const routeViews=graph=>`<div class="ml-views" role="group" aria-label="研究路线视图"><a href="#routes"${graph?'':' aria-current="page"'}>路线总览</a><a href="#routes/graph"${graph?' aria-current="page"':''}>全部实验关系图</a></div>`
 function routesPage(focus,graph){
  const head=selectSeries('routes')+intro('研究历程   /   研究路线','研究路线',graph?'节点是研究轮次和早期批次，演进关系都带原文依据。点选节点或研究路径查看前序、转折和后续。':'',routeViews(graph))
  if(!graph)return head+mlPage(focus?.[0]==='line'?focus[1]:null)
- const currentNext=nextAttempt()
  const s=statusInfo
  return head+
  `<p class="ml-read">怎么看：节点颜色是这一轮<b>原假设</b>的结论；成果路径是过程中支持某个机制的读数。原假设被排除和发现了有效机制，可以同时成立。</p>
@@ -2156,7 +2158,6 @@ function routesPage(focus,graph){
     ${groupingInfo?way('pwm/grouping','第三轮 · 字段分组','把 346 列按语义、均衡或单组聚合，用三个配对种子比较。',groupingBadge()):''}
     ${pilotInfo?.verified?way('pwm/bridge','第二轮 · 组均值与跨周传递','拆开同期令牌、消息来源和每周读出，查看五个问题的配对设计。',bridgeBadge()):''}
     ${pilotInfo?way('pwm/yambda','第一轮 · Yambda 五窗训练','三组主比较，四组结构消融。固定 3 个种子，只比较训练内留出。',badge(pilotStatus(),pilotInfo.stop?'bad':pilotInfo.verified?'good':'warn')):''}
-    ${way('pwm/next-full','NEXT · 历史分布预训练','同窗比较预训练、随机初始化和解冻辅助。首要问题是历史学习能否改善留出推理。',currentNext?sysState(currentNext.run):badge('待执行快照'))}
     ${way('pwm/bundle','合成对照 · 整体替换','保持训练方法一致，把原有逐列网络换成多组状态模型。在两个合成时期都落后。',badge(pwmDirection(0),'bad'))}
     ${way('pwm/groups','合成对照 · 分组消融','保持参数量一致，比较单组与多组。两期都没有足够证据支持多组更好。',badge(pwmDirection(1)))}
     ${pilotInfo?'':way('decisions/pwm','下一步怎样选','为什么先查末期捷径，再查状态写入？哪项观察能否定这些解释？',badge('待检验'))}
@@ -2728,7 +2729,7 @@ function render(initial=false){
  else if(route==='algorithm-map'){nav=route;content=algorithmPage(k,p)}
  else if(route==='benchmark'){nav=route;content=benchmarkPage(here.split('/').slice(1))}
  else if(route==='system-monitor'){nav=route;content=systemPage(k,p)}
- else if(route==='pwm'&&k==='next-full'){nav='routes';title='历史分布预训练';content=nextMethods()}
+ else if(here===nextRoute){nav='routes';title='研究路线 · '+nextTitle;content=selectSeries('routes')+nextMethods()}
  else if(route==='pwm'&&k==='window-study'){nav='routes';title='用户状态演化模型 · 窗口复验';content=windowPage(p)}
  else if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
  else if(route==='routes'&&k==='map'){nav='routes';title='研究路径图';content=researchMap(false,p)}
@@ -2760,7 +2761,7 @@ function render(initial=false){
  else if(route==='pwm'&&k==='transformer'&&lookupRound('axis')){nav='routes';title='双轴 Transformer 的计算路径';content=transformerPage()}
  else if(route==='pwm'&&k==='baseline-guide'&&groupingInfo){nav='routes';title='GBDT、E 和 J 的来源';content=referencePage(p)}
  else if(route==='pwm'&&k==='agenda'&&groupingInfo){nav='routes';title='用户状态演化模型 · 研究方向';content=agendaPage(p)}
- else if(route==='pwm'){nav='routes';title='用户状态演化模型 · 合成验证';content=pwmPage(k,p)}
+ else if(route==='pwm'&&['groups','bundle'].includes(k)){nav='routes';title='用户状态演化模型 · 合成验证';content=pwmPage(k,p)}
  else if(route==='question'&&q){nav='routes';title=Q[k].short;selected=k;content=detail(Q[k],p)}
  else if(route==='model'&&Object.hasOwn(A,k)){title='配置 '+k;content=record(k)}
  else if(route==='run'&&Object.hasOwn(R,k)){title=k;content=record(R[k].arm,k)}
@@ -3542,7 +3543,7 @@ function algorithmPage(key, arg) {
  }
  return `<div class="am-page"><div class="am-title-row"><h1>算法地图</h1>
   <p>用户行为时序 Transformer 的研究全景。节点按${amFile(algorithmCatalog.report, '调研报告')}（${safe(algorithmCatalog.surveyed)} 调研）整理，颜色只由本页已核验的实验记录点亮。</p></div>
-  <div class="links">${a('pwm/next-full','NEXT · 第 61 批冻结反例 → 字段粒度与容量实验')}</div>
+  <div class="links">${nextLink()}</div>
   ${amFocusBand()}
   ${amOverview()}
   <div class="am-workspace${s.selected ? ' has-panel' : ''}${s.wide ? ' am-full' : ''}" id="am-workspace">
@@ -4652,7 +4653,7 @@ function missionHero(state) {
   : a('routes', '研究路线 →') + a('algorithm-map/view/focus', '相关算法节点 →')
  return `<section class="hero ms-hero"><div class="lede"><div class="eyebrow"><i></i> ${safe(missionCatalog.stage)}</div>
   <h1 class="ms-vision">${safe(missionCatalog.vision)}</h1>
-  <div class="ms-core"><span>当前核心问题</span><strong>${safe(missionProblem(state.current))}</strong>
+  <div class="ms-core"><span>当前核心问题${nextLink("ms-next-link")}</span><strong>${safe(missionProblem(state.current))}</strong>
   <p>主任务：用户会减少收听吗？从过去的收听行为预测未来四周合格播放次数是否下降过半。</p>
   <div class="links">${link}</div></div></div>${sound()}</section>`
 }
