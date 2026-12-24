@@ -135,14 +135,17 @@ def design(doc):
     identifier(base["algorithm"]["name"])
     number(base["algorithm"]["version"], integer=True, minimum=1)
     ft = base["finetune"]
+    aligned_aux = current and base["algorithm"]["name"] == "next" and "aux_objective" in ft
     auxiliary = current and doc["factor"] == "finetune.history_aux" and base["algorithm"]["name"] == "next"
     if auxiliary:
-        require(type(ft["history_aux"]) in (int, float) and not doc["variants"] and ft["history_aux"] > 0 and doc["ablation"] == {"finetune": {"history_aux": 0.}},
+        require(type(ft["history_aux"]) in (int, float) and ft["history_aux"] > 0
+                and (aligned_aux or not doc["variants"])
+                and doc["ablation"] == {"finetune": {"history_aux": 0.}},
                 "04 §4：历史辅助只接受对零权重的独立四臂消融")
     require(base["pretrain"]["enabled"] is True and ft["initialization"] == "pretrained"
-            and (ft["history_aux"] == 0 or auxiliary) and ft["val_fraction"] == .25
+            and (ft["history_aux"] == 0 or auxiliary or aligned_aux) and ft["val_fraction"] == .25
             and base["inference"] == {"predictor": "default"}, "01 §8：匹配初始化或留出设置不符")
-    # 04 §4。除单独登记的历史辅助四臂问题外，继续保持纯初始化对照。
+    # 04 §4。除单独登记的历史辅助四臂问题与显式参考路径外，继续保持纯初始化对照。
     factor = doc["factor"]
     other = overlay.merge(base, doc["ablation"])
     if factor == "model.backbone" and base["algorithm"]["name"] == "next":
@@ -167,10 +170,16 @@ def design(doc):
     return expand(doc, base, other)
 
 
+def has_untrained_arm(doc):
+    """04 §4。微调辅助头初始化策略（aux_init）仅对预训练有效，随机初始化无对应差异臂。"""
+    return (doc["schema"] == V2 and doc["factor"].startswith(("model.", "finetune."))
+            and doc["factor"] != "finetune.aux_init")
+
+
 def trial_count(doc):
     variants = doc.get("variants", [])
     require(type(variants) is list, "04 §4：接收配置须逐项登记")
-    groups = 3 + int(doc["schema"] == V2 and doc["factor"].startswith(("model.", "finetune.")))
+    groups = 3 + int(has_untrained_arm(doc))
     return (groups*len(doc["data"]["tasks"])+2*len(variants))*len(doc["seeds"])*len(doc["data"]["anchors"])
 
 
@@ -260,15 +269,21 @@ def expand(doc, base, other):
         def add(arm, task, raw, random=False):
             name = arm+"-"+task + (f"-w{anchor}" if len(anchors) > 1 else "")
             ft = raw["finetune"]
-            require(ft["val_fraction"] == .25 and (ft["history_aux"] == 0 or doc["factor"] == "finetune.history_aux")
+            aligned_aux = doc["schema"] == V2 and raw["algorithm"]["name"] == "next" and "aux_objective" in ft
+            require(ft["val_fraction"] == .25
+                    and (ft["history_aux"] == 0 or doc["factor"] == "finetune.history_aux" or aligned_aux)
                     and ft["initialization"] == "pretrained", "01 §8：接收方不可更换留出、监督或初始化")
             key = digest([raw["model"], raw["pretrain"]])
-            identity = digest([task, raw["model"], None if random else key, ft])
+            rft = dict(ft, initialization="random") if random else ft
+            if random and "aux_init" in rft:
+                # 03 §5：随机初始化无预训练权重可继承，固定按 reinit 初始化辅助头。
+                rft["aux_init"] = "reinit"
+            identity = digest([task, raw["model"], None if random else key, rft])
             require(identity not in seen and name not in nodes, "03 §4：同任务重复训练或重名")
             seen.add(identity)
             parent = None
             if random:
-                recipe = dict(raw, pretrain={"enabled":False}, finetune=dict(ft, initialization="random"))
+                recipe = dict(raw, pretrain={"enabled":False}, finetune=rft)
             elif key not in sources:
                 sources[key] = name
                 recipe = dict(raw, checkpoint=dict(export=True, source_task="", recipient="", source_sha256=""))
@@ -284,7 +299,7 @@ def expand(doc, base, other):
         for arm, raw in (("candidate",base),("ablation",other),("random",base)):
             for task in tasks:
                 add(arm, task, raw, arm == "random")
-        if doc["schema"] == V2 and doc["factor"].startswith(("model.", "finetune.")):
+        if has_untrained_arm(doc):
             for task in tasks:
                 add("untrained", task, other, True)
         for i, row in enumerate(doc.get("variants", [])):

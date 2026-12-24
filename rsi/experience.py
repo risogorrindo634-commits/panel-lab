@@ -45,7 +45,7 @@ def comparisons(doc):
         left = "candidate-"+task
         yield task, left, "ablation-"+task, doc["factor"]
         yield task, left, "random-"+task, "initialization"
-        if doc["schema"] == research.V2 and doc["factor"].startswith(("model.", "finetune.")):
+        if research.has_untrained_arm(doc):
             yield task, "ablation-"+task, "untrained-"+task, "control_initialization"
     for i, variant in enumerate(doc.get("variants", [])):
         task = variant["task"]
@@ -70,7 +70,7 @@ def missing_signals(row):
 def interactions(doc, table, findings):
     """04 §4。逐种子拆开随机组因素效应和预训练增量，不把四臂当成独立重复。"""
     rows = []
-    if doc["schema"] != research.V2 or not doc["factor"].startswith(("model.", "finetune.")):
+    if not research.has_untrained_arm(doc):
         return rows
     for task in doc["data"]["tasks"]:
         if any(not f["attributable"] for f in findings if f["task"] == task
@@ -228,6 +228,10 @@ def observations(doc, packet, proof, pair, nodes, *, network_rows=None):
     # 04 §4。主假设只看预登记消融。初始化或局部任务有收益仍单列复验。
     tier = levels.completion(doc, trains, rows, not missing and not unmatched) if proof else None
     primary = decisions.evaluate(doc, findings, bool(tier and tier["consider_next"]))
+    confounders = ["初始化和额外计算同时变化", "训练内留出不证明时间外迁移"]
+    ft_cfg = doc["recipe"]["finetune"]
+    if ft_cfg.get("freeze_epochs", 0) >= ft_cfg.get("epochs", 1) or ft_cfg.get("epochs", 0) <= 2:
+        confounders.append("匹配随机对照处于全程冻结或短微调区间，须结合充分监督强对照 B（E−B）验证预训练净价值")
     return dict(primary=primary, schema="research-observation-v1", study=doc, evidence=digest(packet), scale=scale,
                 provenance=proof, missing=[dict(arm=k[0],seed=k[1],signals=v) for k,v in missing.items()],
                 unmatched=unmatched,
@@ -239,7 +243,7 @@ def observations(doc, packet, proof, pair, nodes, *, network_rows=None):
                 # 两者都不在本批回传里，这里按未知留空（rsi/goals.py）。
                 goals=goals.from_findings(findings, factor=doc["factor"], tasks=doc["data"]["tasks"]),
                 retain_for_retest=keep, hours=packet["card_hours"],
-                confounders=["初始化和额外计算同时变化", "训练内留出不证明时间外迁移"],
+                confounders=confounders,
                 next_test=("缺少完整归因证据，暂停推进" if primary["action"] == "hold"
                            else doc["feedback"]["follow_up" if primary["supported"] else "reject"]),
                 status="open", registrable=False, promoted=False)

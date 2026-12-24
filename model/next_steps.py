@@ -49,8 +49,12 @@ def release_layers(model, step):
             part.eval()
 
 
-def freeze(model, frozen):
-    """冻结期间关闭核心 dropout，仍保留读出和二分类头的梯度。"""
+def freeze(model, frozen, *, aux="distribution"):
+    """冻结期间关闭核心 dropout，仍保留读出和二分类头的梯度。
+
+    04 §4：显式区分骨干、数值分布头（pretext.value）与行为事件头（pretext.dynamics）的冻结与解冻；
+    未启用的辅助头和遮蔽重建头（pretext.cell）保持冻结并关闭训练态。
+    """
     modules = [model.mix, model.body]
     if hasattr(model, "pretext"):
         modules.append(model.pretext)
@@ -63,24 +67,44 @@ def freeze(model, frozen):
     model.mix.mask_embed.requires_grad_(False)
     if hasattr(model, "pretext"):
         model.pretext.cell.requires_grad_(False)
+        model.pretext.cell.eval()
+        use_value = (not frozen) and aux in ("distribution", "both")
+        model.pretext.value.requires_grad_(use_value)
+        model.pretext.value.train(use_value)
         if hasattr(model.pretext, "dynamics"):
-            model.pretext.dynamics.requires_grad_(False)
+            use_events = (not frozen) and aux in ("events", "both")
+            model.pretext.dynamics.requires_grad_(use_events)
+            model.pretext.dynamics.train(use_events)
 
 
 def historical_forward(model, batch, *, pretrain, objective="distribution"):
-    """在同一次因果前向上计算两个视野。仅预训练采样遮蔽，微调不再运行一遍骨干。"""
+    """在同一次因果前向上计算历史目标。仅预训练采样遮蔽，微调不再运行一遍骨干。"""
     if not model.training or not model.body.training or not model.mix.history:
         raise TrainError("04 §2：仅 next_full 的预训练或解冻训练可以计算历史目标")
+    if objective == "none":
+        raise TrainError("04 §2：关闭辅助目标时不得调用历史前向")
     tokens, valid, u, masked = model.mix.encode(batch, supervise=True, mask=pretrain)
     hidden = model.body(tokens, valid)
-    loss, terms = model.pretext(hidden, valid, u, masked, model.mix.bin_count, objective)
-    if objective in ("occurrence", "volume4", "events", "shift4"):
-        # 训练入口已核实完整观测周及 c_002 为按周 log1p(合格播放次数)。
-        # 还原使用原始列序，跟分词器的分组置换无关。严禁从窗口外补齐。
+    if not pretrain and objective == "events":
+        # 04 §4：微调仅开启行为事件辅助（方案 C）时不调用数值分布头，仍复用同一次因果骨干前向。
+        if not hasattr(model.pretext, "dynamics"):
+            raise TrainError("04 §2：启用行为事件辅助学习但模型缺少 dynamics 预测头")
         coverage = (batch.pad_mask[:, None] > .5).expand_as(valid)
-        volume = batch.numeric[..., 2].float().expm1().round() if objective in ("volume4", "shift4") else None
-        terms[objective] = model.pretext.dynamics(hidden[:, :, -1], valid, coverage, volume=volume)
-        loss = loss + (1. if objective == "events" else .5) * terms[objective][0]
+        terms = {"events": model.pretext.dynamics(hidden[:, :, -1], valid, coverage)}
+        loss = terms["events"][0]
+    else:
+        value_obj = "events" if (not pretrain and objective == "both") else objective
+        loss, terms = model.pretext(hidden, valid, u, masked, model.mix.bin_count, value_obj)
+        dyn_obj = "events" if objective in ("events_no_reconstruction", "both") else objective
+        if dyn_obj in ("occurrence", "volume4", "events", "shift4"):
+            if not hasattr(model.pretext, "dynamics"):
+                raise TrainError("04 §2：启用动态目标但模型缺少 dynamics 预测头")
+            # 训练入口已核实完整观测周及 c_002 为按周 log1p(合格播放次数)。
+            # 还原使用原始列序，跟分词器的分组置换无关。严禁从窗口外补齐。
+            coverage = (batch.pad_mask[:, None] > .5).expand_as(valid)
+            volume = batch.numeric[..., 2].float().expm1().round() if dyn_obj in ("volume4", "shift4") else None
+            terms[dyn_obj] = model.pretext.dynamics(hidden[:, :, -1], valid, coverage, volume=volume)
+            loss = loss + (1. if dyn_obj == "events" else .5) * terms[dyn_obj][0]
     logits = None
     if not pretrain:
         rep = model.readout(hidden, valid)[:, 0]
@@ -100,13 +124,16 @@ def total_loss(terms):
 class HistoryTotals:
     """分子按批还原，轮末按各自分母聚合。计数保留整数，最后一批补位不占分母。"""
 
-    def __init__(self, names=("V1", "V2", "C")):
+    def __init__(self, names=None):
         self.names = names
         self.rows = []
 
     def add(self, terms):
         if not self.rows:
-            self.names += tuple(k for k in terms if k not in self.names)
+            if self.names is None:
+                self.names = tuple(terms)
+            else:
+                self.names += tuple(k for k in terms if k not in self.names)
         names = self.names
         self.rows.append((torch.stack([terms[k][0].detach() for k in names]),
                           torch.stack([terms[k][1] for k in names])))

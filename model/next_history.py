@@ -178,8 +178,9 @@ class HistoryHeads(nn.Module):
         terms = {k: empty for k in ("V1", "V2", "C")}
         window = objective == "window"
         weights = self.weights if objective == "balanced" else None
-        if objective in ("occurrence", "volume4", "events", "shift4", "group_mask", "block_mask", "period_mask", "balanced", "no_reconstruction"):
-            if objective == "no_reconstruction":
+        if objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4",
+                         "group_mask", "block_mask", "period_mask", "balanced", "no_reconstruction"):
+            if objective in ("no_reconstruction", "events_no_reconstruction"):
                 masked = None
             objective = "distribution"
         first = None

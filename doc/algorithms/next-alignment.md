@@ -79,3 +79,73 @@ python3 -m experiments.algorithms.next_alignment --code . \
 | block_mask | 12,481,009 | 9.66 | 2.66 |
 
 四周分类较原分布目标增加 774 个参数。扩大宽度和深度的合成例耗时明显增加，先测 256 维的分组效应，避免用更大容量掩盖无效机制。
+
+## P1 补齐：完整参考方案、微调事件辅助与强监督对照
+
+为避免局部单因素实验掩盖机制协同、补齐解冻阶段的行为事件辅助，以及防止以短训或全冻结随机臂高估预训练增益，本轮补齐以下三项能力并接入配方、算法规格、RSI 搜索、编排与页面展示。
+
+### P1-1：独立完整参考方案与反向消融
+
+新增独立研究路径 `full-reference`（冻结登记：[full-reference](../../recipes/transfer/next/finetune/research_next_history_aux_lr3e-5.json)），在 `rsi/strategies.py` 中与局部 256×6 单因素路径隔离，不因局部实验负收益被自动淘汰；RSI 可在其上自主优化参数、重组合机制和展开反向消融。
+
+| 配置项 | 参考值 | 反向消融项（从完整方案单因素回退） |
+|---|---|---|
+| 模型宽度 / 层数 / 头数 | 512 / 8 层（`block8`）/ 8 头 | `reverse-width`（512→256）、`reverse-depth`（8→6） |
+| 字段分组与注意力 | 每 8 列等宽分组 / 联合块因果注意力 | `reverse-group-semantic`（8→0）、`reverse-group-16`（8→16） |
+| 行为事件 Token | 开启（`event_token=true`） | `reverse-event-token`（true→false） |
+| 预训练目标与遮蔽比例 | `events`（`V1 + 0.5·V2 + E1 + 0.5·MCM`），15% | `reverse-event-prediction`（`events`→`distribution`）、`reverse-mcm`（`events`→`events_no_reconstruction`） |
+| 预训练优化配置 | 10 轮 / lr 1e-4 / 有效批 2048 / `warmup_hold_decay` | 维持预训练优化一致以隔离结构与目标贡献 |
+| 微调优化配置 | 10 轮 / lr 3e-5 / 有效批 1024 / 首轮冻结 1 轮 / `warmup_hold_decay` | — |
+| 解冻辅助损失 | 权重 0.1，目标 `both`（V1+V2+E1），辅助头 `inherit` | `reverse-history-aux`（`history_aux` 0.1→0） |
+
+FP32 资源预检（`micro_batch=4`，按参数、动量、注意力、前馈与分布头估算，**不代替昇腾实测单卡峰值与签名验收**）：
+
+| 面板规格 | 参数量（含历史头） | 分组 / 槽位 | 预训练估算峰值 | 微调估算峰值 | 32 GiB / 64 GiB（90% 上限） |
+|---|---:|---:|---:|---:|---|
+| 346 列 × 12 周（Yambda 5B） | 40,702,837 | 44 / 46 | 2.66 GiB | 2.64 GiB | 预检通过 / 预检通过 |
+| 700 列 × 26 周（03§4.1 上限） | 55,468,629 | 88 / 90 | 25.49 GiB | 25.42 GiB | 预检通过 / 预检通过 |
+
+### P1-2：微调阶段的行为事件辅助学习与初始化对照
+
+`model/algorithm_config.py` 新增 `NextAlignedFinetune`（历史配方不带新键时自动保持旧类与旧 SHA256），`model/next_steps.py` 与 `model/next_batch.py` 复用同一次因果前向，各损失独立统计有效样本与分母，严格遵守历史截止期；`model/backbone_checkpoint.py` 校验共享预训练快照的 `pretrain_objective`、参数组与来源一致性。
+
+| 方案 | `aux_objective` | 数值分布辅助（V1/V2） | 行为事件辅助（E1） | 解冻阶段可训练辅助头 | `inherit` 继承参数组 |
+|---|---|---|---|---|---|
+| A | `none` | 关闭 | 关闭 | 无（全冻结） | `mix`, `body` |
+| B | `distribution` | 开启 | 关闭 | `pretext.value` | `mix`, `body`, `pretext.value` |
+| C | `events` | 关闭 | 开启 | `pretext.dynamics` | `mix`, `body`, `pretext.dynamics` |
+| D | `both` | 开启 | 开启 | `pretext.value`, `pretext.dynamics` | `mix`, `body`, `pretext.value`, `pretext.dynamics` |
+
+`aux_init` 同时支持 `inherit`（继承共享预训练辅助头权重）与 `reinit`（固定种子重新初始化辅助头），所有方案在微调期均保持 `pretext.cell`、`missing_embed`、`mask_embed` 冻结；冻结期仅训练分类头，解冻期同步更新骨干与对应激活辅助头。已冻结登记：[aux-d-both](../../recipes/research_next_aux_objective_lr3e-5.json)、[aux-c-events](../../recipes/research_next_aux_objective_lr3e-5_e217799389.json)、[aux-init-both](../../recipes/research_next_aux_init_lr3e-5.json)。
+
+### P1-3：充分训练的随机初始化强对照 B 与六臂体系
+
+在 `rsi/strong_control.py` 与 `experiments/algorithms/next_alignment.py` 中固化长期六臂对照（A 主力 `joint_E`、B 同结构充分优化随机监督、C 匹配微调随机、D 预训练无辅助、E 预训练有辅助、F 同输入强树），并持续跟踪五项差值：`D−C`（纯预训练权重）、`E−D`（微调辅助）、`E−B`（相对充分监督的最终收益）、`E−A`（相对主力单网）与 `E−F`（相对强树）。
+
+- **可执行起点与搜索网格**：B 臂为实际可执行臂（不再仅生成候选），起点固定为 10 轮、学习率 0.002、不冻结骨干（冻结登记：[strong-b-full-reference](../../recipes/transfer/next/finetune/research_next_finetune_lr3e-5.json)），在 `3e-5` 至 `2e-3` 范围搜索学习率，并联动探索训练轮数（10 / 15 / 20）、调度（`cosine` / `warmup_hold_decay`）与正则化（`weight_decay`、`dropout`）。
+- **独立种子复验与双预算口径**：候选筛选与最终确认强制使用互不相交的种子集合，禁止事后挑最优；同时按**等监督预算**（10 轮）与**等总计算预算**（含预训练开销）分别报告比较结果。
+- **防误判护栏**：`rsi/strong_control.py::breakthrough_guard` 与 `rsi/experience.py` 明确禁止仅凭全冻结或短训随机臂（C）的差值宣称预训练全面突破；未完成同结构 B 臂独立种子验证前，不得认定预训练具备最终实际收益。
+
+### P1 实施状态与合成 CPU 验证
+
+明确区分工程实现、冻结登记与真实数据验证阶段：
+
+| 事项 | 当前状态 | 说明 |
+|---|---|---|
+| P1-1 / P1-2 / P1-3 代码、测试与 RSI 接入 | **已实现并验证** | 合并级别 `ordinary`，含正常测试与反例测试（`tests/test_next_p1_fixes.py`） |
+| 五份 P1 核心研究方案（`full-reference`、`aux-d-both`、`aux-c-events`、`aux-init-both`、`strong-b-full-reference`） | **已登记** | 已冻结写入 `recipes/` 并绑定当前源码摘要，尚未向昇腾执行端派发 |
+| 合成 12 周 × 346 列接口、梯度、继承、计数与端到端闭环 | **已验证（合成 CPU）** | 仅校验正确性与可运行性，不构成真实收益结论 |
+| 真实 Yambda 5B / 跨窗 / 跨任务 / 昇腾单卡峰值与多种子复验 | **待执行（未开始）** | 当前沙箱无 NPU 与真实数据，待授权执行端排期与签回评测器回执 |
+
+以下为本次合成 CPU 实测（12 周 × 346 列，8 训练 / 8 留出用户，种子 17，批量 8，历史预训练 1 轮、微调 2 轮，含子进程加载时间，**不代表真实吞吐或效果**）：
+
+| 方案 | 参数量 | 训练秒 | 推理秒 | 末轮辅助样本计数 | 继承 / 重初始化记录 |
+|---|---:|---:|---:|---|---|
+| 256×6 臂 A（`none`） | 12,496,629 | 28.42 | 1.02 | 无（关闭） | 继承 `mix`, `body` |
+| 256×6 臂 B（`distribution` + `inherit`） | 12,496,629 | 24.57 | 1.05 | `V1=30448, V2=27680, C=0` | 继承 `mix`, `body`, `pretext.value` |
+| 256×6 臂 C（`events` + `inherit`） | 12,496,629 | 28.73 | 1.15 | `events=88` | 继承 `mix`, `body`, `pretext.dynamics` |
+| 256×6 臂 D（`both` + `inherit`） | 12,496,629 | 24.61 | 1.00 | `V1=30448, V2=27680, C=0, events=88` | 继承 `mix`, `body`, `pretext.value`, `pretext.dynamics` |
+| 256×6 臂 D（`both` + `reinit`） | 12,496,629 | 53.98 | 3.77 | `V1=30448, V2=27680, C=0, events=88` | 继承 `mix`, `body`；重初始化 `pretext.value`, `pretext.dynamics` |
+| 512×8 完整参考（`full-reference`） | 40,702,837 | 153.01 | 12.98 | `V1=30448, V2=27680, C=0, events=88` | 继承 `mix`, `body`, `pretext.value`, `pretext.dynamics` |
+| 512×8 随机强对照起点（`strong-B`） | 29,340,401 | 126.33 | 6.68 | 无（纯监督） | 随机初始化，无预训练头 |
+

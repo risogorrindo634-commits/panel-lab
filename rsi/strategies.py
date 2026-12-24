@@ -130,6 +130,12 @@ def diagnostic_axes(record):
                    task=row["task"], evidence=record["evidence"], comparison=row["comparison"])
 
 
+def is_reference_track(recipe):
+    """04 §4。区分独立完整参考路径（显式扩展微调辅助配置）与旧版局部单因素路径。"""
+    return (recipe.get("algorithm", {}).get("name") == "next"
+            and "aux_objective" in recipe.get("finetune", {}))
+
+
 def origin(parent, history):
     """04 §4。否定后仅回到相同人群、同一批种子下有充分证据的唯一工作对照。"""
     current = next((r for r in history if digest(r["study"]) == digest(parent)), None)
@@ -139,10 +145,12 @@ def origin(parent, history):
                        and decisions.rule(r["study"])["tasks"] == decisions.rule(parent)["tasks"]]
     # 04 §4。工作对照会成为下一题的实际输入，先检查能否继承再按结果排序。
     # 不能从别题带入转向轴的第三个值，也不能把专项四臂的辅助训练带入普通消融。
+    ref_track = is_reference_track(parent["recipe"])
     group, field = parent["factor"].split(".")
     permitted = {digest(parent["recipe"][group][field]), digest(parent["ablation"][group][field])}
     compatible = [r for r in comparable_rows
-                  if not r["study"]["recipe"]["finetune"].get("history_aux", 0)
+                  if (is_reference_track(r["study"]["recipe"]) == ref_track)
+                  and (ref_track or not r["study"]["recipe"]["finetune"].get("history_aux", 0))
                   and digest(r["study"]["recipe"][group].get(field)) in permitted]
     best = inquiry.working(parent, compatible)
     if len(best) == 1:
@@ -215,8 +223,9 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     anchor = origin(parent, [inherited] if inherited else history)
     if inherited and anchor and anchor["basis"] == "working":
         anchor = None
-    if parent["factor"] == "finetune.history_aux" and parent["recipe"]["finetune"]["history_aux"]:
-        # 04 §4。辅助因素只在专项四臂中开启，不能被下一题按普通基点继承。
+    if (parent["factor"] == "finetune.history_aux" and parent["recipe"]["finetune"]["history_aux"]
+            and not is_reference_track(parent["recipe"])):
+        # 04 §4。旧版辅助因素只在专项四臂中开启，不能被下一题按普通基点继承；完整参考路径单独保留。
         control = overlay.merge(parent["recipe"], parent["ablation"])
         anchor = dict(recipe=control, source=next((r["evidence"] for r in history if r["study"] == parent), None),
                       basis="ablation")
@@ -237,15 +246,18 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     aligned = {h["evidence"] for h in inquiry.precedents(current,history)} if current else None
     failed = set()
     components, diagnostics = [], []
+    ref_track = is_reference_track(base)
     for item in history + ([inherited] if inherited else []):
         old = item["study"]
         require(item["evidence"] not in evidence, "04 §4：回执不能重复计票")
         evidence.add(item["evidence"])
         if item["missing"] or item["unmatched"]:
             continue
+        # 04 §4。独立完整参考路径不因其他局部单因素路径失败而被自动淘汰。
+        same_track = is_reference_track(old["recipe"]) == ref_track
         seen.update(memory.fingerprint(x) for x in (old["recipe"], overlay.merge(old["recipe"], old["ablation"])))
         # 转向是当前问题的后继约束。旧反例按完整配置排重，不能永久关闭整个因素。
-        if item["primary"]["action"] == "pivot":
+        if item["primary"]["action"] == "pivot" and same_track:
             failed.add(memory.fingerprint(old["recipe"]))
             if old == parent:
                 pivots.add(old["factor"])
@@ -288,7 +300,8 @@ def propose(code, doc, history, *, strategy="adaptive", limit=8, seed=17, polici
     for size in sizes:
         for keys in combinations(axes, size):
             for values in product(*(axes[k][1:] for k in keys)):
-                if "finetune.history_aux" in keys and (len(keys) != 1 or base["finetune"]["history_aux"]):
+                if ("finetune.history_aux" in keys and not ref_track
+                        and (len(keys) != 1 or base["finetune"]["history_aux"])):
                     continue
                 if action == "advance" and (keys != (parent["factor"],)
                         or digest(values[0]) != digest(decisions.rule(parent)["target"])):
