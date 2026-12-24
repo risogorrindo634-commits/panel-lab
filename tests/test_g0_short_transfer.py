@@ -83,9 +83,9 @@ def test_preserve_coverage_and_original_studies():
             assert installed[schema.digest(child)]["study"] == child
 
 
-@pytest.mark.parametrize("end", [11, 15])
+@pytest.mark.parametrize("end", taste.TRANSFER_ENDS)
 def test_huber_replication_entry_and_matched_windows(end):
-    """04 §4。两个入口的目标、种子及随机对照保持一致，平移窗口不共享权重。"""
+    """04 §4。各窗口目标、种子及随机对照保持一致，平移窗口不共享权重。"""
     first = transfer_jobs._recipe(ROOT)["study"]
     assert first["data"]["anchors"] == [15] and first["seeds"] == [134, 135, 136]
     assert first["factor"] == "pretrain.objective"
@@ -101,5 +101,6 @@ def test_huber_replication_entry_and_matched_windows(end):
         assert random["model"] == candidate["model"]
         assert not random["pretrain"]["enabled"]
         assert random["finetune"] == dict(candidate["finetune"], initialization="random")
+    changed = research.register(dict(study, seeds=[134, 135, 137]), study["variants"])
     with pytest.raises(schema.Blocked):
-        research_link.select(ROOT, schema.digest(research.window_replica(first, 13)))
+        research_link.select(ROOT, schema.digest(changed))
