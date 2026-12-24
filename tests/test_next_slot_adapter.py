@@ -52,6 +52,11 @@ def test_slot_adapter_frozen_and_reload():
         before = base(batch)
         torch.testing.assert_close(model(batch), before, rtol=0, atol=0)
     adapter = model.readout.adapter
+    random = deepcopy(row)
+    random["pretrain"] = {"enabled": False}
+    random["finetune"]["initialization"] = "random"
+    _, control, _ = net(random)
+    assert torch.equal(adapter.down.weight, control.readout.adapter.down.weight)
     assert sum(p.numel() for p in adapter.parameters()) == 8192
     freeze(model, True)
     opt = torch.optim.AdamW(model.parameters(), lr=3e-4)

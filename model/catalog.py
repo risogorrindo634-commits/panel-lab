@@ -41,6 +41,9 @@ def build_next(ctx, layout, cfg):
         from model.next_attention import SlotAdapter
         # 03 §3。下游适配器不消耗配对训练随机流，也不进入可迁移的骨干。
         with torch.random.fork_rng(devices=[]):
+            # 有无预训练头时随机流位置不同。仅重设构建期的 CPU 子流，
+            # 使一体训练、骨干接收方和随机对照的适配器逐参数同起点。
+            torch.random.default_generator.manual_seed(torch.initial_seed() ^ 0x534C4F54)
             model.readout.adapter = SlotAdapter(model.mix.dim, rank)
     return model
 
