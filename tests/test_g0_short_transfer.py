@@ -86,7 +86,8 @@ def test_preserve_coverage_and_original_studies():
 @pytest.mark.parametrize("end", taste.TRANSFER_ENDS)
 def test_huber_replication_entry_and_matched_windows(end):
     """04 §4。各窗口目标、种子及随机对照保持一致，平移窗口不共享权重。"""
-    first = transfer_jobs._recipe(ROOT)["study"]
+    # 04 §4。保留旧研究原件，首发入口切换不应改写历史复验。
+    first = schema.read(ROOT / "recipes/transfer/next/objective/research_next_objective_lr3e-4_10c278d3ef.json")["study"]
     assert first["data"]["anchors"] == [15] and first["seeds"] == [134, 135, 136]
     assert first["factor"] == "pretrain.objective"
     study = research.window_replica(first, end)
@@ -101,6 +102,31 @@ def test_huber_replication_entry_and_matched_windows(end):
         assert random["model"] == candidate["model"]
         assert not random["pretrain"]["enabled"]
         assert random["finetune"] == dict(candidate["finetune"], initialization="random")
+    changed = research.register(dict(study, seeds=[134, 135, 137]), study["variants"])
+    with pytest.raises(schema.Blocked):
+        research_link.select(ROOT, schema.digest(changed))
+
+
+@pytest.mark.parametrize("end", taste.TRANSFER_ENDS)
+def test_full_reference_entry_and_matched_windows(end):
+    """04 §4。新首发只平移时点，四臂同构且只在微调阶段改变辅助权重。"""
+    first = transfer_jobs._recipe(ROOT)["study"]
+    assert first["data"]["anchors"] == [15] and first["seeds"] == [134, 135, 136]
+    assert first["factor"] == "finetune.history_aux"
+    study = research.window_replica(first, end)
+    frozen = research_link.select(ROOT, schema.digest(study))
+    plan = research.compile_plan(ROOT, study)
+    assert plan["frozen"] == frozen and len(plan["trials"]) == 36
+    for task in study["data"]["tasks"]:
+        pair = plan["pair"]
+        c, d = (pair[arm + "-" + task] for arm in ("candidate", "ablation"))
+        assert c["model"] == d["model"] and c["model"]["width"] == 512
+        assert c["finetune"]["history_aux"] == .1 and c["finetune"]["aux_objective"] == "both"
+        assert d["finetune"] == dict(c["finetune"], history_aux=0., initialization="checkpoint")
+        assert plan["nodes"]["ablation-"+task]["parent"] == "candidate-drop_50"
+        for arm in ("random", "untrained"):
+            control = pair[arm + "-" + task]
+            assert control["model"] == c["model"] and not control["pretrain"]["enabled"]
     changed = research.register(dict(study, seeds=[134, 135, 137]), study["variants"])
     with pytest.raises(schema.Blocked):
         research_link.select(ROOT, schema.digest(changed))
