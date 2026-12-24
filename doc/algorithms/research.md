@@ -49,6 +49,8 @@ python3 -m rsi.workspace runs/research --archive "$inbox"
 | `adopted` | 已写进代码树（当前冻结件或已安装配方，按完整研究摘要查找），没有提交记录 | 向执行端核实，确认未提交后才提交 |
 | `submitted` | 本题有记为已提交或服务已签收、尚无结果的批次 | 核实在跑、失败还是未受理，期间做不依赖结果的分析或开发 |
 | `unknown` | 有归属不明的未结批次，或中止与采纳记录的先后说不清 | 先向执行端查清 |
+| `blocked` | 本题在等一个 PR 合入 | 按下文[遇到待审 PR](#遇到待审-pr)换题 |
+| `resumable` | 等的 PR 已在主干 | 核对执行端已装该版本后恢复本题 |
 | `completed` | 回传件已到、未分析 | 运行 `command` |
 | `pending_review`（当前研究） | 还有本版证据未处置 | 按对应回执的命令逐项核验 |
 | `indexed`（批次） | 已读取，尚无引用这份证据的处置 | 查看 `pending_review` |
@@ -84,6 +86,7 @@ python3 -m rsi.workspace runs/research --archive "$inbox"
 | --- | --- | --- |
 | 开始实现或改动算法，以及会话中断风险高时 | `developing` | 在 `--next` 写未完成项 |
 | 研究写进 `recipes/next_transfer.json` | `adopted` | 记录时回传目录应可读，用来区分它与服务中止的先后 |
+| 依赖的能力在待审 PR 里 | `blocked` | `--pull` 指向该 PR，`--intent` 写阻塞原因 |
 | 交给执行端后立即记 | `submitted` | `--batch` 指向该批投递目录，必填 |
 | 执行端确认失败；决定不再做 | `failed`、`abandoned` | `--batch` |
 | 分析中途，选定工作对照或搜索参数 | `analyzing` | `--keep` 带给下一会话 |
@@ -99,6 +102,28 @@ python3 -m rsi.workspace runs/research --stage analyzing \
 ```
 
 交接参数取本题最近一次带 `--keep` 的记录。记住的 `--reference` 每次恢复都重新核验：回执仍在、未标缺陷、所在批次未被中止、交付代码未变、同数据范围、同算法，否则丢弃。`--keep=--reference=<摘要>` 与分开写法一样处理。没有记录而同范围有多组输入版本时，从记忆页最近一次计票的回执继承；继承不到就在 `command_notes` 里提示指定。
+
+### 遇到待审 PR
+
+```bash
+python3 -m rsi.workspace runs/research --stage blocked --pull 280 \
+  --intent "新读取方式改动受保护包，等负责人审定" --next "合入后登记该题并提交"
+```
+
+1. 保留 PR 和分支，在候选提交所在的检出里执行上面的命令，它会记下当前 HEAD。
+2. 依赖它的题不能记 `submitted`。其他题不受影响，从 `context.json` 的候选、空白和反例里另选一题继续。
+3. 每次会话开始先 `git fetch`。简报按本地主干判断 PR 是否合入，不联网。合入后状态变成 `resumable`，登记内容、假设和搜索参数都还在。
+4. 恢复前核对执行端已安装包含该提交的版本。旧任务不换版本。
+
+自己的普通 PR 也要在会话开始时看一眼。主干前进后分支要重新同步，自动合并才会继续。`GITHUB_TOKEN` 推送的更新不触发审计工作流，因此由研究会话自己的身份推送。并行 PR 常在配方的 `source` 字段冲突，合并主干时先保留主干一侧的配方，再重算，不手工改摘要：
+
+```bash
+python3 -m rsi.research --rebind --code .
+```
+
+### 新增训练编排
+
+臂、依赖、顺序和附加对照写在 `rsi/graphs.py`，在 `KINDS` 登记后用 `launcher.device_pool --attach <名称>` 启用，走普通 PR。内核按登记计划重算整张图，会拒绝改写原臂、换视图、断父链、错设备或漏种子的图。需要新角色、新设备类型或新数据范围时才改内核，属于受保护改动。
 
 ### 归纳科研主线
 
@@ -128,7 +153,7 @@ python3 doc/research/mainline.py --public "$PUBLIC"
 python3 -m pytest tests/test_mainline.py
 ```
 
-登记过的批次没有归纳进主线时测试失败。改动走普通 PR；合入后按[研究页面说明](../research/README.md#复建一个已公开版本)重建并发布静态页。这一步是研究记录的整理，不授予执行、发布或晋级权限。
+登记过的批次没有归纳进主线时测试失败。改动走普通 PR；合入后`pages` 工作流自动重建静态页并核对线上文件，不用手工发布。这一步是研究记录的整理，不授予执行、发布或晋级权限。
 
 ### 开放式算法创新
 

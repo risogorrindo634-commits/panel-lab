@@ -1,0 +1,43 @@
+# 04§4、07§5。研究页随主干和公开快照自动重建，并核对线上文件。只运行主干代码。
+# 只写 public-pages 静态分支，不碰主干，不读回传原件。内容不合规时保留线上旧版并让本次运行失败，
+# 每小时的下一次运行会重试。陈旧的科研数据只作提示，不改写数据时间。
+name: pages
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write  # 推送 public-pages。主干由分支保护拦住直接推送
+      pages: write     # 工作流令牌的推送不触发分支式构建，须主动请求
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: 重建、推送并核对线上页面
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        run: |
+          set -o pipefail
+          python3 deployment/pages_sync.py --repo . --push --verify "$SITE" \
+            --rebuild gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent |
+            tee -a "$GITHUB_STEP_SUMMARY"

@@ -59,7 +59,19 @@ def compose(public, scratch, system=None, followup=()):
         path = scratch / (name + ".json")
         path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         args += ["--" + name, str(path)]
-    rows = [*latest.get("followups", []), *(json.loads(Path(p).read_bytes()) for p in followup)]
+    rows = list(latest.get("followups", []))
+    known = {row["study"]: i for i, row in enumerate(rows)}
+    for item in followup:
+        row = json.loads(Path(item).read_bytes())
+        i = known.get(row["study"])
+        if i is None:
+            known[row["study"]] = len(rows)
+            rows.append(row)
+        elif row != rows[i]:
+            # 同一批只能向前更新。已核验的读数是历史，不能被后来的摘录改写。
+            if rows[i]["verified"] or row["date"] < rows[i]["date"]:
+                raise SyncError("该批已经核验或摘录更旧，拒绝改写线上记录")
+            rows[i] = row
     for i, row in enumerate(rows):
         path = scratch / f"next-{i:04d}.json"
         path.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")

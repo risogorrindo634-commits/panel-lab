@@ -1,0 +1,9 @@
+[Unit]
+Description=panel-lab 科研会话接续
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/panel-lab
+# 用登录环境取得 PATH。智能体命令写在 -- 之后，按本机安装调整。
+ExecStart=/bin/bash -lc 'exec python3 deployment/research_loop.py run --workspace runs/research --prompt deployment/research-prompt.md -- codex exec --sandbox workspace-write -'
+TimeoutStartSec=infinity

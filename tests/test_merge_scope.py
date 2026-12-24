@@ -18,6 +18,18 @@ from tools import merge_scope
     ("orchestration/loops.json", "ordinary"),
     ("orchestration/research_queue.py", "ordinary"),
     ("data_tools/synth.py", "ordinary"),
+    ("rsi/graphs.py", "ordinary"),          # 训练臂、依赖与顺序，由 launcher/graph_check.py 逐项复算
+    ("rsi/research.py", "ordinary"),
+    ("rsi/workspace.py", "ordinary"),
+    ("doc/research/mainlines.json", "ordinary"),
+    ("launcher/graph_check.py", "protected"),
+    ("rsi/schema.py", "protected"),         # 内核用它解码、算摘要，不能随普通改动放松
+    ("rsi/recorded.py", "protected"),
+    ("rsi/guard.py", "protected"),
+    ("rsi/artifact_check.py", "protected"),
+    ("rsi/handoff.py", "protected"),
+    ("rsi/transfer_flow.py", "protected"),
+    (".github/workflows/pages.yml", "owner"),
     ("launcher/queue.json", "protected"),
     ("launcher/policy.py", "protected"),
     ("launcher/dispatch.py", "protected"),

@@ -1,0 +1,9 @@
+[Unit]
+Description=每分钟检查一次科研会话是否需要接续
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target
