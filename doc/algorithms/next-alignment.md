@@ -86,7 +86,7 @@ python3 -m experiments.algorithms.next_alignment --code . \
 
 ### P1-1：独立完整参考方案与反向消融
 
-新增独立研究路径 `full-reference`（冻结登记：[full-reference](../../recipes/transfer/next/finetune/research_next_history_aux_lr3e-5.json)），在 `rsi/strategies.py` 中与局部 256×6 单因素路径隔离，不因局部实验负收益被自动淘汰；RSI 可在其上自主优化参数、重组合机制和展开反向消融。
+新增独立研究路径 `full-reference`（冻结登记：[full-reference](../../recipes/next_transfer.json)），在 `rsi/strategies.py` 中与局部 256×6 单因素路径隔离，不因局部实验负收益被自动淘汰；RSI 可在其上自主优化参数、重组合机制和展开反向消融。
 
 | 配置项 | 参考值 | 反向消融项（从完整方案单因素回退） |
 |---|---|---|
