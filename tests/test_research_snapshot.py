@@ -120,6 +120,9 @@ def test_unpushed_work_survives_branch_deletion(repo, tmp_path):
 def test_damage_is_reported(repo, tmp_path, damage, match):
     memory = tmp_path/"memory"
     run(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    # 还没有研究记忆时只核对，不凭空建目录；首轮研究写下记忆页后才有基准。
+    assert snapshot.keep(repo, memory)["saved"] is None and not memory.exists()
+    memory.mkdir()
     (repo/"rsi"/"strategies.py").write_text("改动一", encoding="utf-8")
     snapshot.keep(repo, memory)
     (repo/"rsi"/"strategies.py").write_text("改动二", encoding="utf-8")

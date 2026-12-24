@@ -257,8 +257,11 @@ def due(previous, body):
 
 
 def keep(code, memory, *, model=None, archives=(), study=None):
-    """研究流程在每轮结束和每次简报时调用。没有值得留的变化就不写。返回当前版本标识。"""
+    """研究流程在每轮结束和每次简报时调用。没有值得留的变化就不写。返回当前版本标识。
+
+    只看简报不能凭空建出研究记忆，所以还没有记忆目录时只核对，基准由首轮研究留下。显式申报模型除外。"""
     store = plain(memory)/"snapshots"
+    writable = plain(memory).exists() or bool(model)
     rows = chain(store, "科研快照")
     if model:
         model = dict(name=model, declared=now())
@@ -266,7 +269,7 @@ def keep(code, memory, *, model=None, archives=(), study=None):
         # 底层模型只认研究智能体自报。没有新的自报时沿用上一次，连同自报时间，不冒充本次核实过。
         model = rows[-1]["agent"]
     body, contents = current(code, plain(memory), model=model, archives=archives, study=study)
-    why = due(rows[-1] if rows else None, body)
+    why = due(rows[-1] if rows else None, body) if writable else None
     if why:
         for oid, data in contents.items():
             save(store/"objects"/oid, data)
