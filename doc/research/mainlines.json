@@ -6,11 +6,11 @@
  "findings": [
   {"line": "readout", "title": "监督窗越密，每个模型都更好", "reading": "dense_vs_sparse", "note": "样本量与训练步数同时增加，原因没有拆开"},
   {"line": "columns", "title": "逐列信息直达输出，超过主网", "reading": "projection_main", "note": "探索性发现，待复验"},
-  {"line": "pretrain", "title": "现有预训练做法反而拖后腿", "reading": "next_init", "note": "两个历史窗口结论一致"}
+  {"line": "pretrain", "title": "两轮预训练后全量微调，不如随机初始化", "reading": "next_init", "note": "早期两个窗口；之后冻结骨干的复验记录为已过 G0"}
  ],
  "next": [
   {"line": "columns", "title": "复验逐列直投，通过后做跨期", "why": "目前唯一在全部种子、两项指标上超过主网和对照的状态模型"},
-  {"line": "pretrain", "title": "换预训练做法", "why": "项目核心目标，现有做法两次为负；先做可塑性诊断或换潜空间目标"},
+  {"line": "pretrain", "title": "核对 G0 读数，接着做 G1", "why": "记录显示冻结骨干的预训练已过训练内 G0，能否追平同输入强树还没有结果"},
   {"line": "ema", "title": "在当前主网上开启参数平均", "why": "早期已反复有效、成本低，现在的主网配方没有开启"}
  ],
  "lines": [
@@ -78,23 +78,23 @@
    "id": "pretrain",
    "title": "历史预训练大模型",
    "question": "先让大模型读历史做预训练，能否超过随机初始化和现有主网？这是项目的核心目标。",
-   "finding": "两个历史窗口上，继承预训练权重都比随机初始化差；大模型整体远低于现有主网。",
-   "value": "blocked",
-   "valueText": "核心目标 · 需换做法",
-   "ladder": {"train": "no", "cross": "none", "locked": "none"},
+   "finding": "早期两个窗口上，预训练后全量微调不如随机初始化。之后改为冻结骨干复验，记录为两个窗口通过训练内 G0，读数还没公开。",
+   "value": "promising",
+   "valueText": "核心目标 · G0 记录已过",
+   "ladder": {"train": "reported", "cross": "none", "locked": "none"},
    "headline": [
-    {"reading": "next_init", "label": "预训练 对 随机初始化"},
-    {"reading": "next_vs_main", "label": "整套方案 对 主网"}
+    {"reading": "next_init", "label": "早期全量微调 对 随机初始化"},
+    {"reading": "next_vs_main", "label": "早期整套方案 对 主网"}
    ],
    "caveat": {"text": "这两批结果产生于修复前的实现（末次状态反向梯度有偏差），结论只对应当时版本。", "evidence": [{"file": "doc/pwm/yambda-29.md", "quote": "机制结论限于当时的实现"}]},
    "assets": ["暂无算法机制", "末次状态反向偏差的工程修复"],
-   "hypothesis": {"text": "继承两轮历史预训练的权重，能提高下降预测", "verdict": "failed", "reading": "next_init", "evidence": [{"file": "doc/pwm/yambda-29.md", "quote": "固定微调配方后，继承预训练权重的 NI 在三个种子的 AUC 和 AP 上都落后随机初始化 NR。"}]},
+   "hypothesis": {"text": "继承两轮历史预训练的权重、再全量微调，能提高下降预测", "verdict": "failed", "reading": "next_init", "evidence": [{"file": "doc/pwm/yambda-29.md", "quote": "固定微调配方后，继承预训练权重的 NI 在三个种子的 AUC 和 AP 上都落后随机初始化 NR。"}]},
    "discoveries": [
     {"text": "不做预训练时，这套微调配方本身就弱于原监督配方（冻结、优化器等差异没有拆开）", "reading": "next_recipe", "evidence": [{"file": "doc/pwm/next_rate.md", "quote": "即使都从随机权重开始，改用微调配方的 NR 仍比 NJ 低 0.021725。"}]},
     {"text": "解冻后保留历史辅助目标略有帮助，第二个窗口方向不一", "reading": "next_aux", "evidence": [{"file": "doc/pwm/yambda-29.md", "quote": "种子 29 同时降低 AUC 和 AP"}]}
    ],
-   "next": "先做可塑性诊断（只训输出头、分层学习率），或改用潜空间预训练目标。",
-   "nextEvidence": [{"file": "doc/algorithms/research-map.md", "quote": "目标尺度错位、同周冗余列捷径与表征可塑性丧失"}],
+   "next": "把冻结骨干复验的读数发布进公开快照核对 G0，再做同输入强树对照（G1）。",
+   "nextEvidence": [{"file": "doc/algorithms/station.md", "quote": "随后每窗对树的平均 ΔAUC 都达到零才记 G1"}],
    "algorithms": ["d7.lpft.probe", "d7.plasticity.probe", "d6.jepa.panel"],
    "nodes": [
     {"id": "design", "row": 0, "lane": 0, "from": [], "kind": "start", "short": "两轮预训练", "title": "起点：历史预训练两轮，再微调", "note": "对照：同结构随机初始化", "rounds": ["yf"], "evidence": [{"file": "doc/pwm/yambda-24.md", "quote": "两轮历史字段分布预测能否改善未来四周有效播放量减半的预测？"}]},
@@ -102,7 +102,8 @@
     {"id": "early", "row": 2, "lane": 0, "from": ["last"], "kind": "fail", "short": "更早窗口复现", "title": "换更早窗口：结论重现", "note": "预训练仍然更差", "rounds": ["y11"], "reading": "next_init_early", "evidence": [{"file": "doc/pwm/yambda-29.md", "quote": "固定微调配方后，继承预训练权重的 NI 在三个种子的 AUC 和 AP 上都落后随机初始化 NR。"}]},
     {"id": "abort", "row": 2, "lane": 1, "from": ["last"], "kind": "tech", "short": "中间窗口中止", "title": "中间窗口：执行故障中止", "note": "不能支持也不能排除", "rounds": ["y15"], "evidence": [{"file": "doc/pwm/yambda-27.md", "quote": "本批因执行故障中止，不能支持或排除研究假设。"}]},
     {"id": "recipe", "row": 3, "lane": 0, "from": ["early"], "kind": "find", "short": "微调配方偏弱", "title": "意外发现：微调配方本身就偏弱", "note": "不做预训练也落后原监督配方，差距不能全归给预训练", "rounds": ["yf", "y11"], "reading": "next_recipe", "evidence": [{"file": "doc/pwm/next_rate.md", "quote": "即使都从随机权重开始，改用微调配方的 NR 仍比 NJ 低 0.021725。"}]},
-    {"id": "rate", "row": 4, "lane": 0, "from": ["recipe"], "kind": "open", "short": "查学习率与冻结", "title": "转查学习率、冻结和预训练目标", "note": "首批学习率配对中止；后续批次指标尚未公开", "rounds": ["y11lr"], "evidence": [{"file": "doc/research/algorithm-map.json", "quote": "指标未公开发布"}]}
+    {"id": "rate", "row": 4, "lane": 0, "from": ["recipe"], "kind": "open", "short": "查学习率与冻结", "title": "转查学习率、冻结和预训练目标", "note": "首批学习率配对中止；后续批次指标尚未公开", "rounds": ["y11lr"], "evidence": [{"file": "doc/research/algorithm-map.json", "quote": "指标未公开发布"}]},
+    {"id": "frozen", "row": 5, "lane": 0, "from": ["rate"], "kind": "reported", "short": "冻结骨干复验", "title": "冻结骨干短微调：记录为两个窗口通过 G0", "note": "读数还没进公开快照，本页没有核对", "rounds": [], "evidence": [{"reported": "G0"}]}
    ]
   },
   {

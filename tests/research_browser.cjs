@@ -461,10 +461,12 @@ test('首页按读数推导当前目标，达成层级分开列',async()=>{
   const {context,page,errors}=await open()
   try{
     assert.strictEqual(await page.locator('.ms-current header b').innerText(),'G0')
-    assert.match(await page.locator('.ms-hero').innerText(),/阶段二[\s\S]*预训练尚未稳定优于匹配条件下的随机初始化/)
+    assert.match(await page.locator('.ms-hero').innerText(),/阶段二[\s\S]*记录显示[\s\S]*读数还没进公开快照[\s\S]*能否追平同输入强树/)
     for(const part of ['开发','独立验证','正式达成'])
       assert.match(await stageCard(page,'G0').innerText(),new RegExp(part),part)
-    assert.match(await stageCard(page,'G0').innerText(),/未达成/)
+    // 研究记录写明通过、公开读数还没跟上：两样分开写，记录不冒充已核验读数。
+    assert.match(await stageCard(page,'G0').innerText(),/记录已过 · 待核对[\s\S]*第 53、55 批[\s\S]*公开快照内的更早批次[\s\S]*够到门槛 0 组/)
+    assert.doesNotMatch(await stageCard(page,'G0').innerText(),/稳定复验/)
     assert.match(await page.locator('.ms-long').innerText(),/长期挑战[\s\S]*0\.200/)
     await page.click('.ms-tile.bad')
     await settle(page)
@@ -478,9 +480,23 @@ test('首页按读数推导当前目标，达成层级分开列',async()=>{
   try{
     assert.strictEqual(await eased.page.locator('.ms-current header b').innerText(),'G1')
     assert.match(await stageCard(eased.page,'G0').innerText(),/已稳定复验/)
-    assert.doesNotMatch(await eased.page.locator('.ms-hero').innerText(),/尚未稳定优于/)
+    assert.doesNotMatch(await stageCard(eased.page,'G0').innerText(),/待核对/,'公开读数够到以后不再挂记录')
+    assert.doesNotMatch(await eased.page.locator('.ms-hero').innerText(),/尚未稳定优于|记录显示/)
     assert.deepStrictEqual(eased.errors,[])
   }finally{await eased.context.close()}
+})
+
+// 反例：没有通过记录时，首页只按公开读数下结论。
+test('去掉通过记录后首页回到公开读数的判断',async()=>{
+  const {context,page,errors}=await open({patch:editMission(c=>{c.reported=[]})})
+  try{
+    assert.match(await page.locator('.ms-hero').innerText(),/预训练尚未稳定优于匹配条件下的随机初始化/)
+    assert.match(await stageCard(page,'G0').innerText(),/未达成|结果不一致/)
+    assert.doesNotMatch(await stageCard(page,'G0').innerText(),/待核对/)
+    await visit(page,'routes')
+    assert.strictEqual(await page.locator('.ml-reported').count(),0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
 })
 
 // 反例：没有可比读数时写“暂无”，不写成零、未达成或正常。
@@ -490,9 +506,9 @@ test('缺少匹配对照时首页写明暂无，不当成未达成',async()=>{
   })})
   try{
     const card=await stageCard(page,'G0').innerText()
-    assert.match(card,/暂无可比读数[\s\S]*尚无整批核验的对照/)
+    assert.match(card,/公开快照内的更早批次：暂无可比读数[\s\S]*尚无整批核验的对照/)
     assert.doesNotMatch(card,/未达成|稳定复验|读数够到/)
-    assert.match(await page.locator('.ms-hero').innerText(),/还没有可比的随机初始化对照读数/)
+    assert.match(await page.locator('.ms-hero').innerText(),/读数还没进公开快照/)
     assert.match(await page.locator('.ms-facts').innerText(),/暂无有效对照/)
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
@@ -650,6 +666,8 @@ test('科研主线首屏直接给出结论、发现和下一步，不露实验�
     const top=await page.locator('.ml-top').innerText()
     assert.match(top,/训练内有效[\s\S]*跨期稳定有效[\s\S]*独立锁定评测通过[\s\S]*重要发现[\s\S]*下一步值得投入/)
     assert.match(top,/持平/)
+    // 公开快照之后的通过记录放在首屏最前面，写明数字没包含它。
+    assert.match(await page.locator('.ml-reported').innerText(),/公开快照之后[\s\S]*第 53、55 批[\s\S]*还没包含这批结果/)
     assert.strictEqual(await page.locator('.ml-find').count(),3)
     assert.strictEqual(await page.locator('.ml-todo li').count(),3)
     const lines=await page.evaluate(()=>mainlineCatalog.lines.map(l=>l.id))

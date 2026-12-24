@@ -725,6 +725,25 @@ def test_mission_sync_rejects_drift(tmp_path):
         mission.render(viewer.replace(mission.END, ""), mission.catalog(repo))
 
 
+@pytest.mark.parametrize("change", [
+    lambda r: r.update(records=[]), lambda r: r.update(records=["263"]), lambda r: r.update(limit=" "),
+    lambda r: r.update(stage="final"), lambda r: r.update(stage="G9"), lambda r: r.pop("declared"),
+])
+def test_unverified_pass_record_needs_scope_and_source(tmp_path, monkeypatch, change):
+    """04 §4、07§5：读数没公开的通过记录要写明层级、批次、限制和记录它的 PR；正式挑战不能这样声明。"""
+    import importlib.util
+    repo = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("mission", repo / "doc" / "research" / "mission.py")
+    mission = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mission)
+    declared = json.loads((repo / "doc" / "research" / "mission.json").read_text(encoding="utf-8"))
+    change(declared["reported"][0])
+    (tmp_path / "mission.json").write_text(json.dumps(declared, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(mission, "SOURCE", tmp_path)
+    with pytest.raises(ValueError, match="通过记录"):
+        mission.catalog(repo)
+
+
 def test_linked_topics_are_bounded(monkeypatch):
     """07 §5.4：每一项新实验都必须绑定研究问题。超过已列出的问题数时拒绝。"""
     import hashlib

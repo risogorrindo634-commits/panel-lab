@@ -54,6 +54,14 @@ def catalog(repo: Path = REPO) -> dict:
         len(row) == 3 and all(type(v) is str and v for v in row) and row[1].startswith("pwm_next_random")
         for row in contrasts), "预训练对照须写成 [候选, 匹配随机初始化, 名称]")
     stages, focus = goals((repo / "rsi" / "goals.py").read_text(encoding="utf-8"))
+    # 读数还没进公开快照的通过记录。页面单独标“记录已过、待核对”，不参与达成层级的计算。
+    reported = declared.get("reported", [])
+    for row in reported:
+        require(set(row) == {"stage", "batches", "text", "limit", "records", "declared"}
+                and row["stage"] in {s["key"] for s in stages if not s["formal"]}
+                and all(type(row[k]) is str and row[k].strip() for k in ("batches", "text", "limit", "declared"))
+                and row["records"] and all(type(n) is int and n > 0 for n in row["records"]),
+                "通过记录须写明开发层级、批次、结论、限制、记录它的 PR 号和日期")
     contract = (repo / "contracts" / "04_research_contract.md").read_text(encoding="utf-8")
     challenge = CHALLENGE.search(contract)
     require(challenge, "契约 04 §3 里找不到挑战口径原句")
@@ -64,7 +72,7 @@ def catalog(repo: Path = REPO) -> dict:
     return dict(vision=declared["vision"], stage=declared["stage"], declared=declared["declared"],
                 source=declared["source"], aim=aim[1].strip(),
                 challenge=dict(sentence=challenge[0], threshold=float(challenge[1])),
-                stages=stages, focus=focus, pretraining=pretraining)
+                stages=stages, focus=focus, pretraining=pretraining, reported=reported)
 
 
 def render(viewer: str, value: dict) -> str:

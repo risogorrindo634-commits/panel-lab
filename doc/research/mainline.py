@@ -29,11 +29,11 @@ EARLY = 22
 MAINS = ("joint_E", "joint_J")
 TOP = {"schema", "asOf", "note", "position", "findings", "next", "lines", "readings", "unfiled"}
 VALUES = ("proven", "promising", "blocked", "asset")
-KINDS = ("start", "win", "find", "fail", "turn", "open", "tech", "next", "asset")
+KINDS = ("start", "win", "find", "fail", "turn", "open", "tech", "next", "asset", "reported")
 VERDICTS = ("held", "failed", "mixed", "open")
 EXPECTS = ("up", "down", "auc-up", "auc-down", "none-up", "mixed")
 METRIC = re.compile(r"\d\.\d{3}")
-LADDER = {"train": ("yes", "no"), "cross": ("yes", "tie", "no", "none"), "locked": ("yes", "no", "none")}
+LADDER = {"train": ("yes", "no", "reported"), "cross": ("yes", "tie", "no", "none"), "locked": ("yes", "no", "none")}
 BATCH_FIELDS = ("title", "design", "reading", "explanation")
 QUESTION_FIELDS = ("title", "finding", "limit", "next")
 
@@ -70,6 +70,11 @@ def _evidence(items, repo: Path, study: dict | None, where: str):
     require(type(items) is list and items, f"{where} 没有依据")
     for item in items:
         require(type(item) is dict, f"{where} 的依据须为对象")
+        if set(item) == {"reported"}:
+            # 读数未公开的通过记录只认 mission.json 里声明过的那一处，页面上同样标“待核对”。
+            declared = load(repo / "doc" / "research" / "mission.json").get("reported", [])
+            require(item["reported"] in {r["stage"] for r in declared}, f"{where} 引用的通过记录没有在 mission.json 声明")
+            continue
         if set(item) == {"file", "absent"}:
             # “没有开启某项”只能靠核对文件里确实没有这个字段。
             path = item["file"]

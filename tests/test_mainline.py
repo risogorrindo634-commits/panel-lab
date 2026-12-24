@@ -98,6 +98,8 @@ def _break(data, change):
      "没有任何地方引用"),
     (lambda d: d["readings"]["volume_total"].update(expect="great"), "声称的方向"),
     (lambda d: _line(d, "columns").update(algorithms=["d9.none"]), "算法地图"),
+    # 读数没公开的通过记录只能引用声明过的那一处。
+    (lambda d: _node(d, "pretrain", "frozen").update(evidence=[{"reported": "G1"}]), "没有在 mission.json 声明"),
     (lambda d: d["findings"][0].update(line="nope"), "指向某条主线"),
 ])
 def test_invalid_registry_is_rejected(change, reason):
