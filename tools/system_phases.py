@@ -24,7 +24,7 @@ def _require(value):
 
 
 def _seconds(value):
-    _require(type(value) in (int, float) and 0 <= value <= 7200 and math.isfinite(value))
+    _require(type(value) in (int, float) and 0 <= value <= 12 * 3600 and math.isfinite(value))
     return value
 
 
@@ -67,7 +67,7 @@ def settled_phase(ctx, job, settlement):
     if log["exit_code"] != 0:
         return None
     charge = _seconds(settlement["cost"])
-    _require(0 < charge <= 2)
+    _require(0 < charge <= 12)
     try:
         report = _report(Path(ctx.paths["state"]), fingerprint, log["artifacts"]["train_report.json"])
         _require(report["seed"] == job["seed"] and report["task"] == log["task"]

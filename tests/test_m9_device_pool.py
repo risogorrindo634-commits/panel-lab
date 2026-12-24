@@ -152,7 +152,7 @@ def test_advance_protects_roster_scope_and_history(tmp_path, change):
     lambda r: r["template"].update(max_card_hours=999),
     lambda r: r["template"].update(truth_sha256={"J1": "a"*64}),
     lambda r: r["template"].update(training_only="test"),
-    lambda r: r["template"]["site"].update(seconds=7201),
+    lambda r: r["template"]["site"].update(seconds=43201),
     lambda r: r["workers"][2].update(slot=0),
     lambda r: r["workers"][2].update(slot=True),
     lambda r: r["workers"][3].update(slot="cpu", lease=None),

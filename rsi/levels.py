@@ -1,7 +1,7 @@
 """04 §4、05 §3。分级预登记与规模配对。只分配研究优先级，不提供执行或晋级权限。"""
 from math import isclose
 from rsi import decisions
-from rsi.schema import digest, fields, identifier, number, require
+from rsi.schema import WEEKLY_SECONDS, digest, fields, identifier, number, require
 
 LEVELS = {
     "L0": ("synthetic", ("causal", "mask", "gradient", "finite")),
@@ -33,7 +33,7 @@ def register(rows):
         if row["level"] == "L4":
             require(all(len(row[k]) >= 2 for k in ("dataset","tasks","anchors")), "05 §3：未覆盖跨范围复验")
         require(number(row["epochs"], integer=True, minimum=1)
-                and number(row["seconds"], integer=True, minimum=1) <= 7200
+                and number(row["seconds"], integer=True, minimum=1) <= WEEKLY_SECONDS
                 and number(row["trials"], integer=True) >= len(row["seeds"]), "03 §4：分级预算不足")
     return dict(schema="research-levels-v1", levels=[dict(plan=row, sha256=digest(row), required=list(LEVELS[row["level"]][1]))
                                                     for row in rows], execution_authorized=False, registrable=False)

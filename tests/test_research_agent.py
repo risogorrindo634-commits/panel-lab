@@ -96,7 +96,7 @@ def test_tiers():
     receipt = dict(plan_sha256=entry["sha256"],checks=dict.fromkeys(entry["required"],True),
                    trials=plan["trials"],epochs=plan["epochs"],seconds=10,pending=0,failures=0)
     assert levels.assess(entry,receipt)["consider_next"]
-    for change in (dict(epochs=1),dict(seconds=7201),dict(pending=1),dict(failures=1)):
+    for change in (dict(epochs=1),dict(seconds=43201),dict(pending=1),dict(failures=1)):
         assert not levels.assess(entry,dict(receipt,**change))["consider_next"]
     with pytest.raises(schema.Blocked):
         levels.assess(entry,dict(receipt,checks={}))

@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from rsi.schema import fields, identifier, number, require, words
+from rsi.schema import WEEKLY_SECONDS, fields, identifier, number, require, words
 
 
 SEEDS = [17, 29, 43]
@@ -55,7 +55,7 @@ def check(policy: dict) -> None:
     number(budget["max_trials"], integer=True, minimum=1)
     hours = number(budget["max_card_hours"])
     require(0 < number(budget["soft_fraction"]) <= 1, "03§4.2：预算预警线越界")
-    require(number(limits["timeout_seconds"], integer=True, minimum=1) <= 7200, "03§4.1：周训练超时上界无效")
+    require(number(limits["timeout_seconds"], integer=True, minimum=1) <= WEEKLY_SECONDS, "03§4.1：周训练超时上界无效")
     parallel = number(limits["max_parallel"], integer=True, minimum=1)
     number(gates["infra_window"], integer=True, minimum=1)
     number(gates["divergence_streak"], integer=True, minimum=1)

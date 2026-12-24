@@ -54,8 +54,8 @@ def catalog(source, definitions):
                       and (scope != "y4" or design == "survival")
                       and (row["condition"] == "adapter") == (design == "next_supervised")
                       and (row["condition"] == "transfer") == (design == "next_full")
-                      and (scope != "yprior" or (design == "next_full" and version in ("1.8", "1.9")))
-                      and (scope != "yfirst" or (design in ("next_full", "next_rate") and version == "1.9"))
+                      and (scope != "yprior" or (design == "next_full" and version in ("1.8", "1.9", "1.10")))
+                      and (scope != "yfirst" or (design in ("next_full", "next_rate") and version in ("1.9", "1.10")))
                       and (design != "next_rate" or (scope, row["condition"]) == ("yfirst", "paired"))
                       and (design not in monitor.SINGLE_CANDIDATES or scope in ("y1", "yprior", "yfirst")),
                       "实验项重复或不合法")

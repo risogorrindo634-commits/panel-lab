@@ -9,7 +9,7 @@ import math
 from pathlib import Path
 
 from rsi import window_controls, window_search
-from rsi.schema import canonical, digest, fields, number, read, require
+from rsi.schema import WEEKLY_SECONDS, canonical, digest, fields, number, read, require
 
 
 def manifest(source):
@@ -41,7 +41,7 @@ def review(code, source, verified):
     costs = []
     for row in packet["rows"]:
         cost = number(row["card_hours"])
-        require(0 < cost <= 2 and number(row["expected_steps"], integer=True) == expected,
+        require(0 < cost <= WEEKLY_SECONDS / 3600 and number(row["expected_steps"], integer=True) == expected,
                 "03§4：单个任务的时限或登记步数不符")
         costs.append(cost)
     require(math.isclose(math.fsum(costs), packet["card_hours"], rel_tol=1e-12),

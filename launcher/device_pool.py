@@ -12,6 +12,7 @@ import re
 from launcher import core, graph_check, history_training, training_scope
 
 
+WEEKLY_SECONDS = 12 * 3600  # 03 §4.1，单次墙钟上限，独立于累计卡时。
 INTAKE = "m9-intake-devices-v1"
 POLICY = "devices-v1"
 COUNTERS = ("rounds", "trials", "card_hours", "queries")
@@ -93,7 +94,7 @@ def binding(record):
            and _hash(t["catalog_sha256"]) and _hash(t["protected_sha256"])
            and type(t["env_id"]) is str and t["env_id"]
            and type(t["memory_bytes"]) is int and t["memory_bytes"] > 0
-           and type(t["site"]["seconds"]) is int and 0 < t["site"]["seconds"] <= 7200,
+           and type(t["site"]["seconds"]) is int and 0 < t["site"]["seconds"] <= WEEKLY_SECONDS,
            "设备清单、历史用量、批次摘要或单次时限不符")
     _check(all(w["acceptance_sha256"] == station_hash(t, w) for w in workers), "设备和验收身份不符")
     bound = dict(policy=POLICY, budget_id=b["budget_id"], scheduler=workers[0]["host"],
@@ -216,7 +217,7 @@ def workload(plan, *, attached=False):
 
 def job_hours(plan, seconds):
     """既有任务图格式保留本批最坏预留值，只用于核验计划，不是累计上限。"""
-    _check(type(seconds) is int and 0 < seconds <= 7200, "周模型单次用时越界")
+    _check(type(seconds) is int and 0 < seconds <= WEEKLY_SECONDS, "周模型单次用时越界")
     # 03§4.2：CPU 拟合计次数和墙钟，不占网络预留。附加的网络训练同样计入上限。
     seeds = len(plan["goal"]["seeds"])
     main = len(plan.get("classes", {}).get("nodes", plan["pair"])) * seeds

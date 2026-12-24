@@ -12,7 +12,8 @@ import tempfile
 
 
 # 00§7：编排端独立安装，不从训练包导入，也不跟随来件改版本。验收时与六份契约头和受保护端对账。
-TARGET_CONTRACT_SET = "1.9"
+WEEKLY_SECONDS = 12 * 3600  # 03 §4.1，单次墙钟上限，独立于累计卡时。
+TARGET_CONTRACT_SET = "1.10"
 
 
 class Blocked(ValueError):

@@ -198,3 +198,23 @@ def test_concurrency_requires_new_design(tmp_path, monkeypatch):
     research.main()
     assert schema.read(tmp_path/"study.json") == research.register(STUDY, cards=4)
     assert not schema.read(tmp_path/"matrix.json")["execution_authorized"]
+
+
+def test_weekly_wall_limit_and_existing_registration(tmp_path, monkeypatch):
+    """03 §4.1。放宽单次上限不延长旧计划，训练和独立推理分别预留。"""
+    from launcher import core
+    assert device_pool.WEEKLY_SECONDS == schema.WEEKLY_SECONDS == 43200
+    ctx, _ = prepare(tmp_path)
+    study = deepcopy(STUDY)
+    for seconds in (7200, 43200):
+        study["resources"]["seconds"] = seconds
+        doc = research.register(study, study.get("variants", []))
+        frozen = research.compile_plan(ROOT, doc)["frozen"]
+        monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
+        plan = transfer_jobs.proposal(ROOT, ctx.training_scope)
+        assert device_pool.job_hours(plan, seconds) == pytest.approx(18 * (seconds + 1) / 3600)
+        with pytest.raises(core.LaunchError):
+            device_pool.job_hours(plan, seconds + 1)
+    study["resources"]["seconds"] = 43201
+    with pytest.raises(schema.Blocked):
+        research.register(study, study.get("variants", []))

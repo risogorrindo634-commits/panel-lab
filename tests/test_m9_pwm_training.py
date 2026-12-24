@@ -199,7 +199,7 @@ def test_two_hosts_sixteen_slots_and_feedback(bridge_round, nodes):
 
 @pytest.mark.parametrize("error", ["耗尽", "时限", "试验不足", "未绑定", "类别", "真值", "未知", "目标"])
 def test_scope(error):
-    t = dict(training_only=pwm_pilot.ROUTE, truth_sha256={}, site=dict(seconds=7200))
+    t = dict(training_only=pwm_pilot.ROUTE, truth_sha256={}, site=dict(seconds=43200))
     plan = pwm_pilot.proposal(Path(__file__).resolve().parents[1])
     # 03 §4.2：从本轮完整的配对表扣掉一次，每次换计划都验证刚好不足的边界。
     needed = len(plan["pair"]) * len(pwm_pilot.SEEDS)
@@ -214,7 +214,7 @@ def test_scope(error):
     elif error == "目标":
         b["goal_sha256"] = "a"*64
     elif error == "时限":
-        t["site"]["seconds"] = 7201
+        t["site"]["seconds"] = 43201
     elif error == "试验不足":
         b["trials"] -= 1
     elif error == "未绑定":
