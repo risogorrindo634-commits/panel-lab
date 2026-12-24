@@ -213,6 +213,17 @@ def deliveries(archives):
     return dict(without_result=open_, settled=totals)
 
 
+def frozen(memory):
+    """恢复出来的历史研究记忆带一份冻结清单：当时登记的回执和其中已中止的批次。正常工作区没有它，返回 None。"""
+    path = memory/"restored"/"receipts.json"
+    if not path.exists():
+        return None
+    entry = read(path)
+    fields(entry, "body sha256")
+    require(entry["sha256"] == digest(entry["body"]), "04 §4：历史快照的冻结清单损坏")
+    return entry["body"]
+
+
 def current(code, memory, *, model=None, archives=(), study=None):
     """当前工作区的状态，以及须另存的未推送内容。"""
     head, base = published(code)
@@ -228,12 +239,16 @@ def current(code, memory, *, model=None, archives=(), study=None):
 
     pages = sorted(memory.glob("*.json")) if memory.exists() else []
     last = read(pages[-1]) if pages else None
+    receipts = last["body"]["receipts"] if last else {}
+    past = frozen(memory)
+    # 中止通报可能在快照之后才投递。记下当时的状态，恢复时不再去看现在的目录。
+    halted = past["halted"] if past else sorted(p for p in receipts if station.phase(Path(p)) == "stopped")
     body = dict(schema=SCHEMA, layout=LAYOUT, formed=now(), recorded=now(), head=head, commit=base,
                 parts=summarize(files),
                 overrides={path: None if data is None else blob(data) for path, data in changes.items()},
                 study=study or adopted(load), registered=registered(load),
                 memory=dict(sequence=len(pages), head=last and last["sha256"],
-                            receipts=len(last["body"]["receipts"]) if last else 0),
+                            receipts=len(receipts), halted=halted),
                 deliveries=deliveries(archives), agent=model,
                 environment=dict(python=platform.python_version(), system=platform.platform()),
                 unknown=[] if model else ["agent"])
@@ -328,7 +343,7 @@ def restore(code, store, choice, out, *, memory=None):
             require(plan.setdefault(path, oid) == oid, f"04 §4：两页快照对 {path} 的归属冲突")
         sources[part] = dict(snapshot=n, sha256=digest(body), formed=body["formed"], commit=body["commit"],
                              part_sha256=body["parts"][part]["sha256"], unknown=body["unknown"])
-    pages = []
+    pages, past = [], None
     if "experience" in choice:
         state = rows[sources["experience"]["snapshot"]-1]["memory"]
         if state and state["sequence"]:
@@ -338,11 +353,18 @@ def restore(code, store, choice, out, *, memory=None):
                     "04 §4：研究记忆与快照记下的链头不符")
             # 只取到快照那一页，之后的记忆是当时看不到的。
             pages += [p for p in (plain(memory)/"trace"/page.name for page in pages) if p.exists()]
+            # 记忆页里的回传目录还在接收新结果。冻结清单让 `cycle.restore` 只读当时登记的回执。
+            # 早期快照没记中止状态，留作未知，不拿现在的状态顶替。
+            past = dict(schema="research-restored-receipts-v1", snapshot=sources["experience"]["sha256"],
+                        receipts=read(plain(memory)/f"{state['sequence']:08}.json")["body"]["receipts"],
+                        halted=state.get("halted"))
     data = {path: fetch(code, store, oid) for path, oid in plan.items()}
     for path, value in data.items():
         save(out/"tree"/path, value)
     for page in pages:
         save(out/"memory"/page.relative_to(plain(memory)), page.read_bytes())
+    if past:
+        save(out/"memory"/"restored"/"receipts.json", dict(body=past, sha256=digest(past)))
     # 策略文本和代码里也会提到当时的结论，所以信息截止取各部里最晚的一个。
     record = dict(schema="research-restored-v1", sources=sources, files=len(data), memory_pages=len(pages),
                   information_cutoff=max((s["formed"] for s in sources.values()), key=datetime.fromisoformat))

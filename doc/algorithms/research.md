@@ -132,6 +132,8 @@ python3 -m rsi.snapshot doc/snapshots --strategy 5 --experience 2026-12-22T00:00
 
 恢复凭据 `restored.json` 写明每部分的来源、形成时间和未知项。策略文本里也会提到当时的结论，因此 `information_cutoff` 取所选策略、经验和算法空间中最晚的形成时间。以后做历史对照选题时，结果在这个时刻之前已经公开的问题不能用，否则就是未来信息泄漏。运行期快照在 `memory/snapshots`，恢复经验库时只带出那一页之前的研究记忆。
 
+恢复出的 `memory/restored/receipts.json` 是冻结清单，列出当时登记的回执和其中已中止的批次。有它在，研究工具就按历史模式读取：只读清单内摘要一致的回执，不扫描回传目录，另行指定 `--archive` 或 `--feedback` 新来件会被拒绝，快照之后的中止通报也不生效。正常工作区没有这份清单，照旧自动发现最新回执。原回传目录须保留，恢复目录只存位置和摘要。
+
 **决策追溯**每轮一份，回答用了哪些经验、影响了什么、后来如何：
 
 ```bash
@@ -146,7 +148,17 @@ python3 -m rsi.workspace runs/research --trace
 | `tested.outcome` | `supported` 正向发现，`falsified` 有效证伪，`insufficient` 证据不足或方向混合，`technical_failure` 技术失败 |
 | `next.repetition` | `new`、`replication` 换种子、`cross_version` 换实现复验、`retry` 失败后重试、`repeat` 同版本同种子重复 |
 
-程序看不到的理由由研究 Agent 在记交接时补充，都是可选项：`--why` 写为什么选择、继续、暂停、放弃或切换方向，`--use 来源=影响` 写实际采纳的经验，`--learned` 写新增知识，`--adjust` 写下一轮策略变化。来源只能是已入库回执、已登记批次或 06 条目。没填按未知处理。结果到达后才写的说明会标 `posthoc`，不算事前依据。
+程序看不到的理由由研究 Agent 在记交接时补充，都是可选项：`--why` 写为什么选择、继续、暂停、放弃或切换方向，`--use 来源=影响` 写实际采纳的经验，`--learned` 写新增知识，`--adjust` 写下一轮策略变化。来源只能是已入库回执、已登记批次或 06 条目。没填按未知处理。
+
+每条说明的 `timing` 标明写于何时。判断只看追加记录的先后，以及写入当时投递目录里看得到的批次，不比较时钟：
+
+| `timing` | 条件 |
+| --- | --- |
+| `prior` | 写在本题首次 `submitted` 记录之前，且当时没有本题的签收、回传或中止。只有这种算事前采纳 |
+| `posthoc` | 写的时候结果已经投递，不论研究轮次有没有读过 |
+| `unknown` | 其余情况，例如没有提交记录、提交后才写、提交记录是事后补的、投递目录读不到、旧记录缺字段。不计入事前采纳 |
+
+所以采纳说明要在提交前记，提交时再单独记一页 `submitted`。
 
 以后要算的四个数，原始数据在这里：
 
@@ -154,7 +166,7 @@ python3 -m rsi.workspace runs/research --trace
 | --- | --- |
 | 单位计算资源的有效结论 | 追溯的 `tested`（结论与卡时）和 `learned`。失败消耗看快照的 `deliveries` |
 | 固定预算下的最佳可复验收益 | 回传件的逐种子原值，按 `tested.card_hours` 累计。复验关系看 `next.repetition` |
-| 历史经验有效复用率 | `adopted` 与 `validation`，以及自报的 `declared` |
+| 历史经验有效复用率 | `adopted` 与 `validation`，以及自报的 `declared` 中 `timing` 为 `prior` 的条目 |
 | 无效重复占比 | `next.repetition` 为 `repeat` 的实验，和 `rejected` 里被拦下的重复 |
 
 ### 归纳科研主线

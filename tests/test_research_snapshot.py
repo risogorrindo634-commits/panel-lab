@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from rsi import guard, schema, snapshot, trace, workspace
+from rsi import cycle, guard, handoff, schema, snapshot, trace, workspace
 from rsi.schema import digest, read, save
 from test_research_agent import ROOT
 from test_research_replication import observation
@@ -234,7 +234,9 @@ def test_declared_reuse_needs_real_source_and_influence(lab):
     lab.record("analyzing", why="预训练目标已被证伪，先查初始化", uses=["06§3#4=不再把轮次花在读出改动上"],
                learned=["长视野目标在该窗口没有收益"], adjust="下一轮优先复验初始化")
     declared, = workspace.reused(lab.root)["declared"]
-    assert declared["adopted"][0]["source"] == "06§3#4" and not declared["posthoc"]
+    assert declared["adopted"][0]["source"] == "06§3#4"
+    # 还没有提交记录，先后无从核对，不提前算作事前采纳。
+    assert declared["timing"] == "unknown"
     assert declared["round"] == 2 and declared["why"] and declared["adjust"] and declared["adopted"][0]["validation"]["state"] == "pending"
     with pytest.raises(schema.Blocked, match="找不到历史经验"):
         lab.record("analyzing", uses=["不存在的结论=影响"])
@@ -247,7 +249,127 @@ def test_declared_reuse_needs_real_source_and_influence(lab):
 def test_explanation_written_after_the_result_is_marked(lab):
     study, _ = opening(lab)
     lab.record("analyzing", study=digest(study), why="事后补写")
-    assert workspace.reused(lab.root)["declared"][0]["posthoc"]
+    assert workspace.reused(lab.root)["declared"][0]["timing"] == "posthoc"
+
+
+def declare(lab, study, stage="analyzing", **options):
+    lab.record(stage, study=digest(study), why="说明", uses=["06§3#4=改变下一题的对照"], **options)
+
+
+def timings(lab):
+    return [d["timing"] for d in workspace.reused(lab.root)["declared"]]
+
+
+def offered(lab):
+    opening(lab)
+    return read(lab.root/"rounds"/"0002"/"next"/"study.json")
+
+
+def test_note_between_return_and_analysis_is_posthoc(lab):
+    """结果已投递、研究轮次还没读它，此时没有追溯记录。补写的说明仍是事后。"""
+    offer = offered(lab)
+    lab.record("submitted", study=digest(offer), batch=lab.archive/"2")
+    save(lab.archive/"2"/"round-1.json", observation(offer, raw_event=True))
+    assert len(list((lab.root/"memory"/"trace").iterdir())) == 2
+    declare(lab, offer)
+    assert timings(lab) == ["posthoc"]
+    lab.follow(lab.session())       # 之后才生成的追溯记录不能把它翻成事前
+    assert timings(lab) == ["posthoc"]
+
+
+def test_only_notes_frozen_before_submission_count_as_prior(lab):
+    offer = offered(lab)
+    declare(lab, offer, "adopted")
+    assert timings(lab) == ["unknown"]
+    declare(lab, offer, "submitted", batch=lab.archive/"2")
+    declare(lab, offer)             # 提交之后、结果之前写的，影响不了已经交出去的实验
+    assert timings(lab) == ["prior", "unknown", "unknown"]
+    save(lab.archive/"2"/"round-1.json", observation(offer, raw_event=True))
+    lab.follow(lab.session())
+    declare(lab, offer)
+    assert timings(lab) == ["prior", "unknown", "unknown", "posthoc"]
+
+
+def test_unprovable_order_is_unknown(lab, monkeypatch):
+    offer = offered(lab)
+    # 投递目录读不到，不知道当时有没有结果。
+    with monkeypatch.context() as broken:
+        broken.setattr(workspace.handoff, "_immutable", lambda path: handoff._policy(False, "不可读"))
+        declare(lab, offer)
+    declare(lab, offer)
+    # 服务端已经签收，实验先于说明交出。
+    save(lab.archive/"2"/"research-accepted.json", dict(study=digest(offer)))
+    declare(lab, offer)
+    save(lab.archive/"2"/"round-1.json", observation(offer, raw_event=True))
+    # 提交记录是结果出来以后才补的，不能反过来证明第二页说明写在提交之前。
+    lab.record("submitted", study=digest(offer), batch=lab.archive/"2")
+    assert timings(lab) == ["unknown"]*3
+    # 旧交接记录没有当时可见的批次，保持未知。
+    marks = [{k: v for k, v in m.items() if k != "visible"} for m in workspace.progress(lab.root)]
+    assert trace.timing(0, marks, []) == "unknown"
+
+
+def test_restored_history_never_sees_later_receipts(lab, tmp_path):
+    """快照之后回传目录继续收到结果和中止通报。恢复旧快照只能看到当时登记的回执。"""
+    study, first = opening(lab)
+    offer = read(lab.root/"rounds"/"0002"/"next"/"study.json")
+    lab.session()
+    memory = lab.root/"memory"
+    number = len(snapshot.chain(memory/"snapshots", "科研快照"))
+    save(lab.archive/"2"/"round-1.json", observation(offer, raw_event=True))
+    save(lab.archive/"1"/"research-stopped.json", dict(reason="快照之后才中止"))
+
+    out = tmp_path/"history"
+    snapshot.restore(ROOT, memory/"snapshots", dict(experience=str(number)), out, memory=memory)
+    # 正常工作区照旧自动发现最新回执和批次状态。
+    live = cycle.restore(memory, None, [], None)[1]
+    later, = {r["evidence"] for r in live} - {first["evidence"]}
+    assert [r["evidence"] for r in live if r.get("halted")] == [first["evidence"]]
+
+    state, history = cycle.restore(out/"memory", None, [], None)
+    assert [r["evidence"] for r in history] == [first["evidence"]] and not history[0].get("halted")
+    assert state["archives"] == [] and set(state["receipts"].values()) == {first["evidence"]}
+    for extra in (dict(archive=lab.archive, folders=[]), dict(archive=None, folders=[lab.archive/"2"])):
+        with pytest.raises(schema.Blocked, match="不接收快照之后的回传"):
+            cycle.restore(out/"memory", extra["archive"], extra["folders"], None)
+    # 把恢复目录当工作区用，简报、追溯、交接和下一轮研究同样看不到。
+    brief = workspace.brief(out, ROOT)
+    assert brief["state"] != "evidence_unverifiable" and brief["batches"] == []
+    workspace.checkpoint(out, ROOT, stage="analyzing", intent="历史对照", next_action="重做选题",
+                         study=digest(offer), why="只凭当时证据")
+    assert workspace.progress(out)[-1]["visible"] == []
+    lab.follow(brief)
+    seen = [p.read_text(encoding="utf-8") for p in out.rglob("*.json")]
+    assert not any(later in text or "快照之后才中止" in text for text in seen)
+    assert later not in json.dumps(workspace.reused(out))
+    # 再存一页快照再恢复，仍然是历史模式。
+    again = tmp_path/"again"
+    snapshot.restore(ROOT, out/"memory"/"snapshots", dict(experience="1"), again, memory=out/"memory")
+    assert len(cycle.restore(again/"memory", None, [], None)[1]) == 1
+
+
+def test_restored_history_checks_receipt_digests(lab, tmp_path):
+    study, _ = opening(lab)
+    memory, out = lab.root/"memory", tmp_path/"history"
+    pages = snapshot.chain(memory/"snapshots", "科研快照")
+    snapshot.restore(ROOT, memory/"snapshots", dict(experience=str(len(pages))), out, memory=memory)
+    # 早期快照没记中止状态。之后出现中止通报时无法还原，拒绝而不是猜。
+    listing = out/"memory"/"restored"/"receipts.json"
+    body = read(listing)["body"]
+    unknown = dict(body, halted=None)
+    save(listing, dict(body=unknown, sha256=digest(unknown)), replace=True)
+    assert len(cycle.restore(out/"memory", None, [], None)[1]) == 1
+    save(lab.archive/"1"/"research-stopped.json", dict(reason="后来中止"))
+    with pytest.raises(schema.Blocked, match="无法还原"):
+        cycle.restore(out/"memory", None, [], None)
+    save(listing, dict(body=unknown, sha256=digest(body)), replace=True)
+    with pytest.raises(schema.Blocked, match="清单损坏"):
+        cycle.restore(out/"memory", None, [], None)
+    save(listing, dict(body=body, sha256=digest(body)), replace=True)
+    # 原件被换成另一份有效回传，摘要对不上就拒绝。
+    save(lab.archive/"1"/"round-1.json", observation(study, raw_event=True), replace=True)
+    with pytest.raises(schema.Blocked, match="不一致"):
+        cycle.restore(out/"memory", None, [], None)
 
 
 def test_old_pages_keep_unknown_fields(lab):

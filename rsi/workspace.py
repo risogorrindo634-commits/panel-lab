@@ -130,7 +130,10 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
     require(len(study) == 64 and set(study) <= set("0123456789abcdef"), "04 §4：研究摘要格式错误")
     require(batch is None or stage in ("submitted", "failed", "abandoned"), "04 §4：此阶段没有执行批次")
     require(batch is not None or stage != "submitted", "04 §4：记 submitted 须用 --batch 指明执行端投递回传的目录")
-    halted = halted_batches(root, study) if stage == "adopted" else None
+    noted = bool(why or uses or learned or adjust)
+    visible = visible_batches(root, study) if noted or stage in ("adopted", "submitted") else None
+    halted = (sorted(r["batch"] for r in visible if r["state"] in HALTED)
+              if stage == "adopted" and visible is not None else None)
     changed = git(code, "status", "--porcelain", "--untracked-files=all")
     body = dict(schema=SCHEMA, previous=digest(rows[-1]) if rows else None, stage=stage, study_sha256=study,
                 intent=intent, next_action=next_action, batch=str(plain(batch)) if batch else None, halted=halted,
@@ -138,7 +141,7 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
                 branch=git(code, "rev-parse", "--abbrev-ref", "HEAD"),
                 uncommitted=changed.splitlines() if changed else [],
                 # 没填就是没有说明，读的人按未知处理，不从别处推断补上。
-                why=why, uses=uses, learned=list(learned), adjust=adjust,
+                why=why, uses=uses, learned=list(learned), adjust=adjust, visible=visible,
                 round=len(list(settings(root)["memory"].glob("*.json"))),
                 written=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     # 独占创建。并发会话抢到同一页时报冲突，不互相覆盖。
@@ -146,16 +149,27 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
     return body
 
 
-def halted_batches(root, key):
-    """写采纳记录时已经看得到的终结批次。读不到回传时返回 None，之后按先后不明处理。"""
+def visible_batches(root, key):
+    """写这页交接时已经看得到的本题批次和归属不明的批次。读不到回传时返回 None，之后按先后不明处理。
+
+    结果可能已经投递、只是还没有研究轮次去读，所以直接看投递目录，不等追溯记录。
+    """
     try:
         where = settings(root)
         bodies = list(pages(where["memory"]))
+        receipts = bodies[-1]["receipts"] if bodies else {}
         archives = list(bodies[-1]["archives"]) if bodies else []
         if where["archive"] and str(where["archive"]) not in archives:
             archives.append(str(where["archive"]))
-        return sorted(r["path"] for r in batches(archives, {})
-                      if r.get("study_sha256") == key and r["state"] in HALTED)
+        if snapshot.frozen(where["memory"]):
+            archives = []
+        rows = batches(archives, {})
+        # 逐份指定的回执不在回传根目录下，同样已经可见。
+        for path in sorted(set(receipts) - {r["path"] for r in rows}):
+            rows.append(dict(path=path, state="indexed", returned=True,
+                             study_sha256=digest(experience.load(plain(Path(path)))["study"])))
+        return [dict(batch=r["path"], state=r["state"], returned=bool(r.get("returned"))) for r in rows
+                if r.get("study_sha256", key) == key]
     except (Blocked, OSError):
         return None
 

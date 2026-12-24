@@ -181,6 +181,28 @@ def entries(memory):
                    unknown=["recorded", "version", "tested", "learned", "retrieved", "rejected"])
 
 
+def timing(at, marks, rounds):
+    """自报的采纳说明写于何时：`prior` 提交前已冻结，`posthoc` 结果可见后补写，`unknown` 说不清。
+
+    先后只看追加链的次序和写入当时看得到的批次，不比较时钟。没有可靠依据就是未知，不当作事前采纳。
+    """
+    mark = marks[at]
+    key, visible = mark["study_sha256"], mark.get("visible")
+    if (any(r["returned"] for r in visible or ())
+            or any(r["round"] <= mark["round"] and r["study"] == key and r["direction"]["action"] for r in rounds)):
+        return "posthoc"
+    filed = [n for n, m in enumerate(marks) if m["stage"] == "submitted" and m["study_sha256"] == key]
+    # 必须先有这页说明，后有本题的首次提交记录。提交记录自己也可能是结果出来以后才补的。
+    if visible is None or not filed or filed[0] <= at:
+        return "unknown"
+    first = marks[filed[0]]
+    if first.get("visible") is None or any(r["returned"] for r in first["visible"]):
+        return "unknown"
+    # 写说明时服务端已经有本题批次，或已有后来登记为本次提交的目录，说明实验早已交出去。
+    started = any(r["state"] != "unsettled" or r["batch"] == first["batch"] for r in visible)
+    return "unknown" if started else "prior"
+
+
 def follow(memory, history, marks=(), excluded=()):
     """把采纳的经验接到它所影响的那道题的独立回传上。
 
@@ -199,25 +221,21 @@ def follow(memory, history, marks=(), excluded=()):
         return dict(state=("direct" if direct else "downstream") if found else "pending", results=found)
 
     rounds = list(entries(memory))
-    seen = {}
     for row in rounds:
         # 影响落在下一题上。没有提出下一题的轮次，依据只影响了去留，无从验证。
         target = (row["next"] or {}).get("study")
         row["adopted"] = [dict(a, validation=check(target, a["role"] == "retest") if target else None)
                           for a in row["adopted"]]
-        if row["tested"] and row["recorded"]:
-            seen.setdefault(row["tested"]["study"], row["recorded"])
     declared = []
-    for mark in marks:
+    for at, mark in enumerate(marks):
         if not any(mark.get(k) for k in ("why", "uses", "learned", "adjust")):
             continue
-        known = seen.get(mark["study_sha256"])
         declared.append(dict(study=mark["study_sha256"], round=mark["round"], stage=mark["stage"],
                              written=mark["written"],
                              intent=mark["intent"], why=mark["why"], learned=mark["learned"],
                              adjust=mark["adjust"], next_action=mark["next_action"],
-                             # 结果出来以后才补的采纳说明照录，但不能当成事前依据。
-                             posthoc=bool(known and known <= mark["written"]),
+                             # 照录全部说明。只有 prior 能算事前采纳。
+                             timing=timing(at, marks, rounds),
                              adopted=[dict(u, validation=check(mark["study_sha256"], False))
                                       for u in mark["uses"]]))
     return dict(schema="research-reuse-v1", rounds=rounds, declared=declared)
