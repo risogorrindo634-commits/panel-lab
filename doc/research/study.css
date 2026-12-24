@@ -1553,9 +1553,8 @@ body.am-locked{overflow:hidden}
 @media (max-width:870px){.evo-side{position:static}}
 
 /* 07§5 科研主线：研究路线页的默认视图。排版只用样式类，页面的内容安全策略不放行内联样式。 */
-.ml-views{display:inline-flex;max-width:100%;flex-shrink:0;gap:2px;padding:3px;border:1px solid var(--fine);border-radius:999px;background:var(--paper)}
+.ml-views{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--fine);border-radius:999px;background:var(--paper)}
 .ml-views a{padding:6px 16px;border-radius:999px;font-size:14px;color:var(--soft);text-decoration:none}
-@media(max-width:480px){.ml-views a{font-size:13px;padding-inline:clamp(4px,2vw,9px)}}
 .ml-views a[aria-current="page"]{background:var(--ink);color:var(--paper)}
 .ml li+li{margin-top:0}
 .ml-evidence li+li{margin-top:4px}

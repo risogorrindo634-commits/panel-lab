@@ -190,14 +190,16 @@ test('总览首屏和研究历程直达同一份 NEXT 研究，移除旧入口',
       assert.strictEqual(await page.locator('h1').innerText(),'NEXT 研究')
       assert.strictEqual(await page.locator('.process-tabs [aria-current]').innerText(),'研究路线')
       assert.strictEqual(await page.locator('.process-tabs a[href="#routes/next"]').count(),0)
-      assert.strictEqual(await page.locator('.ml-views [aria-current]').innerText(),'NEXT 研究')
+      assert.strictEqual(await page.locator('.ml-views a[href="#routes/next"]').count(),0)
+      assert.ok(await page.locator('a[href="#routes/line/pretrain"]').first().isVisible())
       assert.strictEqual(await page.locator('nav [aria-current]').getAttribute('data-page'),'routes')
       assert.match(await page.locator('#paper').innerText(),/第 61 批[\s\S]*训练内留出/)
       assert.strictEqual(await page.locator('#series-picker').count(),0)
       await page.locator('.process-tabs a[href="#routes"]').click()
       await settle(page)
-      assert.strictEqual(await page.locator('.ml-views [aria-current]').innerText(),'科研主线')
-      await page.locator('.ml-views a[href="#routes/next"]').click()
+      assert.strictEqual(await page.locator('.ml-views [aria-current]').innerText(),'路线总览')
+      assert.strictEqual(await page.locator('.ml-views a[href="#routes/next"]').count(),0)
+      await page.locator('#ml-pretrain a[href="#routes/next"]').click()
       await settle(page)
       assert.strictEqual(await page.locator('h1').innerText(),'NEXT 研究')
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
@@ -698,8 +700,8 @@ test('研究摘录里找不到原句时，早期关系不画也不进路径',asy
   }finally{await context.close()}
 })
 
-// 07§5：默认视图是科研主线。首层只给结论，实验编号和内部代号收在第三层。
-test('科研主线首屏直接给出结论、发现和下一步，不露实验编号',async()=>{
+// 07§5：默认视图是路线总览。首层只给结论，实验编号和内部代号收在第三层。
+test('路线总览首屏直接给出结论、发现和下一步，不露实验编号',async()=>{
   const {context,page,errors}=await open({hash:'routes'})
   try{
     const top=await page.locator('.ml-top').innerText()
@@ -770,7 +772,7 @@ test('两个视图来回切换，单条主线和演进图深链接直达',async(
     assert.match(await page.locator('.ml-read').innerText(),/原假设[\s\S]*可以同时成立/)
     await page.click('[data-evo-view="potential"]')
     assert.strictEqual(await page.evaluate(()=>location.hash),'#routes/graph','在图里筛选后仍留在图里')
-    await page.locator('.ml-views a',{hasText:'科研主线'}).click()
+    await page.locator('.ml-views a',{hasText:'路线总览'}).click()
     await settle(page)
     assert.strictEqual(await page.locator('.ml-line').count()>0,true)
     await visit(page,'routes/evolution/pool')
@@ -792,7 +794,7 @@ test('反例：读数和登记声称的方向对不上时不给数字',async()=>
   }finally{await context.close()}
 })
 
-test('科研主线在手机和桌面宽度下展开后都没有横向滚动',async()=>{
+test('路线总览在手机和桌面宽度下展开后都没有横向滚动',async()=>{
   for(const width of [1920,1280,1024,390,360]){
     const {context,page}=await open({hash:'routes',viewport:{width,height:900}})
     try{

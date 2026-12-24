@@ -180,7 +180,7 @@ def test_stopped_unverified_and_excluded_batches_give_no_reading(tmp_path):
 def test_page_shows_both_views_and_keeps_deep_links():
     js = (SOURCE / "viewer.js").read_text(encoding="utf-8")
     assert '<a href="#routes"' in js and '<a href="#routes/graph"' in js
-    assert "科研主线" in js and "全部实验关系图" in js
+    assert "路线总览" in js and "全部实验关系图" in js
     assert "['evolution','node','path'].includes(k)" in js
     # 内容安全策略不放行内联样式，排版只能用样式类。
     section = js.split("// ——— 科研主线（07§5）———", 1)[1].split("const moelink=", 1)[0]

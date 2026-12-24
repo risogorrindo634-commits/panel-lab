@@ -14,9 +14,9 @@
 
 ### 研究路线的两个视图
 
-研究路线页默认是**科研主线**（`#routes`），给科研负责人看：研究了什么、发现了什么、下一步投哪里。原有的完整演进图是**全部实验关系图**（`#routes/graph`），原来的 `#routes/evolution/…`、`#routes/node/…`、`#routes/path/…` 深链接都打开它。单条主线的地址是 `#routes/line/<主线 ID>`。
+研究路线页默认是**路线总览**（`#routes`），给科研负责人看：研究了什么、发现了什么、下一步投哪里。原有的完整演进图是**全部实验关系图**（`#routes/graph`），原来的 `#routes/evolution/…`、`#routes/node/…`、`#routes/path/…` 深链接都打开它。单条主线的地址是 `#routes/line/<主线 ID>`。
 
-科研主线分三层。首屏是当前走到哪一步（训练内、跨期、独立锁定分开写）、最多三条重要发现和四条下一步。每条主线一张卡片：问题、结论、一到两项逐种子读数、可复用机制和一行关键转折。展开后是 3 至 7 个节点的局部演进图，原假设的结论和过程中的额外发现分开写。实验编号、完整配对、原文引句、实验记录、决策回放和算法地图链接再折叠一层。
+路线总览分三层。首屏是当前走到哪一步（训练内、跨期、独立锁定分开写）、最多三条重要发现和四条下一步。每条路线一张卡片：问题、结论、一到两项逐种子读数、可复用机制和一行关键转折。展开后是 3 至 7 个节点的局部演进图，原假设的结论和过程中的额外发现分开写。实验编号、完整配对、原文引句、实验记录、决策回放和算法地图链接再折叠一层。
 
 科研逻辑和数字分开维护。[mainlines.json](mainlines.json) 由研究 Agent 读记录后归纳，不写任何指标；页面按登记引用的实验臂从已核验读数现算配对差。[mainline.py](mainline.py) 核对下面几项，测试会拒绝不满足的登记：
 
@@ -89,7 +89,7 @@ python3 doc/research/mission.py
 
 [指标与登记](health.md)说明可计算项、历史缺口、反例和后续记录流程。页面读取原有公开摘录、配对结果、计划和结算。新增的[公开索引](health-records.json)由研究 Agent 在整理研究手记时更新，不要求负责人逐轮填表。构建器把脚本、样式和核过摘要的索引打进现有资源，保留七文件发布方式以及逐轮链接。
 
-[研究记忆回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory)分别列出上轮交接、按当时设计找回的历史对照、原登记引用和后来观察。[多窗回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/y9)区分检索、采用和复验进度，原有[五窗历史](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/weekpair)保留。见[检索规则与交接命令](memory.md)。从「研究历程」进入「研究路线」，点击[下一层的 NEXT 研究](https://risogorrindo634-commits.github.io/panel-lab/#routes/next)。首页「当前核心问题」旁的按钮也直达此页。先看真实训练内配对、反例和后续研究问题，再看早期快照和合成验证。
+[研究记忆回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory)分别列出上轮交接、按当时设计找回的历史对照、原登记引用和后来观察。[多窗回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/y9)区分检索、采用和复验进度，原有[五窗历史](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/weekpair)保留。见[检索规则与交接命令](memory.md)。从「研究历程」进入「研究路线」，在「Transformer 时序预训练与迁移」卡片里点 [NEXT 研究](https://risogorrindo634-commits.github.io/panel-lab/#routes/next)。首页「当前核心问题」旁的按钮也直达此页。先看真实训练内配对、反例和后续研究问题，再看早期快照和合成验证。
 
 ## 怎么读
 
