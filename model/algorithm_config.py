@@ -149,6 +149,12 @@ class NextFinetune(Finetune):
 
 
 @dataclass(frozen=True)
+class NextAdaptation(NextFinetune):
+    """03 §5。仅在显式登记后才把任务适配器加入配方。"""
+    adapter_rank: int = rule(0, choices=(0, 16))
+
+
+@dataclass(frozen=True)
 class Checkpoint:
     export: bool = False
     source_sha256: str = ""
@@ -232,7 +238,10 @@ def native(payload, path, tasks):
     f = payload.get("finetune", {})
     if not isinstance(f, dict):
         raise ConfigError("03 §5：微调参数须为对象")
-    ft = strict(spec.finetune_schema or Finetune, {"objective": spec.objective, **f})
+    ft_schema = spec.finetune_schema or Finetune
+    if ft_schema is NextAdaptation and "adapter_rank" not in f:
+        ft_schema = NextFinetune
+    ft = strict(ft_schema, {"objective": spec.objective, **f})
     if ((spec.objective != "bce" and ft.objective != spec.objective)
             or (pre and spec.history != "distribution" and pre.objective != spec.history)):
         raise ConfigError("03 §5：算法目标与配方冲突")

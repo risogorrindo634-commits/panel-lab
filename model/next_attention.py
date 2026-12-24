@@ -162,6 +162,19 @@ def last_valid(states, valid):
     return torch.where(selected, states, 0.0).sum(dim=1)
 
 
+class SlotAdapter(nn.Module):
+    """04 §4。对每个历史槽位共享任务内的非线性残差，不跨用户或时期混合。"""
+
+    def __init__(self, dim, rank):
+        super().__init__()
+        self.down = nn.Linear(dim, rank, bias=False)
+        self.up = nn.Linear(rank, dim, bias=False)
+        nn.init.zeros_(self.up.weight)
+
+    def forward(self, hidden):
+        return hidden + self.up(F.silu(self.down(hidden)))
+
+
 class QueryReadout(nn.Module):
     def __init__(self, tasks, dim=D):
         super().__init__()
@@ -174,6 +187,9 @@ class QueryReadout(nn.Module):
         self.final = RMSNorm(dim)
 
     def forward(self, hidden, valid):
+        # 查询的键、值与最近状态走同一适配，空槽仍为零。
+        if hasattr(self, "adapter"):
+            hidden = self.adapter(hidden)
         B, _, slots, _ = hidden.shape
         x = self.norm(hidden.flatten(1, 2))
         q = heads(self.q(self.queries).expand(B, -1, -1))
