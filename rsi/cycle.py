@@ -56,7 +56,15 @@ def restore(memory, archive, folders, journal):
     if state.get("offer") and any(digest(r["study"]) == digest(state["offer"]) and not r.get("halted")
                                   for r in history.values()):
         state["pending"] = state["offer"]
-    return state, list(history.values())
+    loaded = list(history.values())
+    active = [r for r in loaded if not r.get("halted")]
+    if active:
+        from rsi import strong_control
+        for rec in active:
+            if rec["study"]["recipe"]["algorithm"]["name"] == "next":
+                rec["six_arm"] = strong_control.summarize_observation(rec, history=active)
+                rec["strong_control_decision"] = strong_control.research_decision(rec, history=active)
+    return state, loaded
 
 
 def separate(state, memory, out):

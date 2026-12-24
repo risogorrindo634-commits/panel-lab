@@ -24,19 +24,20 @@ def combine(rows):
     return combined
 
 
-def forward(model, batch, size, *, objective=None, auxiliary=False):
+def forward(model, batch, size, *, objective=None, auxiliary=False, aux_objective="distribution"):
     from model.next_steps import historical_forward, total_loss
 
     if batch.label is not None:
         raise TrainError("01 §8：预训练及骨干编码只能接收无标签视图")
     batch = Batch.features(batch)
     pre = objective is not None
+    active = objective if pre else aux_objective
 
     def run(*tensors):
         part = Batch(*tensors)
         if not (pre or auxiliary):
             return None, model(part)
-        _, terms, logits = historical_forward(model, part, pretrain=pre, objective=objective or "distribution")
+        _, terms, logits = historical_forward(model, part, pretrain=pre, objective=active)
         return terms, logits
 
     # 显式传入设备张量，让重算在原设备恢复遮蔽、dropout 随机流。无跨用户算子。

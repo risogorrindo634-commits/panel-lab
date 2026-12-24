@@ -36,9 +36,26 @@ def _features(view):
     return recipe_sha256([meta, files])
 
 
-def _shared(model):
-    return {f"{key}.{name}": param for key in GROUPS
-            for name, param in getattr(model, key).named_parameters()}
+def _module(model, group):
+    target = model
+    for part in group.split("."):
+        target = getattr(target, part)
+    return target
+
+
+def _shared(model, groups=GROUPS):
+    return {f"{key}.{name}": param for key in groups
+            for name, param in _module(model, key).named_parameters()}
+
+
+def _export_groups(model, flow=None):
+    groups = list(GROUPS)
+    # 04 §4。仅显式扩展微调辅助初始化策略的配方一并导出预训练辅助头，旧配方只导 mix/body。
+    if flow is not None and hasattr(flow.settings.finetune, "aux_init") and hasattr(model, "pretext"):
+        groups.append("pretext.value")
+        if hasattr(model.pretext, "dynamics"):
+            groups.append("pretext.dynamics")
+    return tuple(groups)
 
 
 def _fitted(model):
@@ -53,13 +70,18 @@ def _fitted(model):
     return state.hexdigest()
 
 
-def export(model, out, view):
-    tensors = {name: param.detach().cpu().contiguous() for name, param in _shared(model).items()}
+def export(model, out, view, *, flow=None):
+    groups = _export_groups(model, flow)
+    tensors = {name: param.detach().cpu().contiguous() for name, param in _shared(model, groups).items()}
     save_file(tensors, str(out / FILE))
-    return dict(groups=list(GROUPS), sha256=_sha(out / FILE), features=_features(view), fitted=_fitted(model))
+    info = dict(groups=list(groups), sha256=_sha(out / FILE), features=_features(view), fitted=_fitted(model))
+    if flow is not None and hasattr(flow.settings.finetune, "aux_init") and flow.settings.pretrain:
+        info["pretrain_objective"] = flow.settings.pretrain.objective
+    return info
 
 
 def inherit(model, directory: Path, flow, view, anchor, validation, seed):
+    from model.algorithm_config import aux_init_policy, aux_mode
     from model.net import InheritedUsage
     spec = flow.settings.checkpoint
     path = directory / "access_log.json"
@@ -99,6 +121,8 @@ def inherit(model, directory: Path, flow, view, anchor, validation, seed):
     mounted = dict(panel=panel, dataset=panel.split("/")[0], view_sha256=old["view_sha256"])
     expected = [dict(mounted, reads="features", cutoff=pre["cutoff"]),
                 dict(mounted, reads="labels:" + spec.source_task, cutoff=old["cutoff"], split="train")]
+    allowed_groups = {"mix", "body", "pretext.value", "pretext.dynamics"}
+    exported = checkpoint.get("groups", [])
     if (old["panel"] != panel or pre["panel"] != panel or old["auxiliary"] or anchor["auxiliary"]
             or record["mounts"] != expected or old["cutoff"] > anchor["cutoff"]
             or config["meta_fingerprint"] != model.meta_fingerprint
@@ -106,20 +130,38 @@ def inherit(model, directory: Path, flow, view, anchor, validation, seed):
             or pre["n_train"] != history["n_train"] or old["n_train"] != anchor["n_train"]
             or report["val_split"]["sha256"] != validation
             or checkpoint["features"] != _features(view) or checkpoint["fitted"] != _fitted(model)
-            or checkpoint["groups"] != list(GROUPS)):
+            or not isinstance(exported, list) or not set(GROUPS) <= set(exported) <= allowed_groups):
         raise TrainError("01 §8–9、05 §3：上游可见期、特征、训练用户、留出隔离或拟合状态不符")
+    ft = flow.settings.finetune
+    mode = aux_mode(ft)
+    policy = aux_init_policy(ft, spec)
+    want = list(GROUPS)
+    if policy == "inherit" and mode != "none":
+        if mode in ("distribution", "both"):
+            if "pretext.value" not in exported:
+                raise TrainError("00 §5.3、03 §5.1：上游快照未导出数值分布辅助头，禁止继承")
+            want.append("pretext.value")
+        if mode in ("events", "both"):
+            if ("pretext.dynamics" not in exported
+                    or parent.settings.pretrain.objective not in ("events", "events_no_reconstruction")):
+                raise TrainError("00 §5.3、03 §5.1：上游预训练未产生兼容的行为事件辅助头，禁止继承")
+            want.append("pretext.dynamics")
+    want = tuple(want)
     tensors = load_file(directory / FILE)
-    own = _shared(model)
-    if set(tensors) != set(own) or any(
-            v.shape != own[k].shape or v.dtype != own[k].dtype or not torch.isfinite(v).all()
-            for k, v in tensors.items()):
+    own = _shared(model, want)
+    prefixes = tuple(g + "." for g in exported)
+    if (not set(own) <= set(tensors)
+            or any(not k.startswith(prefixes) for k in tensors)
+            or any(tensors[k].shape != own[k].shape or tensors[k].dtype != own[k].dtype
+                   or not torch.isfinite(tensors[k]).all() for k in own)):
         raise TrainError("03 §5.1：快照共享参数不全、非有限或结构不符")
     with torch.no_grad():
         for name, param in own.items():
             param.copy_(tensors[name])
     info = dict(run_id=record["run_id"], source_task=spec.source_task, recipient=spec.recipient,
                 recipe=report["recipe_sha256"], weights=checkpoint["sha256"],
-                source_sha256=spec.source_sha256)
-    usage = InheritedUsage(str(directory), GROUPS, loaded=tuple(own),
+                source_sha256=spec.source_sha256, aux_init=policy, aux_objective=mode,
+                pretrain_objective=parent.settings.pretrain.objective)
+    usage = InheritedUsage(str(directory), want, loaded=tuple(own),
                            skipped=tuple(k for k, _ in model.named_parameters() if k not in own))
     return info, usage
