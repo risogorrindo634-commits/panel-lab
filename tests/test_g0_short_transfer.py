@@ -111,7 +111,12 @@ def test_huber_replication_entry_and_matched_windows(end):
 def test_full_reference_entry_and_matched_windows(end):
     """04 §4。新首发只平移时点，四臂同构且只在微调阶段改变辅助权重。"""
     first = transfer_jobs._recipe(ROOT)["study"]
-    assert first["data"]["anchors"] == [15] and first["seeds"] == [134, 135, 136]
+    # 04 §4。故障后的独立复验只更换整组种子，原始研究与同窗副本仍可按摘要定位。
+    prior = schema.read(FIRST.with_name("research_next_history_aux_lr3e-5_4549954d22.json"))["study"]
+    assert prior["data"]["anchors"] == [15] and prior["seeds"] == [134, 135, 136]
+    assert first == research.register(dict(prior, seeds=[137, 138, 139]), prior["variants"])
+    original = research.window_replica(prior, end)
+    assert research_link.select(ROOT, schema.digest(original))["study"] == original
     assert first["factor"] == "finetune.history_aux"
     study = research.window_replica(first, end)
     frozen = research_link.select(ROOT, schema.digest(study))
