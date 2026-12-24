@@ -122,9 +122,9 @@ FP32 资源预检（`micro_batch=4`，按参数、动量、注意力、前馈与
 
 在 `rsi/strong_control.py` 与 `experiments/algorithms/next_alignment.py` 中固化长期六臂对照（A 主力 `joint_E`、B 同结构充分优化随机监督、C 匹配微调随机、D 预训练无辅助、E 预训练有辅助、F 同输入强树），并持续跟踪五项差值：`D−C`（纯预训练权重）、`E−D`（微调辅助）、`E−B`（相对充分监督的最终收益）、`E−A`（相对主力单网）与 `E−F`（相对强树）。
 
-- **可执行起点与搜索网格**：B 臂为实际可执行臂（不再仅生成候选），起点固定为 10 轮、学习率 0.002、不冻结骨干（冻结登记：[strong-b-full-reference](../../recipes/transfer/next/finetune/research_next_finetune_lr3e-5.json)），在 `3e-5` 至 `2e-3` 范围搜索学习率，并联动探索训练轮数（10 / 15 / 20）、调度（`cosine` / `warmup_hold_decay`）与正则化（`weight_decay`、`dropout`）。
-- **独立种子复验与双预算口径**：候选筛选与最终确认强制使用互不相交的种子集合，禁止事后挑最优；同时按**等监督预算**（10 轮）与**等总计算预算**（含预训练开销）分别报告比较结果。
-- **防误判护栏**：`rsi/strong_control.py::breakthrough_guard` 与 `rsi/experience.py` 明确禁止仅凭全冻结或短训随机臂（C）的差值宣称预训练全面突破；未完成同结构 B 臂独立种子验证前，不得认定预训练具备最终实际收益。
+- **可执行起点与动态实验匹配**：B 臂为实际可执行臂，起点固定为 10 轮、学习率 0.002、不冻结骨干（冻结登记：[strong-b-full-reference](../../recipes/transfer/next/finetune/research_next_finetune_lr3e-5.json)），在 `3e-5` 至 `2e-3` 范围搜索学习率，并联动探索训练轮数（10 / 15 / 20）、调度（`cosine` / `warmup_hold_decay`）与正则化（`weight_decay`、`dropout`）。`experiments/algorithms/next_alignment.py` 与 `rsi/strong_control.py::resolve_study_b_arms` 严禁硬编码 `random0`/`random3`，统一按任务、模型架构摘要、预算类型和完整配方摘要动态匹配（缺失或歧义即拒绝生成比较）。
+- **真实双预算核验（复用 `rsi/levels.py::match`）**：10+10 轮对 20 轮随机仅作初始候选设计；实际比较必须依据执行回执核对监督样本量、更新步数、设备类型、上游预训练依赖链与同设备卡时，按预登记容差（≤ 0.1）校验，并显式记录共享预训练成本口径（`full_chain` 或预登记独立回执 `amortized`），防止遗漏或重复计量。预算不匹配、跨设备或证据不足时保留 `raw_metrics`，但禁止输出等预算收益结论与突破标志。
+- **防篡改独立复验证据链与 RSI 自动接入**：禁止通过布尔参数直接声明 B 臂复验通过。B 臂须依次通过 `select_candidate`（真实候选训练与选参冻结）→ `verify_selection`（互不重叠独立种子复验）→ `audit_verification`（绑定选中配方摘要、架构摘要、任务、窗口、训练/留出人群、执行来源与实际预算的重核）。`rsi/experience.py` 与 `tools/research_agent.py` 已自动汇总六臂差值并门控 `pretraining_breakthrough_claimable`，缺证或未胜强对照 B 时一律禁止宣称预训练全面突破。
 
 ### P1 实施状态与合成 CPU 验证
 

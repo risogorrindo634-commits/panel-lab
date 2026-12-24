@@ -190,6 +190,7 @@ def compile_set(code, parent, out, seeds, micro, selected=()):
     cases = dict(designs(parent, seeds, micro))
     require(not out.exists() and set(selected or ()) <= cases.keys(), "04 §4：目录已存在或未知研究问题")
     result = {}
+    compiled = {}
     for name in selected or cases:
         doc = cases[name]
         graph = research.compile_plan(code, doc)
@@ -197,6 +198,7 @@ def compile_set(code, parent, out, seeds, micro, selected=()):
                             for key, node in graph["nodes"].items()], doc["search"])
         frozen = graph["frozen"]
         research.save_recipe(code, out, frozen)
+        compiled[name] = doc
         result[name] = dict(study=frozen["study_sha256"], factor=doc["factor"], trials=len(graph["trials"]))
     full_ref = full_reference_recipe(parent, micro=micro)
     preflight = preflight_reference(full_ref)
@@ -204,17 +206,64 @@ def compile_set(code, parent, out, seeds, micro, selected=()):
     grid["trials"] = len(grid["grid"]) * len(seeds)
     strong_grids = {
         strong_control.architecture_identity(full_ref["model"])["label"]: [
-            dict(name=c["name"], budget_tag=c["budget_tag"], recipe_sha256=c["recipe_sha256"])
+            dict(name=c["name"], budget_tag=c["budget_tag"], recipe_sha256=c["recipe_sha256"],
+                 initial_design_only=c["initial_design_only"])
             for c in strong_control.search_candidates(full_ref)
         ],
     }
+    # P1-1：禁止硬编码 random0/random3，按任务、架构摘要、预算类型和完整配方摘要动态匹配全部强对照臂。
+    base_256 = deepcopy(parent["recipe"])
+    base_256["model"].update(width=256, group_size=0, event_token=False, micro_batch=micro, backbone="block")
+    base_256["pretrain"].update(objective="distribution", epochs=5)
+    base_256["finetune"].update(epochs=2, freeze_epochs=1, history_aux=0., lr=.0003,
+                                body_lr_scale=1., scheduler="constant")
+    g8_256 = deepcopy(base_256)
+    g8_256["model"]["group_size"] = 8
+    strong_b_arms = {}
+    for name, ref_recipe, tot_epochs in (
+        ("strong-b-256-block-g0", base_256, 15),
+        ("strong-b-256-block-g8", g8_256, 15),
+        ("strong-b-full-reference", full_ref, 20),
+    ):
+        if name not in compiled:
+            continue
+        sup_epochs = max(10, int(ref_recipe["finetune"]["epochs"]))
+        sup_recipe = strong_control.starter_recipe(ref_recipe, epochs=sup_epochs, lr=0.002,
+                                                   scheduler="warmup_hold_decay", weight_decay=0.0001)
+        tot_recipe = strong_control.starter_recipe(ref_recipe, epochs=tot_epochs, lr=0.002,
+                                                   scheduler="warmup_hold_decay", weight_decay=0.0001)
+        strong_b_arms[name] = strong_control.resolve_study_b_arms(
+            compiled[name], base_recipe=ref_recipe,
+            equal_supervision_recipe=sup_recipe, equal_total_recipe=tot_recipe,
+            study_name=name,
+        )
+    ref_arms = (strong_control.resolve_reference_arms(compiled["full-reference"], study_name="full-reference")
+                if "full-reference" in compiled else None)
+    b_full = strong_b_arms.get("strong-b-full-reference")
+    stages_by_task = {}
+    for task in parent["data"]["tasks"]:
+        ref_t = ref_arms["by_task"][task] if ref_arms else {}
+        b_t = b_full["by_task"][task] if b_full else {}
+        stages_by_task[task] = dict(
+            A="joint_E",
+            B=b_t["equal_supervision"]["ref"] if "equal_supervision" in b_t else None,
+            B_total=b_t["equal_total_compute"]["ref"] if "equal_total_compute" in b_t else None,
+            B_recipe_sha256=b_t["equal_supervision"]["recipe_sha256"] if "equal_supervision" in b_t else None,
+            B_total_recipe_sha256=b_t["equal_total_compute"]["recipe_sha256"] if "equal_total_compute" in b_t else None,
+            C=ref_t["C"]["ref"] if ref_t.get("C") else None,
+            D=ref_t["D"]["ref"] if ref_t.get("D") else None,
+            E=ref_t["E"]["ref"] if ref_t.get("E") else None,
+            F="tree_reference" if task == "drop_50" else None,
+        )
+    primary_task = parent["data"]["tasks"][0]
     save(out/"index.json", dict(
         parent=digest(parent), source=guard.code_digest(code), cases=result, seeds=seeds,
         independent_tracks=["full-reference"],
         preflight=preflight,
-        stages=dict(A="joint_E", B="strong-b-full-reference/random0", B_total="strong-b-full-reference/random3",
-                    C="full-reference/untrained", D="full-reference/ablation", E="full-reference/candidate",
-                    F="tree_reference"),
+        budget_policy=strong_control.DEFAULT_BUDGET_POLICY,
+        stages=stages_by_task[primary_task],
+        stages_by_task=stages_by_task,
+        strong_b_arms=strong_b_arms,
         tracked_contrasts=["D-C", "E-D", "E-B", "E-A", "E-F"],
         strong_b_grids=strong_grids,
         tree=dict(reference=result.get("full-reference", result.get("aux", {})).get("study"), task="drop_50", grid=grid),

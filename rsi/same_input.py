@@ -134,6 +134,7 @@ def _paired(record, network, task, seeds, end, grid, controls, evidence):
         result[metric] = dict(network=fmean(x), tree=fmean(y), random_delta=finding[metric],
                               tree_delta=experience.effects([a-b for a,b in zip(x,y,strict=True)]))
     return dict(anchor=end, task=task, seeds=seeds, selected=best,
+                selected_rows={s: dict(rows[best, s]) for s in seeds},
                 network=record["evidence"], control=evidence, **result)
 
 

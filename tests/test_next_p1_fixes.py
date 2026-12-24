@@ -378,13 +378,104 @@ def test_full_reference_design_reverse_ablations_and_preflight(tmp_path):
     assert pre["fits_90pct"]["32GiB"] and pre["fits_90pct"]["64GiB"]
     assert pre["pretrain"]["logical_batch"] == 2048 and pre["finetune"]["logical_batch"] == 1024
 
-    # 编译子集到外部目录并核验 index.json 含独立路径、预检与六臂映射。
+    # 编译子集到外部目录并核验 index.json 含动态解析的多任务 B/B_total 映射（三任务下 B_total 须指向 random9，绝非 random3）。
     out = tmp_path / "compiled"
     compile_set(ROOT, doc, out, doc["seeds"], 4, selected=["full-reference", "reverse-mcm", "aux-c-events", "strong-b-full-reference"])
     idx = schema.read(out / "index.json")
     assert "full-reference" in idx["independent_tracks"]
     assert idx["tracked_contrasts"] == ["D-C", "E-D", "E-B", "E-A", "E-F"]
     assert idx["preflight"]["fits_90pct"]["32GiB"] is True
+    assert idx["stages"]["B"] == "strong-b-full-reference/random0-drop_50"
+    assert idx["stages"]["B_total"] == "strong-b-full-reference/random9-drop_50"
+    assert idx["stages_by_task"]["drop_75"]["B"] == "strong-b-full-reference/random1-drop_75"
+    assert idx["stages_by_task"]["drop_75"]["B_total"] == "strong-b-full-reference/random10-drop_75"
+    assert idx["stages_by_task"]["drop_days_50"]["B"] == "strong-b-full-reference/random2-drop_days_50"
+    assert idx["stages_by_task"]["drop_days_50"]["B_total"] == "strong-b-full-reference/random11-drop_days_50"
+    # 核对动态映射到的配方确实分别是 10 轮与 20 轮，而不是 random3（10 轮 lr=3e-4）。
+    sb_pair, _ = research.design(cases["strong-b-full-reference"])
+    assert sb_pair["random3-drop_50"]["finetune"]["epochs"] == 10
+    assert sb_pair["random9-drop_50"]["finetune"]["epochs"] == 20
+    assert schema.digest(sb_pair["random9-drop_50"]) == idx["stages"]["B_total_recipe_sha256"]
+
+
+def test_p1_1_dynamic_b_arm_matching_reordered_tasks_variants_and_counterexamples():
+    """P1-1：验证任务数/顺序/候选顺序变化时动态匹配准确，缺失、歧义或错配架构一律拒绝。"""
+    doc = schema.read(ROOT / "recipes/research_next_group_size_lr3e-4.json")["study"]
+    full_ref = full_reference_recipe(doc, micro=4)
+    sup_rec = strong_control.starter_recipe(full_ref, epochs=10, lr=0.002)
+    tot_rec = strong_control.starter_recipe(full_ref, epochs=20, lr=0.002)
+
+    # 1. 重排任务顺序、减少为双任务，并把 variants 倒序排列（20 轮变体排到最前）-> 仍准确按配方摘要匹配。
+    reordered = deepcopy(doc)
+    reordered["data"] = dict(doc["data"], tasks=["drop_days_50", "drop_50"])
+    reordered["feedback"] = dict(doc["feedback"], rule=dict(doc["feedback"]["rule"], tasks=["drop_days_50", "drop_50"]))
+    reordered = research.register(reordered)
+    cases_2t = dict(designs(reordered, reordered["seeds"]))
+    sb_2t = deepcopy(cases_2t["strong-b-full-reference"])
+    sb_2t["variants"] = list(reversed(sb_2t["variants"]))
+    sb_2t = research.register(sb_2t, sb_2t["variants"])
+    resolved = strong_control.resolve_study_b_arms(
+        sb_2t, base_recipe=full_ref, equal_supervision_recipe=sup_rec,
+        equal_total_recipe=tot_rec, study_name="strong-b-2t",
+    )
+    pair_2t, _ = research.design(sb_2t)
+    for t in ("drop_days_50", "drop_50"):
+        sup_arm = resolved["by_task"][t]["equal_supervision"]["arm"]
+        tot_arm = resolved["by_task"][t]["equal_total_compute"]["arm"]
+        assert pair_2t[sup_arm]["finetune"]["epochs"] == 10
+        assert pair_2t[tot_arm]["finetune"]["epochs"] == 20
+        assert schema.digest(pair_2t[sup_arm]) == schema.digest(sup_rec)
+        assert schema.digest(pair_2t[tot_arm]) == schema.digest(tot_rec)
+
+    # 2. 单任务 + 额外候选 -> 仍精确匹配，不依赖硬编码编号。
+    single = deepcopy(doc)
+    single["data"] = dict(doc["data"], tasks=["drop_50"])
+    single["feedback"] = dict(doc["feedback"], rule=dict(doc["feedback"]["rule"], tasks=["drop_50"]))
+    single = research.register(single, cards=12)
+    sb_1t = dict(designs(single, single["seeds"]))["strong-b-full-reference"]
+    extra_patch = dict(sb_1t["variants"][0]["finetune"], lr=0.001, epochs=15)
+    sb_1t = research.register(sb_1t, [dict(task="drop_50", finetune=extra_patch), *sb_1t["variants"]])
+    res_1t = strong_control.resolve_study_b_arms(
+        sb_1t, base_recipe=full_ref, equal_supervision_recipe=sup_rec, equal_total_recipe=tot_rec,
+    )
+    assert res_1t["by_task"]["drop_50"]["equal_supervision"]["arm"] == "random1-drop_50"
+    assert res_1t["by_task"]["drop_50"]["equal_total_compute"]["arm"] == "random4-drop_50"
+
+    # 反例 1：缺失对应预算候选（删除 20 轮变体）-> 拒绝生成比较。
+    sb_missing = deepcopy(cases_2t["strong-b-full-reference"])
+    sb_missing["variants"] = [v for v in sb_missing["variants"] if v["finetune"]["epochs"] != 20]
+    sb_missing = research.register(sb_missing, sb_missing["variants"])
+    with pytest.raises(schema.Blocked, match="缺失"):
+        strong_control.resolve_study_b_arms(
+            sb_missing, base_recipe=full_ref, equal_supervision_recipe=sup_rec, equal_total_recipe=tot_rec,
+        )
+
+    # 反例 2：两个预算传同一配方（歧义）-> 拒绝。
+    with pytest.raises(schema.Blocked, match="歧义"):
+        strong_control.resolve_study_b_arms(
+            sb_2t, base_recipe=full_ref, equal_supervision_recipe=sup_rec, equal_total_recipe=sup_rec,
+        )
+
+    # 反例 3：pair 中存在同任务同配方的重复随机臂（歧义）-> resolve_arm 拒绝。
+    dup_pair = dict(pair_2t)
+    dup_nodes = dict(research.design(sb_2t)[1])
+    sup_arm_name = resolved["by_task"]["drop_50"]["equal_supervision"]["arm"]
+    dup_pair["random99-drop_50"] = deepcopy(dup_pair[sup_arm_name])
+    dup_nodes["random99-drop_50"] = dict(task="drop_50", arm="random99", parent=None)
+    with pytest.raises(schema.Blocked, match="歧义"):
+        strong_control.resolve_arm(
+            dup_pair, dup_nodes, task="drop_50",
+            architecture_sha256=strong_control.architecture_identity(full_ref["model"])["sha256"],
+            recipe_sha256=schema.digest(sup_rec), budget_tag="equal_supervision",
+        )
+
+    # 反例 4：错配架构 -> 拒绝。
+    wrong_arch_rec = deepcopy(sup_rec)
+    wrong_arch_rec["model"]["width"] = 256
+    with pytest.raises(schema.Blocked, match="架构"):
+        strong_control.resolve_study_b_arms(
+            sb_2t, base_recipe=full_ref, equal_supervision_recipe=wrong_arch_rec, equal_total_recipe=tot_rec,
+        )
 
 
 def test_full_reference_independent_path_protected_from_local_failures():
@@ -407,106 +498,335 @@ def test_full_reference_independent_path_protected_from_local_failures():
                for p in proposals)
 
 
-# ---------------------------------------------------------------- P1-3 测试与反例
+# ---------------------------------------------------------------- P1-2 / P1-3 强对照、预算核验与证据链测试
 
 
-def test_strong_control_b_search_disjoint_verification_and_six_arm_contrasts():
-    """验证 B 臂起点、搜索空间、独立种子复验防挑优、双预算对比、五项差值与防夸大护栏。"""
+def _mk_receipt_row(seed, *, val_auc, val_ap, arch_sha, recipe_sha,
+                    task="drop_50", anchor=15, scope="1" * 64,
+                    device="npu:910b", origin_device="npu:910b", phase="random",
+                    users=4096, pre_steps=0, sup_steps=100, chain_updates=None,
+                    card_hours=0.20, chain_hours=None, pretrain_card_hours=None,
+                    pretrain_job=None, shared_pretrain_tasks=0,
+                    source="a" * 64, inputs="b" * 64, env="ascend-ext", evidence="c" * 64,
+                    tag="row"):
+    return dict(
+        seed=seed, task=task, anchor=anchor, scope=scope,
+        val_auc=val_auc, val_ap=val_ap, users=users,
+        training=schema.digest(["train", anchor, seed]),
+        population=schema.digest(["pop", anchor, seed]),
+        validation=schema.digest(["val", anchor, seed]),
+        device=device, origin_device=origin_device, phase=phase,
+        pretrain_job=pretrain_job, shared_pretrain_tasks=shared_pretrain_tasks,
+        pretrain_updates=pre_steps, finetune_updates=sup_steps, supervised_steps=sup_steps,
+        chain_updates=chain_updates if chain_updates is not None else (pre_steps + sup_steps),
+        card_hours=card_hours, chain_hours=chain_hours, pretrain_card_hours=pretrain_card_hours,
+        seconds=card_hours * 3600.0,
+        receipt=schema.digest(["receipt", tag, task, anchor, seed, recipe_sha, val_auc]),
+        job=schema.digest(["job", tag, task, anchor, seed, recipe_sha, val_auc]),
+        source=source, inputs=inputs, evidence=evidence, env=env,
+        architecture_sha256=arch_sha, recipe_sha256=recipe_sha,
+    )
+
+
+def _build_verified_b(full_ref, *, budget_tag, sel_seeds, ver_seeds, ver_aucs, ver_aps,
+                      sup_steps=100, card_hours=0.20, device="npu:910b", anchor=15,
+                      scope="1" * 64, task="drop_50"):
+    arch = strong_control.architecture_identity(full_ref["model"])
+    cands = [c for c in strong_control.search_candidates(full_ref) if c["budget_tag"] == budget_tag][:3]
+    names = [c["name"] for c in cands]
+    cand_recipes = {c["name"]: c["recipe"] for c in cands}
+    cand_rows = {}
+    for idx, c in enumerate(cands):
+        base_auc = 0.745 if idx == 1 else (0.72 if idx == 0 else 0.71)
+        cand_rows[c["name"]] = {
+            s: _mk_receipt_row(
+                s, val_auc=base_auc + 0.001 * i, val_ap=0.39 + 0.001 * i,
+                arch_sha=arch["sha256"], recipe_sha=c["recipe_sha256"],
+                task=task, anchor=anchor, scope=scope, device=device,
+                sup_steps=sup_steps, card_hours=card_hours, tag=f"sel_{budget_tag}_{c['name']}",
+            )
+            for i, s in enumerate(sel_seeds)
+        }
+    selection = strong_control.select_candidate(
+        cand_rows, candidate_recipes=cand_recipes, candidates=names,
+        selection_seeds=sel_seeds, budget_tag=budget_tag, expected_architecture=arch,
+    )
+    chosen_sha = selection["selected_recipe_sha256"]
+    ver_rows = {
+        s: _mk_receipt_row(
+            s, val_auc=ver_aucs[i], val_ap=ver_aps[i],
+            arch_sha=arch["sha256"], recipe_sha=chosen_sha,
+            task=task, anchor=anchor, scope=scope, device=device,
+            sup_steps=sup_steps, card_hours=card_hours, tag=f"ver_{budget_tag}",
+        )
+        for i, s in enumerate(ver_seeds)
+    }
+    verification = strong_control.verify_selection(selection, ver_rows, verification_seeds=ver_seeds)
+    return selection, verification, ver_rows
+
+
+def test_p1_2_real_budget_verification_and_counterexamples():
+    """P1-2：复用 levels.match 核验等监督与等总计算预算（含共享预训练口径、跨设备、缺失与不匹配反例）。"""
     doc = schema.read(ROOT / "recipes/research_next_group_size_lr3e-4.json")["study"]
     full_ref = full_reference_recipe(doc, micro=4)
     arch = strong_control.architecture_identity(full_ref["model"])
-
-    starter = strong_control.starter_recipe(full_ref)
-    assert starter["pretrain"] == {"enabled": False}
-    assert starter["finetune"]["epochs"] == 10
-    assert starter["finetune"]["lr"] == 0.002
-    assert starter["finetune"]["freeze_epochs"] == 0
-    assert starter["finetune"]["history_aux"] == 0.0
-    assert starter["finetune"]["initialization"] == "random"
-    parse_recipe(starter, path=None, tasks=("drop_50",))
-
-    cands = strong_control.search_candidates(full_ref)
-    lrs = {c["recipe"]["finetune"]["lr"] for c in cands}
-    assert {0.002, 0.001, 0.0003, 0.0001, 0.00003} <= lrs
-    assert any(c["budget_tag"] == "equal_supervision" for c in cands)
-    assert any(c["budget_tag"] == "equal_total_compute" for c in cands)
-    for c in cands:
-        parse_recipe(c["recipe"], path=None, tasks=("drop_50",))
-
-    # 独立选参种子 vs 互不重叠的复验种子。
-    names = [c["name"] for c in cands[:3]]
-    sel_scores = {
-        names[0]: {101: 0.72, 102: 0.73, 103: 0.725},
-        names[1]: {101: 0.74, 102: 0.745, 103: 0.742},
-        names[2]: {101: 0.71, 102: 0.715, 103: 0.712},
-    }
-    picked = strong_control.select_candidate(sel_scores, candidates=names, selection_seeds=[101, 102, 103])
-    assert picked["selected"] == names[1]
-    chosen_sha = cands[1]["recipe_sha256"]
-    verify_rows = {
-        s: dict(val_auc=0.738 + 0.001 * i, val_ap=0.39 + 0.001 * i,
-                architecture_sha256=arch["sha256"], recipe_sha256=chosen_sha,
-                supervised_steps=100, seconds=12.0)
-        for i, s in enumerate((201, 202, 203))
-    }
-    verified = strong_control.verify_selection(
-        picked, verify_rows, verification_seeds=[201, 202, 203],
-        expected_arch_sha256=arch["sha256"], expected_recipe_sha256=chosen_sha,
-    )
-    assert verified["verified"] is True
-
-    # 反例 1：选参与复验种子重叠 -> 拒绝（防事后选优）
-    with pytest.raises(schema.Blocked, match="重叠"):
-        strong_control.verify_selection(
-            picked, {**verify_rows, 103: verify_rows[201]}, verification_seeds=[103, 201, 202],
-            expected_arch_sha256=arch["sha256"], expected_recipe_sha256=chosen_sha,
-        )
-    # 反例 2：不同架构借用 B 臂 -> 拒绝
-    with pytest.raises(schema.Blocked, match="架构"):
-        strong_control.verify_selection(
-            picked, verify_rows, verification_seeds=[201, 202, 203],
-            expected_arch_sha256="0" * 64, expected_recipe_sha256=chosen_sha,
-        )
-    # 反例 3：复验时偷换配方 -> 拒绝
-    with pytest.raises(schema.Blocked, match="配方"):
-        strong_control.verify_selection(
-            picked, verify_rows, verification_seeds=[201, 202, 203],
-            expected_arch_sha256=arch["sha256"], expected_recipe_sha256="f" * 64,
-        )
-
-    # 六臂对照汇总 + 双预算 + 防仅凭全冻结 C 臂宣称突破护栏。
     seeds = [201, 202, 203]
-    def mk(auc, ap, pre=0, sup=100):
-        return {s: dict(val_auc=auc + 0.001 * i, val_ap=ap + 0.001 * i,
-                        pretrain_steps=pre, supervised_steps=sup,
-                        architecture_sha256=arch["sha256"]) for i, s in enumerate(seeds)}
+    e_sha = schema.digest(full_ref)
 
-    # 场景 1：仅赢全冻结 C 臂（D-C = +0.03, E-C = +0.035），但未赢强监督 B 臂（E-B = -0.005） -> 禁止宣称突破！
-    report_overstated = strong_control.six_arm_report(
-        task="drop_50", seeds=seeds, architecture=arch,
-        arms=dict(A=mk(0.740, 0.39), B=mk(0.745, 0.40, 0, 100), C=mk(0.705, 0.35, 0, 20),
-                  D=mk(0.735, 0.38, 100, 100), E=mk(0.740, 0.395, 100, 100), F=mk(0.750, 0.41)),
-        arm_b_total=mk(0.748, 0.405, 0, 200), b_verified=True,
-        arm_c_meta=dict(epochs=2, freeze_epochs=2),
+    _, b_sup_ver, b_sup_rows = _build_verified_b(
+        full_ref, budget_tag="equal_supervision", sel_seeds=[101, 102, 103], ver_seeds=seeds,
+        ver_aucs=[0.740, 0.741, 0.742], ver_aps=[0.390, 0.391, 0.392],
+        sup_steps=100, card_hours=0.20,
     )
-    assert set(report_overstated["contrasts"]) == {"D-C", "E-D", "E-B", "E-A", "E-F"}
-    assert report_overstated["contrasts"]["D-C"]["val_auc"]["mean"] == pytest.approx(0.03)
-    assert report_overstated["contrasts"]["E-D"]["val_auc"]["mean"] == pytest.approx(0.005)
-    assert report_overstated["contrasts"]["E-B"]["val_auc"]["mean"] == pytest.approx(-0.005)
-    assert report_overstated["budget_comparisons"]["equal_total_compute"]["contrast"]["val_auc"]["mean"] == pytest.approx(-0.008)
-    assert report_overstated["guard"]["pretraining_breakthrough_claimable"] is False
-    assert report_overstated["guard"]["c_frozen"] is True
+    _, b_tot_ver, b_tot_rows = _build_verified_b(
+        full_ref, budget_tag="equal_total_compute", sel_seeds=[101, 102, 103], ver_seeds=seeds,
+        ver_aucs=[0.744, 0.745, 0.746], ver_aps=[0.395, 0.396, 0.397],
+        sup_steps=200, card_hours=0.40,
+    )
 
-    # 场景 2：同时稳定超过等监督 B 与等总计算预算 B_total 且独立复验通过 -> 允许标记突破线索。
-    report_real = strong_control.six_arm_report(
+    # 1. 正常通过：joint 全链成本（E: 100 预训练 + 100 微调, 0.40 卡时）匹配 B_sup (100 步) 与 B_total (0.40 卡时)。
+    e_joint = {
+        s: _mk_receipt_row(
+            s, val_auc=0.755 + 0.001 * i, val_ap=0.410 + 0.001 * i,
+            arch_sha=arch["sha256"], recipe_sha=e_sha, phase="joint",
+            pre_steps=100, sup_steps=100, card_hours=0.40, chain_hours=0.40, tag="E_joint",
+        )
+        for i, s in enumerate(seeds)
+    }
+    rep_ok = strong_control.six_arm_report(
         task="drop_50", seeds=seeds, architecture=arch,
-        arms=dict(A=mk(0.740, 0.39), B=mk(0.745, 0.40, 0, 100), C=mk(0.730, 0.38, 0, 100),
-                  D=mk(0.748, 0.402, 100, 100), E=mk(0.755, 0.410, 100, 100), F=mk(0.750, 0.405)),
-        arm_b_total=mk(0.749, 0.403, 0, 200), b_verified=True,
-        arm_c_meta=dict(epochs=10, freeze_epochs=1),
+        arms=dict(E=e_joint), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
     )
-    assert report_real["guard"]["pretraining_breakthrough_claimable"] is True
-    assert report_real["contrasts"]["E-F"]["val_auc"]["mean"] == pytest.approx(0.005)
+    assert rep_ok["budget_comparisons"]["equal_supervision"]["matched"] is True
+    assert rep_ok["budget_comparisons"]["equal_total_compute"]["matched"] is True
+    assert rep_ok["contrasts"]["E-B"]["val_auc"]["mean"] == pytest.approx(0.015)
+    assert rep_ok["budget_comparisons"]["equal_total_compute"]["contrast"]["val_auc"]["mean"] == pytest.approx(0.011)
+    assert rep_ok["guard"]["pretraining_breakthrough_claimable"] is True
+
+    # 2. 正常通过：reuse 共享预训练完整依赖链（full_chain: 0.20 微调 + 0.20 独立预训练 = 0.40 卡时）。
+    e_reuse = {
+        s: _mk_receipt_row(
+            s, val_auc=0.755 + 0.001 * i, val_ap=0.410 + 0.001 * i,
+            arch_sha=arch["sha256"], recipe_sha=e_sha, phase="reuse",
+            pretrain_job=schema.digest(["pre", s]), shared_pretrain_tasks=3,
+            pre_steps=0, sup_steps=100, chain_updates=200,
+            card_hours=0.20, chain_hours=0.40, pretrain_card_hours=0.20, tag="E_reuse",
+        )
+        for i, s in enumerate(seeds)
+    }
+    rep_reuse = strong_control.six_arm_report(
+        task="drop_50", seeds=seeds, architecture=arch,
+        arms=dict(E=e_reuse), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
+    )
+    assert rep_reuse["budget_comparisons"]["equal_total_compute"]["matched"] is True
+    assert rep_reuse["budget_comparisons"]["equal_total_compute"]["cost_accounting"][201]["pretrain_included"] is True
+    assert rep_reuse["guard"]["pretraining_breakthrough_claimable"] is True
+
+    # 3. 预登记共享预训练摊销口径（amortized: 3 任务均摊 0.60 预训练 -> 0.20 + 0.20 = 0.40 卡时）。
+    e_amort = deepcopy(e_reuse)
+    for s in seeds:
+        e_amort[s].update(pretrain_card_hours=0.60, chain_hours=0.80, shared_pretrain_tasks=3)
+    amort_policy = strong_control.budget_policy(shared_pretrain_mode="amortized")
+    rep_amort = strong_control.six_arm_report(
+        task="drop_50", seeds=seeds, architecture=arch,
+        arms=dict(E=e_amort), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
+        policy=amort_policy,
+    )
+    assert rep_amort["budget_comparisons"]["equal_total_compute"]["matched"] is True
+    assert rep_amort["budget_comparisons"]["equal_total_compute"]["cost_accounting"][201]["mode"] == "amortized"
+
+    # 反例 1：等总计算卡时不匹配（E=0.60 vs B_total=0.40，超出 10% 容差）-> 保留 raw_metrics，禁止收益结论与突破标志。
+    e_heavy = deepcopy(e_joint)
+    for s in seeds:
+        e_heavy[s].update(card_hours=0.60, chain_hours=0.60)
+    rep_heavy = strong_control.six_arm_report(
+        task="drop_50", seeds=seeds, architecture=arch,
+        arms=dict(E=e_heavy), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
+    )
+    tot_blk = rep_heavy["budget_comparisons"]["equal_total_compute"]
+    assert tot_blk["matched"] is False and tot_blk["status"] == "budget_mismatch"
+    assert tot_blk["raw_metrics"]["val_auc"]["mean"] == pytest.approx(0.011)
+    assert tot_blk["contrast"] is None
+    assert rep_heavy["guard"]["pretraining_breakthrough_claimable"] is False
+
+    # 反例 2：等监督步数不匹配（E=150 vs B_sup=100）-> 保留 raw_metrics，禁止 E-B 结论与突破标志。
+    e_more_steps = deepcopy(e_joint)
+    for s in seeds:
+        e_more_steps[s].update(finetune_updates=150, supervised_steps=150)
+    rep_steps = strong_control.six_arm_report(
+        task="drop_50", seeds=seeds, architecture=arch,
+        arms=dict(E=e_more_steps), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
+    )
+    assert rep_steps["budget_comparisons"]["equal_supervision"]["matched"] is False
+    assert rep_steps["budget_comparisons"]["equal_supervision"]["raw_metrics"] is not None
+    assert rep_steps["contrasts"]["E-B"] is None
+    assert rep_steps["guard"]["pretraining_breakthrough_claimable"] is False
+
+    # 反例 3：共享预训练遗漏依赖链成本（reuse 但 chain_hours == card_hours，未计预训练卡时）-> 拒绝等总算力结论。
+    e_omitted = deepcopy(e_reuse)
+    for s in seeds:
+        e_omitted[s].update(pretrain_card_hours=None, chain_hours=0.20)
+    rep_omitted = strong_control.six_arm_report(
+        task="drop_50", seeds=seeds, architecture=arch,
+        arms=dict(E=e_omitted), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
+    )
+    assert rep_omitted["budget_comparisons"]["equal_total_compute"]["matched"] is False
+    assert rep_omitted["budget_comparisons"]["equal_total_compute"]["contrast"] is None
+    assert rep_omitted["guard"]["pretraining_breakthrough_claimable"] is False
+
+    # 反例 4：重复计量预训练成本（joint 阶段 chain_hours > card_hours）-> 拒绝。
+    e_double = deepcopy(e_joint)
+    for s in seeds:
+        e_double[s].update(chain_hours=0.80)
+    rep_double = strong_control.six_arm_report(
+        task="drop_50", seeds=seeds, architecture=arch,
+        arms=dict(E=e_double), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
+    )
+    assert rep_double["budget_comparisons"]["equal_total_compute"]["matched"] is False
+    assert rep_double["guard"]["pretraining_breakthrough_claimable"] is False
+
+    # 反例 5：跨设备对照（E 在 npu:910a，B 在 npu:910b）-> 保留原始指标但拒绝等预算结论与突破标志。
+    e_xdev = deepcopy(e_joint)
+    for s in seeds:
+        e_xdev[s].update(device="npu:910a", origin_device="npu:910a")
+    rep_xdev = strong_control.six_arm_report(
+        task="drop_50", seeds=seeds, architecture=arch,
+        arms=dict(E=e_xdev), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
+    )
+    assert rep_xdev["budget_comparisons"]["equal_supervision"]["matched"] is False
+    assert rep_xdev["budget_comparisons"]["equal_total_compute"]["matched"] is False
+    assert rep_xdev["budget_comparisons"]["equal_supervision"]["raw_metrics"] is not None
+    assert rep_xdev["contrasts"]["E-B"] is None
+    assert rep_xdev["guard"]["pretraining_breakthrough_claimable"] is False
+
+    # 反例 6：缺失实际卡时回执 -> 证据不足，保留原始指标但禁止结论与突破。
+    e_missing_ch = deepcopy(e_joint)
+    for s in seeds:
+        e_missing_ch[s]["card_hours"] = None
+    rep_miss = strong_control.six_arm_report(
+        task="drop_50", seeds=seeds, architecture=arch,
+        arms=dict(E=e_missing_ch), b_verification=b_sup_ver, b_total_verification=b_tot_ver,
+    )
+    assert rep_miss["budget_comparisons"]["equal_supervision"]["status"] == "insufficient_evidence"
+    assert rep_miss["contrasts"]["E-B"] is None
+    assert rep_miss["guard"]["pretraining_breakthrough_claimable"] is False
+
+    # 反例 7：预登记容差超过契约上限 0.1 -> levels.match 直接拒绝。
+    with pytest.raises(schema.Blocked, match="容差"):
+        strong_control.budget_policy(equal_total_tolerance=0.25)
+
+
+def test_p1_3_tamper_evident_verification_counterexamples_and_rsi_integration():
+    """P1-3：禁止布尔值声明复验、强绑定全要素反例测试，以及 RSI 自动分析与决策接入验证。"""
+    doc = schema.read(ROOT / "recipes/research_next_group_size_lr3e-4.json")["study"]
+    full_ref = full_reference_recipe(doc, micro=4)
+    arch = strong_control.architecture_identity(full_ref["model"])
+    seeds = [201, 202, 203]
+    e_sha = schema.digest(full_ref)
+
+    selection, b_sup_ver, b_sup_rows = _build_verified_b(
+        full_ref, budget_tag="equal_supervision", sel_seeds=[101, 102, 103], ver_seeds=seeds,
+        ver_aucs=[0.740, 0.741, 0.742], ver_aps=[0.390, 0.391, 0.392],
+        sup_steps=100, card_hours=0.20,
+    )
+    e_joint = {
+        s: _mk_receipt_row(
+            s, val_auc=0.755 + 0.001 * i, val_ap=0.410 + 0.001 * i,
+            arch_sha=arch["sha256"], recipe_sha=e_sha, phase="joint",
+            pre_steps=100, sup_steps=100, card_hours=0.40, chain_hours=0.40, tag="E_joint",
+        )
+        for i, s in enumerate(seeds)
+    }
+
+    # 反例 1：调用方试图传入 b_verified=True -> 接口已移除布尔开关，直接 TypeError。
+    with pytest.raises(TypeError):
+        strong_control.six_arm_report(
+            task="drop_50", seeds=seeds, architecture=arch, arms=dict(E=e_joint), b_verified=True,
+        )
+
+    # 反例 2：传入布尔值 True 作为 b_verification -> 拒绝。
+    with pytest.raises(schema.Blocked, match="布尔值"):
+        strong_control.six_arm_report(
+            task="drop_50", seeds=seeds, architecture=arch, arms=dict(E=e_joint), b_verification=True,
+        )
+
+    # 反例 3：伪造 {"verified": True} 假证据字典 -> 拒绝。
+    with pytest.raises(schema.Blocked, match="伪造|无效"):
+        strong_control.six_arm_report(
+            task="drop_50", seeds=seeds, architecture=arch, arms=dict(E=e_joint),
+            b_verification={"verified": True, "verification_seeds": seeds},
+        )
+
+    # 反例 4：篡改复验证据（偷换选中配方或修改读数）-> 摘要重核拒绝。
+    tampered = deepcopy(b_sup_ver)
+    tampered["selected_recipe_sha256"] = "f" * 64
+    with pytest.raises(schema.Blocked, match="篡改"):
+        strong_control.six_arm_report(
+            task="drop_50", seeds=seeds, architecture=arch, arms=dict(E=e_joint),
+            b_verification=tampered,
+        )
+
+    # 反例 5：复验阶段替换选中配方 -> verify_selection 直接拒绝。
+    swapped_rows = deepcopy(b_sup_rows)
+    swapped_rows[201]["recipe_sha256"] = "e" * 64
+    with pytest.raises(schema.Blocked, match="替换配方|不一致"):
+        strong_control.verify_selection(selection, swapped_rows, verification_seeds=seeds)
+
+    # 反例 6：选参种子与复验种子重叠 -> verify_selection 拒绝。
+    overlap_rows = {**b_sup_rows, 103: deepcopy(b_sup_rows[201])}
+    with pytest.raises(schema.Blocked, match="重叠"):
+        strong_control.verify_selection(selection, overlap_rows, verification_seeds=[103, 201, 202])
+
+    # 反例 7：架构缺失或不匹配 -> 拒绝。
+    with pytest.raises(schema.Blocked, match="架构"):
+        strong_control.six_arm_report(
+            task="drop_50", seeds=seeds, architecture={"label": "missing"}, arms=dict(E=e_joint),
+        )
+    wrong_arch = strong_control.architecture_identity(dict(full_ref["model"], width=256))
+    with pytest.raises(schema.Blocked, match="架构"):
+        strong_control.six_arm_report(
+            task="drop_50", seeds=seeds, architecture=wrong_arch,
+            arms=dict(E={s: dict(r, architecture_sha256=wrong_arch["sha256"]) for s, r in e_joint.items()}),
+            b_verification=b_sup_ver,
+        )
+
+    # 反例 8：跨窗口借用 B 臂结果（B 臂在 anchor=11，E 臂在 anchor=15）-> 拒绝。
+    _, b_w11_ver, _ = _build_verified_b(
+        full_ref, budget_tag="equal_supervision", sel_seeds=[101, 102, 103], ver_seeds=seeds,
+        ver_aucs=[0.740, 0.741, 0.742], ver_aps=[0.390, 0.391, 0.392],
+        sup_steps=100, card_hours=0.20, anchor=11, scope="9" * 64,
+    )
+    with pytest.raises(schema.Blocked, match="跨窗口|窗口"):
+        strong_control.six_arm_report(
+            task="drop_50", seeds=seeds, architecture=arch, arms=dict(E=e_joint),
+            b_verification=b_w11_ver,
+        )
+
+    # 反例 9：缺少等总计算 B 臂复验证据 -> 标记证据不足，禁止输出 pretraining_breakthrough_claimable=True。
+    rep_missing_tot = strong_control.six_arm_report(
+        task="drop_50", seeds=seeds, architecture=arch, arms=dict(E=e_joint),
+        b_verification=b_sup_ver, b_total_verification=None,
+    )
+    assert rep_missing_tot["budget_comparisons"]["equal_total_compute"]["status"] == "insufficient_evidence"
+    assert "E-B-total" in rep_missing_tot["missing_evidence"]
+    assert rep_missing_tot["guard"]["pretraining_breakthrough_claimable"] is False
+
+    # 接入验证：rsi.experience.analyze 与 tools.research_agent.context 自动生成六臂追踪与强对照决策门控。
+    cases = dict(designs(doc, doc["seeds"]))
+    obs = observed(cases["full-reference"], True)
+    assert "six_arm" in obs and "strong_control_decision" in obs
+    assert obs["six_arm"]["tracked_contrasts"] == ["D-C", "E-D", "E-B", "E-A", "E-F"]
+    assert obs["six_arm"]["tasks"]["drop_50"]["contrasts"]["D-C"] is not None
+    assert obs["six_arm"]["tasks"]["drop_50"]["contrasts"]["E-D"] is not None
+    assert obs["six_arm"]["tasks"]["drop_50"]["contrasts"]["E-B"] is None
+    assert obs["strong_control_decision"]["pretraining_breakthrough_claimable"] is False
+    assert obs["strong_control_decision"]["verdict"] == "insufficient_evidence"
+
+    from tools import research_agent
+    ctx = research_agent.context(ROOT, cases["full-reference"], [obs])
+    assert ctx["six_arm"]["tracked_contrasts"] == ["D-C", "E-D", "E-B", "E-A", "E-F"]
+    assert ctx["six_arm"]["pretraining_breakthrough_claimable"] is False
+    assert ctx["six_arm"]["decision"]["verdict"] == "insufficient_evidence"
 
 
 def test_real_execution_six_arms_and_b_arm_on_synthetic_panel(tmp_path):
@@ -527,7 +847,7 @@ def test_real_execution_six_arms_and_b_arm_on_synthetic_panel(tmp_path):
                               history_aux=0.1, scheduler="warmup_hold_decay")
     arch = strong_control.architecture_identity(base_e["model"])
 
-    # B 臂：真实执行的充分监督随机初始化（起点 lr=0.002、无冻结、无辅助），含等总预算 4 轮对照。
+    # B 臂：真实执行的充分监督随机初始化（起点 lr=0.002、无冻结、无辅助），含等总预算 3 轮对照。
     arm_b_sup = strong_control.starter_recipe(base_e, epochs=2, lr=0.002, batch_size=8)
     arm_b_tot = strong_control.starter_recipe(base_e, epochs=3, lr=0.002, batch_size=8)
     arm_c = deepcopy(base_e)
@@ -558,7 +878,8 @@ def test_real_execution_six_arms_and_b_arm_on_synthetic_panel(tmp_path):
         row = dict(
             val_auc=rep["metrics"]["val_auc"],
             val_ap=rep["metrics"]["val_ap"],
-            pretrain_steps=pre_steps,
+            pretrain_updates=pre_steps,
+            finetune_updates=sup_steps,
             supervised_steps=sup_steps,
             seconds=rep["timing"]["total_seconds"],
         )
@@ -572,11 +893,16 @@ def test_real_execution_six_arms_and_b_arm_on_synthetic_panel(tmp_path):
     summary = strong_control.six_arm_report(
         task="drop_50", seeds=[17], architecture=arch,
         arms={k: results[k] for k in ("A", "B", "C", "D", "E", "F")},
-        arm_b_total=results["B_total"], b_verified=False,
+        arm_b_total=results["B_total"],
         arm_c_meta=dict(epochs=2, freeze_epochs=1),
     )
     assert summary["present_arms"] == ["A", "B", "C", "D", "E", "F"]
-    assert all(summary["contrasts"][k] is not None for k in ("D-C", "E-D", "E-B", "E-A", "E-F"))
-    assert summary["budget_comparisons"]["equal_supervision"]["contrast"] is not None
-    assert summary["budget_comparisons"]["equal_total_compute"]["contrast"] is not None
-    assert summary["guard"]["pretraining_breakthrough_claimable"] is False  # 未独立复验
+    assert all(summary["raw_contrasts"][k] is not None for k in ("D-C", "E-D", "E-B", "E-B-total", "E-A", "E-F"))
+    # 未经独立种子复验与真实卡时预算核验：保留 raw_metrics，禁止生成等预算结论与突破标志。
+    assert summary["contrasts"]["E-B"] is None
+    assert summary["budget_comparisons"]["equal_supervision"]["raw_metrics"] is not None
+    assert summary["budget_comparisons"]["equal_supervision"]["contrast"] is None
+    assert summary["budget_comparisons"]["equal_total_compute"]["raw_metrics"] is not None
+    assert summary["budget_comparisons"]["equal_total_compute"]["contrast"] is None
+    assert summary["guard"]["pretraining_breakthrough_claimable"] is False
+

@@ -116,6 +116,10 @@ def analyze(event):
     network = [r for r in rows if r["arm"] in nodes]
     result = observations(doc, packet, proof, pair, nodes, network_rows=network)
     result["same_input"] = same_input.combined_result(event, result, nodes)
+    if doc["recipe"]["algorithm"]["name"] == "next":
+        from rsi import strong_control
+        result["six_arm"] = strong_control.summarize_observation(result)
+        result["strong_control_decision"] = strong_control.research_decision(result)
     return result
 
 
@@ -175,7 +179,8 @@ def observations(doc, packet, proof, pair, nodes, *, network_rows=None):
         scale.append(dict(arm=arm, seed=seed, task=row["task"], device=row["device"], users=row["users"], parameters=row["parameters"],
                           **(proof or {}), phase=phase, scope=digest(doc["data"]), anchor=anchor,
                           training=row.get("training"), population=row["population"], validation=row["validation"],
-                          parent=origin["job"] if parent else None, receipt=row["receipt"],
+                          parent=origin["job"] if parent else None, receipt=row["receipt"], job=row["job"],
+                          recipe_sha256=digest(pair[arm]),
                           pretrain_job=origin["job"] if phase != "random" else None,
                           pretrain_seconds=row.get("pretrain_seconds"), finetune_seconds=row.get("finetune_seconds"),
                           signals=origin.get("signals"), model=pair[arm]["model"], label_fraction=ft.get("label_fraction", 1.),
@@ -232,21 +237,26 @@ def observations(doc, packet, proof, pair, nodes, *, network_rows=None):
     ft_cfg = doc["recipe"]["finetune"]
     if ft_cfg.get("freeze_epochs", 0) >= ft_cfg.get("epochs", 1) or ft_cfg.get("epochs", 0) <= 2:
         confounders.append("匹配随机对照处于全程冻结或短微调区间，须结合充分监督强对照 B（E−B）验证预训练净价值")
-    return dict(primary=primary, schema="research-observation-v1", study=doc, evidence=digest(packet), scale=scale,
-                provenance=proof, missing=[dict(arm=k[0],seed=k[1],signals=v) for k,v in missing.items()],
-                unmatched=unmatched,
-                tier=tier,
-                findings=findings, interactions=interactions(doc, table, findings),
-                # 04 §4：只报告相对随机初始化和相对预登记对照的收益与阶段性目标进展，不参与任何判定。
-                # 四个维度里只有本轮消融和随机初始化在回传里。强树那一维由研究上下文从已核验的
-                # 公开基准报告自动取数（tools/research_agent.context），当前最佳可比工作要跨轮比，
-                # 两者都不在本批回传里，这里按未知留空（rsi/goals.py）。
-                goals=goals.from_findings(findings, factor=doc["factor"], tasks=doc["data"]["tasks"]),
-                retain_for_retest=keep, hours=packet["card_hours"],
-                confounders=confounders,
-                next_test=("缺少完整归因证据，暂停推进" if primary["action"] == "hold"
-                           else doc["feedback"]["follow_up" if primary["supported"] else "reject"]),
-                status="open", registrable=False, promoted=False)
+    record = dict(primary=primary, schema="research-observation-v1", study=doc, evidence=digest(packet), scale=scale,
+                  provenance=proof, missing=[dict(arm=k[0],seed=k[1],signals=v) for k,v in missing.items()],
+                  unmatched=unmatched,
+                  tier=tier,
+                  findings=findings, interactions=interactions(doc, table, findings),
+                  # 04 §4：只报告相对随机初始化和相对预登记对照的收益与阶段性目标进展，不参与任何判定。
+                  # 四个维度里只有本轮消融和随机初始化在回传里。强树那一维由研究上下文从已核验的
+                  # 公开基准报告自动取数（tools/research_agent.context），当前最佳可比工作要跨轮比，
+                  # 两者都不在本批回传里，这里按未知留空（rsi/goals.py）。
+                  goals=goals.from_findings(findings, factor=doc["factor"], tasks=doc["data"]["tasks"]),
+                  retain_for_retest=keep, hours=packet["card_hours"],
+                  confounders=confounders,
+                  next_test=("缺少完整归因证据，暂停推进" if primary["action"] == "hold"
+                             else doc["feedback"]["follow_up" if primary["supported"] else "reject"]),
+                  status="open", registrable=False, promoted=False)
+    if doc["recipe"]["algorithm"]["name"] == "next":
+        from rsi import strong_control
+        record["six_arm"] = strong_control.summarize_observation(record)
+        record["strong_control_decision"] = strong_control.research_decision(record)
+    return record
 
 
 def window_scope(data):
