@@ -39,6 +39,10 @@ def public(scope):
                and scope["train_ends"][0] in taste.TRANSFER_ENDS
                and scope.get("dataset") == "yambda_5b", "未知迁移范围")
         required.add("transfer")
+        if "parallel_tree" in scope:
+            _check("tree_reference" not in scope and type(scope["parallel_tree"]) is str
+                   and re.fullmatch("[0-9a-f]{64}", scope["parallel_tree"]), "并行树须绑定独立工作量且不与纯树混用")
+            required.add("parallel_tree")
         if "tree_reference" in scope:
             _check("continuation" not in scope and type(scope["tree_reference"]) is str
                    and re.fullmatch("[0-9a-f]{64}", scope["tree_reference"]), "独立树要求已安装研究的完整摘要，不能混用续接")

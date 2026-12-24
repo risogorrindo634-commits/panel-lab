@@ -47,6 +47,9 @@ def read_state(path, expected, record=None):
         if record is not None:
             valid(item["scope"] == binding(record) and item["prior"] == initial(record), "审批与结转不符")
             if device_pool.active(item["scope"]):
+                training = record["template"]["training_only"]
+                tree = training.get("parallel_tree") if isinstance(training, dict) else None
+                valid(item.get("parallel_tree") == tree, "同图树与登记不符")
                 valid(item.get("workload_sha256") == record["budget"]["workload_sha256"], "实际训练与登记不符")
         # 下一条事件先落盘，再原子切换快照。中断或回退时不能依据旧的 active 启动。
         n = item["seq"]

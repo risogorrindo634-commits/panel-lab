@@ -56,11 +56,10 @@ def preflight(ctx, box):
     plan = transfer_jobs.proposal(ctx.paths["code"], ctx.training_scope, ctx.budget)
     if "tree_search" in plan["classes"]:
         # 04§3：不在验签进程导入 LightGBM，也不把树当成可迁移网络。
-        rows = [[plan["goal"]["task"], recipe] for recipe in plan["pair"].values()]
+        rows = [[plan["goal"]["task"], row["recipe"]] for row in plan["classes"]["tree_search"]["grid"]]
         entry = ("import json,sys; sys.path.insert(0,sys.argv[1]); "
                  "from launcher.tree_reference import capabilities; capabilities(json.loads(sys.argv[2]))")
         _probe(ctx, box, entry, canonical(rows))
-        return
     if "nodes" not in plan["classes"]:
         return
     rows = [[v["task"], research.placeholder(plan["pair"][k])] for k, v in plan["classes"]["nodes"].items()]

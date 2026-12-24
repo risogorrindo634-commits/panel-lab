@@ -18,7 +18,7 @@ from rsi.schema import Blocked, canonical, digest, fields, file_hash, number, pl
 
 
 def _prepare(record, args, *, station=None, authorization=None, training_only=False, device_scope=False, continuation=None,
-             tree_reference=None):
+             tree_reference=None, parallel_tree=None):
     fields(record, "schema_version signature key_sha256 paths planner_sha256 site round_id max_card_hours "
                    "study_sha256 version env_id protected_version protected_sha256 expires memory_bytes "
                    "truth_sha256 acceptance_sha256")
@@ -83,6 +83,9 @@ def _prepare(record, args, *, station=None, authorization=None, training_only=Fa
                     catalog=first_round._document(paths["catalog"]))
     if training_only:
         from launcher import pwm_training
+        if parallel_tree is not None:
+            require(device_scope and tree_reference is None, "03§4.2：并行树只接受网络设备批次")
+            settings["parallel_tree"] = parallel_tree
         if tree_reference is not None:
             require(device_scope and not continuation, "03§4.2：独立树不得使用旧授权或续接")
             settings["tree_reference"] = tree_reference
