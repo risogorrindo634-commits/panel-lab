@@ -1,1 +1,182 @@
-{"schema":"panel-research-v2","source":"69b848d2c11b0a1c3e1fdb3ab477b6a88e9583f0b953e77ebdeb761e333b25fb","study":{"ablation":{"finetune":{"freeze_epochs":1}},"baseline":"random","data":{"anchors":[11],"available_at":[15],"dataset":"yambda_5b","granularity":"period","history":12,"span":4,"split":"train","tasks":["drop_50","drop_75","drop_days_50"],"unit":"week"},"factor":"finetune.freeze_epochs","feedback":{"follow_up":"同一任务核对两窗三种子的匹配随机差值、AP、解冻后的绝对 AUC 和冻结对随机对照的影响。两窗同向才有稳定复验证据。G0 稳定后，G1 只与同输入强树比较。","metric":"val_auc","reject":"全冻结主效应不成立时保留各臂的初始化证据。只在一个时间窗为正，不支持跨时间稳定性。","rule":{"aggregation":"all_seeds","failure":"pivot","noninferior":"val_ap","schema":"paired-v1","success":"explore","target":null,"tasks":["drop_50","drop_75","drop_days_50"]}},"level":"L3","matching":{"axis":"updates","tolerance":0.0},"question":{"counterexample":"任一任务任一种子全冻结 AUC 未提高，或任一任务平均 AP 降低，否定全冻结的普遍优势。G0 另按任务比较同策略随机初始化，主读数为两轮全冻结，首轮冻结与单轮训练分别报告，禁止事后换主候选。","direction":"increase","hypothesis":"固定两轮微调、相同更新步数和五轮预训练，冻结两轮比仅冻结首轮更能提高三个任务的末轮 AUC。","stop":"固定末轮。W11 和 W15 分开登记、独立训练。任一窗口缺证不判稳定，不用早期峰值。"},"recipe":{"algorithm":{"name":"next","version":1},"finetune":{"batch_size":32,"body_lr_scale":1.0,"dropout":0.1,"epochs":2,"freeze_epochs":2,"history_aux":0.0,"initialization":"pretrained","lr":0.0003,"objective":"bce","optimizer":"adamw","scheduler":"constant","val_fraction":0.25,"weight_decay":0.0001},"inference":{"predictor":"default"},"model":{"backbone":"block","column_chunks":2,"mode":"matched","tokenizer":"piecewise"},"pretrain":{"batch_size":32,"dropout":0.1,"enabled":true,"epochs":5,"lr":0.0003,"mask_ratio":0.15,"objective":"distribution","optimizer":"adamw","scheduler":"constant","weight_decay":0.0001}},"registration":{"design":"8096d9f3d8ffb01af308f71c6caa030aba226f45de83b4b229af1da758fd3af6","plan":{"anchors":[11],"dataset":["yambda_5b"],"epochs":2,"level":"L3","scope":"full","seconds":7200,"seeds":[128,129,130],"stop":"固定末轮。W11 和 W15 分开登记、独立训练。任一窗口缺证不判稳定，不用早期峰值。","tasks":["drop_50","drop_75","drop_days_50"],"trials":54},"sha256":"12b597e14649764c1c875c2f132ae45cb93d8abb47c3df37aa04275b55baf3a1"},"resources":{"card_hours":217,"cards":16,"seconds":7200,"trials":54},"schema":"panel-research-v2","search":{"finetune.freeze_epochs":[2,1]},"seeds":[128,129,130],"stages":{"finetune":["pretrain"],"inference":["finetune"],"pretrain":[]},"variants":[{"finetune":{"epochs":1,"freeze_epochs":1},"task":"drop_50"},{"finetune":{"epochs":1,"freeze_epochs":1},"task":"drop_75"},{"finetune":{"epochs":1,"freeze_epochs":1},"task":"drop_days_50"}]},"study_sha256":"1675a8dbbdfe321aee7d3656ca1a368d6c337d959a6202c6cb97067834ef29a1"}
+{
+  "schema": "panel-research-v2",
+  "source": "69b848d2c11b0a1c3e1fdb3ab477b6a88e9583f0b953e77ebdeb761e333b25fb",
+  "study": {
+    "ablation": {
+      "finetune": {
+        "freeze_epochs": 1
+      }
+    },
+    "baseline": "random",
+    "data": {
+      "anchors": [
+        11
+      ],
+      "available_at": [
+        15
+      ],
+      "dataset": "yambda_5b",
+      "granularity": "period",
+      "history": 12,
+      "span": 4,
+      "split": "train",
+      "tasks": [
+        "drop_50",
+        "drop_75",
+        "drop_days_50"
+      ],
+      "unit": "week"
+    },
+    "factor": "finetune.freeze_epochs",
+    "feedback": {
+      "follow_up": "同一任务核对两窗三种子的匹配随机差值、AP、解冻后的绝对 AUC 和冻结对随机对照的影响。两窗同向才有稳定复验证据。G0 稳定后，G1 只与同输入强树比较。",
+      "metric": "val_auc",
+      "reject": "全冻结主效应不成立时保留各臂的初始化证据。只在一个时间窗为正，不支持跨时间稳定性。",
+      "rule": {
+        "aggregation": "all_seeds",
+        "failure": "pivot",
+        "noninferior": "val_ap",
+        "schema": "paired-v1",
+        "success": "explore",
+        "target": null,
+        "tasks": [
+          "drop_50",
+          "drop_75",
+          "drop_days_50"
+        ]
+      }
+    },
+    "level": "L3",
+    "matching": {
+      "axis": "updates",
+      "tolerance": 0.0
+    },
+    "question": {
+      "counterexample": "任一任务任一种子全冻结 AUC 未提高，或任一任务平均 AP 降低，否定全冻结的普遍优势。G0 另按任务比较同策略随机初始化，主读数为两轮全冻结，首轮冻结与单轮训练分别报告，禁止事后换主候选。",
+      "direction": "increase",
+      "hypothesis": "固定两轮微调、相同更新步数和五轮预训练，冻结两轮比仅冻结首轮更能提高三个任务的末轮 AUC。",
+      "stop": "固定末轮。W11 和 W15 分开登记、独立训练。任一窗口缺证不判稳定，不用早期峰值。"
+    },
+    "recipe": {
+      "algorithm": {
+        "name": "next",
+        "version": 1
+      },
+      "finetune": {
+        "batch_size": 32,
+        "body_lr_scale": 1.0,
+        "dropout": 0.1,
+        "epochs": 2,
+        "freeze_epochs": 2,
+        "history_aux": 0.0,
+        "initialization": "pretrained",
+        "lr": 0.0003,
+        "objective": "bce",
+        "optimizer": "adamw",
+        "scheduler": "constant",
+        "val_fraction": 0.25,
+        "weight_decay": 0.0001
+      },
+      "inference": {
+        "predictor": "default"
+      },
+      "model": {
+        "backbone": "block",
+        "column_chunks": 2,
+        "mode": "matched",
+        "tokenizer": "piecewise"
+      },
+      "pretrain": {
+        "batch_size": 32,
+        "dropout": 0.1,
+        "enabled": true,
+        "epochs": 5,
+        "lr": 0.0003,
+        "mask_ratio": 0.15,
+        "objective": "distribution",
+        "optimizer": "adamw",
+        "scheduler": "constant",
+        "weight_decay": 0.0001
+      }
+    },
+    "registration": {
+      "design": "8096d9f3d8ffb01af308f71c6caa030aba226f45de83b4b229af1da758fd3af6",
+      "plan": {
+        "anchors": [
+          11
+        ],
+        "dataset": [
+          "yambda_5b"
+        ],
+        "epochs": 2,
+        "level": "L3",
+        "scope": "full",
+        "seconds": 7200,
+        "seeds": [
+          128,
+          129,
+          130
+        ],
+        "stop": "固定末轮。W11 和 W15 分开登记、独立训练。任一窗口缺证不判稳定，不用早期峰值。",
+        "tasks": [
+          "drop_50",
+          "drop_75",
+          "drop_days_50"
+        ],
+        "trials": 54
+      },
+      "sha256": "12b597e14649764c1c875c2f132ae45cb93d8abb47c3df37aa04275b55baf3a1"
+    },
+    "resources": {
+      "card_hours": 217,
+      "cards": 16,
+      "seconds": 7200,
+      "trials": 54
+    },
+    "schema": "panel-research-v2",
+    "search": {
+      "finetune.freeze_epochs": [
+        2,
+        1
+      ]
+    },
+    "seeds": [
+      128,
+      129,
+      130
+    ],
+    "stages": {
+      "finetune": [
+        "pretrain"
+      ],
+      "inference": [
+        "finetune"
+      ],
+      "pretrain": []
+    },
+    "variants": [
+      {
+        "finetune": {
+          "epochs": 1,
+          "freeze_epochs": 1
+        },
+        "task": "drop_50"
+      },
+      {
+        "finetune": {
+          "epochs": 1,
+          "freeze_epochs": 1
+        },
+        "task": "drop_75"
+      },
+      {
+        "finetune": {
+          "epochs": 1,
+          "freeze_epochs": 1
+        },
+        "task": "drop_days_50"
+      }
+    ]
+  },
+  "study_sha256": "1675a8dbbdfe321aee7d3656ca1a368d6c337d959a6202c6cb97067834ef29a1"
+}

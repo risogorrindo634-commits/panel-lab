@@ -1,1 +1,160 @@
-{"schema":"panel-research-v2","source":"69b848d2c11b0a1c3e1fdb3ab477b6a88e9583f0b953e77ebdeb761e333b25fb","study":{"ablation":{"finetune":{"lr":0.0001}},"baseline":"random","data":{"anchors":[12],"available_at":[16],"dataset":"yambda_5b","granularity":"period","history":12,"span":4,"split":"train","tasks":["drop_50","drop_75","drop_days_50"],"unit":"week"},"factor":"finetune.lr","feedback":{"follow_up":"复核同学习率随机初始化，另行登记跨窗验证。","metric":"val_auc","reject":"保留反例，停止沿学习率扩大搜索。","rule":{"aggregation":"all_seeds","failure":"pivot","noninferior":"val_ap","schema":"paired-v1","success":"explore","target":null,"tasks":["drop_50","drop_75","drop_days_50"]}},"level":"L3","matching":{"axis":"updates","tolerance":0.0},"question":{"counterexample":"任一任务任一种子 AUC 未提高或任一任务平均 AP 下降即不支持普遍收益。随机初始化有相同趋势时不归因于预训练。","direction":"increase","hypothesis":"固定同一五轮预训练快照，十轮微调学习率从万分之一调到万分之三能提升三个任务的 AUC。","stop":"固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"},"recipe":{"algorithm":{"name":"next","version":1},"finetune":{"batch_size":32,"body_lr_scale":1.0,"dropout":0.1,"epochs":10,"freeze_epochs":1,"history_aux":0.0,"initialization":"pretrained","lr":0.0003,"objective":"bce","optimizer":"adamw","scheduler":"constant","val_fraction":0.25,"weight_decay":0.0001},"inference":{"predictor":"default"},"model":{"backbone":"block","column_chunks":2,"mode":"matched","tokenizer":"piecewise"},"pretrain":{"batch_size":32,"dropout":0.1,"enabled":true,"epochs":5,"lr":0.0003,"mask_ratio":0.15,"objective":"distribution","optimizer":"adamw","scheduler":"constant","weight_decay":0.0001}},"registration":{"design":"240a08bd6976e17720434caa4248a249f157bda4dcad9bd342cc8bbd9549259c","plan":{"anchors":[12],"dataset":["yambda_5b"],"epochs":10,"level":"L3","scope":"full","seconds":7200,"seeds":[101,113,127],"stop":"固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。","tasks":["drop_50","drop_75","drop_days_50"],"trials":36},"sha256":"010de5d09989b8551f340a57b0a6b3d063e046d47455748edb264bf15413e86d"},"resources":{"card_hours":145,"cards":16,"seconds":7200,"trials":36},"schema":"panel-research-v2","search":{"finetune.lr":[0.0003,0.0001]},"seeds":[101,113,127],"stages":{"finetune":["pretrain"],"inference":["finetune"],"pretrain":[]},"variants":[]},"study_sha256":"e6b7fdae372c1a9b7a84f08abce32e9c6db3e751c4ef5dc87f8f1aa8b581a1c9"}
+{
+  "schema": "panel-research-v2",
+  "source": "69b848d2c11b0a1c3e1fdb3ab477b6a88e9583f0b953e77ebdeb761e333b25fb",
+  "study": {
+    "schema": "panel-research-v2",
+    "level": "L3",
+    "question": {
+      "hypothesis": "固定同一五轮预训练快照，十轮微调学习率从万分之一调到万分之三能提升三个任务的 AUC。",
+      "direction": "increase",
+      "counterexample": "任一任务任一种子 AUC 未提高或任一任务平均 AP 下降即不支持普遍收益。随机初始化有相同趋势时不归因于预训练。",
+      "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
+    },
+    "data": {
+      "dataset": "yambda_5b",
+      "tasks": [
+        "drop_50",
+        "drop_75",
+        "drop_days_50"
+      ],
+      "unit": "week",
+      "granularity": "period",
+      "anchors": [
+        12
+      ],
+      "history": 12,
+      "span": 4,
+      "available_at": [
+        16
+      ],
+      "split": "train"
+    },
+    "seeds": [
+      101,
+      113,
+      127
+    ],
+    "resources": {
+      "seconds": 7200,
+      "trials": 36,
+      "card_hours": 145,
+      "cards": 16
+    },
+    "stages": {
+      "pretrain": [],
+      "finetune": [
+        "pretrain"
+      ],
+      "inference": [
+        "finetune"
+      ]
+    },
+    "recipe": {
+      "algorithm": {
+        "name": "next",
+        "version": 1
+      },
+      "model": {
+        "tokenizer": "piecewise",
+        "backbone": "block",
+        "column_chunks": 2,
+        "mode": "matched"
+      },
+      "pretrain": {
+        "epochs": 5,
+        "batch_size": 32,
+        "lr": 0.0003,
+        "weight_decay": 0.0001,
+        "dropout": 0.1,
+        "optimizer": "adamw",
+        "scheduler": "constant",
+        "enabled": true,
+        "objective": "distribution",
+        "mask_ratio": 0.15
+      },
+      "finetune": {
+        "epochs": 10,
+        "batch_size": 32,
+        "lr": 0.0003,
+        "weight_decay": 0.0001,
+        "dropout": 0.1,
+        "optimizer": "adamw",
+        "scheduler": "constant",
+        "initialization": "pretrained",
+        "objective": "bce",
+        "freeze_epochs": 1,
+        "body_lr_scale": 1.0,
+        "history_aux": 0.0,
+        "val_fraction": 0.25
+      },
+      "inference": {
+        "predictor": "default"
+      }
+    },
+    "baseline": "random",
+    "factor": "finetune.lr",
+    "ablation": {
+      "finetune": {
+        "lr": 0.0001
+      }
+    },
+    "search": {
+      "finetune.lr": [
+        0.0003,
+        0.0001
+      ]
+    },
+    "feedback": {
+      "metric": "val_auc",
+      "follow_up": "复核同学习率随机初始化，另行登记跨窗验证。",
+      "reject": "保留反例，停止沿学习率扩大搜索。",
+      "rule": {
+        "schema": "paired-v1",
+        "tasks": [
+          "drop_50",
+          "drop_75",
+          "drop_days_50"
+        ],
+        "aggregation": "all_seeds",
+        "noninferior": "val_ap",
+        "success": "explore",
+        "failure": "pivot",
+        "target": null
+      }
+    },
+    "matching": {
+      "axis": "updates",
+      "tolerance": 0.0
+    },
+    "variants": [],
+    "registration": {
+      "plan": {
+        "level": "L3",
+        "scope": "full",
+        "dataset": [
+          "yambda_5b"
+        ],
+        "tasks": [
+          "drop_50",
+          "drop_75",
+          "drop_days_50"
+        ],
+        "anchors": [
+          12
+        ],
+        "seeds": [
+          101,
+          113,
+          127
+        ],
+        "epochs": 10,
+        "seconds": 7200,
+        "trials": 36,
+        "stop": "固定轮数结算，不按留出峰值选轮。父链、数据、计量或执行失败即停发。"
+      },
+      "sha256": "010de5d09989b8551f340a57b0a6b3d063e046d47455748edb264bf15413e86d",
+      "design": "240a08bd6976e17720434caa4248a249f157bda4dcad9bd342cc8bbd9549259c"
+    }
+  },
+  "study_sha256": "e6b7fdae372c1a9b7a84f08abce32e9c6db3e751c4ef5dc87f8f1aa8b581a1c9"
+}

@@ -1,6 +1,7 @@
 """00 §5.3、04 §4。研究声明编译为已有的同窗快照任务。无启动、计量或签发权限。"""
 import argparse
 import json
+import os
 from pathlib import Path
 
 from tools.env_policy import recipe_relative
@@ -88,7 +89,13 @@ def rebind(code):
         frozen = read(path)
         require(frozen.get("study_sha256") == digest(frozen["study"]), "00 §5.3：研究内容与摘要不符，拒绝刷新来源")
         if frozen["source"] != source:
-            save(path, dict(frozen, source=source), replace=True)
+            # 只换这一处摘要，保留原排版，合入差异里看得清没有动别的内容。
+            raw, old = path.read_bytes(), frozen["source"].encode()
+            require(raw.count(old) == 1, "00 §5.3：来源摘要在文件中不唯一，拒绝替换")
+            fresh = path.with_name("." + path.name)
+            fresh.write_bytes(raw.replace(old, source.encode()))
+            require(read(fresh) == dict(frozen, source=source), "00 §5.3：刷新后的内容不符")
+            os.replace(fresh, path)
             changed += 1
     return dict(source=source, changed=changed)
 
