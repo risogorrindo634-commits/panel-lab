@@ -2,7 +2,7 @@
 from dataclasses import replace
 
 from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
-from model.algorithm_config import Baseline, Next, NextAligned, NextFinetune, NextPretrain, Window
+from model.algorithm_config import Baseline, Next, NextAligned, NextAdaptation, NextPretrain, Window
 
 
 def build_next(ctx, layout, cfg):
@@ -35,6 +35,16 @@ def build_next(ctx, layout, cfg):
             # 仅保留一次过渡用的初值，不注册第二个头，也不计入参数量或推理权重。
             model.pretext.fresh = {k: v.detach().cpu().clone()
                                    for k, v in model.pretext.value.state_dict().items()}
+    rank = getattr(ctx.settings.finetune, "adapter_rank", 0)
+    if rank:
+        import torch
+        from model.next_attention import SlotAdapter
+        # 03 §3。下游适配器不消耗配对训练随机流，也不进入可迁移的骨干。
+        with torch.random.fork_rng(devices=[]):
+            # 有无预训练头时随机流位置不同。仅重设构建期的 CPU 子流，
+            # 使一体训练、骨干接收方和随机对照的适配器逐参数同起点。
+            torch.random.default_generator.manual_seed(torch.initial_seed() ^ 0x534C4F54)
+            model.readout.adapter = SlotAdapter(model.mix.dim, rank)
     return model
 
 
@@ -172,7 +182,7 @@ def registry():
     base = AlgorithmSpec("baseline", 1, Baseline, routes=(("native-baseline", "baseline"),
                                                         ("native-combined", "combined")))
     nxt = AlgorithmSpec("next", 1, NextAligned, tuple(Stage), pretrain_schema=NextPretrain,
-                        finetune_schema=NextFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
+                        finetune_schema=NextAdaptation, validate=validate_schedule, factory=build_next, fit=fit_next,
                         optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
                         staged_layouts=("next_full", "next_sft_random"),
                         signal_keys=history_keys,
@@ -182,7 +192,7 @@ def registry():
                                      "pretrain.epochs", "finetune.lr", "finetune.scheduler", "finetune.history_aux",
                                      "finetune.freeze_epochs", "model.group_size", "model.width", "model.event_token",
                                      "finetune.body_lr_scale", "pretrain.scheduler", "pretrain.lr",
-                                     "pretrain.batch_size", "finetune.batch_size"),
+                                     "pretrain.batch_size", "finetune.batch_size", "finetune.adapter_rank"),
                         pretrain_step=history, behavior_probe=behavior, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,
