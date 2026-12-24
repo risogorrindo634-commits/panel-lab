@@ -336,11 +336,12 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     result["rejected"] = []
     past = [r for r in history if r["evidence"] not in result["journal"]["excluded"]]
     hints = inquiry.precedents(current, past) if current and not result.get("blocked") else []
+    # 04 §4。首次选题尚无当前研究回传，不能生成有证据的强对照结论。
+    decision = None
+    if current and current["study"]["recipe"]["algorithm"]["name"] == "next":
+        decision = current.get("strong_control_decision") or strong_control.research_decision(current)
     result.update(precedents=hints, diagnosis=diagnosis,
-                  strong_control_decision=(current.get("strong_control_decision")
-                                           or (strong_control.research_decision(current)
-                                               if current and current["study"]["recipe"]["algorithm"]["name"] == "next"
-                                               else None)),
+                  strong_control_decision=decision,
                   historical_axes=sorted({h["factor"] for h in hints
                                           if h["source"] != result["plan"]["frozen"]["source"]}))
 
