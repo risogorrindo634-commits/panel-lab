@@ -121,7 +121,8 @@ def request(ctx, job):
 
 def execute(ctx, job, seconds):
     req = request(ctx, job)
-    sandbox = Sandbox(ctx.record["site"], int(job["backend"] == "npu"), seconds, ctx.record["expires"])
+    sandbox = Sandbox(ctx.record["site"], int(job["backend"] == "npu"), seconds, ctx.record["expires"],
+                      renew=getattr(ctx, "renew_lease", None))
     return core._launch(req, sandbox=sandbox)
 
 

@@ -81,7 +81,7 @@ def _success(ctx, record, book, entry, request, parent):
                 and receipt["role"] == "train" and receipt["task"] == entry["card"]["scope"]["task"]
                 and receipt["seed"] == job["seed"] and number(receipt["devices"], integer=True) == 1
                 and number(receipt["exit_code"], integer=True) == 0
-                and number(receipt["card_hours"]) == row["card_hours"] <= 12,
+                and number(receipt["card_hours"]) == row["card_hours"],
                 "03 §1.1、§4.2：逐项签名结算与研究任务或消耗不符")
     return event
 

@@ -185,7 +185,7 @@ const systemMonitor=(()=>{
          assert(end>data.at-week)
          list(row,5)
          const sum=row.reduce((s,a)=>s+a,0)
-         assert(run.rows[k].state==='settled'&&row.every(x=>count(x,spec.version==='1.10'?43200000:7200000))&&sum>0&&
+         assert(run.rows[k].state==='settled'&&row.every(x=>count(x,spec.version==='1.10'?Number.MAX_SAFE_INTEGER:7200000))&&sum>0&&
            sum<=run.rows[k].card_hours*3600000+10)
        }
      })

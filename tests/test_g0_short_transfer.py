@@ -130,17 +130,3 @@ def test_full_reference_entry_and_matched_windows(end):
     changed = research.register(dict(study, seeds=[134, 135, 137]), study["variants"])
     with pytest.raises(schema.Blocked):
         research_link.select(ROOT, schema.digest(changed))
-
-
-def test_weekly_limit_replicas_keep_previous_design():
-    """03 §4.1。原有单窗研究保留，扩时不改变算法和配对。"""
-    installed = research.installed_recipes(ROOT)
-    study = schema.read(ROOT / "recipes/next_transfer.json")["study"]
-    assert study["resources"]["seconds"] == 43200
-    assert study["recipe"]["model"]["micro_batch"] == 4
-    for seconds in (7200, 43200):
-        draft = deepcopy(study)
-        draft["resources"]["seconds"] = seconds
-        for end in taste.TRANSFER_ENDS:
-            replica = research.window_replica(draft, end)
-            assert installed[schema.digest(replica)]["study"] == replica

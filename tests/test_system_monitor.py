@@ -1065,8 +1065,8 @@ def test_weekly_phase_and_cost_limits_are_versioned():
     data, catalog, plans, history = _case()
     batch = data["batches"][0]
     row = batch["progress"]["rows"][0]
-    row.update(state="settled", card_hours=12, exit_code=0)
-    batch["phases"][0] = [43_200_000, 0, 0, 0, 0]
+    row.update(state="settled", card_hours=13, exit_code=0)
+    batch["phases"][0] = [46_800_000, 0, 0, 0, 0]
     data["digest"] = monitor.checksum(data)
     with pytest.raises(ValueError):
         monitor.validate(data, catalog, plans, history)

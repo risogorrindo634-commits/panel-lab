@@ -5,7 +5,7 @@ from statistics import fmean, pstdev
 
 from rsi import decisions, goals, graphs, handoff, levels, memory, overlay, research
 from rsi.recorded import bounded, valid_hash
-from rsi.schema import WEEKLY_SECONDS, digest, fields, number, plain, require
+from rsi.schema import digest, fields, number, plain, require
 
 
 def effects(values):
@@ -146,9 +146,8 @@ def observations(doc, packet, proof, pair, nodes, *, network_rows=None, history=
     rows = packet["rows"] if network_rows is None else network_rows
     require(len(rows) == 2*count == len({valid_hash(r["receipt"]) for r in rows})
             == len({valid_hash(r["job"]) for r in rows})
-            and all(0 < number(r["hours"]) <= min(WEEKLY_SECONDS / 3600, (doc["resources"]["seconds"]+1)/3600) for r in rows)
-            and abs(fsum(r["hours"] for r in rows)+others-packet["card_hours"]) < 1e-8
-            and packet["card_hours"] <= doc["resources"]["card_hours"],
+            and all(0 < number(r["hours"]) for r in rows)
+            and abs(fsum(r["hours"] for r in rows)+others-packet["card_hours"]) < 1e-8,
             "03 §4：缺少独立回执或成本不平")
     trains = {r["job"]: r for r in rows if r["role"] == "train"}
     predictions = [r for r in rows if r["role"] == "predict"]

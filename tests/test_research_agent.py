@@ -96,7 +96,8 @@ def test_tiers():
     receipt = dict(plan_sha256=entry["sha256"],checks=dict.fromkeys(entry["required"],True),
                    trials=plan["trials"],epochs=plan["epochs"],seconds=10,pending=0,failures=0)
     assert levels.assess(entry,receipt)["consider_next"]
-    for change in (dict(epochs=1),dict(seconds=43201),dict(pending=1),dict(failures=1)):
+    assert levels.assess(entry,dict(receipt,seconds=43201))["consider_next"]
+    for change in (dict(epochs=1),dict(seconds=0),dict(pending=1),dict(failures=1)):
         assert not levels.assess(entry,dict(receipt,**change))["consider_next"]
     with pytest.raises(schema.Blocked):
         levels.assess(entry,dict(receipt,checks={}))
@@ -134,3 +135,21 @@ def test_reverse_variant():
     combined, = strategies.propose(ROOT, doc, [record], strategy="mutation")
     assert combined["gain"] == pytest.approx(-.05)
     assert combined["evidence"] == [record["evidence"]]
+
+
+def test_long_training_cost_is_visible_without_veto():
+    """03 §4.1。超过估算的签名用量保留，不能抹掉耗时或伪造低成本。"""
+    event = packet()
+    body = event["packet"]
+    body["rows"][0]["hours"] = 48
+    body["card_hours"] += 47.9
+    event["summary"].update(own_hours=body["card_hours"], feedback=schema.digest(body))
+    result = experience.analyze(event)
+    runtime = research_agent.context(ROOT, STUDY, [result])["runtime"]
+    assert runtime["reminder_seconds"] == 43200
+    assert [r["wall_seconds"] for r in runtime["observations"] if r["reminder"]] == [48 * 3600]
+    assert result["tier"]["consider_next"]
+    body["card_hours"] -= 1
+    event["summary"].update(own_hours=body["card_hours"], feedback=schema.digest(body))
+    with pytest.raises(schema.Blocked):
+        experience.analyze(event)

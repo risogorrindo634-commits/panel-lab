@@ -214,7 +214,7 @@ def test_scope(error):
     elif error == "目标":
         b["goal_sha256"] = "a"*64
     elif error == "时限":
-        t["site"]["seconds"] = 43201
+        t["site"]["seconds"] = 0
     elif error == "试验不足":
         b["trials"] -= 1
     elif error == "未绑定":

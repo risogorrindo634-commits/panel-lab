@@ -303,7 +303,7 @@ def _phases(phase, row, version):
         _check(row["state"] == "settled")
         _array(phase, 5)
         for value in phase:
-            _integer(value, 43_200_000 if version == "1.10" else 7_200_000)
+            _integer(value, 2**53 - 1 if version == "1.10" else 7_200_000)
         _check(0 < sum(phase) <= row["card_hours"] * 3_600_000 + 10)
 
 

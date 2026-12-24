@@ -45,3 +45,13 @@ def test_no_fast_poll_for_other_errors(tmp_path, path):
     assert delay.after(PermissionError(13, "拒绝", str(tmp_path / "42"))) == 3
     assert delay.after(FileNotFoundError()) == 3
     assert delay.after(ValueError()) == 3
+
+
+def test_rolling_lease_requires_fresh_evidence():
+    expiry = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                "deployment/slot_handoff.py"))["lease_expiry"]
+    for hour in (0, 8, 12, 48):
+        now = hour * 3600
+        assert expiry(now, True, 7200) == now + 7200
+        assert expiry(now, False, 7200) == expiry(now, None, 7200) == now
+        assert expiry(now, True, 7200, expires=now+10) == now+10

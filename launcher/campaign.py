@@ -120,8 +120,8 @@ def prepare(record, args):
     return ctx
 
 
-def idle(ctx):
-    """03§4：外部调度器负责独占，独立端再次检查租约、计算进程及利用率。"""
+def leased(ctx):
+    """03 §4.2。启动与续租都核对外部只读文件，训练进程无权签发租约。"""
     w = ctx.worker
     require(Path(w["lease"]).is_absolute(), "03§4：租约路径必须为绝对路径")
     path = plain(Path(w["lease"]))
@@ -141,6 +141,14 @@ def idle(ctx):
     require(canonical(lease) == canonical(expected), "03§4：没有本次授权的独占租约")
     if hasattr(ctx, "backend") and ctx.lease_end <= time.time():
         return False
+    return True
+
+
+def idle(ctx):
+    """03§4：只有新领单才要求设备空闲，续租时设备正在运行当前任务。"""
+    if not leased(ctx):
+        return False
+    w = ctx.worker
     service._alive(ctx)
     for kind, marker in (("proc-mem", "No process in device"), ("usages", "Aicore Usage Rate")):
         result = subprocess.run(["npu-smi", "info", "-t", kind, "-i", str(w["slot"])],
@@ -309,9 +317,10 @@ def _publish_round(ctx, book):
 
 
 def claim(ctx, book, *, reverse=False):
-    """训练名额先扣，卡时按超时上界预留。失败、中断或失联均不退还未核销额度。"""
+    """训练名额先扣，卡时按租期或明确限额预留。失败、中断或失联均不退还未核销额度。"""
     b, pending = ctx.budget, book["pending"]
-    if any(r["deadline"] < time.time() for r in pending.values()):
+    # 双机调度端在 _collect 中核对签名续租，旧的单机路径按原期限。
+    if not device_pool.active(b) and any(r["deadline"] < time.time() for r in pending.values()):
         book["stop"] = "unsettled"
     if book["stop"]:
         return None
@@ -359,6 +368,14 @@ def claim(ctx, book, *, reverse=False):
                                              for j in graph["jobs"]):
             continue
         seconds = min(service._alive(ctx), ctx.record["site"]["seconds"])
+        if devices and job["role"] == "train":
+            # 03 §4.1–2。设备范围的站点秒数只是估算。NPU 按独占租约剩余时间预留，
+            # CPU 对照没有设备租约，仍须回传签名结算，失联不释放在途任务。
+            seconds = None
+            if job["backend"] == "npu":
+                seconds = math.ceil(number(ctx.lease_end) - time.time())
+                if seconds <= 0:
+                    return None
         if job["backend"] == "npu" and not devices:
             left = min(b["card_hours"] - book["hours"], graph["max_card_hours"] - book["round_hours"])
             seconds = min(seconds, math.floor((left - math.fsum(r["reserve"] for r in pending.values()))*3600)-1)
@@ -374,7 +391,7 @@ def claim(ctx, book, *, reverse=False):
         key = job["fingerprint"]
         reservation = dict(job=job, worker=ctx.worker, registration=book["registration"], seconds=seconds,
                            reserve=(seconds+1)/3600 if job["backend"] == "npu" else 0,
-                           deadline=time.time()+seconds+300)
+                           deadline=None if seconds is None else time.time()+seconds+300)
         if backend:
             reservation["ticket"] = ctx.ticket
             reservation["dispatch_until"] = time.time()+60
@@ -399,7 +416,11 @@ def settle(ctx, book, reservation, log):
     del book["pending"][key]
     if log["exit_code"] != 0:
         book["stop"] = "failed"
-    if not (0 < cost <= reservation["reserve"] if reservation["reserve"] else cost == 0):
+    reserve = reservation["reserve"]
+    if reserve and cost > reserve and device_pool.active(ctx.budget):
+        from launcher import dispatch
+        reserve += dispatch.extension(ctx, reservation) / 3600
+    if not (0 < cost <= reserve if reserve else cost == 0):
         book["stop"] = "accounting_error"
 
 

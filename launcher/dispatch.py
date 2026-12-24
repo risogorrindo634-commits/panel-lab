@@ -2,11 +2,13 @@
 
 from copy import copy
 import os
+from contextlib import suppress
+import sys
 import time
 
 from launcher import campaign, checkpoint, core, device_pool, graph_check, policy, round_jobs, round_service as service
 from launcher.mandate import current, read_state
-from rsi.schema import digest, read, require, save
+from rsi.schema import digest, number, read, require, save
 
 
 def _message(ctx, name):
@@ -29,6 +31,9 @@ def _ready(ctx):
 
 def _renew(ctx, ticket):
     body = dict(worker=ctx.worker, ticket=ticket, until=time.time()+60)
+    if getattr(ctx, "device_scope", False) and ctx.backend == "npu":
+        # 03 §4.2。调度端读不到异机租约，只用工作端已核实的到期时间预留，执行前再次核实。
+        body["lease_end"] = ctx.lease_end
     doc = dict(body=body, approval=ctx.permit["authorization_sha256"])
     doc["signature"] = core.sign(doc, core.read_key(ctx.key))
     save(ctx.paths["state"] / ("ready-" + digest(ctx.worker) + ".json"), doc, replace=True)
@@ -46,6 +51,32 @@ def _decide(ctx, r, decision):
         return False
     checkpoint.sync_dir(state)
     return True
+
+
+def extension(ctx, reservation):
+    """03 §4.2。只读同一张派单的累计续租秒数，不改原签名预留。"""
+    if reservation["job"]["role"] != "train" or reservation["job"]["backend"] != "npu":
+        return 0
+    notice = _message(ctx, "extension-" + reservation["ticket"])
+    if notice is None:
+        return 0
+    require(notice["reservation"] == digest(reservation), "03 §4.2：续租与原派单不匹配")
+    return number(notice["seconds"], integer=True, minimum=1)
+
+
+def _extend(ctx, reservation, expiry):
+    """独立端核实租约连续后再通知调度主机，只保留最新一份累计记录。"""
+    current(ctx.pin, ctx.permit["authorization_sha256"])
+    if not campaign.leased(ctx) or ctx.lease_end <= expiry or time.time() >= expiry:
+        return expiry
+    additional = int(ctx.lease_end - (reservation["deadline"] - 300))
+    if additional <= 0:
+        return expiry
+    body = dict(reservation=digest(reservation), seconds=additional)
+    doc = dict(body=body, approval=ctx.permit["authorization_sha256"])
+    doc["signature"] = core.sign(doc, core.read_key(ctx.key))
+    save(ctx.paths["state"] / ("extension-" + reservation["ticket"] + ".json"), doc, replace=True)
+    return ctx.lease_end
 
 
 def _collect(ctx, book):
@@ -67,7 +98,15 @@ def _collect(ctx, book):
         else:
             require(decision["decision"] == "start", "03§4：未知任务状态")
             if reply is None:
-                if time.time() > r["deadline"]:
+                # 03 §4.1。签名派单满 12 小时仍未回传，只提示排查，不能由此判定训练卡死。
+                if (r["job"]["role"] == "train" and time.time() >= r["dispatch_until"] - 60 + device_pool.REMINDER_SECONDS
+                        and key not in getattr(ctx, "reminded", set())):
+                    ctx.reminded = getattr(ctx, "reminded", set())
+                    ctx.reminded.add(key)
+                    with suppress(OSError):
+                        print(f"03 §4.1：训练 {key[:12]} 派发已满 12 小时，待回传，请关注进度与租约", file=sys.stderr)
+                if (r["deadline"] is not None and time.time() > r["deadline"]
+                        and time.time() > r["deadline"] + extension(ctx, r)):
                     book["stop"] = "unsettled"
                 continue
             require(reply["reservation"] == digest(r), "03§4：返回的任务与预留不一致")
@@ -170,6 +209,8 @@ def _tick(ctx, book, commit):
             node = copy(ctx)
             node.worker, node.ticket = worker, offer["ticket"]
             node.backend = "cpu" if worker["slot"] == "cpu" else "npu"
+            if getattr(node, "device_scope", False) and node.backend == "npu":
+                node.lease_end = offer["lease_end"]
             campaign.claim(node, book, reverse=queue["jobs"] == "reverse")
             if book["stop"]:
                 break
@@ -214,8 +255,11 @@ def _schedule(ctx):
 def _available(ctx):
     if ctx.backend == "cpu":
         return True
-    return campaign.idle(ctx) and ctx.lease_end > time.time()+min(
-        service._alive(ctx), ctx.record["site"]["seconds"])
+    if not campaign.idle(ctx):
+        return False
+    # 设备范围按实际租约执行，只需覆盖本次领单有效期，不要求租约覆盖估算时长。
+    lead = 60 if getattr(ctx, "device_scope", False) else min(service._alive(ctx), ctx.record["site"]["seconds"])
+    return ctx.lease_end > time.time() + lead
 
 
 def _execute(ctx, ticket, grant):
@@ -240,8 +284,10 @@ def _execute(ctx, ticket, grant):
             ctx = copy(ctx)
             expires = ctx.lease_end if getattr(ctx, "device_scope", False) else min(ctx.lease_end, ctx.record["expires"])
             ctx.record = dict(ctx.record, expires=expires)
-        elif getattr(ctx, "device_scope", False) and ctx.record["expires"] is None:
-            # 03§4.2：设备授权没有累计截止日，CPU 沙箱仍受单次执行时限约束。
+            if getattr(ctx, "device_scope", False) and r["job"]["role"] == "train":
+                ctx.renew_lease = lambda expiry: _extend(ctx, r, expiry)
+        elif getattr(ctx, "device_scope", False) and ctx.record["expires"] is None and r["seconds"] is not None:
+            # 03§4.2：只有明确限时的 CPU 任务需要构造截止时间。
             ctx = copy(ctx)
             ctx.record = dict(ctx.record, expires=int(time.time()) + r["seconds"] + 1)
         log = round_jobs.execute(ctx, r["job"], r["seconds"])

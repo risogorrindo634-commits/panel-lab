@@ -1,4 +1,4 @@
-"""03§4：站点持锁端的复查间隔。只决定下次采样时间，不判断可用性，不签发租约。"""
+"""03§4：站点持锁端的复查间隔与租期计算。只决定时间，不判断可用性，不签发租约。"""
 
 from pathlib import Path
 
@@ -24,3 +24,17 @@ class HandoffDelay:
                 return delay
         self.attempt = 0
         return self._delays[-1]
+
+
+def lease_expiry(now, verified, interval, *, expires=None):
+    """03 §4.2。持锁端每次确认授权、锁和映射后只计算本次到期时间，不签发。
+
+    interval 是可接续的租期，不累计成训练上限。无法确认时不能续租或接新单。
+    明确的外部截止时间优先，不能滚动延长。
+    """
+    if type(now) is not int or type(interval) is not int or interval <= 0:
+        raise ValueError("03 §4.2：租约时间无效")
+    if expires is not None and type(expires) is not int:
+        raise ValueError("03 §4.2：外部截止时间无效")
+    end = now + interval if verified is True else now
+    return end if expires is None else min(end, expires)
