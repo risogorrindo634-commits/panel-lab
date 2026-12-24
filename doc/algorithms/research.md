@@ -112,6 +112,12 @@ python3 -m rsi.workspace runs/research --stage analyzing \
 | 方向或价值判断变了 | 改 `finding`、`value`、`next`，必要时改首屏的 `findings` 和 `next` |
 | 开了新问题，和现有主线的科学问题不同 | 新建一条主线 |
 | 工程核对、中止等不改变认识的批次 | 写进 `unfiled` 并说明原因 |
+| 结论受实现版本、复验状态或对照口径限制 | 写进主线的 `caveat` 和首屏发现的 `note`，页面放在结论旁，不藏进折叠层 |
+| 任何一批定案后 | 复核 `next` 的优先级，改 `priorities.declared` 和 `priorities.reviewedThrough` |
+
+`next` 按 P0、P1、P2 排列。先看长期算法突破、科学问题价值和迁移潜力，不按眼前的指标收益排序。P0 写明要突破的目标层级；该层级记录通过后，测试要求重排。新批次登记后 `reviewedThrough` 没跟上，测试同样失败。优先级是按证据维护的数据，改它不用改页面代码。
+
+只写在合入说明或执行端、还没进仓库的结论，先照录到 [next-records.md](../research/next-records.md) 这类记录页并注明出处和是否核对过，再引用。
 
 页面只读公开快照。归纳前先核对执行端有没有比快照更新的回传：有而暂时发布不了时，在 [mission.json](../research/mission.json) 的 `reported` 里记下已经过线的层级，主线里对应节点标为 `reported`，不要让旧读数单独代表当前结论。
 

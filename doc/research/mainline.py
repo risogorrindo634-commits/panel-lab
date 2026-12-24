@@ -27,7 +27,8 @@ BEGIN, END = "// <mainline-catalog>\n", "// </mainline-catalog>\n"
 SEEDS = (17, 29, 43)
 EARLY = 22
 MAINS = ("joint_E", "joint_J")
-TOP = {"schema", "asOf", "note", "position", "findings", "next", "lines", "readings", "unfiled"}
+TOP = {"schema", "asOf", "note", "position", "findings", "priorities", "next", "lines", "readings", "unfiled"}
+PRIORITIES = ("P0", "P1", "P2")
 VALUES = ("proven", "promising", "blocked", "asset")
 KINDS = ("start", "win", "find", "fail", "turn", "open", "tech", "next", "asset", "reported")
 VERDICTS = ("held", "failed", "mixed", "open")
@@ -142,6 +143,36 @@ def _nodes(line: dict, data: dict, repo: Path, study: dict | None, keys: set):
                     f"{at} 的连线会穿过别的节点")
 
 
+def _priorities(data: dict, repo: Path, ids: list):
+    """科研优先级是研究 Agent 按最新证据维护的数据，不写死在页面里。
+
+    两件事由程序盯住，免得优先级过期了还挂着：新批次登记后须复核一次（reviewedThrough）；
+    P0 要突破的层级一旦记录通过，须重新排序。排什么、为什么这么排，程序不管。
+    """
+    plan = data["priorities"]
+    require(type(plan) is dict and set(plan) == {"declared", "source", "basis", "reviewedThrough"}, "优先级说明的字段不对")
+    require(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(plan["declared"])), "优先级须写明确定日期")
+    _text(plan["source"], "优先级来源"), _text(plan["basis"], "排序依据")
+    latest = batches(repo / "doc" / "research")[-1]
+    require(plan["reviewedThrough"] == latest,
+            f"优先级复核到 {plan['reviewedThrough']}，之后又登记了批次（最新是 {latest}）。请按新证据复核优先级后更新 reviewedThrough")
+    passed = {r["stage"] for r in load(repo / "doc" / "research" / "mission.json").get("reported", [])}
+    require(type(data["next"]) is list and 1 <= len(data["next"]) <= 4, "下一步须为一到四条")
+    order = []
+    for item in data["next"]:
+        require(type(item) is dict and {"line", "priority", "title", "why"} <= set(item)
+                <= {"line", "priority", "goal", "title", "why"} and item["line"] in ids, "下一步须指向某条主线")
+        _text(item["title"], "下一步"), _text(item["why"], "下一步")
+        require(item["priority"] in PRIORITIES, f"下一步的优先级须是 {'、'.join(PRIORITIES)} 之一")
+        order.append(PRIORITIES.index(item["priority"]))
+        if "goal" in item:
+            require(re.fullmatch(r"G[0-5]|final", str(item["goal"])), f"未知的目标层级：{item['goal']}")
+        if item["priority"] == "P0":
+            require("goal" in item, "P0 须写明要突破哪一级目标")
+            require(item["goal"] not in passed, f"P0 目标 {item['goal']} 已记录通过，须按最新阶段重排优先级")
+    require(order == sorted(order) and order[0] == 0, "下一步须从 P0 起按优先级从高到低排列")
+
+
 def validate(data: dict, repo: Path = REPO, study: dict | None = None) -> dict:
     require(type(data) is dict and set(data) == TOP and data["schema"] == 1, "顶层字段或版本不对")
     require(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(data["asOf"])), "asOf 须是归纳日期")
@@ -221,10 +252,8 @@ def validate(data: dict, repo: Path = REPO, study: dict | None = None) -> dict:
         require(set(item) == {"line", "title", "reading", "note"} and item["line"] in ids, "重要发现须指向某条主线")
         _text(item["title"], "重要发现"), _text(item["note"], "重要发现")
         use(item["reading"], "重要发现")
-    for item in data["next"]:
-        require(set(item) == {"line", "title", "why"} and item["line"] in ids, "下一步须指向某条主线")
-        _text(item["title"], "下一步"), _text(item["why"], "下一步")
-    require(1 <= len(data["findings"]) <= 3 and 1 <= len(data["next"]) <= 3, "首屏的发现和下一步各一到三条")
+    _priorities(data, repo, ids)
+    require(1 <= len(data["findings"]) <= 3, "首屏的发现须为一到三条")
     # 强树对照等只在页面头部引用的读数。
     used.add("volume_tree")
     require(used >= set(readings), f"有读数没有任何地方引用：{sorted(set(readings) - used)}")

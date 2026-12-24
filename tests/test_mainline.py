@@ -101,6 +101,15 @@ def _break(data, change):
     # 读数没公开的通过记录只能引用声明过的那一处。
     (lambda d: _node(d, "pretrain", "frozen").update(evidence=[{"reported": "G1"}]), "没有在 mission.json 声明"),
     (lambda d: d["findings"][0].update(line="nope"), "指向某条主线"),
+    # 科研优先级：有新批次要复核，P0 过关要重排，排列从高到低。
+    (lambda d: d["priorities"].update(reviewedThrough="y11"), "复核优先级"),
+    (lambda d: d["next"][0].update(goal="G0"), "已记录通过"),
+    (lambda d: d["next"][0].pop("goal"), "哪一级目标"),
+    (lambda d: d["next"][0].update(goal="G9"), "未知的目标层级"),
+    (lambda d: d["next"].reverse(), "从 P0 起"),
+    (lambda d: d["next"].pop(0), "从 P0 起"),
+    (lambda d: d["next"][1].update(priority="P3"), "优先级须是"),
+    (lambda d: d["next"][1].pop("priority"), "指向某条主线"),
 ])
 def test_invalid_registry_is_rejected(change, reason):
     data = _break(copy.deepcopy(REGISTRY), change)

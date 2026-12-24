@@ -669,14 +669,22 @@ test('科研主线首屏直接给出结论、发现和下一步，不露实验�
     // 公开快照之后的通过记录放在首屏最前面，写明数字没包含它。
     assert.match(await page.locator('.ml-reported').innerText(),/公开快照之后[\s\S]*第 53、55 批[\s\S]*还没包含这批结果/)
     assert.strictEqual(await page.locator('.ml-find').count(),3)
-    assert.strictEqual(await page.locator('.ml-todo li').count(),3)
+    // 下一步按科研优先级排列，P0 是当前要突破的目标层级。
+    assert.deepStrictEqual(await page.locator('.ml-todo a').evaluateAll(all=>all.map(e=>e.dataset.p)),['P0','P1','P1','P2'])
+    assert.match(await page.locator('.ml-todo li').first().innerText(),/突破 G1/)
+    assert.match(await page.locator('.ml-find').nth(2).innerText(),/NEXT 原预训练配方出现负迁移[\s\S]*修复前[\s\S]*不能据此否定预训练方向/)
+    // 预训练主线的限制条件不用展开就能看到。
+    assert.match(await page.locator('#ml-pretrain h3').innerText(),/Transformer 时序预训练与迁移/)
+    assert.ok(await page.locator('#ml-pretrain .ml-say>.ml-caveat').isVisible())
+    assert.match(await page.locator('#ml-pretrain .ml-say>.ml-caveat').innerText(),/修复前[\s\S]*不代表预训练方向无效/)
     const lines=await page.evaluate(()=>mainlineCatalog.lines.map(l=>l.id))
     assert.deepStrictEqual(await page.locator('.ml-line').evaluateAll(all=>all.map(e=>e.id.slice(3))),lines)
     // 登记声称的方向在这份快照上全部核得上，没有新批次漏归纳。
     assert.strictEqual(await page.locator('.ml-pending').count(),0)
     assert.strictEqual(await page.locator('.ml-fresh').count(),0)
     const first=await page.locator('.ml').innerText()
-    assert.doesNotMatch(first,/pwm_|joint_|\b[RBV]\d{1,2}\b|NEXT|\bH\d{2}\b/)
+    // NEXT 是研究负责人指定写进首屏标题的算法名；实验臂名和批内编号仍不露。
+    assert.doesNotMatch(first,/pwm_|joint_|\b[RBV]\d{1,2}\b|\bH\d{2}\b/)
     assert.strictEqual(await page.locator('.ml details[open]').count(),0,'第二层和第三层默认收起')
     assert.strictEqual(await page.locator('.evo-node').count(),0)
     assert.deepStrictEqual(errors,[])
