@@ -2,7 +2,8 @@
 from dataclasses import replace
 
 from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
-from model.algorithm_config import Baseline, Next, NextAligned, NextFinetune, NextPretrain, Window
+from model.algorithm_config import (Baseline, Next, NextAligned, NextAlignedFinetune, NextFinetune,
+                                    NextPretrain, Window, aux_init_policy, aux_mode)
 
 
 def build_next(ctx, layout, cfg):
@@ -14,27 +15,41 @@ def build_next(ctx, layout, cfg):
                         event_token=getattr(ctx.settings.model, "event_token", False))
     if not ctx.settings.legacy:
         model.mix.tokenizer = ctx.settings.model.tokenizer
+    ft = ctx.settings.finetune
+    mode = "distribution" if ctx.settings.legacy else aux_mode(ft)
+    wants_events = (not ctx.settings.legacy) and mode in ("events", "both")
     if ctx.settings.pretrain:
         model.mix.mask_ratio = ctx.settings.pretrain.mask_ratio
         objective = ctx.settings.pretrain.objective
         model.mix.mask_unit = objective
         model.mix.period_mask = objective == "period_mask"
-        if objective in ("occurrence", "volume4", "events", "shift4"):
+        if objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4"):
             from model.next_dynamics import Dynamics
-            model.pretext.dynamics = Dynamics(model.mix.dim, objective)
+            dyn_obj = "events" if objective == "events_no_reconstruction" else objective
+            model.pretext.dynamics = Dynamics(model.mix.dim, dyn_obj)
+        elif wants_events:
+            from model.next_dynamics import Dynamics
+            model.pretext.dynamics = Dynamics(model.mix.dim, "events")
         if objective == "balanced":
             model.pretext.balance(model.mix.plan.numeric_group_ids)
-    if not ctx.settings.legacy and ctx.settings.finetune.history_aux and (
-            ctx.settings.checkpoint or not ctx.settings.pretrain):
-        # 04 §4。共享的仅是输入和骨干，四臂的微调辅助头均从同种子初始值出发。
+    if not ctx.settings.legacy and mode != "none" and (
+            ctx.settings.checkpoint or not ctx.settings.pretrain or hasattr(ft, "aux_init")):
+        # 04 §4。按辅助目标准备历史数值与事件预测头；reinit 策略保留同种子初值，inherit 保留预训练权重。
         from model.next_history import HistoryHeads
         if not hasattr(model, "pretext"):
             model.pretext = HistoryHeads(model.mix.groups, model.mix.dim)
             model.mix.history = True
-        elif ctx.settings.checkpoint.export:
+        if wants_events and not hasattr(model.pretext, "dynamics"):
+            from model.next_dynamics import Dynamics
+            model.pretext.dynamics = Dynamics(model.mix.dim, "events")
+        if ctx.settings.pretrain and aux_init_policy(ft, ctx.settings.checkpoint) == "reinit":
             # 仅保留一次过渡用的初值，不注册第二个头，也不计入参数量或推理权重。
-            model.pretext.fresh = {k: v.detach().cpu().clone()
-                                   for k, v in model.pretext.value.state_dict().items()}
+            fresh = {"value": {k: v.detach().cpu().clone()
+                               for k, v in model.pretext.value.state_dict().items()}}
+            if hasattr(model.pretext, "dynamics"):
+                fresh["dynamics"] = {k: v.detach().cpu().clone()
+                                     for k, v in model.pretext.dynamics.state_dict().items()}
+            model.pretext.fresh = fresh
     return model
 
 
@@ -56,8 +71,10 @@ def downstream(model, batch, ctx):
     from model.next_batch import forward
     from model.objectives import focal, masked_bce
     ft = ctx.settings.finetune
+    mode = aux_mode(ft)
     extra, terms, logits = forward(model, batch._replace(label=None), getattr(ctx.settings.model, "micro_batch", 0),
-                                   auxiliary=ctx.epoch > ft.freeze_epochs and ft.history_aux > 0)
+                                   auxiliary=ctx.epoch > ft.freeze_epochs and mode != "none",
+                                   aux_objective=mode if mode != "none" else "distribution")
     main, n = masked_bce(logits, batch)
     objective = ctx.settings.spec.loss or (focal if ft.objective == "focal" else None)
     loss = objective(logits, batch)[0] if objective else main
@@ -70,7 +87,8 @@ def next_freeze(model, ctx):
     from model.next_steps import freeze
     if ctx.settings.staged:
         ft = ctx.settings.finetune
-        freeze(model, ctx.epoch <= ft.freeze_epochs)
+        mode = "distribution" if ctx.settings.legacy and ft.history_aux else aux_mode(ft)
+        freeze(model, ctx.epoch <= ft.freeze_epochs, aux=mode)
         if ft.scheduler == "progressive" and ctx.epoch > ft.freeze_epochs:
             from model.next_steps import release_layers
             release_layers(model, ctx.epoch - ft.freeze_epochs)
@@ -89,16 +107,40 @@ def last(x, present, *, dim):
 
 
 def transfer(model, ctx):
-    # 保留初始化时的下游头，不重采样。历史头在解冻后的辅助学习中按实际目标复用。
-    aux = ctx.settings.finetune.history_aux
+    # 保留初始化时的下游头，不重采样。历史辅助头按 aux_objective 与 aux_init 分别继承、重初始化或忽略。
+    mode = aux_mode(ctx.settings.finetune)
+    has_dyn = hasattr(model.pretext, "dynamics")
+    use_value = mode in ("distribution", "both")
+    use_events = mode in ("events", "both")
+    inherited = ["mix", "body"]
+    reinitialized = []
+    ignored = ["pretext.cell"]
     if hasattr(model.pretext, "fresh"):
-        model.pretext.value.load_state_dict(model.pretext.fresh)
+        fresh = model.pretext.fresh
+        if use_value:
+            model.pretext.value.load_state_dict(fresh["value"])
+            reinitialized.append("pretext.value")
+        else:
+            ignored.append("pretext.value")
+        if has_dyn:
+            if use_events and "dynamics" in fresh:
+                model.pretext.dynamics.load_state_dict(fresh["dynamics"])
+                reinitialized.append("pretext.dynamics")
+            else:
+                ignored.append("pretext.dynamics")
         del model.pretext.fresh
-        return model, dict(inherited=["mix", "body"], initialized=["readout", "head"],
-                           reinitialized=["pretext.value"], ignored=["pretext.cell"])
-    return model, dict(inherited=["mix", "body"] + (["pretext.value"] if aux else []),
-                       initialized=["readout", "head"], reinitialized=[],
-                       ignored=["pretext.cell"] + ([] if aux else ["pretext.value"]))
+    else:
+        if use_value:
+            inherited.append("pretext.value")
+        else:
+            ignored.append("pretext.value")
+        if has_dyn:
+            if use_events:
+                inherited.append("pretext.dynamics")
+            else:
+                ignored.append("pretext.dynamics")
+    return model, dict(inherited=inherited, initialized=["readout", "head"],
+                       reinitialized=reinitialized, ignored=ignored)
 
 
 def fit_next(model, batches, ctx):
@@ -112,15 +154,18 @@ def history_totals():
 
 def history_keys(cfg):
     keys = ("V1", "V2")
-    if cfg.objective != "no_reconstruction":
+    if cfg.objective not in ("no_reconstruction", "events_no_reconstruction"):
         keys += ("C",)
-    if cfg.objective in ("occurrence", "volume4", "events", "shift4"):
+    if cfg.objective == "events_no_reconstruction":
+        keys += ("events",)
+    elif cfg.objective in ("occurrence", "volume4", "events", "shift4"):
         keys += (cfg.objective,)
     return keys
 
 
 def summary(cfg):
-    if cfg.objective in ("events", "shift4", "group_mask", "block_mask", "occurrence", "volume4", "balanced", "period_mask", "no_reconstruction"):
+    if cfg.objective in ("events", "events_no_reconstruction", "shift4", "group_mask", "block_mask",
+                         "occurrence", "volume4", "balanced", "period_mask", "no_reconstruction"):
         return dict(objective=cfg.objective, mask_probability=cfg.mask_ratio, sigma=.75,
                     weights={k: 1. if k in ("V1", "events") else .5 for k in history_keys(cfg)})
     if cfg.objective == "window":
@@ -172,7 +217,7 @@ def registry():
     base = AlgorithmSpec("baseline", 1, Baseline, routes=(("native-baseline", "baseline"),
                                                         ("native-combined", "combined")))
     nxt = AlgorithmSpec("next", 1, NextAligned, tuple(Stage), pretrain_schema=NextPretrain,
-                        finetune_schema=NextFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
+                        finetune_schema=NextAlignedFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
                         optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
                         staged_layouts=("next_full", "next_sft_random"),
                         signal_keys=history_keys,
@@ -182,7 +227,9 @@ def registry():
                                      "pretrain.epochs", "finetune.lr", "finetune.scheduler", "finetune.history_aux",
                                      "finetune.freeze_epochs", "model.group_size", "model.width", "model.event_token",
                                      "finetune.body_lr_scale", "pretrain.scheduler", "pretrain.lr",
-                                     "pretrain.batch_size", "finetune.batch_size"),
+                                     "pretrain.batch_size", "finetune.batch_size",
+                                     "finetune.aux_objective", "finetune.aux_init",
+                                     "finetune.epochs", "finetune.weight_decay"),
                         pretrain_step=history, behavior_probe=behavior, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,

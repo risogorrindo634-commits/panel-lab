@@ -291,9 +291,14 @@ def _prepare(args, payload, panels, pretrain, ledger):
     if staged and set(primary.tasks) != {args.task}:
         raise TrainError("01 §8、03 §1.1：NEXT 两阶段仅接受只挂载主任务标签的训练视图")
     # 01 §6、§8。只有已核实全周覆盖和原始计数定义的视图允许解释沉默周。
+    from model.algorithm_config import aux_mode
     events = getattr(settings.model, "event_token", False)
-    if ((events or (settings.pretrain and settings.pretrain.objective in ("occurrence", "volume4", "events", "shift4")))
-            and not (is_transfer(primary) and validated[0]["prepared_view"])):
+    needs_coverage = (
+        events
+        or (settings.pretrain and settings.pretrain.objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4"))
+        or aux_mode(settings.finetune) in ("events", "both")
+    )
+    if needs_coverage and not (is_transfer(primary) and validated[0]["prepared_view"]):
         raise TrainError("01 §8：动态目标必须绑定完整周覆盖的迁移训练视图")
     if checkpoint and not validated[0]["prepared_view"]:
         raise TrainError("03 §1.1：共享快照要求经过核验的训练视图")
@@ -418,6 +423,14 @@ def _fit_and_train(args, out, panels, ledger, run):
                 transfer["upstream"], inherited_weights = inherit(
                     model, args.init, flow, panels[0][1], summaries[0], validation_hash, args.seed)
                 transfer["initialized"] = ["readout", "head"]
+                up = transfer["upstream"]
+                if up.get("aux_init") == "reinit" and up.get("aux_objective") != "none":
+                    reinit = []
+                    if up["aux_objective"] in ("distribution", "both"):
+                        reinit.append("pretext.value")
+                    if up["aux_objective"] in ("events", "both"):
+                        reinit.append("pretext.dynamics")
+                    transfer["reinitialized"] = reinit
             else:
                 transfer["upstream"] = check_parent(args.init, flow, summaries, args.task,
                                                     validation_hash, meta_fingerprint(primary))
@@ -466,7 +479,7 @@ def _fit_and_train(args, out, panels, ledger, run):
             # 快照在任何监督更新之前落盘，随本次训练产物一起封存签名。
             if checkpoint and checkpoint.export:
                 from model.backbone_checkpoint import export
-                snapshot = export(model, out, panels[0][1])
+                snapshot = export(model, out, panels[0][1], flow=flow)
             model, transfer = flow.transition(model)
             if checkpoint and checkpoint.export:
                 transfer["checkpoint"] = snapshot

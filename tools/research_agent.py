@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 
-from rsi import cycle, development, experience, goals, guard, inquiry, levels, memory, native_windows, priors, research, station, strategies
+from rsi import cycle, development, experience, goals, guard, inquiry, levels, memory, native_windows, priors, research, station, strategies, strong_control
 from rsi.schema import canonical, decode, file_hash, plain, digest, fields, read, require, save
 from tools import research_benchmark, research_memory, research_records
 
@@ -71,6 +71,7 @@ def context(code, study, history, reference=None, events=(), *, knowledge=None):
                 transfer_hints=cycle.recall(study, history, {r["evidence"] for r in valid},
                                             cases["excluded"], source),
                 feedback=history, windows=experience.across_windows(windows),
+                six_arm=strong_control.summarize_history(study, valid),
                 capabilities=native_windows.discover(code), execution_authorized=False, registrable=False)
 
 
@@ -335,7 +336,12 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     result["rejected"] = []
     past = [r for r in history if r["evidence"] not in result["journal"]["excluded"]]
     hints = inquiry.precedents(current, past) if current and not result.get("blocked") else []
+    # 04 §4。首次选题尚无当前研究回传，不能生成有证据的强对照结论。
+    decision = None
+    if current and current["study"]["recipe"]["algorithm"]["name"] == "next":
+        decision = strong_control.research_decision(current, history=valid)
     result.update(precedents=hints, diagnosis=diagnosis,
+                  strong_control_decision=decision,
                   historical_axes=sorted({h["factor"] for h in hints
                                           if h["source"] != result["plan"]["frozen"]["source"]}))
 
