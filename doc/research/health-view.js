@@ -657,10 +657,29 @@ function healthDiscover(d,map){
    '</div>'
 }
 
+// 04 §4。只列快照的形成时间、版本和范围，供以后做历史版本对照。快照多不代表科研能力提高。
+function healthSnapshots(){
+ const stamp=t=>new Date(Date.parse(t)+8*3600e3).toISOString().slice(0,16).replace('T',' ')
+ const names={memory:'研究记忆',deliveries:'失败批次明细',agent:'底层模型',environment:'执行环境'}
+ const rows=[...snapshotCatalog].reverse().map(s=>[
+   stamp(s.formed)+'<small>'+safe(s.kind)+(s.backfilled?' · 事后按提交补录':'')+'</small>',
+   ext(repo+'/tree/'+s.commit,s.commit.slice(0,7)),
+   s.batches+' 批<small>截至 '+code(s.last)+'</small>',
+   code(s.parts.strategy)+'<small>经验库 '+code(s.parts.experience)+'</small>',
+   ext(repo+'/blob/main/doc/snapshots/'+s.id+'.json','原始记录')])
+ const head=['形成时间（北京）','代码版本','当时已登记','策略摘要','记录']
+ const latest=snapshotCatalog.at(-1)
+ return '<article class="rh-pending rh-snapshots"><h3>历史快照　'+snapshotCatalog.length+' 页</h3>'+
+   '<p>保存当时的科研策略、经验库和算法空间，可以分别恢复、交叉组合，留给以后在相同模型和预算下比较。</p>'+
+   table(head,rows.slice(0,5),'rh-grid')+(rows.length>5?details('更早的 '+(rows.length-5)+' 页',table(head,rows.slice(5),'rh-grid')):'')+
+   (latest.unknown.length?'<p>仓库快照未记录'+latest.unknown.map(k=>names[k]).join('、')+'，按未知处理。运行期由研究工作区另行留存，不在本页公开。</p>':'')+
+   '<p>'+a('process/decisions','逐轮决策记录 →')+'　'+ext(repo+'/blob/main/doc/algorithms/research.md#历史快照与决策追溯','恢复方法与记录口径')+'</p></article>'
+}
+
 function healthImprove(d){
  const last=d.history.at(-1)
  return '<article class="rh-pending"><strong>待评测</strong><p>系统能否改进自己的研究方法，目前没有登记过可复核的评测口径，也没有足够的对照记录。本阶段只保留位置，不用趋势图代替结论。</p>'+
-   '<a class="rm-entry" href="#'+(last?.window?memoryPath(last.key):'research-health/memory')+'"><b>研究记忆</b><span>回看一轮提案能参考哪些旧证据，之后怎样取舍。这是将来评测自我改进的原始材料。</span><strong>按轮追溯 →</strong></a></article>'
+   '<a class="rm-entry" href="#'+(last?.window?memoryPath(last.key):'research-health/memory')+'"><b>研究记忆</b><span>回看一轮提案能参考哪些旧证据，之后怎样取舍。这是将来评测自我改进的原始材料。</span><strong>按轮追溯 →</strong></a></article>'+healthSnapshots()
 }
 
 function healthScroll(key){

@@ -9,7 +9,7 @@
 
 放在 doc/research/ 而不是 tools/：tools/ 随包交付，改它会让已冻结的研究配方失配。
 
-    python3 doc/research/mainline.py                       # 校验并同步
+    python3 doc/research/mainline.py                       # 校验并同步，顺带登记历史快照
     python3 doc/research/mainline.py --check               # 只校验并核对是否已同步
     python3 doc/research/mainline.py --public <公开目录>    # 连读数方向和早期引句一起核对
 """
@@ -386,8 +386,13 @@ def main(argv=None):
     new = render(old, data)
     if args.check:
         require(new == old, "viewer.js 里的科研主线副本已过期，请运行 python3 doc/research/mainline.py")
-    elif new != old:
-        page.write_text(new, encoding="utf-8")
+    else:
+        if new != old:
+            page.write_text(new, encoding="utf-8")
+        # 04 §4。归纳一轮时顺带登记历史快照，不必另外记着。
+        sys.path.insert(0, str(SOURCE))
+        import snapshots
+        print(snapshots.sync())
     print(f"科研主线：{len(data['lines'])} 条，{len(data['readings'])} 组读数引用"
           + ("，读数方向已核对" if table is not None else "")
           + ("，已与来源一致" if args.check else "，已同步"))
