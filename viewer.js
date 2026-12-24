@@ -4590,8 +4590,8 @@ function nextMethods(){
  const evidence=item?'<h2>'+safe(windowTitle(item.spec))+'</h2>'+sysQueue(item)+'<div class="links">'+a('pwm/window-study/'+item.spec.key,'核对本批对照与结果')+origin+
     a('system-monitor/'+item.spec.key,'查看训练成本')+'</div>':'<p>尚无本设计的真实执行快照。安装和探针不计作训练。</p>'
  const path=repo+'/blob/1e03fd31ec869f7963dc7b1b5c0268b902e1e471/doc/pwm/'
- return '<section class="paper">'+intro('研究历程   /   研究路线',nextTitle,
-   '从冻结策略到字段分组，比较同一人群、同一批种子下的预训练与随机初始化。训练内结果只用于选择下一步实验。',routeViews(nextRoute))+
+ return '<section class="paper">'+intro('研究历程   /   研究路线   /   Transformer 时序预训练与迁移',nextTitle,
+   '从冻结策略到字段分组，比较同一人群、同一批种子下的预训练与随机初始化。训练内结果只用于选择下一步实验。',a('routes/line/pretrain','← 返回预训练路线'))+
    '<h2>第 61 批 · 冻结骨干的效果取决于任务</h2>'+
    '<p>Yambda 5B · W15 训练内留出 · 3 个种子 · 54 次训练和 54 次独立推理 · 1.245 卡时。表中两组差值均以两轮全冻结为候选。</p>'+
    table(['任务','全冻结 AUC','全冻结 AP','对匹配随机 ΔAUC','对只冻首轮 ΔAUC','对只冻首轮 ΔAP'],[
@@ -4909,6 +4909,7 @@ function mlLine(line, R, g, open) {
   <header><h3 id="ml-h-${line.id}">${safe(line.title)}</h3><span class="ml-value v-${line.value}">${safe(line.valueText)}</span></header>
   <div class="ml-body">
    <div class="ml-say">
+    ${line.id==='pretrain' ? nextLink('ms-next-link') : ''}
     <p class="ml-q">问题：${safe(line.question)}</p>
     <p class="ml-finding">${safe(line.finding)}</p>
     ${line.caveat ? `<p class="ml-caveat">限制：${safe(line.caveat.text)}</p>` : ''}
@@ -4934,11 +4935,11 @@ function mlPage(focus) {
  const R = mlReadings(), g = trailGraph()
  const covered = new Set(mainlineCatalog.lines.flatMap(l => l.nodes.flatMap(n => n.rounds)).concat(Object.keys(mainlineCatalog.unfiled)))
  const fresh = g.rounds.filter(n => !covered.has(n.key))
- const banner = fresh.length ? `<p class="ml-fresh">${fresh.length} 轮新结果还没归纳进主线：${fresh.map(n => a('routes/evolution/' + n.key, evoName(n))).join(' ')}</p>` : ''
+ const banner = fresh.length ? `<p class="ml-fresh">${fresh.length} 轮新结果还没归入研究路线：${fresh.map(n => a('routes/evolution/' + n.key, evoName(n))).join(' ')}</p>` : ''
  return `<div class="ml">${banner}${mlTop(R)}
- <h2 class="ml-title">科研主线</h2>
+ <h2 class="ml-title">各路线的研究进展</h2>
  ${mainlineCatalog.lines.map(line => mlLine(line, R, g, focus === line.id)).join('')}
- <p class="note ml-note">ΔAUC 是同种子配对差的平均，只来自训练内留出，不等于跨期或锁定评测结论。主线由研究 Agent 读实验记录后归纳（${safe(mainlineCatalog.asOf)}），数值由页面从已核验读数现算。下一步${safe(mainlineCatalog.priorities.basis)}（${safe(mainlineCatalog.priorities.source)}，${safe(mainlineCatalog.priorities.declared)}），每批结果登记后复核。${a('routes/graph', '查看全部实验关系图 →')}</p></div>`
+ <p class="note ml-note">ΔAUC 是同种子配对差的平均，只来自训练内留出，不等于跨期或锁定评测结论。路线由研究 Agent 读实验记录后归纳（${safe(mainlineCatalog.asOf)}），数值由页面从已核验读数现算。下一步${safe(mainlineCatalog.priorities.basis)}（${safe(mainlineCatalog.priorities.source)}，${safe(mainlineCatalog.priorities.declared)}），每批结果登记后复核。${a('routes/graph', '查看全部实验关系图 →')}</p></div>`
 }
 
 function mlEvents(main) {
@@ -4955,14 +4956,10 @@ function mlEvents(main) {
 }
 
 const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py'
-// NEXT 是研究路线的子页面，与科研主线、全部实验关系图共用导航。
-function routeViews(active){
- const items=[['routes','科研主线'],[nextRoute,nextTitle],['routes/graph','全部实验关系图']]
- return `<div class="ml-views" role="group" aria-label="研究路线视图">${items.map(([path,label])=>
-   `<a href="#${path}"${active===path?' aria-current="page"':''}>${label}</a>`).join('')}</div>`
-}
+// 两个视图：默认路线总览；evolution / node / path 深链接和 routes/graph 进全部实验关系图。
+const routeViews=graph=>`<div class="ml-views" role="group" aria-label="研究路线视图"><a href="#routes"${graph?'':' aria-current="page"'}>路线总览</a><a href="#routes/graph"${graph?' aria-current="page"':''}>全部实验关系图</a></div>`
 function routesPage(focus,graph){
- const head=selectSeries('routes')+intro('研究历程   /   研究路线','研究路线',graph?'节点是研究轮次和早期批次，演进关系都带原文依据。点选节点或研究路径查看前序、转折和后续。':'',routeViews(graph?'routes/graph':'routes'))
+ const head=selectSeries('routes')+intro('研究历程   /   研究路线','研究路线',graph?'节点是研究轮次和早期批次，演进关系都带原文依据。点选节点或研究路径查看前序、转折和后续。':'',routeViews(graph))
  if(!graph)return head+mlPage(focus?.[0]==='line'?focus[1]:null)
  const s=statusInfo
  return head+
