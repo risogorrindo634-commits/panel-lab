@@ -9,13 +9,17 @@
 在研究主机上用研究账号操作，不使用执行、签发或评测账号。`PROMPT` 用 [research-prompt.md](research-prompt.md)。
 
 ```bash
-mkdir -p ~/.config/systemd/user && cp deployment/systemd/research-loop.* ~/.config/systemd/user/
+mkdir -p ~/.config/systemd/user && cp deployment/systemd/research-* ~/.config/systemd/user/
 ```
 
-检出目录不是 `~/panel-lab`，或智能体命令不同，先改 `research-loop.service`。
+检出目录不是 `~/panel-lab`，或智能体命令不同，先改这两个 `.service`。先手工同步一次，确认回传目录可读、`public-pages` 可推送（去掉 `--push` 则只检查，不发布）：
 
 ```bash
-systemctl --user daemon-reload && systemctl --user enable --now research-loop.timer
+python3 deployment/pages_sync.py --repo . --workspace runs/research --push --verify https://risogorrindo634-commits.github.io/panel-lab
+```
+
+```bash
+systemctl --user daemon-reload && systemctl --user enable --now research-loop.timer research-publish.timer
 ```
 
 退出登录和重启后仍要运行，需要允许用户服务常驻（可能要管理员执行一次）：
@@ -24,7 +28,7 @@ systemctl --user daemon-reload && systemctl --user enable --now research-loop.ti
 loginctl enable-linger "$USER"
 ```
 
-没有 systemd 时用 cron，每 10 分钟调用同一条命令即可。
+没有 systemd 时用 cron：会话接续每 10 分钟、结果同步每 30 分钟，各调用 `.service` 里的同一条命令。
 
 ## 智能体命令
 
@@ -64,10 +68,32 @@ python3 deployment/research_loop.py human --workspace runs/research --note "重�
 
 ## 研究页同步
 
-`pages` 工作流在主干更新后和每小时运行一次，用主干源码和已公开快照重建页面，有变化才推送，再逐个核对线上文件。它看不到研究主机，**新的执行数据仍要由研究主机送出**。每次会话和长任务期间，用 `tools.system_monitor` 生成公开摘录后运行：
+三件事各自定时，互不等待，都不需要有人发指令：
+
+| 谁 | 在哪 | 多久一次 | 做什么 |
+| --- | --- | --- | --- |
+| `research-publish.timer` | 研究主机 | 30 分钟 | 重新核验全部回传件，只取白名单字段，有变化才推送 `public-pages` 并核对线上。不经过智能体 |
+| `pages` 工作流 | GitHub | 主干更新后和每小时 | 用新源码重建页面，沿用线上已有数据。它看不到研究主机 |
+| `research-loop.timer` | 研究主机 | 每分钟检查，会话结束 10 分钟后接续 | 开 Codex 会话做研究，写结论和下一步 |
+
+**规则**：
+
+1. 批次的读数只由 `rsi.public_feed` 从已核验的 `round-1.json` 生成。会话和人都不手抄读数，不逐批登记。
+2. 任何一份回传件核验不过，本次整体不发布，线上保留旧版，下次重试。
+3. 已公开的批次只增不减，读数不改写。核验代码或原件变化造成的出入列在输出的 `research_changed`，由研究会话查明。
+4. 中止和标为缺陷的批次照样公开，并注明不计入。
+5. 公开内容只有 `rsi/public_feed.py` 里 `RUN`、`FINDING` 列出的字段。路径、设备、环境、作业编号和自由文本不外传。增加字段走 PR。
+
+查看定时任务和最近一次结果：
 
 ```bash
-python3 deployment/pages_sync.py --repo . --system "$SYSTEM" --push --verify https://risogorrindo634-commits.github.io/panel-lab
+systemctl --user list-timers 'research-*'
 ```
 
-有新批次或批次进度变化时加 `--followup`，同一批重复提供只更新不重复。输出的 `data_stale` 为真表示执行数据超过 24 小时没更新，页面版本再新也不代表进展是新的。失败时线上保留旧版，下次重试。
+```bash
+journalctl --user -u research-publish.service -n 20
+```
+
+输出的 `research_last` 是最近一批回传的时间，`data_at` 是主机最近一次同步的时间。没有新内容时 `data_at` 每 6 小时更新一次，所以页面能区分“没有新实验”和“主机没有同步”：超过 12 小时没有同步，「最近回传」会直接提示检查主机。
+
+早期窗口实验的设备和进度摘录仍用 `tools.system_monitor` 生成，再以 `--system`、`--followup` 传给同一脚本。迁移研究不需要这一步。

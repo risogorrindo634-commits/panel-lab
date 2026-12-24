@@ -1,0 +1,9 @@
+[Unit]
+Description=每半小时同步一次研究结果
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=30min
+
+[Install]
+WantedBy=timers.target
