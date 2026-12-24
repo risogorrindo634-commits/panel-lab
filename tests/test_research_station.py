@@ -42,6 +42,7 @@ def test_split(tmp_path):
     assert subprocess.run([*args, "0"*64], cwd=code, capture_output=True).returncode
     subprocess.run([*args, research_agent.knowledge_hash(knowledge)], cwd=code, check=True)
     doc = read(tmp_path/"out/context.json")
+    assert doc["strong_control_decision"] is None
     assert doc["observations"] and doc["plan"]["frozen"]["source"] == guard.code_digest(ROOT)
 
 

@@ -198,25 +198,36 @@ def discover(code, study, tried, *, diagnostic=False):
             # 03 §5。旧图也签入了整份邻域。保留原轴和值的顺序，避免改变已安装的后续问题。
             if "group_size" not in base["model"]:
                 if axis in ("finetune.body_lr_scale", "pretrain.scheduler", "pretrain.lr",
-                            "pretrain.batch_size", "finetune.batch_size"):
+                            "pretrain.batch_size", "finetune.batch_size",
+                            "finetune.aux_objective", "finetune.aux_init",
+                            "finetune.epochs", "finetune.weight_decay"):
                     continue
-                options = [v for v in options if v not in ("warmup_hold_decay", "events", "shift4",
-                                                           "group_mask", "block_mask")]
+                options = [v for v in options if v not in ("warmup_hold_decay", "events", "events_no_reconstruction",
+                                                           "shift4", "group_mask", "block_mask")]
+            if "aux_objective" not in base["finetune"] and axis in ("finetune.epochs", "finetune.weight_decay"):
+                continue
             if axis == "model.width" and old == 256:
                 # 04 §4。先检验 512，沿保留的宽骨干再提出 768。
                 options = [v for v in options if v != 768]
             # 04 §4、01 §8。只保留匹配消融与完整周覆盖要求。
             if axis == "finetune.history_aux":
-                if study.get("variants") or old != 0:
-                    continue
-                options = [.1]
+                if "aux_objective" in base["finetune"]:
+                    options = [0., .1]
+                else:
+                    if study.get("variants") or old != 0:
+                        continue
+                    options = [.1]
             if axis == "model.backbone":
                 options = [v for v in options if research.matched_backbone(old, v)]
-            if axis in ("pretrain.objective", "model.event_token") and (
+            if axis in ("pretrain.objective", "model.event_token", "finetune.aux_objective") and (
                     study["data"]["dataset"] != "yambda_5b" or study["data"]["history"] != 12):
                 if axis == "model.event_token":
                     continue
-                options = [v for v in options if v not in ("occurrence", "volume4", "events", "shift4")]
+                if axis == "finetune.aux_objective":
+                    options = [v for v in options if v not in ("events", "both")]
+                else:
+                    options = [v for v in options if v not in ("occurrence", "volume4", "events",
+                                                               "events_no_reconstruction", "shift4")]
         values = list(study["search"].get(axis, [old]))
         if not options and (axis in tried or len(values)>1):
             continue

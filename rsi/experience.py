@@ -16,11 +16,11 @@ def effects(values):
                 deltas=values, mean=fmean(values), spread=pstdev(values), worst=min(values))
 
 
-def load(inbox):
+def load(inbox, *, history=()):
     """部署端隔离写入。研究宿主只读固定名称；无独立投递时不从工作区补证。"""
     handoff._immutable(plain(inbox))
     handoff._immutable(plain(inbox).parent)
-    return analyze(handoff._input(plain(inbox), "round-1.json"))
+    return analyze(handoff._input(plain(inbox), "round-1.json"), history=history)
 
 
 def lineage(packet, plan):
@@ -45,7 +45,7 @@ def comparisons(doc):
         left = "candidate-"+task
         yield task, left, "ablation-"+task, doc["factor"]
         yield task, left, "random-"+task, "initialization"
-        if doc["schema"] == research.V2 and doc["factor"].startswith(("model.", "finetune.")):
+        if research.has_untrained_arm(doc):
             yield task, "ablation-"+task, "untrained-"+task, "control_initialization"
     for i, variant in enumerate(doc.get("variants", [])):
         task = variant["task"]
@@ -70,7 +70,7 @@ def missing_signals(row):
 def interactions(doc, table, findings):
     """04 §4。逐种子拆开随机组因素效应和预训练增量，不把四臂当成独立重复。"""
     rows = []
-    if doc["schema"] != research.V2 or not doc["factor"].startswith(("model.", "finetune.")):
+    if not research.has_untrained_arm(doc):
         return rows
     for task in doc["data"]["tasks"]:
         if any(not f["attributable"] for f in findings if f["task"] == task
@@ -88,7 +88,7 @@ def interactions(doc, table, findings):
     return rows
 
 
-def analyze(event):
+def analyze(event, *, history=()):
     fields(event, "packet summary budget_id promoted")
     packet, summary = event["packet"], event["summary"]
     plan = summary["proposal"]
@@ -109,17 +109,21 @@ def analyze(event):
             "04 §4：计划、配方、配对或反馈身份不符")
     require(summary["own_hours"] == packet["card_hours"], "03 §4：本批计量与结算不一致")
     if not extra:
-        return observations(doc, packet, proof, pair, nodes)
+        return observations(doc, packet, proof, pair, nodes, history=history)
     rows = packet["rows"]
     require(len(rows) == 2*count + extra == len({valid_hash(r["job"]) for r in rows})
             == len({valid_hash(r["receipt"]) for r in rows}), "03§4：同图作业或回执缺失、重复")
     network = [r for r in rows if r["arm"] in nodes]
-    result = observations(doc, packet, proof, pair, nodes, network_rows=network)
+    result = observations(doc, packet, proof, pair, nodes, network_rows=network, history=history)
     result["same_input"] = same_input.combined_result(event, result, nodes)
+    if doc["recipe"]["algorithm"]["name"] == "next":
+        from rsi import strong_control
+        result["six_arm"] = strong_control.summarize_observation(result, history=history)
+        result["strong_control_decision"] = strong_control.research_decision(result, history=history)
     return result
 
 
-def observations(doc, packet, proof, pair, nodes, *, network_rows=None):
+def observations(doc, packet, proof, pair, nodes, *, network_rows=None, history=()):
     """04 §4。只计算机制观测。站点调用必须先经 analyze 核验独立投递、方案与结算。"""
     count = doc["resources"]["trials"]
     rows = packet["rows"] if network_rows is None else network_rows
@@ -175,7 +179,8 @@ def observations(doc, packet, proof, pair, nodes, *, network_rows=None):
         scale.append(dict(arm=arm, seed=seed, task=row["task"], device=row["device"], users=row["users"], parameters=row["parameters"],
                           **(proof or {}), phase=phase, scope=digest(doc["data"]), anchor=anchor,
                           training=row.get("training"), population=row["population"], validation=row["validation"],
-                          parent=origin["job"] if parent else None, receipt=row["receipt"],
+                          parent=origin["job"] if parent else None, receipt=row["receipt"], job=row["job"],
+                          recipe_sha256=digest(pair[arm]),
                           pretrain_job=origin["job"] if phase != "random" else None,
                           pretrain_seconds=row.get("pretrain_seconds"), finetune_seconds=row.get("finetune_seconds"),
                           signals=origin.get("signals"), model=pair[arm]["model"], label_fraction=ft.get("label_fraction", 1.),
@@ -228,21 +233,30 @@ def observations(doc, packet, proof, pair, nodes, *, network_rows=None):
     # 04 §4。主假设只看预登记消融。初始化或局部任务有收益仍单列复验。
     tier = levels.completion(doc, trains, rows, not missing and not unmatched) if proof else None
     primary = decisions.evaluate(doc, findings, bool(tier and tier["consider_next"]))
-    return dict(primary=primary, schema="research-observation-v1", study=doc, evidence=digest(packet), scale=scale,
-                provenance=proof, missing=[dict(arm=k[0],seed=k[1],signals=v) for k,v in missing.items()],
-                unmatched=unmatched,
-                tier=tier,
-                findings=findings, interactions=interactions(doc, table, findings),
-                # 04 §4：只报告相对随机初始化和相对预登记对照的收益与阶段性目标进展，不参与任何判定。
-                # 四个维度里只有本轮消融和随机初始化在回传里。强树那一维由研究上下文从已核验的
-                # 公开基准报告自动取数（tools/research_agent.context），当前最佳可比工作要跨轮比，
-                # 两者都不在本批回传里，这里按未知留空（rsi/goals.py）。
-                goals=goals.from_findings(findings, factor=doc["factor"], tasks=doc["data"]["tasks"]),
-                retain_for_retest=keep, hours=packet["card_hours"],
-                confounders=["初始化和额外计算同时变化", "训练内留出不证明时间外迁移"],
-                next_test=("缺少完整归因证据，暂停推进" if primary["action"] == "hold"
-                           else doc["feedback"]["follow_up" if primary["supported"] else "reject"]),
-                status="open", registrable=False, promoted=False)
+    confounders = ["初始化和额外计算同时变化", "训练内留出不证明时间外迁移"]
+    ft_cfg = doc["recipe"]["finetune"]
+    if ft_cfg.get("freeze_epochs", 0) >= ft_cfg.get("epochs", 1) or ft_cfg.get("epochs", 0) <= 2:
+        confounders.append("匹配随机对照处于全程冻结或短微调区间，须结合充分监督强对照 B（E−B）验证预训练净价值")
+    record = dict(primary=primary, schema="research-observation-v1", study=doc, evidence=digest(packet), scale=scale,
+                  provenance=proof, missing=[dict(arm=k[0],seed=k[1],signals=v) for k,v in missing.items()],
+                  unmatched=unmatched,
+                  tier=tier,
+                  findings=findings, interactions=interactions(doc, table, findings),
+                  # 04 §4：只报告相对随机初始化和相对预登记对照的收益与阶段性目标进展，不参与任何判定。
+                  # 四个维度里只有本轮消融和随机初始化在回传里。强树那一维由研究上下文从已核验的
+                  # 公开基准报告自动取数（tools/research_agent.context），当前最佳可比工作要跨轮比，
+                  # 两者都不在本批回传里，这里按未知留空（rsi/goals.py）。
+                  goals=goals.from_findings(findings, factor=doc["factor"], tasks=doc["data"]["tasks"]),
+                  retain_for_retest=keep, hours=packet["card_hours"],
+                  confounders=confounders,
+                  next_test=("缺少完整归因证据，暂停推进" if primary["action"] == "hold"
+                             else doc["feedback"]["follow_up" if primary["supported"] else "reject"]),
+                  status="open", registrable=False, promoted=False)
+    if doc["recipe"]["algorithm"]["name"] == "next":
+        from rsi import strong_control
+        record["six_arm"] = strong_control.summarize_observation(record, history=history)
+        record["strong_control_decision"] = strong_control.research_decision(record, history=history)
+    return record
 
 
 def window_scope(data):

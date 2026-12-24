@@ -128,8 +128,9 @@ class NextPretrain(Pretrain):
     """03 §5。变化目标只在支持按列分位箱的 NEXT 中开放。"""
     scheduler: str = rule("constant", choices=("constant", "cosine", "warmup_hold_decay"))
     objective: str = rule("distribution", choices=("distribution", "huber", "change", "window",
-                                                       "events", "shift4", "group_mask", "block_mask",
-                                                       "occurrence", "volume4", "balanced", "period_mask", "no_reconstruction"))
+                                                       "events", "events_no_reconstruction", "shift4",
+                                                       "group_mask", "block_mask", "occurrence", "volume4",
+                                                       "balanced", "period_mask", "no_reconstruction"))
 
 
 @dataclass(frozen=True)
@@ -146,6 +147,27 @@ class Finetune(Schedule):
 class NextFinetune(Finetune):
     """04 §4。逐层调度只改变微调，保留原配方的键和默认值。"""
     scheduler: str = rule("constant", choices=("constant", "layerwise", "progressive", "cosine", "warmup_hold_decay"))
+
+
+@dataclass(frozen=True)
+class NextAlignedFinetune(NextFinetune):
+    """04 §4。显式扩展微调辅助目标与辅助头初始化策略；旧配方不自动补键，保持原摘要与行为。"""
+    aux_objective: str = rule("distribution", choices=("none", "distribution", "events", "both"))
+    aux_init: str = rule("reinit", choices=("reinit", "inherit"))
+
+
+def aux_mode(ft) -> str:
+    """04 §4。解析生效的微调辅助目标：A=none，B=distribution，C=events，D=both。"""
+    if not getattr(ft, "history_aux", 0.):
+        return "none"
+    return getattr(ft, "aux_objective", "distribution")
+
+
+def aux_init_policy(ft, checkpoint=None) -> str:
+    """04 §4。解析微调辅助头初始化策略；旧配方按原语义（带快照重初始化、无快照继承）。"""
+    if hasattr(ft, "aux_init"):
+        return ft.aux_init
+    return "reinit" if checkpoint else "inherit"
 
 
 @dataclass(frozen=True)
@@ -232,7 +254,10 @@ def native(payload, path, tasks):
     f = payload.get("finetune", {})
     if not isinstance(f, dict):
         raise ConfigError("03 §5：微调参数须为对象")
-    ft = strict(spec.finetune_schema or Finetune, {"objective": spec.objective, **f})
+    ft_cls = spec.finetune_schema or Finetune
+    if ft_cls is NextAlignedFinetune and f.keys() <= schema(NextFinetune).keys():
+        ft_cls = NextFinetune
+    ft = strict(ft_cls, {"objective": spec.objective, **f})
     if ((spec.objective != "bce" and ft.objective != spec.objective)
             or (pre and spec.history != "distribution" and pre.objective != spec.history)):
         raise ConfigError("03 §5：算法目标与配方冲突")
@@ -240,6 +265,14 @@ def native(payload, path, tasks):
             or (ft.history_aux and (ft.freeze_epochs == ft.epochs or
                 (not enabled and not (isinstance(model, NextCapacity) and model.mode == "matched"))))):
         raise ConfigError("03 §5：初始化来源、冻结期或历史辅助不兼容")
+    mode = aux_mode(ft)
+    if getattr(ft, "aux_init", "reinit") == "inherit":
+        if ft.initialization == "random":
+            raise ConfigError("03 §5：随机初始化没有可继承的预训练辅助头")
+        if pre is not None and mode in ("events", "both") and pre.objective not in ("events", "events_no_reconstruction"):
+            raise ConfigError("03 §5：继承行为事件辅助头要求预训练包含 events 目标")
+    if pre is not None and pre.objective in ("occurrence", "volume4", "shift4") and mode in ("events", "both"):
+        raise ConfigError("03 §5：预训练动态头与微调行为事件辅助头目标不兼容")
     if spec.validate:
         spec.validate(model, pre, ft)
     layout = model.layout(enabled)
