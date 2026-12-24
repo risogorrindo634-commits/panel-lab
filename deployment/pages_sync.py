@@ -173,9 +173,13 @@ def main():
     parser.add_argument("--followup", type=Path, action="append", default=[], help="按登记顺序追加的公开批次摘录")
     parser.add_argument("--push", action="store_true", help="有变化时推送静态分支，省略时只报告是否过期")
     parser.add_argument("--verify", metavar="URL", help="核对线上文件，超时后请求重新构建并再核对一次")
-    parser.add_argument("--rebuild", nargs="+", metavar="CMD", help="请求 Pages 重新构建的命令，须放在最后")
     parser.add_argument("--timeout", type=int, default=600)
+    # 命令自身带 -X、--silent 等选项。REMAINDER 原样收下其后全部参数，因此必须放在最后。
+    parser.add_argument("--rebuild", nargs=argparse.REMAINDER, metavar="CMD",
+                        help="请求 Pages 重新构建的完整命令，须放在最后，其后的参数全部归它")
     args = parser.parse_args()
+    if args.rebuild == []:
+        parser.error("--rebuild 后缺少命令")
     try:
         result = publish(args.repo.resolve(), args.remote, system=args.system, followup=args.followup, push=args.push)
         if args.verify and result["state"] != "outdated":

@@ -1,8 +1,15 @@
 """07§5：研究页自动重建、核对和失败恢复。用本地裸仓代替远端，不访问网络。"""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
+import sys
+import textwrap
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -159,6 +166,85 @@ def test_online_files_are_compared_by_content(site):
     assert now[0] == 30 and not any("nojekyll" in u for u in seen)
     now[0] = 0
     assert site.api.verify("https://x/", files, timeout=10, **args) == ["latest.json"]   # 超时如实报出
+
+
+class _Quiet(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def pages(site):
+    """替身 Pages：只有收到构建请求才把静态分支放上线，与 GITHUB_TOKEN 推送后的真实行为一致。"""
+    served, bin_, calls = site.tmp / "served", site.tmp / "bin", site.tmp / "calls"
+    served.mkdir()
+    bin_.mkdir()
+    deploy = f'git --git-dir="{site.remote}" archive public-pages | tar -x -C "{served}"'
+    subprocess.run(["bash", "-c", deploy], check=True)
+    gh = bin_ / "gh"
+    gh.write_text(f'#!/bin/bash\nprintf "%s\\n" "$@" > "{calls}"\n[ -z "$GH_FAIL" ] || exit 1\n{deploy}\n')
+    gh.chmod(0o755)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_Quiet, directory=str(served)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    env = dict(os.environ, PATH=f"{bin_}{os.pathsep}{os.environ['PATH']}", GH_TOKEN="x", GITHUB_REPOSITORY="o/r",
+               SITE=f"http://127.0.0.1:{server.server_port}", GITHUB_STEP_SUMMARY=str(site.tmp / "summary"),
+               NO_PROXY="127.0.0.1", no_proxy="127.0.0.1", GH_FAIL="")
+    (site.repo / "deployment").mkdir()
+    shutil.copy(ROOT / "deployment/pages_sync.py", site.repo / "deployment")
+    yield SimpleNamespace(env=env, served=served, calls=calls)
+    server.shutdown()
+    server.server_close()
+
+
+REBUILD = ["api", "-X", "POST", "repos/o/r/pages/builds", "--silent"]
+
+
+def _workflow_step():
+    """从实际工作流取出命令块原样执行，不另抄一份参数。"""
+    return textwrap.dedent(FLOW.read_text().rsplit("        run: |\n", 1)[1])
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="需要 bash 执行工作流命令块")
+def test_workflow_command_publishes_and_verifies(site, pages):
+    site.source("v2")
+    run = subprocess.run(["bash", "-e", "-c", _workflow_step()], cwd=site.repo, env=pages.env,
+                         capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stdout + run.stderr
+    result = json.loads(run.stdout)
+    assert result["state"] == "published" and result["online"] is True
+    assert pages.calls.read_text().splitlines() == REBUILD          # -X、--silent 原样交给 gh
+    assert site.show("index.html") == "v2" == (pages.served / "index.html").read_text()
+    assert json.loads((site.tmp / "summary").read_text()) == result
+    # 没有变化时只核对线上，不重复请求构建。
+    pages.calls.unlink()
+    again = subprocess.run(["bash", "-e", "-c", _workflow_step()], cwd=site.repo, env=pages.env,
+                           capture_output=True, text=True, timeout=60)
+    assert again.returncode == 0 and json.loads(again.stdout)["state"] == "unchanged" and not pages.calls.exists()
+
+
+def _cli(site, pages, *args, **env):
+    return subprocess.run([sys.executable, "deployment/pages_sync.py", "--repo", ".", "--push", "--verify",
+                           pages.env["SITE"], "--timeout", "0", *args], cwd=site.repo, env=dict(pages.env, **env),
+                          capture_output=True, text=True, timeout=60)
+
+
+def test_missed_build_is_reported_then_recovered(site, pages):
+    """构建请求失败时如实报错。分支已是新版，下一次运行须重新请求构建，不能因没有新提交就跳过。"""
+    site.source("v2")
+    failed = _cli(site, pages, "--rebuild", "gh", *REBUILD, GH_FAIL="1")
+    assert failed.returncode == 1 and "index.html" in json.loads(failed.stdout)["reason"]
+    assert (pages.served / "index.html").read_text() == "v1" and site.show("index.html") == "v2"
+    fixed = _cli(site, pages, "--rebuild", "gh", *REBUILD)
+    assert fixed.returncode == 0, fixed.stdout + fixed.stderr
+    assert json.loads(fixed.stdout)["state"] == "unchanged" and (pages.served / "index.html").read_text() == "v2"
+
+
+def test_command_line_mistakes_stop_before_publishing(site, pages):
+    site.source("v2")
+    head = git(site.remote, "rev-parse", "public-pages")
+    for args in (["--rebuild"], ["--unknown"]):
+        assert _cli(site, pages, *args).returncode == 2
+    assert git(site.remote, "rev-parse", "public-pages") == head and not pages.calls.exists()
 
 
 def test_workflow_runs_main_only_with_narrow_rights():

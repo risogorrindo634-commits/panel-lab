@@ -190,6 +190,9 @@ def workload(plan, *, attached=False):
     classes = plan.get("classes", {})
     nodes = classes.get("attached" if attached or "nodes" not in classes else "nodes", {})
     pair = {name: plan["pair"][name] for name in nodes} or plan["pair"]
+    if nodes:
+        # 两部分的工作量分开计算，才能与历史登记逐一对上。是否互相重复由统一身份核对。
+        graph_check.identities(plan)
     # 03§4.2：身份只绑定实际用到的训练实现。网络换版不重开相同树网格。
     packages = sorted({"gbdt" if graph_check.cpu(r) else "model" for r in pair.values()})
     for path in [root/"train.py", *(p for name in packages for p in sorted((root/name).rglob("*.py")))]:

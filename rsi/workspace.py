@@ -95,17 +95,22 @@ def merged(code, pull, head):
 
 
 def blocked(marks, code):
-    """尚未了结的受阻事项。一个待审 PR 只挡住依赖它的研究，不挡住其他方向。"""
+    """尚未了结的受阻事项，按（PR，研究）逐项保存。一个待审 PR 只挡住依赖它的研究，不挡住其他方向。
+
+    `merged` 指这个 PR 已合入。`resumable` 指该研究依赖的全部 PR 都已合入。
+    """
     found = {}
     for mark in marks:
         if mark["stage"] == "blocked":
-            found[mark["pull"]] = mark
+            found[mark["pull"], mark["study_sha256"]] = mark
         elif mark["stage"] in ("submitted", "abandoned"):
             # 依赖满足后真正提交，或明确放弃，才算了结。中间的开发和分析记录不清除阻塞。
-            found = {n: m for n, m in found.items() if m["study_sha256"] != mark["study_sha256"]}
-    return [dict(pull=n, study_sha256=m["study_sha256"], reason=m["intent"], then=m["next_action"],
-                 branch=m["branch"], protected=m["protected"], resumable=merged(code, n, m["commit"]))
-            for n, m in sorted(found.items())]
+            found = {key: m for key, m in found.items() if key[1] != mark["study_sha256"]}
+    done = {key: merged(code, key[0], m["commit"]) for key, m in found.items()}
+    return [dict(pull=n, study_sha256=study, reason=m["intent"], then=m["next_action"],
+                 branch=m["branch"], protected=m["protected"], merged=done[n, study],
+                 resumable=all(ok for (_, other), ok in done.items() if other == study))
+            for (n, study), m in sorted(found.items())]
 
 
 def sources(root, code):
@@ -162,7 +167,7 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
     require(len(study) == 64 and set(study) <= set("0123456789abcdef"), "04 §4：研究摘要格式错误")
     require(batch is None or stage in ("submitted", "failed", "abandoned"), "04 §4：此阶段没有执行批次")
     require(batch is not None or stage != "submitted", "04 §4：记 submitted 须用 --batch 指明执行端投递回传的目录")
-    held = [b["pull"] for b in blocked(rows, code) if b["study_sha256"] == study and not b["resumable"]]
+    held = [b["pull"] for b in blocked(rows, code) if b["study_sha256"] == study and not b["merged"]]
     require(stage != "submitted" or not held,
             f"00§5.2、03§4.2：本题依赖的 PR {held} 尚未合入，不得提交执行。先推进其他方向")
     noted = bool(why or uses or learned or adjust)
@@ -447,6 +452,8 @@ def brief(root, code, *, model=None):
         if item["resumable"]:
             warnings.append(f"PR {item['pull']} 已合入，可恢复研究 {item['study_sha256'][:12]}："
                             f"{item['then']}。执行端未安装对应版本前仍会拒收。")
+        elif item["merged"]:
+            warnings.append(f"PR {item['pull']} 已合入，但研究 {item['study_sha256'][:12]} 依赖的其他 PR 尚未合入，继续暂缓。")
         else:
             warnings.append(f"PR {item['pull']} 仍待合入，只暂缓研究 {item['study_sha256'][:12]}，不影响其他方向。")
     if waiting:

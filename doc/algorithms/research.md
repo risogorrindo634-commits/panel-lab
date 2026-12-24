@@ -52,7 +52,7 @@ python3 -m rsi.workspace runs/research --archive "$inbox"
 | `submitted` | 本题有记为已提交或服务已签收、尚无结果的批次 | 核实在跑、失败还是未受理，期间做不依赖结果的分析或开发 |
 | `unknown` | 有归属不明的未结批次，或中止与采纳记录的先后说不清 | 先向执行端查清 |
 | `blocked` | 本题在等一个 PR 合入 | 按下文[遇到待审 PR](#遇到待审-pr)换题 |
-| `resumable` | 等的 PR 已在主干 | 核对执行端已装该版本后恢复本题 |
+| `resumable` | 本题等的全部 PR 都已在主干 | 核对执行端已装该版本后恢复本题 |
 | `completed` | 回传件已到、未分析 | 运行 `command` |
 | `pending_review`（当前研究） | 还有本版证据未处置 | 按对应回执的命令逐项核验 |
 | `indexed`（批次） | 已读取，尚无引用这份证据的处置 | 查看 `pending_review` |

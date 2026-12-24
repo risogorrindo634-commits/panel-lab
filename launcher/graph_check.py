@@ -7,11 +7,15 @@
 * 训练只引用本任务的训练投影，推理只引用无标签投影（01§8）；
 * 设备由配方类型决定，父任务必须是同图、同种子、已登记的臂（03§1.1、§4）；
 * 指纹、种子、次数逐项复算，不允许漏登、重复或夹带（03§4.2）；
-* 附加部分按自身工作量查重，设备用量仍受原登记的卡时上限约束（03§4.2）。
+* 主臂和附加臂合在一起逐项查重，只换名称的同一训练不得登记两次（03§4.2）；
+* 附加部分按自身工作量跨批查重，设备用量仍受原登记的卡时上限约束（03§4.2）。
 """
 from copy import deepcopy
 
 FIELDS = frozenset("phase role arm seed backend recipe_sha256 task_order model view_sha256 fingerprint".split())
+
+#: 登记里由内核写入或读取的键。附加说明不能使用，无论原登记里当前有没有（04§4）。
+RESERVED = frozenset("attached controls main mode nodes parent parent_family recipes registration source study tasks".split())
 
 
 def cpu(recipe):
@@ -34,6 +38,32 @@ def links(plan):
     return {**main, **extra}
 
 
+def identities(plan):
+    """03§4.2：每个臂实际训练什么。返回 {臂: 身份}，同一训练只换名称时拒绝。
+
+    身份取任务、配方和父训练的身份，不含臂名、配方名和快照交接字段（是否导出、来源与接收任务），
+    这些不改变训练本身。网络配方在预检时须等于生效配置，不能靠省略默认值改头换面。
+    种子由全图共用，`check` 按种子逐项展开。跨批查重仍用 `device_pool.workload`，其算法不变。
+    """
+    from rsi.schema import digest, require
+
+    arms, pair, known = links(plan), plan["pair"], {}
+
+    def identity(name, below=()):
+        require(name in arms and name not in below, "03§1.1：父任务未登记或循环依赖")
+        if name not in known:
+            parent = arms[name]["parent"]
+            recipe = {k: v for k, v in pair[name].items() if k not in ("name", "checkpoint")}
+            known[name] = digest([arms[name]["task"], recipe,
+                                  None if parent is None else identity(parent, (*below, name))])
+        return known[name]
+
+    for name in arms:
+        identity(name)
+    require(len(set(known.values())) == len(known), "03§4.2：主训练与附加训练中存在仅名称不同的重复训练")
+    return known
+
+
 def merge(plan, addition):
     """04§4：附加内容只能新增。原计划以副本传给编排代码，返回值不能覆盖任何既有登记。"""
     from rsi.schema import canonical, digest, fields, identifier, require
@@ -43,7 +73,7 @@ def merge(plan, addition):
     result = deepcopy(plan)
     classes, pair = result["classes"], result["pair"]
     require(type(arms) is dict and arms and type(notes) is dict and "attached" not in classes
-            and not set(notes).intersection(classes, ("attached", "source", "study", "nodes", "registration")),
+            and not set(notes) & (RESERVED | set(classes)),
             "04§4：附加训练为空或试图改写原登记")
     canonical(notes)
     known = {**classes["nodes"], **arms}
@@ -61,7 +91,8 @@ def merge(plan, addition):
         else:
             checkpoint = recipe.get("checkpoint", {})
             require(recipe["finetune"]["val_fraction"] == fraction
-                    and (parent is None) == ("source_task" not in checkpoint), "04§3：附加网络的留出或来源不符")
+                    # 冻结配方把没有来源写成空字符串，与缺省同义。
+                    and (parent is None) == (not checkpoint.get("source_task")), "04§3：附加网络的留出或来源不符")
             if parent is not None:
                 source = known.get(parent)
                 origin = arms[parent]["recipe"] if parent in arms else pair.get(parent)
@@ -71,7 +102,7 @@ def merge(plan, addition):
     pair.update({name: deepcopy(arm["recipe"]) for name, arm in arms.items()})
     classes.update(deepcopy(notes), attached=attached)
     classes["recipes"] = dict(classes["recipes"], **{k: digest(pair[k]) for k in attached})
-    links(result)
+    identities(result)
     return result
 
 
@@ -80,6 +111,7 @@ def check(plan, jobs, context, hashes, tasks):
     from rsi.schema import digest, require
 
     goal, arms, pair = plan["goal"], links(plan), plan["pair"]
+    identities(plan)
     seeds = goal["seeds"]
     require(goal["labels"] == "train" and goal["test_queries"] == 0 and goal["promoted"] is False
             and len(hashes) == 2*len(tasks) and seeds and len(set(seeds)) == len(seeds)

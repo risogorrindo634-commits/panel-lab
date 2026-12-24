@@ -151,6 +151,120 @@ def test_attachment_cannot_rewrite_registration(base, case):
     assert digest(base) == before
 
 
+def _nets(base):
+    """原研究里的一个来源臂，和由它提供快照的一个下游臂。"""
+    nodes, pair = base["classes"]["nodes"], base["pair"]
+    source = next(k for k, v in nodes.items() if v["parent"] is None and pair[k]["checkpoint"].get("export"))
+    return source, next(k for k, v in nodes.items() if v["parent"] == source)
+
+
+def _copy(base, name, **patch):
+    node = base["classes"]["nodes"][name]
+    return dict(dict(task=node["task"], parent=node["parent"], recipe=deepcopy(base["pair"][name])), **patch)
+
+
+@pytest.mark.parametrize("case", ["child", "source", "source_not_exported", "recipe_name", "attached_twice", "chain", "tree"])
+def test_same_training_under_another_name_is_rejected(base, case):
+    """03§4.2：主臂与附加臂合并查重。任务、配方、父训练都相同，只换名称就是重复训练。"""
+    source, child = _nets(base)
+    silent = _copy(base, source)
+    silent["recipe"]["checkpoint"]["export"] = False
+    slow = _copy(base, child)
+    slow["recipe"]["finetune"]["lr"] /= 2
+    # 先改名复制来源臂，再让下游接到复制品上，不能借此得到新的父训练。
+    chain = dict(renamed=_copy(base, source), again=_copy(base, child, parent="renamed"))
+    tree = dict(task=base["goal"]["task"], parent=None, recipe=_tree(base))
+    arms = dict(child=dict(x=_copy(base, child)), source=dict(x=_copy(base, source)),
+                source_not_exported=dict(x=silent),
+                recipe_name=dict(x=dict(slow, recipe=dict(slow["recipe"], name="甲")),
+                                 y=dict(slow, recipe=dict(slow["recipe"], name="乙"))),
+                attached_twice=dict(x=slow, y=deepcopy(slow)), chain=chain, tree=dict(x=tree, y=deepcopy(tree)))[case]
+    with pytest.raises(Blocked, match="仅名称不同的重复训练"):
+        graph_check.merge(base, dict(arms=arms, notes={}))
+
+
+def test_distinct_controls_are_kept(base):
+    """配方不同、父训练不同、任务不同或训练后端不同，都是合法的独立对照。"""
+    source, child = _nets(base)
+    other = _copy(base, source)
+    other["recipe"]["pretrain"]["lr"] /= 2                       # 换一种预训练得到的新来源
+    slow = _copy(base, child)
+    slow["recipe"]["finetune"]["lr"] /= 2
+    arms = dict(new_source=other, same_recipe_new_parent=_copy(base, child, parent="new_source"), slow=slow,
+                tree=dict(task=base["goal"]["task"], parent=None, recipe=_tree(base)))
+    plan = graph_check.merge(base, dict(arms=arms, notes=dict(purpose="异构对照")))
+    known = graph_check.identities(plan)
+    assert len(known) == len(base["pair"]) + 4 and plan["classes"]["purpose"] == "异构对照"
+    assert plan["pair"]["same_recipe_new_parent"] == base["pair"][child]
+    # 同一配对的每个种子各训练一次，整图照常通过。
+    hashes = [digest(i) for i in range(2*len(transfer_jobs.TASKS))]
+    jobs = _check(plan, graphs.jobs(plan, "c", hashes, transfer_jobs.TASKS), hashes)
+    seeds = plan["goal"]["seeds"]
+    for name in arms:
+        assert sorted(j["seed"] for j in jobs if j["arm"] == name and j["role"] == "train") == sorted(seeds)
+
+
+def test_duplicate_is_caught_even_without_merge(paired):
+    """绕过 merge 手工拼出的计划，在整图核验和工作量计算时同样被拒。"""
+    _, _, plan, hashes = paired
+    bad = deepcopy(plan)
+    _, child = _nets(bad)
+    bad["pair"]["alias"] = deepcopy(bad["pair"][child])
+    bad["classes"]["attached"]["alias"] = {k: bad["classes"]["nodes"][child][k] for k in ("task", "parent")}
+    with pytest.raises(Blocked, match="重复训练"):
+        _check(bad, graphs.jobs(bad, "c", hashes, transfer_jobs.TASKS), hashes)
+    for attached in (False, True):
+        with pytest.raises(Blocked, match="重复训练"):
+            device_pool.workload(bad, attached=attached)
+    bad["classes"]["nodes"][child]["parent"] = child
+    with pytest.raises(Blocked, match="循环依赖"):
+        graph_check.identities(bad)
+
+
+def test_notes_never_override_registration(base):
+    """04§4：已登记字段和内核保留字段都不能由说明改写。mode 曾因集合求交写错而漏过。"""
+    arms = dict(extra=dict(task=base["goal"]["task"], parent=None, recipe=_tree(base)))
+    assert "mode" in base["classes"]
+    for key in sorted(graph_check.RESERVED | set(base["classes"])):
+        with pytest.raises(Blocked, match="改写原登记"):
+            graph_check.merge(base, dict(arms=arms, notes={key: base["classes"].get(key)}))
+    # 研究额外登记的字段同样受保护，不依赖保留名单。
+    more = dict(base, classes=dict(base["classes"], custom=1))
+    with pytest.raises(Blocked, match="改写原登记"):
+        graph_check.merge(more, dict(arms=arms, notes=dict(custom=2)))
+    merged = graph_check.merge(base, dict(arms=arms, notes=dict(custom=2)))["classes"]
+    assert merged["custom"] == 2 and all(merged[k] == v for k, v in base["classes"].items() if k != "recipes")
+    assert merged["recipes"].items() >= base["classes"]["recipes"].items()
+
+
+def test_workload_identity_matches_protected_24(paired, base):
+    """03§4.2：查重只增加拒绝条件，不改历史工作量摘要。这里按受保护包 24 的算法另算一遍。
+
+    摘要一变，旧账本就认不出已完成的批次，会把同样的训练再跑一次。
+    """
+    import hashlib
+
+    def legacy(configs, package, goal):
+        code = {}
+        for path in [ROOT/"train.py", *sorted((ROOT/package).rglob("*.py"))]:
+            tree = ast.parse(path.read_bytes())
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) \
+                        and ast.get_docstring(node, clean=False) is not None:
+                    node.body.pop(0)
+            code[path.relative_to(ROOT).as_posix()] = hashlib.sha256(ast.dump(tree).encode()).hexdigest()
+        return core.record_digest([code, sorted(configs), sorted(goal["seeds"]), goal["inputs_sha256"]])
+
+    _, scope, plan, _ = paired
+    pair, nodes = base["pair"], base["classes"]["nodes"]
+    network = legacy([core.record_digest([n["task"], pair[k], pair.get(n["parent"])]) for k, n in nodes.items()],
+                     "model", base["goal"])
+    trees = legacy([core.record_digest({k: v for k, v in plan["pair"][name].items() if k != "name"})
+                    for name in plan["classes"]["attached"]], "gbdt", base["goal"])
+    assert device_pool.workload(base) == device_pool.workload(plan) == network
+    assert device_pool.workload(plan, attached=True) == scope["extension"]["workload"] == trees
+
+
 def _heterogeneous(code, scope, plan):
     """回放 PR #272 的同类需求：同一张图里追加 CPU 对照，再加一条有依赖的网络训练链。"""
     study = plan["classes"]["study"]
