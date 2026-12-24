@@ -45,7 +45,7 @@ def training_protocol(code, plan, version):
         # 不能仅按共享的 E、J 或任务名把整轮归入普通监督批，也不能发布输入摘要。
         design = staged[goal["primary"]]
         registered = records._proposal(code, design)
-        versions = ("1.9",) if design == "next_rate" else ("1.7", "1.8", "1.9")
+        versions = ("1.9", "1.10") if design == "next_rate" else ("1.7", "1.8", "1.9", "1.10")
         _check(version in versions and len(goal["train_ends"]) == 1
                and list(pair) == list(registered["pair"])
                and digest(pair) == digest(registered["pair"])
@@ -124,7 +124,7 @@ def _history(code, scope, target, catalog, batches, *, version=TARGET_CONTRACT_S
         if not comparable or training_protocol(code, plan, version) != protocol:
             unavailable.append([spec["key"], "protocol_mismatch"])
             continue
-        pages._validate_training(run, spec["study"], tuple(plan["pair"]))
+        pages._validate_training(run, spec["study"], tuple(plan["pair"]), version=version)
         details = _compare(plan, memory.describe(plan, anchor), current, run)
         history.append(dict(key=spec["key"], design=spec["design"], evidence=spec["audit"],
                             steps=run["rows"][0]["expected_steps"], **details))

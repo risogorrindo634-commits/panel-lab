@@ -152,7 +152,7 @@ def design(doc):
     # 03 §4：每条训练链同一时刻至多有一个就绪节点，执行端再按设备授权取小。
     require(number(resources["cards"], integer=True, minimum=1) <= (n if current else 1),
             "03 §4：v1 仅限单卡，v2 并发上限不能超过训练链数")
-    require(seconds <= 7200 and number(resources["trials"], integer=True) == n
+    require(number(resources["trials"], integer=True) == n
             and number(resources["card_hours"]) >= 2*n*(seconds+1)/3600,
             "03 §4：未覆盖全部训练、推理与匹配对照的最坏预留")
     base = doc["recipe"]

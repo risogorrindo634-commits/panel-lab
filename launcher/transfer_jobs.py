@@ -312,8 +312,8 @@ def verify(ctx, job, row, *, success=True):
             and log["question_id"] == req.question_id and log["devices"] == int(not tree)
             and log["mounts"] == core.panel_mounts(req.panels[0], role, task=req.task)
             and row == dict(receipt=digest(log), exit_code=log["exit_code"], cost=log["card_hours"])
-            and (log["card_hours"] == 0 and 0 < log["wall_seconds"] <= ctx.record["site"]["seconds"]+1
-                 if tree else 0 < log["card_hours"] <= 2) and (not success or log["exit_code"] == 0),
+            and (log["card_hours"] == 0 and 0 < number(log["wall_seconds"])
+                 if tree else 0 < number(log["card_hours"])) and (not success or log["exit_code"] == 0),
             "03§1.1、§4：隔离、签名、用量或结算不符")
     trials = plain(req.registry / core.TRIALS_FILE)
     if role == "train":

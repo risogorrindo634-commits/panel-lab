@@ -321,7 +321,7 @@ def test_unusable_capacity_feedback_is_rejected(bad):
     packet = record["packet"]
     r = packet["rows"][0]
     if bad == "over":
-        r["card_hours"] = 2.01
+        r["card_hours"] = 12.01
     elif bad == "missing":
         packet["rows"].pop()
     elif bad == "negative":

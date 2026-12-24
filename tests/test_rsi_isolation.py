@@ -119,7 +119,7 @@ def test_canonical_json_and_exclusive_write(tmp_path):
     ("train_panels", ["synth/A01"]), ("judge_anchors", ["synth/A01", "synth/A04"]),
     ("train_panels", ["synth/.."]), ("scope", "production"), ("n_boot", 999),
     ("slots", [0]), ("delta", True), ("budget.max_card_hours", 1),
-    ("limits.timeout_seconds", 7201), ("limits.max_parallel", False), ("limits.memory_bytes", 4),
+    ("limits.timeout_seconds", 0), ("limits.max_parallel", False), ("limits.memory_bytes", 4),
     ("gates.repro_tolerance", 0.001), ("budget.soft_fraction", 0.0), ("budget.max_trials", 0),
     ("labels", "secret"), ("bootstrap_seed", float("inf")),
 ])

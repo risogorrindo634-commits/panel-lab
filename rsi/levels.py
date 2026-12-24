@@ -33,7 +33,7 @@ def register(rows):
         if row["level"] == "L4":
             require(all(len(row[k]) >= 2 for k in ("dataset","tasks","anchors")), "05 §3：未覆盖跨范围复验")
         require(number(row["epochs"], integer=True, minimum=1)
-                and number(row["seconds"], integer=True, minimum=1) <= 7200
+                and number(row["seconds"], integer=True, minimum=1) > 0
                 and number(row["trials"], integer=True) >= len(row["seeds"]), "03 §4：分级预算不足")
     return dict(schema="research-levels-v1", levels=[dict(plan=row, sha256=digest(row), required=list(LEVELS[row["level"]][1]))
                                                     for row in rows], execution_authorized=False, registrable=False)
@@ -48,7 +48,7 @@ def assess(entry, receipt):
             and set(receipt["checks"]) == set(checks)
             and all(type(x) is bool for x in receipt["checks"].values()), "04 §4：分级证据不完整")
     ok = (number(receipt["trials"], integer=True, minimum=1) == plan["trials"]
-          and 0 < number(receipt["seconds"]) <= plan["seconds"]
+          and 0 < number(receipt["seconds"])
           and number(receipt["epochs"], integer=True) == plan["epochs"]
           and number(receipt["pending"], integer=True) == number(receipt["failures"], integer=True) == 0
           and all(receipt["checks"].values()))
@@ -160,7 +160,7 @@ def completion(study, trains, rows, enough):
     entry = registration(study)
     level = study["level"]
     require(level in ("L2","L3"), "04 §4：该训练内回执不能证明其他级别")
-    # 轮次逐节点按完整配方核验，主配方轮数用于分级表。单次预算取最长作业。
+    # 轮次逐节点按完整配方核验，主配方轮数用于分级表。最长作业只作耗时参考。
     checks = dict(accounted=True)
     if level == "L2":
         checks.update(paired=enough)

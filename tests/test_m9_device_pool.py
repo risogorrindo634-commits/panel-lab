@@ -152,7 +152,7 @@ def test_advance_protects_roster_scope_and_history(tmp_path, change):
     lambda r: r["template"].update(max_card_hours=999),
     lambda r: r["template"].update(truth_sha256={"J1": "a"*64}),
     lambda r: r["template"].update(training_only="test"),
-    lambda r: r["template"]["site"].update(seconds=7201),
+    lambda r: r["template"]["site"].update(seconds=0),
     lambda r: r["workers"][2].update(slot=0),
     lambda r: r["workers"][2].update(slot=True),
     lambda r: r["workers"][3].update(slot="cpu", lease=None),
@@ -224,11 +224,13 @@ def test_previous_rounds_and_card_hours_do_not_block_new_graph(bridge_round, nod
     record = _record(prior, tag="v2")
     control = apply(root, record, closing=prior)
     _bind_devices(nodes, record, root)
+    for node in nodes[1:]:
+        node.lease_end = time.time() + 14 * 3600
     with campaign.ledger(cpu, single=True) as (book, commit):
         commit()
         assert len(_wave(nodes, book, commit)) == 16
         assert len(book["pending"]) == 16 and book["trials"] == 1616
-        assert all(0 < r["reserve"] <= 121/3600 for r in book["pending"].values())
+        assert all(12 < r["reserve"] <= 14 + 1/3600 for r in book["pending"].values())
         with pytest.raises(schema.Blocked):
             dispatch._closing(cpu, book, control)
         assert len(_wave(nodes, book, commit)) == 11
@@ -608,3 +610,39 @@ def test_new_package_can_continue_without_reissuing_old_version():
     assert not device_pool.continues(committed, prior)
     assert not device_pool.continues(prior, dict(committed, family="other"))
     assert not device_pool.continues(prior, dict(committed, protected=prior["protected"]))
+
+
+def test_long_pending_warns_once_until_lease_deadline(monkeypatch, capsys, tmp_path):
+    """03 §4.1–2。派单满十二小时不超时、不重派。不核销失联的租约。"""
+    from types import SimpleNamespace
+    now = 100000
+    monkeypatch.setattr(dispatch.time, "time", lambda: now)
+    reservation = dict(job=dict(role="train", backend="npu"), ticket="a", dispatch_until=now-43200+60,
+                       deadline=now+3600)
+    decision = dict(decision="start", reservation=schema.digest(reservation))
+    monkeypatch.setattr(dispatch, "_message", lambda ctx, name: decision if name == "decision-a" else None)
+    (tmp_path / "decision-a.json").touch()
+    ctx = SimpleNamespace(paths=dict(state=tmp_path))
+    book = dict(pending=dict(task=reservation), stop=None)
+    dispatch._collect(ctx, book)
+    dispatch._collect(ctx, book)
+    assert capsys.readouterr().err.count("12 小时") == 1
+    assert not book["stop"] and book["pending"]
+    now += 3601
+    dispatch._collect(ctx, book)
+    assert book["stop"] == "unsettled" and book["pending"]
+
+
+def test_extension_is_signed_bound_and_preserves_original_reservation(pool, monkeypatch):
+    """03 §4.2。续租只补本次派单，其他票据不能复用。"""
+    _, node, _ = pool
+    now = int(time.time())
+    r = dict(ticket="a", job=dict(backend="npu", role="train"), seconds=600, deadline=now+900)
+    node.lease_end = now+7200
+    monkeypatch.setattr(campaign, "leased", lambda ctx: True)
+    assert dispatch._extend(node, r, now+600) == now+7200
+    assert dispatch.extension(node, r) == 6600
+    assert r["seconds"] == 600
+    with pytest.raises(schema.Blocked):
+        dispatch.extension(node, dict(r, seconds=601))
+    assert dispatch._extend(node, r, now-1) == now-1

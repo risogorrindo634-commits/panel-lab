@@ -50,7 +50,7 @@ def test_bind_real_service(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("key,change", [
-    ("resources", dict(trials=8)), ("resources", dict(seconds=7201)), ("resources", dict(card_hours=2)),
+    ("resources", dict(trials=8)), ("resources", dict(seconds=0)), ("resources", dict(card_hours=2)),
     ("resources", dict(cards=2)), ("stages", dict(inference=[])), ("data", dict(split="test")),
     ("data", dict(available_at=[14])), ("data", dict(granularity="event")),
     ("search", {"model.column_chunks":[2, 1]}),
@@ -198,3 +198,23 @@ def test_concurrency_requires_new_design(tmp_path, monkeypatch):
     research.main()
     assert schema.read(tmp_path/"study.json") == research.register(STUDY, cards=4)
     assert not schema.read(tmp_path/"matrix.json")["execution_authorized"]
+
+
+def test_weekly_estimate_and_existing_registration(tmp_path, monkeypatch):
+    """03 §4.1。估算允许超过提醒值，签发仍须匹配原计划。"""
+    from launcher import core
+    assert device_pool.REMINDER_SECONDS == schema.REMINDER_SECONDS == 43200
+    ctx, _ = prepare(tmp_path)
+    study = deepcopy(STUDY)
+    for seconds in (7200, 43200, 50400):
+        study["resources"]["seconds"] = seconds
+        doc = research.register(study, study.get("variants", []))
+        frozen = research.compile_plan(ROOT, doc)["frozen"]
+        monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
+        plan = transfer_jobs.proposal(ROOT, ctx.training_scope)
+        assert device_pool.job_hours(plan, seconds) == pytest.approx(18 * (seconds + 1) / 3600)
+        with pytest.raises(core.LaunchError):
+            device_pool.job_hours(plan, seconds + 1)
+    study["resources"]["seconds"] = 0
+    with pytest.raises(schema.Blocked):
+        research.register(study, study.get("variants", []))

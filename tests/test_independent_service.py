@@ -38,7 +38,11 @@ def case(tmp_path, monkeypatch):
 
     def execute(ctx, job, seconds):
         req = round_jobs.request(ctx, job)
-        assert req.formal and req.question_id not in ctx.logs and 0 < seconds <= 120
+        assert req.formal and req.question_id not in ctx.logs
+        if getattr(ctx, "device_scope", False) and job["role"] == "train":
+            assert seconds is None if job["backend"] == "cpu" else 0 < seconds <= ctx.lease_end - time.time() + 2
+        else:
+            assert 0 < seconds <= 120
         scope = getattr(ctx, "training_scope", None)
         expected = len(scope["train_ends"]) if isinstance(scope, dict) else 5
         assert len(req.panels) == (expected if job["role"] == "train" else 1)
@@ -540,3 +544,57 @@ def test_preflight_cli_still_checks_approval(monkeypatch, tmp_path, capsys):
     page = capsys.readouterr()
     assert json.loads(page.out) == dict(state="blocked", code="POLICY_BLOCKED", training_authorized=False)
     assert str(tmp_path) not in page.out and "00§5" in page.err
+
+
+def test_weekly_training_uses_actual_lease_and_unlimited_cpu(monkeypatch):
+    """03 §4.1。十二小时不杀任务，租约到期不启动，缺租约也不能获得无限卡时。"""
+    from types import SimpleNamespace
+    from launcher import sandbox
+    monkeypatch.setattr(sandbox.Sandbox, "command", lambda *args: ["python"])
+    monkeypatch.setattr(sandbox.time, "time", lambda: 1000)
+    seen = []
+    monkeypatch.setattr(sandbox.subprocess, "run", lambda *args, **kwargs: seen.append(kwargs["timeout"]))
+    req = SimpleNamespace(role="train")
+    sandbox.Sandbox({}, 1, 60000, 51400).run([], req, None)
+    sandbox.Sandbox({}, 0, None, None).run([], req, None)
+    for devices, seconds, expiry in [(1, 50000, 1000), (1, None, None), (1, 50400, None)]:
+        with pytest.raises(core.LaunchError):
+            sandbox.Sandbox({}, devices, seconds, expiry).run([], req, None)
+    assert seen == [50400, None]
+
+
+@pytest.mark.parametrize("extend, expected", [(True, 0), (False, 124)])
+def test_renewal_keeps_one_isolated_process(monkeypatch, extend, expected):
+    """03 §4.2。两小时租期下连续执行十三小时。未续租则在原租期结束。"""
+    from launcher import sandbox
+    now = 0
+    started = []
+
+    class Process:
+        def __init__(self, argv, **options):
+            assert options["env"] == {} and options["close_fds"]
+            started.append(argv)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def wait(self, timeout=None):
+            nonlocal now
+            if timeout is None:
+                return -9
+            now += timeout
+            if now >= 13 * 3600:
+                return 0
+            raise sandbox.subprocess.TimeoutExpired("python", timeout)
+
+        def kill(self):
+            assert now == 7200
+
+    monkeypatch.setattr(sandbox.subprocess, "Popen", Process)
+    monkeypatch.setattr(sandbox.time, "time", lambda: now)
+    box = Sandbox({}, 1, 7200, 7200, renew=lambda end: end + 7200 if extend else end)
+    assert box._leased(["python"], 7200).returncode == expected
+    assert len(started) == 1

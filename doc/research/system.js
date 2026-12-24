@@ -90,7 +90,7 @@ const systemMonitor=(()=>{
      const options=first?full.slice(0,1):earlier?full.filter(w=>w+4<=full.at(-1)):full
      if(rate){
        // 04 §4。只链接原批次。下方照常核对独立身份、任务、版本和回执。
-       assert(first&&spec.version==='1.9'&&prior.length===1&&spec.paired_with===prior[0].key&&
+       assert(first&&['1.9','1.10'].includes(spec.version)&&prior.length===1&&spec.paired_with===prior[0].key&&
          prior[0].design==='next_full'&&!prior[0].exclusion&&
          prior[0].proposal==='6c7823d015d91295a98181b1661e0ebee6bf350bff82a3545af34adf2cf70911')
      }else if(earlier){
@@ -99,9 +99,9 @@ const systemMonitor=(()=>{
        if(first){
          const anchors=definitions.studies.slice(0,i).filter(p=>p.time_check_of===spec.time_check_of&&
            same(definitions.preparations[p.prep].slice(0,2),[fields[0],'prior']))
-         assert(spec.version==='1.9'&&anchors.length===1&&options[0]+4<=definitions.preparations[anchors[0].prep][2][0])
+         assert(['1.9','1.10'].includes(spec.version)&&anchors.length===1&&options[0]+4<=definitions.preparations[anchors[0].prep][2][0])
        }
-       assert(['1.8','1.9'].includes(spec.version)&&spec.design==='next_full'&&!prior.length&&origin.length===1&&
+       assert(['1.8','1.9','1.10'].includes(spec.version)&&spec.design==='next_full'&&!prior.length&&origin.length===1&&
          old.audit&&old.audit!==spec.audit&&!old.exclusion&&['task','design','primary'].every(k=>old[k]===spec[k])&&
          same(definitions.preparations[old.prep].slice(0,2),[fields[0],'single']))
      }
@@ -153,14 +153,14 @@ const systemMonitor=(()=>{
      const design=plan(definitions,plans,spec).design
      const parent=prior.at(-1),closed=Object.hasOwn(spec,'after_failure')
      if(closed){
-       assert(i>0&&spec.version==='1.9'&&definitions.studies[i-1].audit===null&&
+       assert(i>0&&['1.9','1.10'].includes(spec.version)&&definitions.studies[i-1].audit===null&&
          await sha(JSON.stringify(failedTransition(parent,spec.study)))===spec.after_failure)
      }else assert(parent?.verified)
      assert(run&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(run.date))
      const capacity=studyWindow(definitions,spec)[1]==='capacity'
      const excluded=Object.hasOwn(spec,'exclusion')
      assert(!excluded||(!capacity&&spec.exclusion==='cutoff_and_device'))
-     checkTraining(run,parent,was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity||excluded,closed)
+     checkTraining(run,parent,was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity||excluded,closed,spec.version)
      if(was){
        const order={queued:0,reserved:1,started:2,settled:3,failed:3}
        assert(!was.progress.stop||run.stop)
@@ -185,7 +185,7 @@ const systemMonitor=(()=>{
          assert(end>data.at-week)
          list(row,5)
          const sum=row.reduce((s,a)=>s+a,0)
-         assert(run.rows[k].state==='settled'&&row.every(x=>count(x,7200000))&&sum>0&&
+         assert(run.rows[k].state==='settled'&&row.every(x=>count(x,spec.version==='1.10'?Number.MAX_SAFE_INTEGER:7200000))&&sum>0&&
            sum<=run.rows[k].card_hours*3600000+10)
        }
      })

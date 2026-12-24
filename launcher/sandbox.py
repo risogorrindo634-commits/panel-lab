@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
+from typing import Callable
 
 from launcher.core import LaunchError, canonical
 from panel_io.integrity import sha256_file
@@ -24,8 +25,9 @@ class ProbeError(LaunchError):
 class Sandbox:
     site: dict
     devices: int
-    seconds: int
-    expires: int
+    seconds: int | None
+    expires: int | None
+    renew: Callable | None = None
 
     def command(self, cmd, req, root):
         if type(self.devices) is not int or self.devices not in (0, 1):
@@ -64,9 +66,19 @@ class Sandbox:
 
     def run(self, cmd, req, root):
         argv = self.command(cmd, req, root)
-        timeout = min(self.seconds, self.expires - time.time())
-        if timeout <= 0:
+        if self.seconds is None and self.expires is None and self.devices == 0 and req.role == "train":
+            # 03 §4.1。设备范围内的 CPU 树对照没有 NPU 租约。隔离与父进程退出联动仍生效。
+            timeout = None
+        elif self.seconds is None or self.expires is None:
+            raise LaunchError("03 §4.2：限时任务缺少有效期限")
+        else:
+            timeout = min(self.seconds, self.expires - time.time())
+        if timeout is not None and timeout <= 0:
             raise LaunchError("03§4：隔离准备期间审批已到期")
+        if self.renew is not None:
+            if self.devices != 1 or req.role != "train" or timeout is None:
+                raise LaunchError("03 §4.2：仅独占卡训练可续租")
+            return self._leased(argv, min(self.expires, time.time() + timeout))
         try:
             # 03§1.1：在创建隔离器进程时清空环境，兼容没有 --clearenv 的 bubblewrap 0.4。
             # 仅允许上面显式构造的 --setenv。绝不先继承宿主变量再由子进程清理。
@@ -75,6 +87,41 @@ class Sandbox:
                                   timeout=timeout, check=False)
         except subprocess.TimeoutExpired:
             # 让启动器正常结算失败试验并封存。隔离器退出时内层 PID 命名空间一并销毁。
+            return subprocess.CompletedProcess(argv, 124)
+
+    def _leased(self, argv, expiry):
+        # 03 §4.2。临近租约到期才读取续租。等待同一个隔离进程，既不重启也不重置计量。
+        with subprocess.Popen(argv, env={}, close_fds=True, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+            try:
+                while True:
+                    left = expiry - time.time()
+                    if left <= 0:
+                        break
+                    try:
+                        code = proc.wait(timeout=left - 60 if left > 60 else left)
+                        return subprocess.CompletedProcess(argv, code)
+                    except subprocess.TimeoutExpired:
+                        if time.time() >= expiry:
+                            break
+                        renewed = self.renew(expiry)
+                        if time.time() >= expiry:
+                            break
+                        if renewed > expiry:
+                            expiry = renewed
+                        else:
+                            # 无有效续租时仍允许在原租期内完成。
+                            try:
+                                return subprocess.CompletedProcess(argv, proc.wait(timeout=max(0, expiry - time.time())))
+                            except subprocess.TimeoutExpired:
+                                break
+            except Exception:
+                # 不能把租约读取失败当作免费重试。停止后仍由启动器记录失败消耗。
+                proc.kill()
+                proc.wait()
+                return subprocess.CompletedProcess(argv, 125)
+            proc.kill()
+            proc.wait()
             return subprocess.CompletedProcess(argv, 124)
 
     def probe(self, root, scratch, *, npu, cann):

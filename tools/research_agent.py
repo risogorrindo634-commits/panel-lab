@@ -3,7 +3,7 @@ import argparse
 from pathlib import Path
 
 from rsi import cycle, development, experience, goals, guard, inquiry, levels, memory, native_windows, priors, research, station, strategies, strong_control
-from rsi.schema import canonical, decode, file_hash, plain, digest, fields, read, require, save
+from rsi.schema import REMINDER_SECONDS, canonical, decode, file_hash, plain, digest, fields, read, require, save
 from tools import research_benchmark, research_memory, research_records
 
 
@@ -11,6 +11,20 @@ def knowledge_hash(root):
     """04 §4。固定知识库内容，允许部署时与代码、计划分别安装。"""
     return digest({p.relative_to(root).as_posix():file_hash(plain(p))
                    for p in root.rglob("*") if p.is_file() and p.suffix == ".json"})
+
+
+def runtime(history):
+    """03 §4.1。按可比研究和签名任务列出观测，不用墙钟改写效果、停止条件或晋级。"""
+    rows = []
+    for result in history:
+        for item in result.get("scale", []):
+            # 迁移接收方不能再加一次预训练。单卡独立计费含准备，训练循环耗时另列。
+            elapsed = item["card_hours"] * 3600
+            rows.append(dict(evidence=result["evidence"], job=item["job"], arm=item["arm"], seed=item["seed"],
+                             task=item["task"], device=item["device"], updates=item["updates"],
+                             wall_seconds=elapsed, pretrain_seconds=item.get("pretrain_seconds"),
+                             finetune_seconds=item.get("finetune_seconds"), reminder=elapsed >= REMINDER_SECONDS))
+    return dict(reminder_seconds=REMINDER_SECONDS, observations=rows)
 
 
 def context(code, study, history, reference=None, events=(), *, knowledge=None):
@@ -70,7 +84,7 @@ def context(code, study, history, reference=None, events=(), *, knowledge=None):
                 matched={k:levels.scaling(valid, k) for k in ("parameters", "updates", "card_hours")},
                 transfer_hints=cycle.recall(study, history, {r["evidence"] for r in valid},
                                             cases["excluded"], source),
-                feedback=history, windows=experience.across_windows(windows),
+                feedback=history, runtime=runtime(valid), windows=experience.across_windows(windows),
                 six_arm=strong_control.summarize_history(study, valid),
                 capabilities=native_windows.discover(code), execution_authorized=False, registrable=False)
 

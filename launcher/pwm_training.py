@@ -68,7 +68,7 @@ def check_scope(record):
         return
     require(t["truth_sha256"] == {} and b["rounds"] > b["prior_rounds"]
             and b["trials"] - b["prior_trials"] >= len(plan["pair"]) * len(plan["goal"]["seeds"])
-            and 0 < number(t["site"]["seconds"], integer=True) <= 7200,
+            and 0 < number(t["site"]["seconds"], integer=True),
             "00§4、03§4：禁止真值，须在授权余额和周模型时限内完成配对")
 
 
@@ -289,7 +289,7 @@ def _publish_training(ctx, book):
         log, report = round_jobs.inspect(ctx, job)
         charge = number(log["card_hours"])
         receipt = core.record_digest(log)
-        require(log["exit_code"] == 0 and 0 < charge <= 2
+        require(log["exit_code"] == 0 and 0 < charge
                 and canonical(dispatch._message(ctx, "settled-" + key)) == canonical(log)
                 and done[key] == dict(receipt=receipt, cost=charge, exit_code=0),
                 "03§4.2：封存训练、签名结算和账本不一致")
