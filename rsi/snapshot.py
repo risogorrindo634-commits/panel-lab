@@ -21,10 +21,13 @@ import sys
 
 from rsi import station
 from rsi.schema import Blocked, canonical, decode, digest, fields, plain, read, require, save
+from tools.env_policy import READONLY_DIRS
 
 SCHEMA = "research-snapshot-v1"
 PARTS = ("strategy", "experience", "algorithms")
 INTERVAL = timedelta(days=7)
+#: 契约集所在的只读目录。这里只读它来归类和算摘要，恢复时写到调用方给的新目录。
+CONTRACTS = READONLY_DIRS[0]
 #: 分部规则按编号只增不改，旧快照永远按当时的规则复算。逐条匹配，先中先得，所以各部互不重叠。
 LAYOUTS = {1: (
     ("strategy", "doc/research/mission.json"),
@@ -35,11 +38,11 @@ LAYOUTS = {1: (
     (None, "doc/snapshots/*"),      # 快照不收录自己，否则每存一页摘要就变一次
     (None, "doc/operations/*"),
     ("experience", "doc/*"),
-    ("experience", "contracts/*_lessons.md"),
+    ("experience", CONTRACTS+"/*_lessons.md"),
     # 经验库的结构化索引虽是代码，内容是历史结论。留在策略里会让"旧策略 + 旧经验"的组合混入新经验。
     ("experience", "rsi/priors.py"),
     ("experience", "rsi/seed_history.py"),
-    ("strategy", "contracts/*"),
+    ("strategy", CONTRACTS+"/*"),
     ("strategy", "rsi/*"),
     ("strategy", "scheduler/*"),
     ("strategy", "orchestration/*"),
