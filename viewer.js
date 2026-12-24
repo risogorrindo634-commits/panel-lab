@@ -38,6 +38,7 @@ const batch = n => a('timeline/'+n,idB(n),'chip')
 const question = (e,txt,cl='') => a('question/'+e.q+'/'+e.id,txt||e.a+' → '+e.b,cl)
 const role = r => (r.backend==='cpu'?'强树':'神经网络')+(r.role==='predict'?'推理':r.backend==='cpu'?'选参':'训练')
 const score = (r,metric) => r.exit?badge('退出 '+r.exit,'bad'):a('run/'+r.arm.toLowerCase()+'-'+r.seed,num(r[metric]),'score')
+let researchFeed=null
 let study, statusInfo, pilotInfo, bridgeInfo, groupingInfo, revision, Q, A, B, R, E, selected='H07', windowKey='L', measure='auc', emphasis=-1
 let lookup='', failedOnly=false, currentPath='', downloading=false
 const scrollPositions = new Map()
@@ -1956,7 +1957,7 @@ function healthPage(key,range){
  const sub='训练内留出 · '+healthScopeLabel(d)+' · '+healthRange(d.rounds)
  const nav='<div class="rh-nav" role="navigation" aria-label="评测分节">'+healthSections.map(([k,name])=>healthJump(k,name)).join('')+'</div>'
  const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / 当前状态与历史评测',title,'AI 的科研能力和效率怎么样。先看现在的状态，再看历史范围里的四项速览。')+
-   statusNow()+
+   feedNow()+statusNow()+
    '<section class="rh-history" aria-label="历史科研健康度"><div class="linehead"><h2>历史科研健康度</h2><span>历史评测范围 · '+sub+'</span></div>'+
    '<p class="note">下面的读数和预警只针对所选历史范围内已登记的研究轮次，不表示现在设备上出了故障。</p>'+
    healthControls(series,d,span)+healthScope(d,series,span)+other+'</section>'+nav+healthBrief(d,map)+
@@ -7577,6 +7578,31 @@ function missionSummary(state) {
    `${a('algorithm-map', '有效配对对照 ' + pairs.size + ' 组')} · ${a('round', judged.length ? '独立验证通过 ' + passed + ' / ' + judged.length + ' 项跨期判定' : '尚无独立验证记录')}`)}
   </dl></section>`
 }
+// 研究主机从已核验回传自动生成的摘录。旧快照没有这一项时整节不显示，字段不认识时按没有处理。
+const feedActions = { advance: '推进', explore: '保留，查其他机制', pivot: '转向', hold: '证据不全', stop: '停止' }
+function checkedFeed(feed) {
+ return feed?.schema === 'research-feed-v1' && Number.isInteger(feed.at) && Array.isArray(feed.runs) && Array.isArray(feed.excluded) ? feed : null
+}
+function feedNow() {
+ const feed = researchFeed
+ if (!feed) return ''
+ const hours = Math.max(0, Math.floor((Date.now() / 1000 - feed.at) / 3600))
+ const iso = new Date(feed.at * 1000).toISOString()
+ const signed = x => (x > 0 ? '+' : '') + x.toFixed(4)
+ const arrow = { positive: '各种子均升', negative: '各种子均降', flat: '持平', mixed: '种子方向不一', insufficient: '不可归因' }
+ const list = feed.runs.slice(-10).reverse()
+ const row = r => {
+  const main = r.findings.filter(f => f.factor === r.factor), random = r.findings.filter(f => f.factor === 'initialization' && f.left.startsWith('candidate-'))
+  const cell = fs => fs.map(f => `<div>${code(f.task)} ${signed(f.auc.mean)} <small>${arrow[f.auc.direction] ?? ''}</small></div>`).join('') || '—'
+  const out = feed.excluded.includes(r.evidence)
+  return [`${r.batch === null ? code(r.evidence.slice(0, 8)) : '第 ' + r.batch + ' 批'}<br><small>${stamp(r.date)}</small>`,
+   `${code(r.factor)}<br><small>${safe(r.algorithm)} · W${r.anchor} · ${r.seeds.length} 种子 · ${r.trials} 次训练</small>`,
+   cell(main), cell(random), out ? '已中止或标为缺陷，不计入' : safe(feedActions[r.action] ?? r.action)]
+ }
+ return `<section class="rh-feed" aria-label="最近回传"><div class="linehead"><h2>最近回传</h2><span>研究主机同步于 ${stamp(iso)} 北京时间${hours >= 12 ? ' · 已 ' + hours + ' 小时没有同步，请检查主机定时任务' : ''}</span></div>
+  <p class="note">由已核验回传件自动生成，共 ${feed.runs.length} 批，在途 ${feed.waiting} 批。差值是训练内留出 AUC 的种子平均，不是正式判定。</p>
+  ${list.length ? table(['批次', '因素', '对消融 ΔAUC', '对随机初始化 ΔAUC', '预登记动作'], list.map(row), 'rh-feed-table') : '<p class="note">还没有回传件。</p>'}</section>`
+}
 // 评测页顶部：只说最近一次同步看到的状态。历史预警不在这里出现。
 function statusNow() {
  const head = note => `<section class="rh-now" aria-label="当前运行状态"><div class="linehead"><h2>当前运行状态</h2><span>${note}</span></div>`
@@ -7608,7 +7634,7 @@ function statusNow() {
   (ideas.length ? `<div class="rh-ideas"><small>调研提出的 P0 假设（未排期）</small>${ideas.map(h => a('algorithm-map/' + h.id, h.id + ' ' + h.name)).join('')}</div>` : '')
  const cell = (k, v, wide = '') => `<div class="${wide}"><dt>${k}</dt><dd>${v}</dd></div>`
  return head(`最近一次同步 ${stamp(run.date)} 北京时间 · 距今 ${age}`) +
-  `<p class="note">页面没有实时数据源。下面是最近一次同步的记录，不代表此刻设备上在做什么。</p><dl class="rh-now-grid">
+  `<p class="note">页面没有实时数据源。下面是最近一次同步的记录，不代表此刻设备上在做什么。${researchFeed ? '本节只含早期窗口实验，迁移研究看上面的“最近回传”。' : ''}</p><dl class="rh-now-grid">
   ${cell('运行状态', `<span class="am-status st-${tone}">${label}</span>`)}
   ${cell('当前科研目标', current ? `${safe(current.key)} · ${safe(current.stage.note)}${missionReported(current.key) ? '（记录已过，待核对）' : ''}` : '阶梯各级开发读数均已复验')}
   ${cell('当前研究主题', safe(missionProblem(current)), 'wide')}
@@ -7830,6 +7856,7 @@ async function refresh(manual=false){
    checkBridge(bridge,pilot,bridgeInfo)
    const grouping=next.grouping
    checkGrouping(grouping,bridge,pilot,groupingInfo)
+   const feed=checkedFeed(next.research),feedChanged=JSON.stringify(feed)!==JSON.stringify(researchFeed)
    const latest=checkFollowups(next.followups===undefined?[]:next.followups,pilot,bridge,grouping)
    const resources=await systemMonitor.validate(next.system,monitorSnapshot,systemCatalog,plans,
      [pilot,bridge,grouping,...latest.map(r=>r.info)],checkTraining,checksum)
@@ -7838,7 +7865,7 @@ async function refresh(manual=false){
    const aligned=await checkedTreeRuns([bridge,grouping,...latest.map(item=>item.info)])
    const pilotChanged=JSON.stringify(pilot)!==JSON.stringify(pilotInfo)||JSON.stringify(bridge)!==JSON.stringify(bridgeInfo)||
      JSON.stringify(grouping)!==JSON.stringify(groupingInfo)||JSON.stringify(latest)!==JSON.stringify(followups)
-   const start=!study, changed=telemetryChanged||pilotChanged||JSON.stringify(next.formal)!==JSON.stringify(statusInfo)||revision!==next.study
+   const start=!study, changed=telemetryChanged||pilotChanged||feedChanged||JSON.stringify(next.formal)!==JSON.stringify(statusInfo)||revision!==next.study
    if(revision!==next.study){
      const path='study-'+next.study+'.json'
      const raw=localCopy?embedded.raw:await getText(path)
@@ -7849,6 +7876,7 @@ async function refresh(manual=false){
      if(!localCopy){$('raw-data').href='./'+path;$('raw-data').hidden=false}
    }
    statusInfo=next.formal
+   researchFeed=feed
    pilotInfo=pilot
    bridgeInfo=bridge
    groupingInfo=grouping
