@@ -252,6 +252,10 @@
 .rh-gaps{margin-bottom:10px}
 .rh-pending>strong{display:block;font:600 24px/1.4 var(--serif);color:var(--quiet);margin-bottom:5px}
 .rh-pending .rm-entry{margin:10px 0 0}
+.rh-snapshots{margin-top:14px}
+.rh-snapshots table{min-width:600px}
+.rh-snapshots td small{display:block;color:var(--soft)}
+.rh-snapshots td{white-space:nowrap}
 .rh-touched{margin:8px 0 12px}
 .rh-touched>span{display:block;font-size:12px;color:var(--soft);margin-bottom:5px}
 #rh-sec-costs,#rh-sec-trends,#rh-sec-correction{scroll-margin-top:12px}

@@ -282,6 +282,11 @@ test('科研评测分四节，指标链到算法地图和研究历程',async()=>
     for(const title of ['科研健康度','科研探索能力','算法发现能力','科研自我改进能力'])
       assert.strictEqual(await page.locator('.rh-band>header h2',{hasText:title}).count(),1,title)
     assert.match(await page.locator('#rh-sec-improve').innerText(),/待评测/)
+    // 04 §4。历史快照写明形成时间，并各自指向当时的提交和原始记录。
+    const shots=page.locator('.rh-snapshots')
+    assert.match(await shots.innerText(),/能力基准/)
+    assert.match(await shots.innerText(),/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/)
+    assert.strictEqual(await shots.locator('a[href*="/doc/snapshots/"]').count(),await shots.locator('a[href*="/tree/"]').count())
     assert.match(await page.locator('.rh-tile',{hasText:'迁移成功率'}).innerText(),/待评测/)
     await page.click('.rh-brief-card[data-rh-jump="explore"]')
     assert.ok(Math.abs(await page.locator('#rh-sec-explore').evaluate(el=>el.getBoundingClientRect().top))<40)

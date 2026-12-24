@@ -1,7 +1,7 @@
 """04 §4、00 §5.3。追加研究记录，重读服务原件。宿主只产生待采纳交接，不持有执行凭据。"""
 from pathlib import Path
 
-from rsi import experience, guard, handoff, research, station, strategies
+from rsi import experience, guard, handoff, research, station, strategies, trace
 from rsi.schema import digest, fields, plain, read, require, save
 
 
@@ -171,3 +171,6 @@ def finish(result, state, memory, out, choice=None, *, code=guard.SOURCE):
                     pending=study, offer=selected["proposal"] if selected else None)
         save(memory/f'{body["sequence"]:08}.json', dict(body=body, sha256=digest(body)))
     save(out/"handoff.json", record)
+    if memory:
+        # 04 §4。记忆页和交接都已落盘。追溯记录另存旁路，不改变两者的格式和摘要。
+        trace.write(memory, result, record, code=code, archives=state["archives"])
