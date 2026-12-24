@@ -31,9 +31,14 @@ def _charge(ctx, job, reservation, reply, settled, row):
     cost = number(row["cost"])
     if job.get("backend") == "cpu":
         # 维护版本由原安装加载，任务是否属于核准整图、设备是否匹配配方已在上面的 verify 核对。
+        # 03 §4.2。原限时记录仍按所签秒数核销，不能追溯改为不限时。
+        seconds = reservation["seconds"]
+        wall = number(settled["wall_seconds"])
         require(isinstance(ctx.training_scope, dict) and "transfer" in ctx.training_scope and job["role"] == "train"
                 and settled["devices"] == 0 and cost == settled["card_hours"] == reservation["reserve"] == 0
-                and 0 < number(settled["wall_seconds"]) and reservation["seconds"] is None,
+                and wall > 0 and ((seconds is None and getattr(ctx, "device_scope", False))
+                                  or (seconds is not None and wall <= number(seconds, integer=True, minimum=1)+1
+                                      <= ctx.record["site"]["seconds"]+1)),
                 "03§4.2：CPU 训练的预留、耗时或结算不符")
         return cost
     from launcher import dispatch

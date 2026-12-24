@@ -61,6 +61,14 @@ def test_signed_tree(tmp_path, monkeypatch):
     reservation = dict(seconds=120, reserve=0)
     reply = dict(state="finished", log=log, reservation=digest(reservation))
     assert reconcile._charge(ctx, job, reservation, reply, log, row) == 0
+    for limit in (None, 7200):
+        test = dict(reservation, seconds=limit)
+        args = ctx, job, test, dict(reply, reservation=digest(test)), log, row
+        if limit is None:
+            assert reconcile._charge(*args) == 0
+        else:
+            with pytest.raises(Blocked):
+                reconcile._charge(*args)
     reservation.update(reserve=.01)
     with pytest.raises(Blocked):
         reconcile._charge(ctx, job, reservation, dict(reply, reservation=digest(reservation)), log, row)
@@ -105,7 +113,8 @@ def test_cpu_metering(nodes, tmp_path, monkeypatch, fail):
         node.record["env_id"] = "synthetic"
 
     def execute(ctx, job, seconds):
-        assert ctx.backend == job["backend"] == "cpu" and ctx.record["expires"] > time.time()
+        assert ctx.backend == job["backend"] == "cpu"
+        assert ctx.device_scope and ctx.record["expires"] is None and seconds is None
         k = job["fingerprint"]
         assert k not in ctx.logs
         ctx.logs[k] = dict(task="drop_50", role="train", card_hours=0, exit_code=int(fail), question_id=k)
