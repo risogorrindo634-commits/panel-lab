@@ -124,7 +124,7 @@ def _history(code, scope, target, catalog, batches, *, version=TARGET_CONTRACT_S
         if not comparable or training_protocol(code, plan, version) != protocol:
             unavailable.append([spec["key"], "protocol_mismatch"])
             continue
-        pages._validate_training(run, spec["study"], tuple(plan["pair"]))
+        pages._validate_training(run, spec["study"], tuple(plan["pair"]), version=version)
         details = _compare(plan, memory.describe(plan, anchor), current, run)
         history.append(dict(key=spec["key"], design=spec["design"], evidence=spec["audit"],
                             steps=run["rows"][0]["expected_steps"], **details))

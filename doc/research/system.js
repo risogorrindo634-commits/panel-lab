@@ -160,7 +160,7 @@ const systemMonitor=(()=>{
      const capacity=studyWindow(definitions,spec)[1]==='capacity'
      const excluded=Object.hasOwn(spec,'exclusion')
      assert(!excluded||(!capacity&&spec.exclusion==='cutoff_and_device'))
-     checkTraining(run,parent,was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity||excluded,closed)
+     checkTraining(run,parent,was?.progress,spec.study,design,'新窗口',prior.slice(0,-1).flatMap(p=>p.rows),capacity||excluded,closed,spec.version)
      if(was){
        const order={queued:0,reserved:1,started:2,settled:3,failed:3}
        assert(!was.progress.stop||run.stop)

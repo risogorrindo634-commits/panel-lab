@@ -424,7 +424,7 @@ def validate(data, definitions, plans, history, *, incoming=False):
         excluded = spec["study"] in EXCLUSIONS
         _check(spec.get("exclusion") == EXCLUSIONS.get(spec["study"]))
         pages._validate_training(run, spec["study"], tuple(item[0] for item in base["design"]),
-                                 capacity=capacity or excluded)
+                                 capacity=capacity or excluded, version=spec["version"])
         _check(run["date"] >= previous[-1]["date"])
         end = _seconds(run)
         prep = data["preparations"][spec["prep"]]

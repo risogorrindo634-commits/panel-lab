@@ -115,7 +115,7 @@ def test_original_version_is_bound_and_never_retrofitted(monkeypatch):
     with pytest.raises(ValueError, match="版本"):
         health.bind(ROOT, catalog, "one", scope)
 
-@pytest.mark.parametrize("version", ["1.7", "1.8", "1.9"])
+@pytest.mark.parametrize("version", ["1.7", "1.8", "1.9", "1.10"])
 def test_staged_protocol_is_not_the_same_as_supervised_even_with_matched_references(monkeypatch, version):
     scope, catalog = _example((19,))
     catalog["preparations"][0][1] = "single"

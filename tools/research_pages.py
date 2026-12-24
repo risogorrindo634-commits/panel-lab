@@ -201,7 +201,7 @@ def validate_grouping(grouping, bridge, pilot):
             require(row["expected_steps"] == bridge["rows"][0]["expected_steps"], "分组实验改变了训练步数")
 
 
-def _validate_training(pilot, study, arms, *, capacity=False):
+def _validate_training(pilot, study, arms, *, capacity=False, version=None):
     exact(pilot, "date study queries predictions stop verified rows")
     require(pilot["study"] == study, "用户状态演化的任务图不符")
     require(type(pilot["date"]) is str and
@@ -231,7 +231,7 @@ def _validate_training(pilot, study, arms, *, capacity=False):
               + (evidence if pilot["verified"] else ""))
         if closed:
             numeric(row["exit_code"], -255, 255, integer=True)
-            numeric(row["card_hours"], 0, 2)
+            numeric(row["card_hours"], 0, 12 if version == "1.10" else 2)
             require((state == "failed") == (row["exit_code"] != 0)
                     and (pilot["stop"] if state == "failed" else row["card_hours"] > 0), "退出码或结算状态不符")
         if pilot["verified"]:

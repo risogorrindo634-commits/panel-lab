@@ -1058,3 +1058,21 @@ def test_first_is_a_distinct_registered_origin_not_any_available_window(tmp_path
     doc["studies"].remove(earlier)
     with pytest.raises(ValueError):
         validate()
+
+
+def test_weekly_phase_and_cost_limits_are_versioned():
+    """03 §4.1。只有新契约下的窗口可登记超过两小时的训练。"""
+    data, catalog, plans, history = _case()
+    batch = data["batches"][0]
+    row = batch["progress"]["rows"][0]
+    row.update(state="settled", card_hours=12, exit_code=0)
+    batch["phases"][0] = [43_200_000, 0, 0, 0, 0]
+    data["digest"] = monitor.checksum(data)
+    with pytest.raises(ValueError):
+        monitor.validate(data, catalog, plans, history)
+    catalog["studies"][0]["version"] = "1.10"
+    assert monitor.validate(data, catalog, plans, history)
+    row["card_hours"] = 12.01
+    data["digest"] = monitor.checksum(data)
+    with pytest.raises(ValueError):
+        monitor.validate(data, catalog, plans, history)

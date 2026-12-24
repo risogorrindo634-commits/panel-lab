@@ -8,7 +8,7 @@ from pathlib import Path
 from rsi import pwm_pilot, window_search
 from rsi.pairing import decision as _paired_decision, paired as _paired
 from rsi.recorded import bounded, valid_hash
-from rsi.schema import canonical, digest, fields, number, read, require
+from rsi.schema import WEEKLY_SECONDS, canonical, digest, fields, number, read, require
 
 
 def _rhythm_decision(paired):
@@ -154,7 +154,7 @@ def review(code, deliveries, *, training_scope=None, grouping=False, windows=Fal
                 number(row[name], integer=True, minimum=1)
             for name in ("val_auc", "val_ap"):
                 bounded(row[name])
-            require(0 < number(row["card_hours"]) <= 2, "03 §4：单次训练计费不符")
+            require(0 < number(row["card_hours"]) <= WEEKLY_SECONDS / 3600, "03 §4：单次训练计费不符")
             fields(row["order"], "train val")
             for value in row["order"].values():
                 valid_hash(value)

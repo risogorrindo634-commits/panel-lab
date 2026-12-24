@@ -2393,7 +2393,7 @@ const bridgeDesign=[
  ['pwm_local_state','Ls · 当周状态','时间注意力只访问本周 STATE。'],
  ['pwm_mean','N · 移除 STATE','跨周传递和读出都用组均值，少 64 个参数。']
 ]
-function checkTraining(info,parent,previous,expected,design,stage,earlier=[],capacity=false,closed=false){
+function checkTraining(info,parent,previous,expected,design,stage,earlier=[],capacity=false,closed=false,version=null){
  if(!info){
    if(previous)throw Error('缺少'+stage+'快照')
    return
@@ -2413,7 +2413,7 @@ function checkTraining(info,parent,previous,expected,design,stage,earlier=[],cap
    const allowed=['arm','seed','state',...(closed?['card_hours','exit_code']:[]),...(info.verified?evidence:[])]
    if(Object.keys(r).length!==allowed.length||allowed.some(k=>!Object.hasOwn(r,k)))throw Error(stage+'存在额外或缺失字段')
    if(!Object.hasOwn(pilotState,r.state)||r.arm!==design[Math.floor(i/seeds.length)][0]||r.seed!==seeds[i%seeds.length]||
-      (closed&&(!Number.isInteger(r.exit_code)||!Number.isFinite(r.card_hours)||r.card_hours<0||r.card_hours>2||(r.state==='settled'&&r.card_hours===0)||
+      (closed&&(!Number.isInteger(r.exit_code)||!Number.isFinite(r.card_hours)||r.card_hours<0||r.card_hours>(version==='1.10'?12:2)||(r.state==='settled'&&r.card_hours===0)||
         (r.state==='failed')!==(r.exit_code!==0)||(r.state==='failed'&&!info.stop))))throw Error(stage+'状态或计费不匹配')
    if(['started','reserved'].includes(r.state))live++
    if(info.verified){
