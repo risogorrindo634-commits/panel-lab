@@ -12,13 +12,13 @@ const NOW=new Date('2026-12-22T04:00:00Z')
 const NAV=['home','algorithm-map','routes','research-health','benchmark','system-monitor']
 // 已经发出去过的深链接。删掉任何一条都会让别人收藏的地址失效。
 // 「研究历程」的四个视图和它们的旧地址都归在同一个一级菜单下。
-const JOURNEY=['routes','routes/map','routes/predictability','process','process/timeline','process/decisions',
+const JOURNEY=['routes','routes/graph','routes/line/readout','routes/map','routes/predictability','process','process/timeline','process/decisions',
   'timeline','decisions','process/lineage','lineage']
 const LINKS=['process','timeline','decisions','routes/branches','research-health/1.5/5','research-health/memory',
   'research-health/explore','home/list','method','models','models/failed','round','research-health/1','pwm','pwm/agenda','pwm/yambda',
   'pwm/windows','pwm/window-study/y9','pwm/grouping','pwm/bridge','pwm/baseline-guide','routes/map',
   'routes/predictability','process/timeline','process/lineage','process/decisions',
-  'algorithm-map/d6.dist.next','algorithm-map/H-A1']
+  'routes/graph','routes/line/pretrain','routes/evolution/weekpair','algorithm-map/d6.dist.next','algorithm-map/H-A1']
 const UNAVAILABLE='研究记录暂不可用'
 let server,browser,base
 
@@ -201,7 +201,7 @@ test('研究历程的四个视图互相切换，旧地址仍归在研究历程�
 
 // 07§3.5：演进图上的节点能追到记录、决策和算法节点，反向也能定位回来。
 test('演进图节点、记录页与算法地图互相跳转',async()=>{
-  const {context,page,errors}=await open({hash:'routes'})
+  const {context,page,errors}=await open({hash:'routes/graph'})
   try{
     const nodes=await page.locator('.evo-node').count()
     assert.ok(nodes>=20,'演进图只有 '+nodes+' 个节点')
@@ -461,10 +461,12 @@ test('首页按读数推导当前目标，达成层级分开列',async()=>{
   const {context,page,errors}=await open()
   try{
     assert.strictEqual(await page.locator('.ms-current header b').innerText(),'G0')
-    assert.match(await page.locator('.ms-hero').innerText(),/阶段二[\s\S]*预训练尚未稳定优于匹配条件下的随机初始化/)
+    assert.match(await page.locator('.ms-hero').innerText(),/阶段二[\s\S]*记录显示[\s\S]*读数还没进公开快照[\s\S]*能否追平同输入强树/)
     for(const part of ['开发','独立验证','正式达成'])
       assert.match(await stageCard(page,'G0').innerText(),new RegExp(part),part)
-    assert.match(await stageCard(page,'G0').innerText(),/未达成/)
+    // 研究记录写明通过、公开读数还没跟上：两样分开写，记录不冒充已核验读数。
+    assert.match(await stageCard(page,'G0').innerText(),/记录已过 · 待核对[\s\S]*第 53、55 批[\s\S]*公开快照内的更早批次[\s\S]*够到门槛 0 组/)
+    assert.doesNotMatch(await stageCard(page,'G0').innerText(),/稳定复验/)
     assert.match(await page.locator('.ms-long').innerText(),/长期挑战[\s\S]*0\.200/)
     await page.click('.ms-tile.bad')
     await settle(page)
@@ -478,9 +480,23 @@ test('首页按读数推导当前目标，达成层级分开列',async()=>{
   try{
     assert.strictEqual(await eased.page.locator('.ms-current header b').innerText(),'G1')
     assert.match(await stageCard(eased.page,'G0').innerText(),/已稳定复验/)
-    assert.doesNotMatch(await eased.page.locator('.ms-hero').innerText(),/尚未稳定优于/)
+    assert.doesNotMatch(await stageCard(eased.page,'G0').innerText(),/待核对/,'公开读数够到以后不再挂记录')
+    assert.doesNotMatch(await eased.page.locator('.ms-hero').innerText(),/尚未稳定优于|记录显示/)
     assert.deepStrictEqual(eased.errors,[])
   }finally{await eased.context.close()}
+})
+
+// 反例：没有通过记录时，首页只按公开读数下结论。
+test('去掉通过记录后首页回到公开读数的判断',async()=>{
+  const {context,page,errors}=await open({patch:editMission(c=>{c.reported=[]})})
+  try{
+    assert.match(await page.locator('.ms-hero').innerText(),/预训练尚未稳定优于匹配条件下的随机初始化/)
+    assert.match(await stageCard(page,'G0').innerText(),/未达成|结果不一致/)
+    assert.doesNotMatch(await stageCard(page,'G0').innerText(),/待核对/)
+    await visit(page,'routes')
+    assert.strictEqual(await page.locator('.ml-reported').count(),0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
 })
 
 // 反例：没有可比读数时写“暂无”，不写成零、未达成或正常。
@@ -490,9 +506,9 @@ test('缺少匹配对照时首页写明暂无，不当成未达成',async()=>{
   })})
   try{
     const card=await stageCard(page,'G0').innerText()
-    assert.match(card,/暂无可比读数[\s\S]*尚无整批核验的对照/)
+    assert.match(card,/公开快照内的更早批次：暂无可比读数[\s\S]*尚无整批核验的对照/)
     assert.doesNotMatch(card,/未达成|稳定复验|读数够到/)
-    assert.match(await page.locator('.ms-hero').innerText(),/还没有可比的随机初始化对照读数/)
+    assert.match(await page.locator('.ms-hero').innerText(),/读数还没进公开快照/)
     assert.match(await page.locator('.ms-facts').innerText(),/暂无有效对照/)
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
@@ -562,7 +578,7 @@ test('桌面与手机宽度下新增区块不产生横向滚动',async()=>{
 
 // 07§5：研究路径按真实登记呈现。成果状态与算法地图一致，引用和续跑不进路径。
 test('研究路径筛选、成果高亮、路径摘要与地图反向入口',async()=>{
-  const {context,page,errors}=await open({hash:'routes'})
+  const {context,page,errors}=await open({hash:'routes/graph'})
   const off=()=>page.locator('.evo-node.evo-off').count()
   const lit=()=>page.locator('.evo-node:not(.evo-off)').evaluateAll(all=>all.map(a=>a.dataset.evo))
   try{
@@ -634,11 +650,117 @@ test('研究路径筛选、成果高亮、路径摘要与地图反向入口',asy
 })
 
 test('研究摘录里找不到原句时，早期关系不画也不进路径',async()=>{
-  const {context,page,errors}=await open({hash:'routes',patch:{'**/viewer.js*':t=>t.replace('L3 的设置早已写进 B17','登记里改过的引句')}})
+  const {context,page,errors}=await open({hash:'routes/graph',patch:{'**/viewer.js*':t=>t.replace('L3 的设置早已写进 B17','登记里改过的引句')}})
   try{
     assert.strictEqual(await page.locator('.evo-edge[data-from="early:17"][data-to="early:18"]').count(),0)
     const registered=await page.evaluate(()=>lineageCatalog.edges.length)
     assert.strictEqual(Number(await page.locator('.evo-stats div',{hasText:'演进关系'}).locator('strong').innerText()),registered-1)
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
+})
+
+// 07§5：默认视图是科研主线。首层只给结论，实验编号和内部代号收在第三层。
+test('科研主线首屏直接给出结论、发现和下一步，不露实验编号',async()=>{
+  const {context,page,errors}=await open({hash:'routes'})
+  try{
+    const top=await page.locator('.ml-top').innerText()
+    assert.match(top,/训练内有效[\s\S]*跨期稳定有效[\s\S]*独立锁定评测通过[\s\S]*重要发现[\s\S]*下一步值得投入/)
+    assert.match(top,/持平/)
+    // 公开快照之后的通过记录放在首屏最前面，写明数字没包含它。
+    assert.match(await page.locator('.ml-reported').innerText(),/公开快照之后[\s\S]*第 53、55 批[\s\S]*还没包含这批结果/)
+    assert.strictEqual(await page.locator('.ml-find').count(),3)
+    // 下一步按科研优先级排列，P0 是当前要突破的目标层级。
+    assert.deepStrictEqual(await page.locator('.ml-todo a').evaluateAll(all=>all.map(e=>e.dataset.p)),['P0','P1','P1','P2'])
+    assert.match(await page.locator('.ml-todo li').first().innerText(),/突破 G1/)
+    assert.match(await page.locator('.ml-find').nth(2).innerText(),/NEXT 原预训练配方出现负迁移[\s\S]*修复前[\s\S]*不能据此否定预训练方向/)
+    // 预训练主线的限制条件不用展开就能看到。
+    assert.match(await page.locator('#ml-pretrain h3').innerText(),/Transformer 时序预训练与迁移/)
+    assert.ok(await page.locator('#ml-pretrain .ml-say>.ml-caveat').isVisible())
+    assert.match(await page.locator('#ml-pretrain .ml-say>.ml-caveat').innerText(),/修复前[\s\S]*不代表预训练方向无效/)
+    const lines=await page.evaluate(()=>mainlineCatalog.lines.map(l=>l.id))
+    assert.deepStrictEqual(await page.locator('.ml-line').evaluateAll(all=>all.map(e=>e.id.slice(3))),lines)
+    // 登记声称的方向在这份快照上全部核得上，没有新批次漏归纳。
+    assert.strictEqual(await page.locator('.ml-pending').count(),0)
+    assert.strictEqual(await page.locator('.ml-fresh').count(),0)
+    const first=await page.locator('.ml').innerText()
+    // NEXT 是研究负责人指定写进首屏标题的算法名；实验臂名和批内编号仍不露。
+    assert.doesNotMatch(first,/pwm_|joint_|\b[RBV]\d{1,2}\b|\bH\d{2}\b/)
+    assert.strictEqual(await page.locator('.ml details[open]').count(),0,'第二层和第三层默认收起')
+    assert.strictEqual(await page.locator('.evo-node').count(),0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('主线逐层展开：局部演进图、原假设与额外发现、编号与配对',async()=>{
+  const {context,page,errors}=await open({hash:'routes'})
+  try{
+    await page.click('#ml-readout .ml-more>summary')
+    const nodes=await page.evaluate(()=>mainlineCatalog.lines.find(l=>l.id==='readout').nodes.length)
+    assert.strictEqual(await page.locator('#ml-readout .ml-node').count(),nodes)
+    assert.match(await page.locator('#ml-readout .ml-why').innerText(),/原假设未成立[\s\S]*过程中的额外发现/)
+    assert.strictEqual(await page.locator('#ml-ev-readout').evaluate(d=>d.open),false)
+    await page.click('[data-ml-node="readout:total"]')
+    assert.strictEqual(await page.locator('#ml-ev-readout').evaluate(d=>d.open),true)
+    assert.strictEqual(await page.evaluate(()=>document.activeElement.id),'ml-ev-readout-total')
+    const block=page.locator('#ml-ev-readout-total')
+    assert.match(await block.innerText(),/R11[\s\S]*种子 17[\s\S]*种子 43[\s\S]*yambda-11\.md/)
+    assert.ok(await block.locator('a[href="#routes/evolution/volume"]').count()>0)
+    assert.ok(await block.locator('a[href="#process/timeline/volume"]').count()>0)
+    assert.ok(await block.locator('a[href="#process/decisions/volume"]').count()>0)
+    // 窗口批次用批次标题区分，几个链接不能长得一模一样。
+    const names=await page.locator('#ml-ev-readout-windows .ml-rounds li>a').allInnerTexts()
+    assert.strictEqual(new Set(names).size,names.length,names.join(' / '))
+    // 每个节点都有自己的证据块。
+    assert.deepStrictEqual(await page.evaluate(()=>[...document.querySelectorAll('[data-ml-node]')]
+      .map(b=>'ml-ev-'+b.dataset.mlNode.replace(':','-')).filter(id=>!document.getElementById(id))),[])
+    assert.ok(await page.locator('#ml-ev-readout a[href^="#algorithm-map"]').count()>0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('两个视图来回切换，单条主线和演进图深链接直达',async()=>{
+  const {context,page,errors}=await open({hash:'routes/line/pretrain'})
+  try{
+    assert.strictEqual(await page.locator('#ml-pretrain .ml-more').evaluate(d=>d.open),true)
+    assert.strictEqual(await page.locator('#ml-readout .ml-more').evaluate(d=>d.open),false)
+    assert.ok(Math.abs(await page.locator('#ml-pretrain').evaluate(e=>e.getBoundingClientRect().top))<40)
+    await page.locator('.ml-views a',{hasText:'全部实验关系图'}).click()
+    await settle(page)
+    assert.strictEqual(await page.evaluate(()=>location.hash),'#routes/graph')
+    assert.ok(await page.locator('.evo-node').count()>=20)
+    assert.match(await page.locator('.ml-read').innerText(),/原假设[\s\S]*可以同时成立/)
+    await page.click('[data-evo-view="potential"]')
+    assert.strictEqual(await page.evaluate(()=>location.hash),'#routes/graph','在图里筛选后仍留在图里')
+    await page.locator('.ml-views a',{hasText:'科研主线'}).click()
+    await settle(page)
+    assert.strictEqual(await page.locator('.ml-line').count()>0,true)
+    await visit(page,'routes/evolution/pool')
+    assert.strictEqual(await page.locator('.ml-views a[aria-current]').innerText(),'全部实验关系图')
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('反例：读数和登记声称的方向对不上时不给数字',async()=>{
+  const claim='"items":[["volume","pwm_volume_total","pwm_mean"]],"expect":"up"'
+  const {context,page,errors}=await open({hash:'routes',patch:{'**/viewer.js*':t=>{
+    assert.ok(t.includes(claim))
+    return t.replace(claim,claim.replace('"up"','"down"'))
+  }}})
+  try{
+    assert.match(await page.locator('#ml-readout .ml-metric').nth(1).innerText(),/读数待核/)
+    assert.doesNotMatch(await page.locator('#ml-readout .ml-metric').nth(1).innerText(),/0\.\d{3}/)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
+test('科研主线在手机和桌面宽度下展开后都没有横向滚动',async()=>{
+  for(const width of [1920,1280,1024,390,360]){
+    const {context,page}=await open({hash:'routes',viewport:{width,height:900}})
+    try{
+      await page.evaluate(()=>document.querySelectorAll('.ml details').forEach(d=>{d.open=true}))
+      await settle(page)
+      const extra=await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)
+      assert.ok(extra<=1,width+' 多出 '+extra+' 像素')
+    }finally{await context.close()}
+  }
 })

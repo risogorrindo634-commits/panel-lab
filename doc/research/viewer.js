@@ -941,7 +941,7 @@ function directionsHome(){
  ${systemTeaser()}
  ${researchHome()}
  ${researchMap()}
- <div class="linehead"><h2>两条建模路线与一项诊断</h2>${a('routes','查看全部分支 →')}</div>
+ <div class="linehead"><h2>两条建模路线与一项诊断</h2>${a('routes/graph','查看全部分支 →')}</div>
  <div class="path-grid">${[false,true].map(pwm=>`<article class="route-brief">
  <h3><a href="#${pwm?(monitorData?.batches.length?'pwm/window-study':currentRound()?'pwm/'+currentRound().key:groupingInfo?'pwm/grouping':bridgeInfo?'pwm/bridge':'pwm'):'round'}"><span class="path-id">${pwm?'02':'01'}</span>
  ${pwm?'用户状态演化模型':'Yambda 神经网络与强树'}${arrow}</a></h3>
@@ -1840,12 +1840,286 @@ function selectSeries(tab,current='explore',batchId=null){
 }
 const way=(url,name,desc,state='')=>`<a class="way" href="#${publicPath(url)}">
  <span><strong>${safe(name)}</strong>${state}</span><p>${safe(desc)}</p>${arrow}</a>`
+// ——— 科研主线（07§5）———
+// 下面的登记是 mainlines.json 的副本。改登记后运行 python3 doc/research/mainline.py 同步，勿手改。
+// <mainline-catalog>
+const mainlineCatalog={"asOf":"2026-12-24","position":"训练内已小幅超过强树；唯一一次跨期判定为持平；独立锁定还没有结果。距最终挑战（每个判定期和锁定期都领先两个强树对照超过 0.2）仍很远。","findings":[{"line":"readout","title":"监督窗越密，每个模型都更好","reading":"dense_vs_sparse","note":"样本量与训练步数同时增加，原因没有拆开"},{"line":"columns","title":"逐列信息直达输出，超过主网","reading":"projection_main","note":"探索性发现，待复验"},{"line":"pretrain","title":"NEXT 原预训练配方出现负迁移","reading":"next_init","note":"限早期两窗、反向梯度修复前的版本；之后冻结骨干复验记录为过 G0，不能据此否定预训练方向"}],"priorities":{"declared":"2026-12-24","source":"研究负责人指示","basis":"按长期算法突破、科学问题价值和迁移潜力排序，不按短期指标收益排序","reviewedThrough":"y11lr"},"next":[{"line":"pretrain","priority":"P0","goal":"G1","title":"突破 G1：预训练模型追平同输入强树","why":"迁移有没有实际价值看这一关。记录显示树对照已清账，读数未公开，是否达到未知"},{"line":"readout","priority":"P1","title":"验证密集监督的独立贡献","why":"把监督密度、样本量和训练步数分开；现在提升最大，原因还没拆开"},{"line":"columns","priority":"P1","title":"复验逐列直投机制","why":"验证它的独立贡献和跨期泛化；目前只有训练内探索性结果"},{"line":"ema","priority":"P2","title":"复用参数平均，优化训练配方","why":"成本低、早期反复有效，当前主网配方还没有开启"}],"lines":[{"id":"readout","title":"简单读出 + 密集监督","question":"状态演化模型缺什么，才能追上现有主网和强树？","finding":"结构越改越复杂没有收益。把有效播放总量直接交给输出层，再用连续九周做监督，各种子两项指标一致提高。","value":"proven","valueText":"已见效 · 待跨期复验","ladder":{"train":"yes","cross":"none","locked":"none"},"headline":[{"reading":"dense_vs_sparse","label":"连续九窗 对 错开三窗"},{"reading":"volume_total","label":"加上总量读出"}],"assets":["连续九周密集监督","四周有效播放总量读出","字段分十个语义组"],"hypothesis":{"text":"用户状态需要专门的状态令牌和跨周注意力来演化","verdict":"failed","reading":"state_vs_capacity","evidence":[{"file":"doc/pwm/yambda-01.md","quote":"停止追加当前完整 PWM 配置。"}]},"discoveries":[{"text":"换成字段组均值传递和读出就明显回升，没有证据说明收益主要来自跨周访问","reading":"mean_vs_token","evidence":[{"file":"doc/pwm/yambda-02.md","quote":"没有证据说明组均值主要靠跨周访问起作用。"}]},{"text":"监督窗越密、越连续，所有模型都更好","reading":"dense_vs_sparse","evidence":[{"file":"doc/pwm/yambda-18.md","quote":"监督重叠、训练行数、样本新旧和更新步数一起改变，无法从中分离单一原因。"}]}],"next":"先把监督密度、样本量和训练步数分开验证，再换时间段跨期复验并补齐强树对照。","nextEvidence":[{"file":"doc/pwm/yambda-18.md","quote":"无法从中分离单一原因"},{"file":"doc/pwm/yambda-18.md","quote":"仍没有匹配的强树结果"}],"nodes":[{"id":"token","row":0,"lane":0,"from":[],"kind":"fail","short":"状态令牌网络","title":"起点：跨周状态演化网络","note":"带状态令牌和跨周注意力的原型，不如容量相近的对照","rounds":["pilot"],"reading":"state_vs_capacity","evidence":[{"file":"doc/pwm/yambda-01.md","quote":"停止追加当前完整 PWM 配置。"}]},{"id":"mean","row":1,"lane":0,"from":["token"],"kind":"find","short":"组均值读出","title":"改用字段组均值传递和读出","note":"意外回升；看不出好处来自跨周传递","rounds":["pilot","bridge","grouping"],"reading":"mean_vs_token","evidence":[{"file":"doc/pwm/yambda-01.md","quote":"改用组均值后，两项指标在三个种子上均改善"},{"file":"doc/pwm/yambda-02.md","quote":"没有证据说明组均值主要靠跨周访问起作用。"}]},{"id":"structures","row":2,"lane":0,"from":["mean"],"kind":"fail","short":"十轮结构改造","title":"继续改结构：数值刻度、记忆、相似周、分组注意力…","note":"十轮主方案没有一个稳定超过组均值原型","rounds":["windows","grid","history","memory","match","pool","axis","paths","contrast","refine"],"reading":"structures","evidence":[{"file":"doc/pwm/yambda-14.md","quote":"按登记规则保留 N"}]},{"id":"delta","row":2,"lane":1,"from":["mean"],"kind":"find","short":"单周变化","title":"支线：加入单周变化","note":"排序提高，训练内也高过强树","rounds":["windows"],"reading":"delta1","evidence":[{"file":"doc/pwm/yambda-14.md","quote":"两项都曾在同一末窗的三个种子上超过训练内强树。"}]},{"id":"total","row":3,"lane":0,"from":["structures"],"kind":"turn","short":"转向总量读出","title":"转向：有效播放总量直接接到输出层","note":"先接完整计数支路，再简化为只留四周总量与变化，效果更好","rounds":["volume"],"reading":"volume_total","evidence":[{"file":"doc/pwm/yambda-11.md","quote":"保留四周总量与变化的 AV 在三个种子上都超过完整支路 AK。"}]},{"id":"combine","row":4,"lane":1,"from":["total","delta"],"kind":"fail","short":"两者叠加","title":"汇合：总量读出再叠加单周变化","note":"两条有效信号叠在一起，没有额外收益","rounds":["weekpair","y9"],"reading":"volume_delta","evidence":[{"file":"doc/pwm/yambda-16.md","quote":"两条信号分别有效，直接组合却不稳定。"}]},{"id":"windows","row":4,"lane":0,"from":["total"],"kind":"find","short":"连续九窗监督","title":"改训练窗口：连续九周监督最好","note":"八个模型、三个种子，两项指标全部更高","rounds":["y9","y3","y4"],"reading":"dense_vs_sparse","evidence":[{"file":"doc/pwm/yambda-18.md","quote":"继续使用密集九窗。"}]}]},{"id":"columns","title":"逐列信息直达输出","question":"有了总量读出以后，还能从哪里拿到新信号？","finding":"多数新信号无效。把每一列的直接投影按组保留后，状态模型在全部种子、两项指标上超过主网和对照。","value":"promising","valueText":"最有潜力 · 探索性","ladder":{"train":"yes","cross":"none","locked":"none"},"headline":[{"reading":"projection_main","label":"对主网与对照"},{"reading":"projection_total","label":"对总量读出"}],"assets":["逐列直投残差（候选，待复验）"],"hypothesis":{"text":"让每组拿到语义对应的那几列信号，是收益来源","verdict":"failed","reading":"projection_align","evidence":[{"file":"doc/pwm/yambda-21.md","quote":"不能据此认定原先的语义对应是收益来源。"}]},"discoveries":[{"text":"让各组保留不同的增量本身就有效，超过主网和对照（主判据没通过，需复验）","reading":"projection_main","evidence":[{"file":"doc/pwm/yambda-21.md","quote":"这里报告完整对照，即使主判据失败也不删掉有价值的正结果。"}]},{"text":"按回访间隔调整注意力是第二条线索","reading":"return_bias","evidence":[{"file":"doc/pwm/yambda-20.md","quote":"最清楚的正向证据出现在 RT 对 RG。"}]}],"next":"控制增量幅度后复验，分清“组间差异”和“语义位置”，通过后做跨期。","nextEvidence":[{"file":"doc/pwm/yambda-21.md","quote":"新假设应当控制增量幅度"}],"algorithms":["d3.column.projection","d4.tsffn.readout"],"nodes":[{"id":"base","row":0,"lane":0,"from":[],"kind":"start","short":"总量读出基线","title":"起点：总量读出 + 连续九窗","note":"承接上一条主线的工作配置","rounds":["y9"],"evidence":[{"file":"doc/pwm/yambda-19.md","quote":"固定第 11–19 周的九个锚点"}]},{"id":"return","row":1,"lane":0,"from":["base"],"kind":"open","short":"回访间隔","title":"日级回访间隔","note":"AP 三个种子都提高，AUC 没有一起提高","rounds":["y9c"],"reading":"return_main","evidence":[{"file":"doc/pwm/yambda-20.md","quote":"RT 相对 E、J 的三个种子都提高了 AP，但三个种子的 AUC 都下降。"}]},{"id":"others","row":1,"lane":1,"from":["base"],"kind":"fail","short":"周期类信号","title":"个人波动、周内对齐、减半界线","note":"都没能稳定超过总量读出，停止加深","rounds":["y9r","y9p","y9t"],"reading":"other_signals","evidence":[{"file":"doc/pwm/yambda-23.md","quote":"停止加深本组合。"}]},{"id":"projection","row":2,"lane":0,"from":["return"],"kind":"find","short":"逐列直投","title":"逐列直投残差，按组保留","note":"全部种子、两项指标超过主网和对照","rounds":["y9z"],"reading":"projection_sole","evidence":[{"file":"doc/pwm/yambda-21.md","quote":"三个种子上，ZL 相对 E 和 J 的两项指标都更高。"}]},{"id":"verify","row":3,"lane":0,"from":["projection"],"kind":"next","short":"待复验","title":"下一步：控制幅度复验，再做跨期","note":"算法地图把它列为 P1 方向","rounds":[],"evidence":[{"file":"doc/pwm/yambda-21.md","quote":"新假设应当控制增量幅度"}]},{"id":"align","row":3,"lane":1,"from":["projection"],"kind":"fail","short":"语义解释未过","title":"错位对照：语义解释不成立","note":"把增量挪到相邻组，结果没有稳定变差","rounds":["y9z"],"reading":"projection_align","evidence":[{"file":"doc/pwm/yambda-21.md","quote":"不能据此认定原先的语义对应是收益来源。"}]}]},{"id":"pretrain","title":"Transformer 时序预训练与迁移","question":"先让时序 Transformer 读历史做预训练，能否超过随机初始化和现有主网？这是项目的核心目标。","finding":"NEXT 原预训练配方出现负迁移。改为冻结骨干后，记录为两个窗口高过同样冻结的随机初始化（训练内 G0）。能否追平同输入强树，还没有公开读数。","value":"promising","valueText":"核心目标 · G0 记录已过","ladder":{"train":"reported","cross":"none","locked":"none"},"headline":[{"reading":"next_init","label":"原配方 对 随机初始化（修复前版本）"},{"reading":"next_vs_main","label":"原配方 对 主网（修复前版本）"}],"caveat":{"text":"本卡两个读数来自末次状态反向梯度修复前的版本，只对应原配方，不代表预训练方向无效。之后各批只有合入记录，读数未公开，本页没有核对。","evidence":[{"file":"doc/pwm/yambda-29.md","quote":"机制结论限于当时的实现"},{"file":"doc/research/next-records.md","quote":"回传原件和逐种子读数不在本仓库"}]},"assets":["暂无算法机制","末次状态反向偏差的工程修复"],"hypothesis":{"text":"原配方：继承两轮历史预训练的权重、再全量微调，能提高下降预测","verdict":"failed","reading":"next_init","evidence":[{"file":"doc/pwm/yambda-29.md","quote":"固定微调配方后，继承预训练权重的 NI 在三个种子的 AUC 和 AP 上都落后随机初始化 NR。"}]},"discoveries":[{"text":"不做预训练时，这套微调配方本身就弱于原监督配方（冻结、优化器等差异没有拆开）","reading":"next_recipe","evidence":[{"file":"doc/pwm/next_rate.md","quote":"即使都从随机权重开始，改用微调配方的 NR 仍比 NJ 低 0.021725。"}]},{"text":"修复后的几批记录显示，全量微调仍没有稳定超过随机初始化","evidence":[{"file":"doc/research/next-records.md","quote":"两档微调学习率都未稳定消除负迁移"}]},{"text":"解冻后保留历史辅助目标略有帮助，第二个窗口方向不一","reading":"next_aux","evidence":[{"file":"doc/pwm/yambda-29.md","quote":"种子 29 同时降低 AUC 和 AP"}]}],"next":"取回同输入强树对照的读数判定 G1，连同冻结骨干复验一起发布进公开快照。","nextEvidence":[{"file":"doc/algorithms/station.md","quote":"随后每窗对树的平均 ΔAUC 都达到零才记 G1"},{"file":"doc/research/next-records.md","quote":"同输入强树对照已清账，读数没有写进仓库"}],"algorithms":["d7.lpft.probe","d7.plasticity.probe","d6.jepa.panel"],"nodes":[{"id":"design","row":0,"lane":0,"from":[],"kind":"start","short":"两轮预训练","title":"起点：历史预训练两轮，再微调","note":"对照：同结构随机初始化","rounds":["yf"],"evidence":[{"file":"doc/pwm/yambda-24.md","quote":"两轮历史字段分布预测能否改善未来四周有效播放量减半的预测？"}]},{"id":"last","row":1,"lane":0,"from":["design"],"kind":"fail","short":"末窗不如随机","title":"最新窗口：预训练不如随机初始化","note":"三个种子两项指标全部更低","rounds":["yf"],"reading":"next_init_last","evidence":[{"file":"doc/pwm/yambda-24.md","quote":"NI 对 NR 的 AUC 下降 0.006197，AP 下降 0.008807，三个种子均下降。"}]},{"id":"early","row":2,"lane":0,"from":["last"],"kind":"fail","short":"更早窗口复现","title":"换更早窗口：结论重现","note":"预训练仍然更差","rounds":["y11"],"reading":"next_init_early","evidence":[{"file":"doc/pwm/yambda-29.md","quote":"固定微调配方后，继承预训练权重的 NI 在三个种子的 AUC 和 AP 上都落后随机初始化 NR。"}]},{"id":"abort","row":2,"lane":1,"from":["last"],"kind":"tech","short":"中间窗口中止","title":"中间窗口：执行故障中止","note":"不能支持也不能排除","rounds":["y15"],"evidence":[{"file":"doc/pwm/yambda-27.md","quote":"本批因执行故障中止，不能支持或排除研究假设。"}]},{"id":"recipe","row":3,"lane":0,"from":["early"],"kind":"find","short":"微调配方偏弱","title":"意外发现：微调配方本身就偏弱","note":"不做预训练也落后原监督配方，差距不能全归给预训练","rounds":["yf","y11"],"reading":"next_recipe","evidence":[{"file":"doc/pwm/next_rate.md","quote":"即使都从随机权重开始，改用微调配方的 NR 仍比 NJ 低 0.021725。"}]},{"id":"rate","row":4,"lane":0,"from":["recipe"],"kind":"open","short":"查学习率与冻结","title":"转查学习率、冻结和预训练目标","note":"首批配对中止；之后的记录里全量微调仍没稳定胜过随机","rounds":["y11lr"],"evidence":[{"file":"doc/research/algorithm-map.json","quote":"指标未公开发布"},{"file":"doc/research/next-records.md","quote":"两档微调学习率都未稳定消除负迁移"}]},{"id":"frozen","row":5,"lane":0,"from":["rate"],"kind":"reported","short":"冻结骨干复验","title":"冻结骨干短微调：记录为两个窗口通过 G0","note":"读数还没进公开快照，本页没有核对","rounds":[],"evidence":[{"reported":"G0"}]}]},{"id":"ema","title":"权重参数平均，让结果更稳","question":"用一份权重的指数平均，能否稳定提高排序？平均多长合适？","finding":"开启后多数结构两项指标都提高；平均窗口延长到一至两个训练轮，多个结构、每个种子继续提高。","value":"asset","valueText":"已沉淀 · 主网尚未开启","ladder":{"train":"yes","cross":"none","locked":"none"},"headline":[{"reading":"ema_repr","label":"开启参数平均"},{"reading":"ema_total","label":"再延长到两个训练轮"}],"assets":["一至两个训练轮样本量的权重参数平均"],"hypothesis":{"text":"按完整训练轮延长平均窗口，收益能跨结构复现","verdict":"held","reading":"ema_longer","evidence":[{"question":"H07","field":"finding","quote":"三窗、五窗从 46.6 万样本增至一轮，再延至两轮，各三个种子的 AUC 和 AP 均提高。"}]},"discoveries":[{"text":"现在的主网配方没有开启参数平均，能否在主网上复现还没验证","evidence":[{"file":"recipes/joint_E.json","absent":"ema_samples"}]}],"next":"在当前主网上做一次开和关的配对，再按同一协议做跨期复验。","nextEvidence":[{"question":"H07","field":"next","quote":"按同一协议做时间外复验。"}],"algorithms":["d7.stable.ema-long"],"nodes":[{"id":"plain","row":0,"lane":0,"from":[],"kind":"start","short":"只用末轮权重","title":"起点：只用最后一轮的权重","note":"从这一批开始成对打开参数平均","rounds":["early:2"],"evidence":[{"batch":2,"field":"design","quote":"每组 0→1 单独打开样本指数平均。"}]},{"id":"on","row":1,"lane":0,"from":["plain"],"kind":"win","short":"开启参数平均","title":"开启参数平均","note":"四类曲目表示、三个种子，两项指标全部提高","rounds":["early:2"],"reading":"ema_repr","evidence":[{"batch":2,"field":"reading","quote":"全播放向量和参数平均值得继续。"}]},{"id":"counter","row":1,"lane":1,"from":["plain"],"kind":"fail","short":"部分有反例","title":"部分结构有反例","note":"历史编码、辅助回归、置乱读序各有种子下降","rounds":["early:2","early:10"],"reading":"ema_counter","evidence":[{"question":"H06","field":"finding","quote":"在种子 29 上均出现反例。"}]},{"id":"longer","row":2,"lane":0,"from":["on"],"kind":"win","short":"延长到一两轮","title":"延长到一至两个训练轮","note":"两种训练窗口下继续提高","rounds":["early:17","early:18","early:19","early:21"],"reading":"ema_longer","evidence":[{"question":"H07","field":"finding","quote":"各三个种子的 AUC 和 AP 均提高。"}]},{"id":"deep","row":3,"lane":0,"from":["longer"],"kind":"win","short":"换结构复验","title":"换成双层网络复验","note":"同样提高","rounds":["early:22"],"reading":"ema_deep","evidence":[{"batch":22,"field":"reading","quote":"提供不同结构上的同向证据。"}]},{"id":"asset","row":4,"lane":0,"from":["deep"],"kind":"asset","short":"沉淀训练配方","title":"沉淀训练配方","note":"尚未做跨期复验；当前主网没有开启","rounds":[],"evidence":[{"question":"H07","field":"limit","quote":"双层网络尚未验证两轮。"}]}]},{"id":"behavior","title":"让网络知道用户听了什么","question":"除了播放次数，听了什么、有没有听完，能否补充信息？","finding":"有效播放次数单独成路、加入全部播放的曲目方向，早期对照里方向一致地提高；预测历史播放量变化的辅助目标无效。","value":"asset","valueText":"部分已进主网","ladder":{"train":"yes","cross":"none","locked":"none"},"headline":[{"reading":"qualified_branch","label":"有效播放单独成路"},{"reading":"track_direction","label":"加入曲目方向"}],"assets":["有效播放次数单独分支","全部播放的曲目方向"],"hypothesis":{"text":"预测历史播放量变化能改善主任务","verdict":"failed","reading":"history_regression","evidence":[{"question":"H03","field":"finding","quote":"在此基础上加回归后，六对 AUC 都下降"}]},"discoveries":[{"text":"曲目方向没有进入当前主网","evidence":[{"file":"recipes/joint_E.json","absent":"taste"}]}],"next":"在当前主网的输入上验证曲目方向能否接入。","nextEvidence":[{"question":"H04","field":"next","quote":"在同输入、相同五个训练窗下复核"}],"nodes":[{"id":"first","row":0,"lane":0,"from":[],"kind":"start","short":"门控与专家","title":"起点：门控、时间注意力与专家路由","note":"部分种子缺失，没有定论","rounds":["early:1"],"evidence":[{"question":"H01","field":"finding","quote":"开专家后 AUC 两降一升"}]},{"id":"qualified","row":1,"lane":0,"from":["first"],"kind":"win","short":"有效播放分支","title":"有效播放次数单独成路","note":"去掉它，两项指标全部下降","rounds":["early:4"],"reading":"qualified_branch","evidence":[{"question":"H02","field":"finding","quote":"移除专门分支的六对 AUC、AP 都下降。"}]},{"id":"more","row":1,"lane":1,"from":["first"],"kind":"fail","short":"扩到三类活动","title":"扩到三类活动计数","note":"排序不稳，AP 下降","rounds":["early:3"],"reading":"more_activity","evidence":[{"question":"H02","field":"finding","quote":"扩大计数范围后，六对里四对 AUC 提高，五对 AP 降低。"}]},{"id":"track","row":2,"lane":0,"from":["qualified"],"kind":"win","short":"曲目方向","title":"加入全部播放的曲目方向","note":"换读取顺序复核，AUC 方向一致","rounds":["early:2","early:7"],"reading":"track_direction","evidence":[{"question":"H04","field":"finding","quote":"原顺序六对与全局置乱六对 AUC 均提高。"}]},{"id":"forecast","row":2,"lane":1,"from":["qualified"],"kind":"fail","short":"历史回归辅助","title":"加预测历史播放量的辅助目标","note":"AUC 全部下降，暂停","rounds":["early:2"],"reading":"history_regression","evidence":[{"question":"H03","field":"finding","quote":"在此基础上加回归后，六对 AUC 都下降"}]},{"id":"quality","row":3,"lane":0,"from":["track"],"kind":"open","short":"再分有效曲目","title":"再单独区分有效播放的曲目","note":"有取舍，AUC 与 AP 方向不一","rounds":["early:20"],"reading":"quality_split","evidence":[{"question":"H05","field":"finding","quote":"AUC 十升两降，AP 两升十降。"}]}]}],"readings":{"dense_vs_sparse":{"type":"cross","batch":"y9","against":"y3","arms":["joint_E","joint_J","pwm_mean","pwm_volume_total","pwm_volume_delta1","pwm_volume_level1","pwm_delta1","pwm_level1"],"expect":"up"},"state_vs_capacity":{"type":"pair","items":[["pilot","pwm_base","joint_J"]],"expect":"down"},"mean_vs_token":{"type":"pair","items":[["pilot","pwm_mean","pwm_base"]],"expect":"up"},"structures":{"type":"pair","items":[["windows","pwm_delta4","pwm_mean"],["grid","pwm_grid_sparse","pwm_mean"],["history","pwm_field11","pwm_mean"],["memory","pwm_fs","pwm_mean"],["match","pwm_combined","pwm_mean"],["pool","pwm_dynamic","pwm_mean"],["axis","pwm_linked","pwm_mean"],["paths","pwm_paths_flat","pwm_mean"],["contrast","pwm_contrast_learn_delta","pwm_mean"],["refine","pwm_refine_both","pwm_mean"]],"expect":"none-up"},"delta1":{"type":"pair","items":[["windows","pwm_delta1","pwm_mean"]],"expect":"auc-up"},"volume_total":{"type":"pair","items":[["volume","pwm_volume_total","pwm_mean"]],"expect":"up"},"volume_tree":{"type":"tree","batch":"volume","arm":"pwm_volume_total","expect":"up"},"volume_delta":{"type":"pair","items":[["weekpair","pwm_volume_delta1","pwm_volume_total"],["y9","pwm_volume_delta1","pwm_volume_total"]],"expect":"none-up"},"projection_main":{"type":"pair","items":[["y9z","pwm_projection_local","joint_E"],["y9z","pwm_projection_local","joint_J"]],"expect":"up"},"projection_total":{"type":"pair","items":[["y9z","pwm_projection_local","pwm_volume_total"]],"expect":"up"},"projection_sole":{"type":"sole","batch":"y9z","arm":"pwm_projection_local","against":["joint_E","joint_J"],"expect":"up"},"projection_align":{"type":"pair","items":[["y9z","pwm_projection_local","pwm_projection_rotated"]],"expect":"none-up"},"return_bias":{"type":"pair","items":[["y9c","pwm_return_both","pwm_return_duration"]],"expect":"up"},"return_main":{"type":"pair","items":[["y9c","pwm_return_both","joint_E"],["y9c","pwm_return_both","joint_J"]],"expect":"auc-down"},"other_signals":{"type":"pair","items":[["y9r","pwm_local_scaled","pwm_volume_total"],["y9p","pwm_align_same","pwm_volume_total"],["y9t","pwm_boundary_half_step","pwm_volume_total"]],"expect":"none-up"},"next_init":{"type":"pair","items":[["yf","pwm_next_initialized","pwm_next_random"],["y11","pwm_next_initialized","pwm_next_random"]],"expect":"down"},"next_init_last":{"type":"pair","items":[["yf","pwm_next_initialized","pwm_next_random"]],"expect":"down"},"next_init_early":{"type":"pair","items":[["y11","pwm_next_initialized","pwm_next_random"]],"expect":"down"},"next_vs_main":{"type":"pair","items":[["yf","pwm_next_full","joint_E"],["y11","pwm_next_full","joint_E"]],"expect":"down"},"next_recipe":{"type":"pair","items":[["yf","pwm_next_random","pwm_next_joint"],["y11","pwm_next_random","pwm_next_joint"]],"expect":"down"},"next_aux":{"type":"pair","items":[["yf","pwm_next_full","pwm_next_initialized"],["y11","pwm_next_full","pwm_next_initialized"]],"expect":"mixed"},"ema_repr":{"type":"pair","items":[["early","A1","A0"],["early","C1","C0"],["early","R1","R0"],["early","Q1","Q0"]],"expect":"up"},"ema_counter":{"type":"pair","items":[["early","H1","H0"],["early","F1","F0"],["early","W1","W0"]],"expect":"none-up"},"ema_longer":{"type":"pair","items":[["early","L2","L1"],["early","L3","L2"],["early","S2","S1"],["early","S3","S2"]],"expect":"up"},"ema_total":{"type":"pair","items":[["early","L3","L1"],["early","S3","S1"]],"expect":"up"},"ema_deep":{"type":"pair","items":[["early","O2","O1"]],"expect":"up"},"qualified_branch":{"type":"pair","items":[["early","B0","N0"],["early","B1","N1"]],"expect":"up"},"more_activity":{"type":"pair","items":[["early","M0","B0"],["early","M1","B1"]],"expect":"none-up"},"track_direction":{"type":"pair","items":[["early","A0","C0"],["early","A1","C1"],["early","I0","K0"],["early","I1","K1"]],"expect":"auc-up"},"history_regression":{"type":"pair","items":[["early","F0","H0"],["early","F1","H1"]],"expect":"auc-down"},"quality_split":{"type":"pair","items":[["early","Q0","A0"],["early","Q1","A1"],["early","Q2","L2"]],"expect":"mixed"}},"unfiled":{"early:5":"读取顺序对照，结论有分歧","early:6":"读取顺序对照，结论有分歧","early:8":"曲目覆盖率对照，方向不一","early:9":"工程：解码暂存等价性","early:11":"加宽网络，没有收益","early:12":"工程：解码暂存等价性","early:13":"加宽网络，没有收益","early:14":"时间注意力加深一层，结论依赖另一项设置","early:15":"时间注意力加深一层，结论依赖另一项设置","early:16":"时间注意力加深一层，结论依赖另一项设置","vc":"容量核对，不产出结论","vt":"第二数据源末窗：未取得可比证据","y9a":"相似周检索：技术中止","y3q":"字段组查询：技术中止"}}
+// </mainline-catalog>
+// <mainline-core>
+// 07§5、02§8。主线的读数只看公开逐种子值的配对差，页面与测试共用。不重算指标，不作判定或晋级。
+const mainlineCore = (() => {
+ 'use strict'
+ const seeds = [17, 29, 43]
+ // batches 与算法地图用同一份：停发、未核验、排除计分的批次不取读数。
+ function tables(batches, study) {
+  const out = new Map()
+  const put = (batch, arm, seed, value) => {
+   if (!seeds.includes(seed) || !value.every(Number.isFinite)) return
+   if (!out.has(batch)) out.set(batch, new Map())
+   const arms = out.get(batch)
+   if (!arms.has(arm)) arms.set(arm, new Map())
+   arms.get(arm).set(seed, value)
+  }
+  for (const b of batches) {
+   if (!b.verified || b.stop || b.excluded) continue
+   for (const r of b.rows) if (r.state === 'settled') put(b.key, r.arm, r.seed, [r.val_auc, r.val_ap])
+  }
+  for (const r of Object.values(study?.runs ?? {})) if (r.exit === 0) put('early', r.arm, r.seed, [r.auc, r.ap])
+  return out
+ }
+ // 每个配对一行，行内按种子给 [ΔAUC, ΔAP]。缺任何一个读数都返回 null，不拿部分结果凑数。
+ function differences(spec, table, tree) {
+  const arm = (batch, name) => {
+   const got = table.get(batch)?.get(name)
+   return got && seeds.every(s => got.has(s)) ? seeds.map(s => got.get(s)) : null
+  }
+  const pair = (left, right) => left && right ? left.map((v, i) => [v[0] - right[i][0], v[1] - right[i][1]]) : null
+  const rows = spec.type === 'pair' ? spec.items.map(([b, c, r]) => pair(arm(b, c), arm(b, r)))
+   : spec.type === 'cross' ? spec.arms.map(n => pair(arm(spec.batch, n), arm(spec.against, n)))
+   : spec.type === 'tree' ? [tree?.(spec.batch, spec.arm)?.map(d => [d, null]) ?? null]
+   : spec.against.map(r => pair(arm(spec.batch, spec.arm), arm(spec.batch, r)))
+  return rows.every(Boolean) ? rows : null
+ }
+ const up = d => d[0] > 0 && (d[1] === null || d[1] > 0)
+ const down = d => d[0] < 0 && (d[1] === null || d[1] < 0)
+ function holds(expect, rows) {
+  const every = f => rows.every(row => row.every(f))
+  if (expect === 'up') return every(up)
+  if (expect === 'down') return every(down)
+  if (expect === 'auc-up') return every(d => d[0] > 0)
+  if (expect === 'auc-down') return every(d => d[0] < 0)
+  if (expect === 'none-up') return !rows.some(row => row.every(up))
+  return expect === 'mixed' && !every(up) && !every(down)
+ }
+ // “只有它超过主网”要扫遍全部批次，以后有别的实验臂也做到，这句话就得改。
+ function beaten(table, against) {
+  const out = []
+  for (const [batch, arms] of table) {
+   if (batch === 'early' || !against.every(r => arms.has(r))) continue
+   for (const [name, got] of arms) {
+    if (name === 'joint_E' || name === 'joint_J') continue
+    if (against.every(r => seeds.every(s => got.has(s) && arms.get(r).has(s) && [0, 1].every(i => got.get(s)[i] > arms.get(r).get(s)[i])))) out.push([batch, name])
+   }
+  }
+  return out
+ }
+ function summary(rows) {
+  const flat = rows.flat()
+  const mean = i => flat.every(d => d[i] !== null) ? flat.reduce((sum, d) => sum + d[i], 0) / flat.length : null
+  return {
+   auc: mean(0), ap: mean(1), pairs: flat.length, rising: flat.filter(d => d[0] > 0).length,
+   bySeed: seeds.map((seed, i) => ({ seed, auc: rows.reduce((sum, row) => sum + row[i][0], 0) / rows.length }))
+  }
+ }
+ return { seeds, tables, differences, holds, beaten, summary }
+})()
+// </mainline-core>
+
+const mlKinds = { start: '起点', win: '有效', find: '发现', fail: '无效', turn: '转向', open: '待定', tech: '中止', next: '下一步', asset: '沉淀', reported: '记录通过' }
+const mlVerdicts = { held: '原假设成立', failed: '原假设未成立', mixed: '原假设部分成立', open: '原假设待定' }
+const mlMarks = { yes: ['✓', '已达到'], tie: ['≈', '持平'], no: ['✗', '未达到'], none: ['—', '尚无'], reported: ['◐', '记录通过，待核对'] }
+const mlSteps = { train: '训练内', cross: '跨期', locked: '锁定评测' }
+const mlSigned = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(4)
+const mlTone = v => v > 0 ? 'up' : v < 0 ? 'down' : ''
+const mlSpread = x => x.rising === 0 ? `${x.pairs}/${x.pairs} 组配对下降` : `${x.rising}/${x.pairs} 组配对提高`
+// 声称方向不一的读数不给均值，均值的正负会被读成结论。
+const mlSplit = x => x.spec.expect === 'none-up' || x.spec.expect === 'mixed'
+const mlChip = x => !x ? '' : !x.ok ? '<em class="ml-pending">读数待核</em>'
+  : mlSplit(x) ? `<em>方向不一（${mlSpread(x)}）</em>` : `<em class="${mlTone(x.auc)}">ΔAUC ${mlSigned(x.auc)}</em>`
+
+function mlTree(key, arm) {
+ const info = key === 'pilot' ? pilotInfo : key === 'bridge' ? bridgeInfo : key === 'grouping' ? groupingInfo : lookupRound(key)?.info
+ return info ? treeDifferences(info, arm) : null
+}
+// 读数现算，并核对登记声称的方向。对不上就显示“读数待核”，不显示数字。
+function mlReadings() {
+ const table = mainlineCore.tables(amBatches(), study)
+ return Object.fromEntries(Object.entries(mainlineCatalog.readings).map(([name, spec]) => {
+  const rows = mainlineCore.differences(spec, table, mlTree)
+  let ok = !!rows && mainlineCore.holds(spec.expect, rows)
+  if (ok && spec.type === 'sole') ok = JSON.stringify(mainlineCore.beaten(table, spec.against)) === JSON.stringify([[spec.batch, spec.arm]])
+  return [name, { spec, rows, ok, ...(rows ? mainlineCore.summary(rows) : {}) }]
+ }))
+}
+const mlPending = '<strong class="ml-pending">读数待核</strong>'
+
+function mlBars(x) {
+ const max = Math.max(...x.bySeed.map(p => Math.abs(p.auc)), 1e-9)
+ // 零线居中，向右是提高。
+ const bars = x.bySeed.map((p, i) => {
+  const w = Math.max(1.5, Math.abs(p.auc) / max * 56)
+  return `<rect x="${p.auc > 0 ? 60 : 60 - w}" y="${3 + i * 12}" width="${w}" height="8" rx="2" class="${mlTone(p.auc)}"/>`
+ }).join('')
+ const text = x.bySeed.map(p => `种子 ${p.seed} ${mlSigned(p.auc)}`).join('，')
+ return `<svg class="ml-bars" viewBox="0 0 120 40" width="120" height="40" role="img" aria-label="各种子 ΔAUC：${text}"><title>${text}</title><line x1="60" y1="0" x2="60" y2="40"/>${bars}</svg>`
+}
+function mlMetric(x, label) {
+ return `<figure class="ml-metric"><figcaption>${safe(label)}</figcaption>` +
+  (x.ok ? `<strong class="${mlTone(x.auc)}">${mlSigned(x.auc)}</strong><small>ΔAUC · ${mlSpread(x)}</small>${mlBars(x)}` : `${mlPending}<small>与登记不符或缺读数</small>`) + '</figure>'
+}
+function mlLadder(ladder) {
+ return `<ol class="ml-steps" aria-label="验证范围">${Object.entries(mlSteps).map(([k, name]) =>
+  `<li class="s-${ladder[k]}"><i aria-hidden="true">${mlMarks[ladder[k]][0]}</i>${name}<span class="visually-hidden">${mlMarks[ladder[k]][1]}</span></li>`).join('')}</ol>`
+}
+
+function mlTop(R) {
+ const tree = R.volume_tree
+ // 跨期只认已核验的正式判定里主候选对强树的那一组。锁定查询尚未开放，公开数据里没有这一档。
+ const cross = (statusInfo?.verified ? statusInfo.evidence ?? [] : []).filter(e => e.factor === 'frozen')
+ const state = !cross.length ? 'none' : cross.every(e => e.verdict === '通过') ? 'yes' : cross.every(e => e.direction === '持平') ? 'tie' : 'no'
+ const word = { yes: '通过', tie: '持平，未通过', no: '未通过' }
+ const steps = [
+  ['训练内有效', tree.ok ? 'yes' : 'none', tree.ok ? `状态模型对强树 ${mlSigned(tree.auc)}` : '读数待核'],
+  ['跨期稳定有效', state, cross.length ? `主网对强树${word[state]}（第 ${cross.map(e => e.week).join('、')} 周末）` : '尚无判定'],
+  ['独立锁定评测通过', 'none', '尚无结果']
+ ]
+ const findings = mainlineCatalog.findings.map(f => {
+  const x = R[f.reading]
+  return `<a class="ml-find" href="#routes/line/${f.line}">` +
+   (x.ok ? `<strong class="${mlTone(x.auc)}">${mlSigned(x.auc)}</strong><span>ΔAUC · ${mlSpread(x)}</span>` : mlPending) +
+   `<b>${safe(f.title)}</b><small>${safe(f.note)}</small></a>`
+ }).join('')
+ const next = mainlineCatalog.next.map(n => `<li><a href="#routes/line/${n.line}" data-p="${n.priority}"><b>${safe(n.title)}</b><small>${safe(n.why)}</small></a></li>`).join('')
+ const records = (missionCatalog.reported ?? []).map(r => `<p class="ml-reported"><b>公开快照之后</b>${safe(r.text)}（${safe(r.batches)}）。${safe(r.limit)}。下面的数字还没包含这批结果。${msRecords(r)}</p>`).join('')
+ return `<section class="ml-top" aria-label="一眼结论">
+  ${records}<p class="ml-position">${safe(mainlineCatalog.position)}</p>
+  <ol class="ml-ladder">${steps.map(([name, s, note]) => `<li class="s-${s}"><i aria-hidden="true">${mlMarks[s][0]}</i><span><b>${name}</b><small>${safe(note)}</small></span></li>`).join('')}</ol>
+  <div class="ml-cols">
+   <div><h2>重要发现</h2><div class="ml-finds">${findings}</div></div>
+   <div><h2>下一步值得投入</h2><ol class="ml-todo">${next}</ol></div>
+  </div>
+ </section>`
+}
+
+function mlWires(line) {
+ const rows = Math.max(...line.nodes.map(n => n.row)) + 1
+ const byId = Object.fromEntries(line.nodes.map(n => [n.id, n]))
+ const x = lane => lane ? 300 : 100
+ const paths = line.nodes.flatMap(n => n.from.map(id => {
+  const s = byId[id], from = s.row * 100 + 50, to = n.row * 100 + 50
+  const d = s.lane === n.lane ? `M${x(s.lane)} ${from}V${to}` : `M${x(s.lane)} ${from}V${n.row * 100}H${x(n.lane)}V${to}`
+  return `<path d="${d}" class="w-${n.kind}" vector-effect="non-scaling-stroke"/>`
+ }))
+ return `<svg class="ml-wires" viewBox="0 0 400 ${rows * 100}" preserveAspectRatio="none" aria-hidden="true">${paths.join('')}</svg>`
+}
+function mlNode(line, node, R) {
+ const metric = mlChip(node.reading ? R[node.reading] : null)
+ const from = node.from.map(id => line.nodes.find(n => n.id === id).short).join('、')
+ return `<button type="button" class="ml-node ml-r${node.row} ml-l${node.lane} k-${node.kind}" data-ml-node="${line.id}:${node.id}">` +
+  `<span class="ml-kind">${mlKinds[node.kind]}</span>${from ? `<span class="ml-from">接 ${safe(from)}</span>` : ''}` +
+  `<b>${safe(node.short)}</b><small>${safe(node.note)}</small>${metric}</button>`
+}
+
+// 第三层：实验编号、逐种子配对、原文引句和跳转。
+function mlPairs(x) {
+ const s = x.spec
+ const labels = s.type === 'pair' ? s.items.map(([b, c, r]) => (b === 'early' ? '' : b + '：') + c + ' 对 ' + r)
+  : s.type === 'cross' ? s.arms.map(n => `${n}：${s.batch} 对 ${s.against}`)
+  : s.type === 'tree' ? [`${s.batch}：${s.arm} 对强树`]
+  : s.against.map(r => `${s.batch}：${s.arm} 对 ${r}`)
+ return table(['配对', '种子 17', '种子 29', '种子 43'], x.rows.map((row, i) => [safe(labels[i]), ...row.map(d =>
+  `<span class="ml-d ${mlTone(d[0])}">${mlSigned(d[0])}</span>${d[1] === null ? '' : `<small class="ml-d">AP ${mlSigned(d[1])}</small>`}`)]), 'ml-pairs')
+}
+function mlQuote(e) {
+ if (e.reported) {
+  const r = missionReported(e.reported)
+  return `<li>研究记录（读数未进公开快照，本页没有核对）：${r ? msRecords(r) : '记录已撤下'}</li>`
+ }
+ if (e.absent) return `<li>${amFile(e.file)} 里没有 ${code(e.absent)}</li>`
+ const source = e.file ? amFile(e.file, e.file.split('/').pop())
+  : e.batch ? a('timeline/' + e.batch, idB(e.batch) + ' 批记录') : a('question/' + e.question, e.question + ' 研究问题')
+ return `<li>「${safe(lineageCore.plain(e.quote))}」${source}</li>`
+}
+function mlRound(g, key) {
+ const n = g.byKey.get(key)
+ if (!n) return `<li>${safe(key)}<span>当前快照里没有这一批</span></li>`
+ // 窗口批次的轮次标题相同的很多，用批次自己的标题区分。
+ const spec = systemCatalog.studies.find(s => s.key === key)
+ const record = n.early ? 'timeline/' + n.early : spec ? 'timeline/window-study/' + key : 'timeline/' + key
+ return `<li>${a('routes/evolution/' + key, evoName(n) + ' · ' + (spec ? windowTitle(spec) : evoHeading(n)))}` +
+  `<span>${a(record, '实验记录')}${a(record.replace('timeline', 'decisions'), '决策回放')}</span></li>`
+}
+function mlEvidence(line, R, g) {
+ const quotes = items => `<ul class="ml-quotes">${items.map(mlQuote).join('')}</ul>`
+ const nodes = [...line.nodes].sort((p, q) => p.row - q.row || p.lane - q.lane).map(node => {
+  const x = node.reading ? R[node.reading] : null
+  return `<section class="ml-ev-node" id="ml-ev-${line.id}-${node.id}" tabindex="-1">` +
+   `<h4><span class="ml-kind">${mlKinds[node.kind]}</span>${safe(node.title)}</h4>` +
+   (node.rounds.length ? `<ul class="ml-rounds">${node.rounds.map(key => mlRound(g, key)).join('')}</ul>` : '<p class="note">本页没有对应的公开读数。</p>') +
+   (x?.rows ? mlPairs(x) : x ? '<p class="note">缺读数，暂不列表。</p>' : '') +
+   quotes(node.evidence) + '</section>'
+ }).join('')
+ const claims = [line.hypothesis, ...line.discoveries, ...(line.caveat ? [line.caveat] : [])].flatMap(c => c.evidence)
+ const algorithms = (line.algorithms ?? []).map(id => a('algorithm-map/' + id, algorithmIndex[id].item.name)).join('')
+ return `<details class="ml-evidence" id="ml-ev-${line.id}"><summary>实验编号、配对结果与原始记录</summary>${nodes}` +
+  `<section class="ml-ev-node"><h4>结论与下一步的依据</h4>${quotes([...claims, ...line.nextEvidence])}` +
+  `<div class="links">${algorithms ? '<b>算法地图</b>' + algorithms : a('algorithm-map', '算法地图 →')}</div></section></details>`
+}
+
+function mlLine(line, R, g, open) {
+ const strip = line.nodes.filter(n => !n.lane).sort((p, q) => p.row - q.row)
+  .map(n => `<li class="k-${n.kind}">${safe(n.short)}</li>`).join('')
+ const h = line.hypothesis
+ return `<article class="paper ml-line" id="ml-${line.id}" tabindex="-1" aria-labelledby="ml-h-${line.id}">
+  <header><h3 id="ml-h-${line.id}">${safe(line.title)}</h3><span class="ml-value v-${line.value}">${safe(line.valueText)}</span></header>
+  <div class="ml-body">
+   <div class="ml-say">
+    <p class="ml-q">问题：${safe(line.question)}</p>
+    <p class="ml-finding">${safe(line.finding)}</p>
+    ${line.caveat ? `<p class="ml-caveat">限制：${safe(line.caveat.text)}</p>` : ''}
+    ${mlLadder(line.ladder)}
+    <p class="ml-assets"><span>可复用</span>${line.assets.map(t => `<i>${safe(t)}</i>`).join('')}</p>
+    <p class="ml-next"><span>下一步</span>${safe(line.next)}</p>
+   </div>
+   <div class="ml-nums">${line.headline.map(m => mlMetric(R[m.reading], m.label)).join('')}</div>
+  </div>
+  <ol class="ml-strip" aria-label="关键转折">${strip}</ol>
+  <details class="ml-more"${open ? ' open' : ''}><summary>看演进图和成败原因</summary>
+   <div class="ml-flow" role="group" aria-label="${safe(line.title)}的演进图">${mlWires(line)}${[...line.nodes].sort((p, q) => p.row - q.row || p.lane - q.lane).map(n => mlNode(line, n, R)).join('')}</div>
+   <div class="ml-why">
+    <div class="ml-hyp h-${h.verdict}"><b>${mlVerdicts[h.verdict]}</b><p>${safe(h.text)}</p>${mlChip(h.reading ? R[h.reading] : null)}</div>
+    <div class="ml-disc"><b>过程中的额外发现</b><ul>${line.discoveries.map(d => `<li>${safe(d.text)} ${mlChip(d.reading ? R[d.reading] : null)}</li>`).join('')}</ul></div>
+   </div>
+   ${mlEvidence(line, R, g)}
+  </details>
+ </article>`
+}
+
+function mlPage(focus) {
+ const R = mlReadings(), g = trailGraph()
+ const covered = new Set(mainlineCatalog.lines.flatMap(l => l.nodes.flatMap(n => n.rounds)).concat(Object.keys(mainlineCatalog.unfiled)))
+ const fresh = g.rounds.filter(n => !covered.has(n.key))
+ const banner = fresh.length ? `<p class="ml-fresh">${fresh.length} 轮新结果还没归纳进主线：${fresh.map(n => a('routes/evolution/' + n.key, evoName(n))).join(' ')}</p>` : ''
+ return `<div class="ml">${banner}${mlTop(R)}
+ <h2 class="ml-title">科研主线</h2>
+ ${mainlineCatalog.lines.map(line => mlLine(line, R, g, focus === line.id)).join('')}
+ <p class="note ml-note">ΔAUC 是同种子配对差的平均，只来自训练内留出，不等于跨期或锁定评测结论。主线由研究 Agent 读实验记录后归纳（${safe(mainlineCatalog.asOf)}），数值由页面从已核验读数现算。下一步${safe(mainlineCatalog.priorities.basis)}（${safe(mainlineCatalog.priorities.source)}，${safe(mainlineCatalog.priorities.declared)}），每批结果登记后复核。${a('routes/graph', '查看全部实验关系图 →')}</p></div>`
+}
+
+function mlEvents(main) {
+ main.addEventListener('click', e => {
+  const hit = e.target.closest?.('[data-ml-node]')
+  if (!hit) return
+  const [line, id] = hit.dataset.mlNode.split(':')
+  const box = $('ml-ev-' + line), row = $('ml-ev-' + line + '-' + id)
+  if (!box || !row) return
+  box.open = true
+  row.scrollIntoView({ block: 'start' })
+  row.focus({ preventScroll: true })
+ })
+}
+
 const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py'
-function routesPage(focus){
+// 两个视图：默认科研主线；evolution / node / path 深链接和 routes/graph 进全部实验关系图。
+const routeViews=graph=>`<div class="ml-views" role="group" aria-label="研究路线视图"><a href="#routes"${graph?'':' aria-current="page"'}>科研主线</a><a href="#routes/graph"${graph?' aria-current="page"':''}>全部实验关系图</a></div>`
+function routesPage(focus,graph){
+ const head=selectSeries('routes')+intro('研究历程   /   研究路线','研究路线',graph?'节点是研究轮次和早期批次，演进关系都带原文依据。点选节点或研究路径查看前序、转折和后续。':'',routeViews(graph))
+ if(!graph)return head+mlPage(focus?.[0]==='line'?focus[1]:null)
  const currentNext=nextAttempt()
  const s=statusInfo
- return selectSeries('routes')+intro('研究历程   /   研究路线','研究路线','优秀算法是怎样一步步找到的。节点是研究轮次和早期批次，演进关系都带原文依据。点选节点或研究路径查看前序、转折和后续。')+
- `<div class="links fork-nav">${a('routes/map','打开研究路径图 →')}${a('routes/branches','按方向回看 →')}${a('routes/predictability','任务可预测性 →')}${a('algorithm-map','算法地图 →')}</div>
+ return head+
+ `<p class="ml-read">怎么看：节点颜色是这一轮<b>原假设</b>的结论；成果路径是过程中支持某个机制的读数。原假设被排除和发现了有效机制，可以同时成立。</p>
+ <div class="links fork-nav">${a('routes/map','打开研究路径图 →')}${a('routes/branches','按方向回看 →')}${a('routes/predictability','任务可预测性 →')}${a('algorithm-map','算法地图 →')}</div>
  ${evoSection(focus)}
  <h2 class="evo-sub">两条建模路线</h2>
  <p class="note">两条建模路线分别检验直接预测的神经网络模型和用户状态演化模型。可预测性诊断单独分析现有数据能给出哪些证据。</p>
@@ -2450,7 +2724,7 @@ function render(initial=false){
  else if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
  else if(route==='routes'&&k==='map'){nav='routes';title='研究路径图';content=researchMap(false,p)}
  else if(route==='routes'&&k==='branches'&&groupingInfo){nav='routes';title='按方向回看实验';content=branchesPage(p)}
- else if(route==='routes'){nav='routes';title='研究历程 · 研究路线';content=routesPage(['evolution','node','path'].includes(k)?[k,p]:null)}
+ else if(route==='routes'){nav='routes';title='研究历程 · 研究路线';const deep=['evolution','node','path'].includes(k);content=routesPage(deep||k==='line'?[k,p]:null,deep||k==='graph')}
  else if((route==='timeline'||route==='decisions')&&k==='window-study'&&sysItem(p)){
    nav=route
    const spec=sysItem(p).spec
@@ -2508,6 +2782,10 @@ function render(initial=false){
  if(!initial&&!same)root.focus({preventScroll:true})
  if(route==='routes'&&['evolution','node','path'].includes(k))evoReveal()
  let pos=scrollPositions.get(here)??0
+ if(route==='routes'&&k==='line'&&$('ml-'+p)){
+   pos=Math.max(0,$('ml-'+p).getBoundingClientRect().top+scrollY-16)
+   if(!initial)$('ml-'+p).focus({preventScroll:true})
+ }
  if(route==='home'&&k&&$('grid'))pos=Math.max(0,$('grid').getBoundingClientRect().top+scrollY-24)
  if(route==='lineage'&&q)pos=Math.max(0,$('line-'+k).getBoundingClientRect().top+scrollY-28)
  if(route==='question'&&p&&document.querySelector('.section-title'))pos=Math.max(0,document.querySelector('.section-title').getBoundingClientRect().top+scrollY-32)
@@ -4069,7 +4347,7 @@ function evoMarkup() {
  if (f?.type === 'algorithm') {
   const rounds = g.rounds.filter(n => light.nodes.has(n.key)).length
   banner = `<p class="evo-banner"><span>正在查看算法节点 <b>${safe(algorithmIndex[f.key].item.name)}</b>：出现在 ${rounds} 个研究轮次${g.index.get('formal')?.has(f.key) ? '和跨期验证' : ''}中。</span>` +
-   `${g.list.some(x => x.id === f.key) ? a('routes/path/' + f.key, '查看研究路径') : ''}${a('algorithm-map/' + f.key, '回到算法地图')}${a('routes', '清除定位')}</p>`
+   `${g.list.some(x => x.id === f.key) ? a('routes/path/' + f.key, '查看研究路径') : ''}${a('algorithm-map/' + f.key, '回到算法地图')}${a('routes/graph', '清除定位')}</p>`
  } else if (f?.type === 'node' || picked) {
   const name = picked ? picked.name : evoTitle(g.byKey.get(f.key))
   banner = `<p class="evo-banner"><span>正在高亮 <b>${safe(name)}</b> 的前序、转折、复验与衍生，其余淡化。</span>${picked ? '<button type="button" data-evo-summary>看路径摘要</button>' : ''}<button type="button" data-evo-clear>清除高亮</button></p>`
@@ -4154,7 +4432,7 @@ function evoEvents(main) {
    evoState.focus = same || !item ? null : { type: 'path', key: evoPath }
    if (evoState.focus) evoState.selected = evoSorted(g, item.core).at(-1).key
    const below = hit.closest('#evo-panel')
-   evoRender(main, same ? 'routes' : 'routes/path/' + evoPath, `[data-evo-path="${CSS.escape(evoPath)}"]`)
+   evoRender(main, same ? 'routes/graph' : 'routes/path/' + evoPath, `[data-evo-path="${CSS.escape(evoPath)}"]`)
    evoReveal()
    if (below) $('evo-path')?.scrollIntoView({ block: 'start' })
    return
@@ -4162,18 +4440,18 @@ function evoEvents(main) {
   if (evoView) {
    evoState.view = evoView
    evoState.focus = null
-   evoRender(main, 'routes', `[data-evo-view="${evoView}"]`)
+   evoRender(main, 'routes/graph', `[data-evo-view="${evoView}"]`)
    return
   }
   if (evoFilter) {
    const same = evoState.focus?.type === 'status' && evoState.focus.key === evoFilter
    evoState.focus = same ? null : { type: 'status', key: evoFilter }
-   evoRender(main, 'routes', `[data-evo-filter="${evoFilter}"]`)
+   evoRender(main, 'routes/graph', `[data-evo-filter="${evoFilter}"]`)
    return
   }
   evoState.focus = null
   evoState.view = 'all'
-  evoRender(main, 'routes')
+  evoRender(main, 'routes/graph')
  })
 }
 
@@ -4204,7 +4482,7 @@ function trailStrip(key) {
 // 下面的阶梯与声明是 mission.json 和 rsi/goals.py 等来源的副本。改来源后运行
 // python3 doc/research/mission.py 同步，勿手改。
 // <mission-catalog>
-const missionCatalog={"aim":"探索具有通用行为表征能力和跨任务迁移能力的 Transformer 时序预训练模型，在跨期验证与独立锁定评测中稳定超越强 GBDT 基线。","challenge":{"sentence":"每个判定期和独立锁定期均须通过，且每一期对两棵树各自的种子平均 ΔAUC 都严格大于 0.200。","threshold":0.2},"declared":"2026-12-23","focus":"G2","pretraining":{"contrasts":[["pwm_next_initialized","pwm_next_random","迁移预训练权重"],["pwm_next_full","pwm_next_random","完整预训练方案"],["pwm_next_initialized_lr","pwm_next_random_lr","迁移权重 · 微调学习率 3e-4"],["pwm_next_full_lr","pwm_next_random_lr","完整方案 · 微调学习率 3e-4"]],"name":"NEXT"},"source":"研究负责人指示","stage":"阶段二 · 自主算法创新与发现","stages":[{"formal":false,"key":"G0","note":"预训练模型稳定优于匹配的随机初始化对照","reference":"random_init","strict":true,"threshold":0.0},{"formal":false,"key":"G1","note":"追平同输入强树基线","reference":"tree","strict":false,"threshold":0.0},{"formal":false,"key":"G2","note":"相对同输入强树 ΔAUC ≥ 0.004","reference":"tree","strict":false,"threshold":0.004},{"formal":false,"key":"G3","note":"相对同输入强树 ΔAUC ≥ 0.010","reference":"tree","strict":false,"threshold":0.01},{"formal":false,"key":"G4","note":"相对同输入强树 ΔAUC ≥ 0.020","reference":"tree","strict":false,"threshold":0.02},{"formal":false,"key":"G5","note":"相对同输入强树 ΔAUC ≥ 0.050","reference":"tree","strict":false,"threshold":0.05},{"formal":true,"key":"final","note":"最终挑战：ΔAUC > 0.200，达成与否由正式评测体系判定","reference":"tree","strict":true,"threshold":0.2}],"vision":"面向用户行为时序 Transformer 预训练模型的 AI 驱动自主算法研究与发现平台"}
+const missionCatalog={"aim":"探索具有通用行为表征能力和跨任务迁移能力的 Transformer 时序预训练模型，在跨期验证与独立锁定评测中稳定超越强 GBDT 基线。","challenge":{"sentence":"每个判定期和独立锁定期均须通过，且每一期对两棵树各自的种子平均 ΔAUC 都严格大于 0.200。","threshold":0.2},"declared":"2026-12-23","focus":"G2","pretraining":{"contrasts":[["pwm_next_initialized","pwm_next_random","迁移预训练权重"],["pwm_next_full","pwm_next_random","完整预训练方案"],["pwm_next_initialized_lr","pwm_next_random_lr","迁移权重 · 微调学习率 3e-4"],["pwm_next_full_lr","pwm_next_random_lr","完整方案 · 微调学习率 3e-4"]],"name":"NEXT"},"reported":[{"batches":"训练内，第 53、55 批","declared":"2026-12-24","limit":"冻结对冻结的比较，只说明预训练表征强于随机表征；能否追平同输入强树还没有公开读数","records":[263,264],"stage":"G0","text":"冻结骨干的预训练模型在两个时间窗上都高过匹配的随机初始化"}],"source":"研究负责人指示","stage":"阶段二 · 自主算法创新与发现","stages":[{"formal":false,"key":"G0","note":"预训练模型稳定优于匹配的随机初始化对照","reference":"random_init","strict":true,"threshold":0.0},{"formal":false,"key":"G1","note":"追平同输入强树基线","reference":"tree","strict":false,"threshold":0.0},{"formal":false,"key":"G2","note":"相对同输入强树 ΔAUC ≥ 0.004","reference":"tree","strict":false,"threshold":0.004},{"formal":false,"key":"G3","note":"相对同输入强树 ΔAUC ≥ 0.010","reference":"tree","strict":false,"threshold":0.01},{"formal":false,"key":"G4","note":"相对同输入强树 ΔAUC ≥ 0.020","reference":"tree","strict":false,"threshold":0.02},{"formal":false,"key":"G5","note":"相对同输入强树 ΔAUC ≥ 0.050","reference":"tree","strict":false,"threshold":0.05},{"formal":true,"key":"final","note":"最终挑战：ΔAUC > 0.200，达成与否由正式评测体系判定","reference":"tree","strict":true,"threshold":0.2}],"vision":"面向用户行为时序 Transformer 预训练模型的 AI 驱动自主算法研究与发现平台"}
 // </mission-catalog>
 // <mission-core>
 // 页面与测试共用。只把本页已公开的读数与 rsi/goals.py 的门槛相比，不算 AUC/AP，不作评测判定。
@@ -4310,8 +4588,14 @@ function missionState() {
  const evidence = missionEvidence(), ladder = missionCore.ladder(missionCatalog.stages, evidence)
  return { evidence, ladder, current: ladder.rows.find(r => r.key === ladder.current) }
 }
+const missionReported = key => (missionCatalog.reported ?? []).find(r => r.stage === key) ?? null
+const msRecords = r => r.records.map(n => ext(repo + '/pull/' + n, 'PR #' + n)).join(' ')
 function missionProblem(row) {
  const name = missionCatalog.pretraining.name
+ const record = row && missionReported(row.key)
+ if (record) {
+  return `记录显示${record.text}（${record.batches}），读数还没进公开快照。下一步看它能否追平同输入强树。`
+ }
  if (!row) return '阶梯各级开发读数均已稳定复验。正式达成仍以评测判定为准。'
  if (row.stage.reference === 'random_init') {
   if (row.status === 'none') return name + ' 预训练还没有可比的随机初始化对照读数。'
@@ -4363,9 +4647,11 @@ function missionHero(state) {
   <div class="links">${link}</div></div></div>${sound()}</section>`
 }
 function missionRoute(state) {
+ const rank = missionCore.rank
  const rows = state.ladder.rows, at = rows.findIndex(r => r.key === state.ladder.current)
+ const recorded = at >= 0 && !!missionReported(rows[at].key)
  const role = (row, i) => row.stage.formal ? ['ms-long', '长期挑战'] : at < 0 || i < at ? ['ms-past', '已稳定复验']
-  : i === at ? ['ms-current', '当前攻坚'] : ['ms-next', '后续目标']
+  : i === at ? ['ms-current', recorded ? '待核对' : '当前攻坚'] : ['ms-next', recorded && i === at + 1 ? '下一关' : '后续目标']
  const title = row => row.key === 'G0' ? '预训练稳定优于匹配的随机初始化'
   : row.key === 'G1' ? '追平同输入强 GBDT'
   : row.stage.formal ? '相对两种强树基线，ΔAUC 均超过 ' + msThreshold(row.stage.threshold)
@@ -4373,9 +4659,14 @@ function missionRoute(state) {
  const card = (row, i) => {
   const [cls, label] = role(row, i)
   const rule = row.stage.formal ? `判据：ΔAUC > ${msThreshold(row.stage.threshold)}，对冻结强树与同输入强树，每个判定期和独立锁定期均须通过（契约 04 §3）。` : ''
+  // 公开读数还没到稳定复验、研究记录已经写明通过时，两样分开写。
+  const record = rank[row.status] < rank.replicated ? missionReported(row.key) : null
+  const badge = record ? '<span class="am-status st-active">记录已过 · 待核对</span>' : msBadge(row.status)
+  const dev = !record ? msDev(state, row) : `<span class="ms-reported">${safe(record.text)}（${safe(record.batches)}）。${safe(record.limit)}。${msRecords(record)}</span>` +
+   `<span>公开快照内的更早批次：${msLevelText[row.dev]}。</span>${msDev(state, row)}`
   return `<li class="ms-stage ${cls}"><header><b>${safe(row.stage.formal ? '最终' : row.key)}</b><em>${label}</em></header>
-   <h3>${safe(title(row))}</h3>${msBadge(row.status)}
-   <dl><div><dt>开发</dt><dd>${msDev(state, row)}</dd></div><div><dt>独立验证</dt><dd>${msIndep(row)}</dd></div>
+   <h3>${safe(title(row))}</h3>${badge}
+   <dl><div><dt>开发</dt><dd>${dev}</dd></div><div><dt>独立验证</dt><dd>${msIndep(row)}</dd></div>
    <div><dt>正式达成</dt><dd>尚无${row.stage.formal ? '。' + rule : ''}</dd></div></dl></li>`
  }
  const middle = rows.map((row, i) => [row, i]).filter(([row]) => !['G0', 'G1', 'G2'].includes(row.key) && !row.stage.formal)
@@ -4385,7 +4676,7 @@ function missionRoute(state) {
  const long = rows.map((row, i) => row.stage.formal ? card(row, i) : '').join('')
  return `<section class="ms-route" aria-label="科研目标路线"><div class="linehead"><h2>科研目标路线</h2>${a('method', '口径与证据全文 →')}</div>
   <ol class="ms-ladder">${main}${minor}${long}</ol>
-  <p class="note">「当前攻坚」取阶梯上最低、尚未稳定复验的一级，随证据移动。RSI 排实验优先级用的重点层级是 ${safe(missionCatalog.focus)}（rsi/goals.py）。“读数够到”是开发读数与门槛相比，不是评测判定。</p></section>`
+  <p class="note">「当前攻坚」取阶梯上最低、尚未稳定复验的一级，随证据移动。RSI 排实验优先级用的重点层级是 ${safe(missionCatalog.focus)}（rsi/goals.py）。“读数够到”是开发读数与门槛相比，不是评测判定。“记录已过”指研究记录写明通过而读数还没进公开快照，本页没有核对，不计入达成层级。</p></section>`
 }
 function missionSummary(state) {
  amDerive()
@@ -4450,7 +4741,7 @@ function statusNow() {
  return head(`最近一次同步 ${stamp(run.date)} 北京时间 · 距今 ${age}`) +
   `<p class="note">页面没有实时数据源。下面是最近一次同步的记录，不代表此刻设备上在做什么。</p><dl class="rh-now-grid">
   ${cell('运行状态', `<span class="am-status st-${tone}">${label}</span>`)}
-  ${cell('当前科研目标', current ? `${safe(current.key)} · ${safe(current.stage.note)}` : '阶梯各级开发读数均已复验')}
+  ${cell('当前科研目标', current ? `${safe(current.key)} · ${safe(current.stage.note)}${missionReported(current.key) ? '（记录已过，待核对）' : ''}` : '阶梯各级开发读数均已复验')}
   ${cell('当前研究主题', safe(missionProblem(current)), 'wide')}
   ${cell('最近研究轮次', roundLink(latest ? latest.key : spec.key) + `<small>${safe(windowQuestion(spec))}</small>`, 'wide')}
   ${cell('在途实验', flying)}
@@ -4486,6 +4777,7 @@ function interactions(){
  healthEvents(main)
  algorithmEvents(main)
  evoEvents(main)
+ mlEvents(main)
  main.addEventListener('change',event=>{
    const menu=event.target
    if(menu.matches('select[data-samples]')){sysChange(menu);return}
