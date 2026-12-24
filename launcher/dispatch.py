@@ -4,7 +4,7 @@ from copy import copy
 import os
 import time
 
-from launcher import campaign, checkpoint, core, device_pool, policy, round_jobs, round_service as service
+from launcher import campaign, checkpoint, core, device_pool, graph_check, policy, round_jobs, round_service as service
 from launcher.mandate import current, read_state
 from rsi.schema import digest, read, require, save
 
@@ -85,26 +85,14 @@ def _closing(ctx, book, control):
             from launcher import pwm_training
             trials = pwm_training.trial_count(book, set(book["done"]))
             plan = book["proposal"]
-            expected = 3
-            if "nodes" in plan["classes"]:
-                expected = len(plan["classes"]["nodes"]) * len(plan["goal"]["seeds"])
-                require(expected == plan["goal"]["resources"]["trials"]
-                        and book["graph"]["study_sha256"] == ctx.permit["study_sha256"]
+            # 03§4：次数只从批准的整图推导。图本身在构建时已由 graph_check 按配方和视图独立复算。
+            fits, predictions = graph_check.counts(book["graph"]["jobs"])
+            require(trials == fits and len(book["done"]) == fits + predictions, "03§4：迁移图结算不全")
+            if {"nodes", "attached"}.intersection(plan["classes"]):
+                require(book["graph"]["study_sha256"] == ctx.permit["study_sha256"]
                         and digest(book["graph"]) == digest(ctx.tune), "03§4：迁移清账须绑定批准的整图")
-            if "parallel_tree" in plan["goal"]:
-                fits = plan["classes"]["tree_search"]["trials"]
-                require(trials == expected + fits and len(book["done"]) == trials + expected
-                        and sum(j["backend"] == "cpu" and j["role"] == "train" for j in ctx.tune["jobs"]) == fits,
-                        "03§4：并行树拟合、网络训练或独立推理结算不全")
-            elif "tree_reference" in plan["goal"]:
-                expected = plan["classes"]["tree_search"]["trials"]
-                require(len(book["done"]) == trials == expected
-                        and book["graph"]["study_sha256"] == ctx.permit["study_sha256"]
-                        and digest(book["graph"]) == digest(ctx.tune)
-                        and all(j["backend"] == "cpu" and j["role"] == "train" for j in ctx.tune["jobs"])
-                        and book["round_hours"] == 0, "03§4：同输入树清账不完整")
-            else:
-                require(trials == expected and len(book["done"]) == 2*expected, "03§4：迁移图结算不全")
+            if all(j["backend"] == "cpu" for j in book["graph"]["jobs"]):
+                require(book["round_hours"] == 0, "03§4：纯 CPU 批次不得产生卡时")
         require(book["phase"] == "pwm_train" and len(book["history"]) == 1
                 and book["history"][0]["graph"] == book["graph"]["graph_sha256"]
                 and set(book["done"]) == {j["fingerprint"] for j in book["graph"]["jobs"]}

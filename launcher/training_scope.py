@@ -15,6 +15,8 @@ PUBLIC = "pwm-public-v1"
 MANIFEST = "m9-public-training-v1"
 TRANSFER = taste.TRANSFER_SIZES[1]
 LEGACY_ENDS = (11, 13, 15, 17, 19)
+#: 只绑定研究身份的附加键，不影响数据、角色或窗口。各环节整体传递，不逐个识别。
+BOUND = ("continuation", "tree_reference", "extension")
 
 
 def _check(ok, message):
@@ -39,10 +41,14 @@ def public(scope):
                and scope["train_ends"][0] in taste.TRANSFER_ENDS
                and scope.get("dataset") == "yambda_5b", "未知迁移范围")
         required.add("transfer")
-        if "parallel_tree" in scope:
-            _check("tree_reference" not in scope and type(scope["parallel_tree"]) is str
-                   and re.fullmatch("[0-9a-f]{64}", scope["parallel_tree"]), "并行树须绑定独立工作量且不与纯树混用")
-            required.add("parallel_tree")
+        if "extension" in scope:
+            # 03§4.2：只认编排名称和独立工作量。具体内容由普通代码给出，再由 graph_check 复算。
+            extra = scope["extension"]
+            _check("tree_reference" not in scope and type(extra) is dict and set(extra) == {"kind", "workload"}
+                   and type(extra["kind"]) is str and re.fullmatch("[a-z][a-z0-9_]{0,39}", extra["kind"])
+                   and type(extra["workload"]) is str and re.fullmatch("[0-9a-f]{64}", extra["workload"]),
+                   "附加训练须绑定名称和独立工作量，且不与纯树混用")
+            required.add("extension")
         if "tree_reference" in scope:
             _check("continuation" not in scope and type(scope["tree_reference"]) is str
                    and re.fullmatch("[0-9a-f]{64}", scope["tree_reference"]), "独立树要求已安装研究的完整摘要，不能混用续接")
@@ -71,6 +77,11 @@ def public(scope):
         and re.fullmatch("[0-9a-f]{64}", scope["evidence_sha256"]),
         "未知训练范围或窗口清单无效")
     return True
+
+
+def bound(scope):
+    """旧路线没有附加身份。新增键只需登记在 BOUND，派发和核账代码无需逐一识别。"""
+    return {k: scope[k] for k in BOUND if k in scope} if isinstance(scope, dict) else {}
 
 
 def anchors(scope):

@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 
-from launcher import core, device_pool, service
+from launcher import core, device_pool, service, training_scope
 
 
 def _trusted(path):
@@ -107,12 +107,8 @@ def _draft(spec, out, *, deadline=0):
             from launcher import pwm_training
             plan = pwm_training.proposal(paths["code"])
             budget = dict(budget, goal_sha256=digest(plan["goal"]), classes_sha256=digest(plan["classes"]))
-    if devices and "parallel_tree" in template["training_only"]:
-        settings["parallel_tree"] = template["training_only"]["parallel_tree"]
-    if devices and "tree_reference" in template["training_only"]:
-        settings["tree_reference"] = template["training_only"]["tree_reference"]
-    if devices and "continuation" in template["training_only"]:
-        settings["continuation"] = template["training_only"]["continuation"]
+    if devices:
+        settings.update(training_scope.bound(template["training_only"]))
     frozen = freeze.freeze(source, root, spec["anchors"], settings, training_only=pilot)
     paths.update(views=root / "views", catalog=root / "catalog.json", evidence=root / "evidence.json",
                  **{k: Path(source[k]) if pilot else root / k for k in ("truth", "vault")})

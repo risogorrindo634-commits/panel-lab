@@ -3,7 +3,7 @@ from collections import defaultdict
 from math import fsum
 from statistics import fmean, pstdev
 
-from rsi import decisions, goals, handoff, levels, memory, overlay, research
+from rsi import decisions, goals, graphs, handoff, levels, memory, overlay, research
 from rsi.recorded import bounded, valid_hash
 from rsi.schema import digest, fields, number, plain, require
 
@@ -98,35 +98,51 @@ def analyze(event):
     count = doc["resources"]["trials"]
     extra = 0
     expected = pair
-    if "parallel_tree" in plan["goal"]:
+    attached = {}
+    paired = graphs.attached_tree(plan["goal"]) is not None
+    if paired:
         from rsi import same_input
         expected, extra = same_input.combined_plan(plan, pair)
+    elif "extension" in plan["goal"]:
+        # 03§4.2：其他附加训练只核对登记与计量，不替编排方解释结论，也不混入原研究的观测。
+        attached = plan["classes"]["attached"]
+        require(attached and not set(attached).intersection(pair), "04§4：附加臂与原研究重名")
+        expected = {**pair, **{k: plan["pair"][k] for k in attached}}
+        extra = len(attached)*len(doc["seeds"])
+    predicted = count + sum(expected[k].get("estimator") != "lightgbm" for k in attached)*len(doc["seeds"])
     require(len(doc["data"]["anchors"]) == 1 and packet["study_sha256"] == digest(doc) == plan["goal"]["study_sha256"]
             and digest(expected) == digest(plan["pair"]) and nodes == plan["classes"]["nodes"]
             and not any((event["promoted"], packet["promoted"], packet["registrable"], packet["queries"]))
             and summary["feedback"] == digest(packet) and summary["graph"] == valid_hash(packet["graph"])
-            and packet["trials"] == summary["own_trials"] == count + extra and packet["predictions"] == count,
+            and packet["trials"] == summary["own_trials"] == count + extra and packet["predictions"] == predicted,
             "04 §4：计划、配方、配对或反馈身份不符")
     require(summary["own_hours"] == packet["card_hours"], "03 §4：本批计量与结算不一致")
     if not extra:
         return observations(doc, packet, proof, pair, nodes)
     rows = packet["rows"]
-    require(len(rows) == 2*count + extra == len({valid_hash(r["job"]) for r in rows})
+    require(len(rows) == count + extra + predicted == len({valid_hash(r["job"]) for r in rows})
             == len({valid_hash(r["receipt"]) for r in rows}), "03§4：同图作业或回执缺失、重复")
     network = [r for r in rows if r["arm"] in nodes]
-    result = observations(doc, packet, proof, pair, nodes, network_rows=network)
+    others = [r for r in rows if r["arm"] not in nodes]
+    spent = fsum(number(r["hours"]) for r in others)
+    result = observations(doc, packet, proof, pair, nodes, network_rows=network, others=spent)
+    if not paired:
+        require({(r["arm"], r["seed"]) for r in others if r["role"] == "train"}
+                == {(k, s) for k in attached for s in doc["seeds"]}, "04§4：附加训练漏臂或缺种子")
+        result["attached"] = others
+        return result
     result["same_input"] = same_input.combined_result(event, result, nodes)
     return result
 
 
-def observations(doc, packet, proof, pair, nodes, *, network_rows=None):
+def observations(doc, packet, proof, pair, nodes, *, network_rows=None, others=0):
     """04 §4。只计算机制观测。站点调用必须先经 analyze 核验独立投递、方案与结算。"""
     count = doc["resources"]["trials"]
     rows = packet["rows"] if network_rows is None else network_rows
     require(len(rows) == 2*count == len({valid_hash(r["receipt"]) for r in rows})
             == len({valid_hash(r["job"]) for r in rows})
             and all(0 < number(r["hours"]) <= min(2, (doc["resources"]["seconds"]+1)/3600) for r in rows)
-            and abs(fsum(r["hours"] for r in rows)-packet["card_hours"]) < 1e-8
+            and abs(fsum(r["hours"] for r in rows)+others-packet["card_hours"]) < 1e-8
             and packet["card_hours"] <= doc["resources"]["card_hours"],
             "03 §4：缺少独立回执或成本不平")
     trains = {r["job"]: r for r in rows if r["role"] == "train"}

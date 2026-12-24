@@ -31,10 +31,11 @@ def _charge(ctx, job, reservation, reply, settled, row):
     cost = number(row["cost"])
     seconds = number(reservation["seconds"], integer=True, minimum=1)
     if job.get("backend") == "cpu":
-        require(("tree_reference" in ctx.training_scope or "parallel_tree" in ctx.training_scope) and job["role"] == "train"
+        # 维护版本由原安装加载，任务是否属于核准整图、设备是否匹配配方已在上面的 verify 核对。
+        require(isinstance(ctx.training_scope, dict) and "transfer" in ctx.training_scope and job["role"] == "train"
                 and settled["devices"] == 0 and cost == settled["card_hours"] == reservation["reserve"] == 0
                 and 0 < number(settled["wall_seconds"]) <= seconds+1 <= ctx.record["site"]["seconds"]+1,
-                "03§4.2：独立树预留、耗时或结算不符")
+                "03§4.2：CPU 训练的预留、耗时或结算不符")
         return cost
     require(0 < cost == number(settled["card_hours"]) <= reservation["reserve"] == (seconds + 1) / 3600
             and seconds <= ctx.record["site"]["seconds"]

@@ -7,6 +7,7 @@
 """
 import argparse
 from datetime import datetime, timezone
+import re
 import subprocess
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from rsi.schema import Blocked, canonical, digest, fields, plain, read, require,
 CONFIG = "workspace.json"
 SCHEMA = "research-progress-v1"
 # 只收人能自报的节点。"已完成" 不在其中，它只能由独立回传件证明。
-STAGES = ("developing", "adopted", "submitted", "failed", "abandoned", "analyzing")
+STAGES = ("developing", "blocked", "adopted", "submitted", "failed", "abandoned", "analyzing")
 # 可随交接记录带给下一会话的研究参数。输出、记忆和回传目录由工作区决定，不在这里覆盖。
 ARGUMENTS = ("--reference", "--strategy", "--limit", "--discover", "--scale-by", "--tolerance",
              "--levels", "--replica")
@@ -87,7 +88,36 @@ def git(code, *args):
     return result.stdout.rstrip() if result.returncode == 0 else None
 
 
-def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None, arguments=()):
+def merged(code, pull, head):
+    """00§5.2。只看本地已取回的主干，不联网，也不把"PR 已关闭"当成已合入。"""
+    ref = next((r for r in ("refs/remotes/origin/main", "refs/heads/main") if git(code, "rev-parse", "-q", "--verify", r)),
+               None)
+    if ref is None:
+        return False
+    # merge-base 成功时没有输出，git() 以空字符串表示成功、None 表示失败。
+    if head and git(code, "merge-base", "--is-ancestor", head, ref) is not None:
+        return True
+    # 压缩合并后候选提交不在主干上，此时只认主干提交标题里的编号。
+    titles = (git(code, "log", "--format=%s", ref) or "").splitlines()
+    mark = re.compile(rf"\(#{pull}\)$|^Merge pull request #{pull} from ")
+    return any(mark.search(title) for title in titles)
+
+
+def blocked(marks, code):
+    """尚未了结的受阻事项。一个待审 PR 只挡住依赖它的研究，不挡住其他方向。"""
+    found = {}
+    for mark in marks:
+        if mark["stage"] == "blocked":
+            found[mark["pull"]] = mark
+        elif mark["stage"] in ("submitted", "abandoned"):
+            # 依赖满足后真正提交，或明确放弃，才算了结。中间的开发和分析记录不清除阻塞。
+            found = {n: m for n, m in found.items() if m["study_sha256"] != mark["study_sha256"]}
+    return [dict(pull=n, study_sha256=m["study_sha256"], reason=m["intent"], then=m["next_action"],
+                 branch=m["branch"], protected=m["protected"], resumable=merged(code, n, m["commit"]))
+            for n, m in sorted(found.items())]
+
+
+def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None, arguments=(), pull=None):
     """在关键节点追加一页。代码位置从仓库读取，不靠研究者抄写。"""
     require(stage in STAGES, f"04 §4：阶段只能是 {'、'.join(STAGES)}；实验完成只认独立回传件")
     require(all(type(v) is str and v.strip() for v in (intent, next_action)), "04 §4：须写明研究意图和下一步")
@@ -97,6 +127,8 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
     require(all(type(a) is str and a and (not a.startswith("-") or a in ARGUMENTS)
                 for a in arguments) and (not arguments or arguments[0].startswith("-")),
             f"04 §4：只可交接研究参数 {' '.join(ARGUMENTS)}")
+    require((pull is not None) == (stage == "blocked") and (pull is None or type(pull) is int and pull > 0),
+            "00§5.2：记 blocked 须用 --pull 指明等待合入的 PR 编号，其他阶段不带此参数")
     rows = progress(root)
     if study is None:
         # 只读记忆页。回传目录暂时不可达时，也要能保存进度。
@@ -109,6 +141,9 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
     require(len(study) == 64 and set(study) <= set("0123456789abcdef"), "04 §4：研究摘要格式错误")
     require(batch is None or stage in ("submitted", "failed", "abandoned"), "04 §4：此阶段没有执行批次")
     require(batch is not None or stage != "submitted", "04 §4：记 submitted 须用 --batch 指明执行端投递回传的目录")
+    held = [b["pull"] for b in blocked(rows, code) if b["study_sha256"] == study and not b["resumable"]]
+    require(stage != "submitted" or not held,
+            f"00§5.2、03§4.2：本题依赖的 PR {held} 尚未合入，不得提交执行。先推进其他方向")
     halted = halted_batches(root, study) if stage == "adopted" else None
     changed = git(code, "status", "--porcelain", "--untracked-files=all")
     body = dict(schema=SCHEMA, previous=digest(rows[-1]) if rows else None, stage=stage, study_sha256=study,
@@ -117,6 +152,9 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
                 branch=git(code, "rev-parse", "--abbrev-ref", "HEAD"),
                 uncommitted=changed.splitlines() if changed else [],
                 written=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    if pull is not None:
+        version = plain(code / "PROTECTED_VERSION")
+        body.update(pull=pull, protected=version.read_text().strip() if version.exists() else None)
     # 独占创建。并发会话抢到同一页时报冲突，不互相覆盖。
     save(root / "progress" / f"{len(rows)+1:08}.json", dict(body=body, sha256=digest(body)))
     return body
@@ -206,7 +244,7 @@ def open_batches(marks, runs):
     return [dict(study_sha256=key, batch=batch) for batch, key in found.items() if batch not in ended]
 
 
-def lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted, review):
+def lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted, review, held=()):
     """返回当前题目的执行状态。独立回传优先于自报记录，自报记录优先于代码树里的采纳情况。"""
     key = digest(study)
     status = decision.get("status")
@@ -231,6 +269,9 @@ def lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted,
     settled = {r["path"] for r in runs if r["state"] == "analyzed"}
     last = next((m for m in reversed(marks) if m["study_sha256"] == key and m["batch"] not in settled
                  and m["stage"] in ("submitted", "failed", "abandoned", "adopted")), None)
+    wait = [b["resumable"] for b in held if b["study_sha256"] == key]
+    if wait:
+        return "resumable" if all(wait) else "blocked"
     if last and last["stage"] in ("failed", "abandoned"):
         return last["stage"]
     if last and last["stage"] == "submitted":
@@ -261,6 +302,8 @@ IDLE = ("empty", "generated", "adopted", "analyzed", "needs_hypothesis", "stop",
 ADVICE = {
     "empty": "尚无研究记忆和采纳的研究。读研究计划与公开结果，提出可证伪假设并登记首个研究。",
     "developing": "算法开发未完成。对照交接记录和未提交改动续做，通过测试后重新登记研究，再进入实验。",
+    "blocked": "本题依赖的 PR 尚未合入。保留分支和本页上下文，不提交依赖它的实验；从其他候选、反例或新假设里另选可执行方向继续。",
+    "resumable": "本题依赖的 PR 已合入主干。同步主干，核对执行端安装的受保护版本，重新编译登记后按授权提交，并记 submitted。",
     "generated": "本候选尚未采纳和提交。复核假设与对照，按授权采纳到 recipes/next_transfer.json。",
     "adopted": "研究已写进代码树，但没有提交记录。先向执行端核实是否已提交；确认没有后按授权提交，并记 submitted。",
     "submitted": "已记为提交，尚无回传件。向执行端核实是在跑、失败还是未受理；核实前不得重复提交或重训。",
@@ -311,7 +354,9 @@ def brief(root, code):
     # 研究记忆把待采纳提案单独存放，收到匹配回传前当前题目不变。要跟进的是提案。
     study = state.get("offer") or current
     waiting = open_batches(marks, runs)
-    result.update(rounds=state["sequence"], archives=state["archives"],
+    held = blocked(marks, code)
+    result.update(blocked=held,
+                  rounds=state["sequence"], archives=state["archives"],
                   # 已分析且结清的批次不再列出，避免简报随历史增长。
                   batches=[r for r in runs if r["state"] != "analyzed" or r.get("await_closing")],
                   defects=defects, in_flight=waiting,
@@ -341,7 +386,7 @@ def brief(root, code):
                                question=study["question"], scope=study["data"], seeds=study["seeds"],
                                adopted=adopted,
                                proposed_from=digest(current) if digest(current) != digest(study) else None)
-        result["state"] = lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted, review)
+        result["state"] = lifecycle(study, decision, excluded, history, runs, marks, waiting, adopted, review, held)
     else:
         result["state"] = "empty"
     if (last and last["stage"] == "developing" and result["state"] in IDLE
@@ -360,6 +405,12 @@ def brief(root, code):
         warnings.append("采纳的冻结计划来自另一份代码，提交前须用 rsi.research --register 重新编译。")
     if result["state"] != "completed" and any(r["state"] == "completed" for r in runs):
         warnings.append("另有回传件尚未分析，先运行研究轮次读入，再决定提交。")
+    for item in held:
+        if item["resumable"]:
+            warnings.append(f"PR {item['pull']} 已合入，可恢复研究 {item['study_sha256'][:12]}："
+                            f"{item['then']}。执行端未安装对应版本前仍会拒收。")
+        else:
+            warnings.append(f"PR {item['pull']} 仍待合入，只暂缓研究 {item['study_sha256'][:12]}，不影响其他方向。")
     if waiting:
         warnings.append("有已提交或已签收、尚无结果的批次（见 in_flight），核实前不提交新训练。")
     for run in runs:
@@ -454,17 +505,18 @@ def main():
     parser.add_argument("--next", dest="next_action")
     parser.add_argument("--study", help="交接记录对应的研究摘要，默认当前题目")
     parser.add_argument("--batch", type=Path, help="执行端投递本批回传的目录")
+    parser.add_argument("--pull", type=int, help="仅用于 blocked：等待合入的 PR 编号，候选提交取当前 HEAD")
     parser.add_argument("--keep", action="append", default=[],
                         help="交给下一会话的研究参数，逐个给出，例如 --keep=--strategy --keep=local")
     args = parser.parse_args()
     root, code = plain(args.root), guard.SOURCE
-    require(args.stage or not (args.intent or args.next_action or args.study or args.batch or args.keep),
+    require(args.stage or not (args.intent or args.next_action or args.study or args.batch or args.keep or args.pull),
             "04 §4：记录进度须指定 --stage")
     if args.memory or args.archive:
         configure(root, args.memory, args.archive)
     if args.stage:
         checkpoint(root, code, stage=args.stage, intent=args.intent, next_action=args.next_action,
-                   study=args.study, batch=args.batch, arguments=args.keep)
+                   study=args.study, batch=args.batch, arguments=args.keep, pull=args.pull)
     print(canonical(brief(root, code)).decode())
 
 

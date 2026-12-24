@@ -9,7 +9,7 @@ import json
 import math
 import re
 
-from launcher import core, history_training, training_scope
+from launcher import core, graph_check, history_training, training_scope
 
 
 INTAKE = "m9-intake-devices-v1"
@@ -151,12 +151,7 @@ def plan_family(plan):
         from panel_io import integrity
         scope = {k: plan["goal"][k] for k in ("dataset", "route", "inputs_sha256", "task", "train_ends",
                                              "evidence_sha256", "transfer")}
-        if "parallel_tree" in plan["goal"]:
-            scope["parallel_tree"] = plan["goal"]["parallel_tree"]
-        if "tree_reference" in plan["goal"]:
-            scope["tree_reference"] = plan["goal"]["tree_reference"]
-        if "continuation" in plan["goal"]:
-            scope["continuation"] = plan["goal"]["continuation"]
+        scope.update(training_scope.bound(plan["goal"]))
         expected = transfer_jobs.proposal(integrity.repo_root(), scope)
         _check(core.canonical(expected) == core.canonical(plan), "迁移研究身份或配方不符")
         return expected["classes"]["parent_family"]
@@ -183,7 +178,7 @@ def plan_family(plan):
     return core.record_digest(dict(task=fixed, controls=controls, category="supervised-pwm"))
 
 
-def workload(plan):
+def workload(plan, *, attached=False):
     """03§4.2：同样的训练不会因提交、卡位、次序、名称、解读或版本号改变而获得新身份。"""
     import ast
     from panel_io import integrity
@@ -191,21 +186,23 @@ def workload(plan):
     # 只比较可执行的模型和训练入口。忽略注释、文档与排版，保留同配方下真正的模型实现变化。
     root = integrity.repo_root()
     code = {}
-    # 03§4.2：独立树的谱系只绑定实际训练入口与树实现，网络换版不重开相同树网格。
-    backend = "gbdt" if "tree_reference" in plan["goal"] else "model"
-    for path in [root/"train.py", *sorted((root/backend).rglob("*.py"))]:
+    # 原研究与附加训练分别计算。独立树批次全部是附加臂，与同图附带时得到同一身份。
+    classes = plan.get("classes", {})
+    nodes = classes.get("attached" if attached or "nodes" not in classes else "nodes", {})
+    pair = {name: plan["pair"][name] for name in nodes} or plan["pair"]
+    # 03§4.2：身份只绑定实际用到的训练实现。网络换版不重开相同树网格。
+    packages = sorted({"gbdt" if graph_check.cpu(r) else "model" for r in pair.values()})
+    for path in [root/"train.py", *(p for name in packages for p in sorted((root/name).rglob("*.py")))]:
         tree = ast.parse(path.read_bytes())
         for node in ast.walk(tree):
             if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 if ast.get_docstring(node, clean=False) is not None:
                     node.body.pop(0)
         code[path.relative_to(root).as_posix()] = hashlib.sha256(ast.dump(tree).encode()).hexdigest()
-    configs = [core.record_digest({k: v for k, v in r.items() if k != "name"}) for r in plan["pair"].values()]
-    if "nodes" in plan.get("classes", {}):
-        # 同任务的下游配方可以一致，但必须由不同的已冻结上游提供快照。
-        nodes = plan["classes"]["nodes"]
-        configs = [core.record_digest([node["task"], plan["pair"][name], plan["pair"].get(node["parent"])])
-                   for name, node in nodes.items()]
+    # 同任务的下游配方可以一致，但必须由不同的已冻结上游提供快照。
+    configs = [core.record_digest([nodes[name]["task"], r, plan["pair"].get(nodes[name]["parent"])]
+                                  if name in nodes and not graph_check.cpu(r)
+                                  else {k: v for k, v in r.items() if k != "name"}) for name, r in pair.items()]
     _check(len(set(configs)) == len(configs), "同批存在仅名称不同的重复配方")
     identity = [code, sorted(configs), sorted(plan["goal"]["seeds"])]
     if plan["goal"]["route"] == training_scope.PUBLIC:
@@ -217,14 +214,16 @@ def workload(plan):
 def job_hours(plan, seconds):
     """既有任务图格式保留本批最坏预留值，只用于核验计划，不是累计上限。"""
     _check(type(seconds) is int and 0 < seconds <= 7200, "周模型单次用时越界")
-    # 03§4.2：CPU 拟合计次数和墙钟，不占网络预留。
-    nodes = len(plan.get("classes", {}).get("nodes", plan["pair"])) * len(plan["goal"]["seeds"])
-    if "tree_reference" in plan["goal"]:
+    # 03§4.2：CPU 拟合计次数和墙钟，不占网络预留。附加的网络训练同样计入上限。
+    seeds = len(plan["goal"]["seeds"])
+    main = len(plan.get("classes", {}).get("nodes", plan["pair"])) * seeds
+    nodes = sum(not graph_check.cpu(r) for r in plan["pair"].values()) * seeds
+    if not nodes:
         # 与单阶段批次一致的保守图上限。CPU 的实际卡时、领单预留均为零。
-        return nodes * (seconds+1) / 3600
+        return main * (seconds+1) / 3600
     if "resources" in plan["goal"]:
         limits = plan["goal"]["resources"]
-        _check(seconds <= limits["seconds"] and nodes == limits["trials"]
+        _check(seconds <= limits["seconds"] and main == limits["trials"]
                and 2*nodes*(seconds+1)/3600 <= limits["card_hours"], "任务图超过登记预算")
     # 迁移验收每个任务另有一次独立推理，按同样时限预留，不计为训练。
     return nodes * (2 if "transfer" in plan["goal"] else 1) * (seconds+1) / 3600
@@ -347,16 +346,16 @@ def verify_delivery(spec, draft, directory, frozen):
     _check(core.canonical(draft) == core.canonical(expected), "部署配置、清账或训练范围与冻结结果不符")
 
 
-def assemble(site, nodes, *, request=None, tree_reference=None, with_tree=False):
+def assemble(site, nodes, *, request=None, tree_reference=None, attach=None):
     """00§5.3：由无密钥的部署进程把现场事实整理为两端共用的只读配置。"""
     from pathlib import Path
 
     from launcher import service
 
     site = dict(site)
-    if with_tree:
+    if attach is not None:
         _check(tree_reference is None and site["template"]["training_only"] == training_scope.PUBLIC,
-               "并行树要求独立的公开网络研究")
+               "附加训练要求独立的公开网络研究")
     if tree_reference is not None:
         _check(request is None and site["template"]["training_only"] == training_scope.PUBLIC,
                "独立树不能与网络续接或旧范围混用")
@@ -387,9 +386,9 @@ def assemble(site, nodes, *, request=None, tree_reference=None, with_tree=False)
         if request is not None:
             from launcher import research_link
             scope = research_link.follow(site, scope, previous, request)
-        if with_tree:
-            from launcher import tree_reference
-            scope = tree_reference.parallel_scope(code, scope)
+        if attach is not None:
+            from launcher import transfer_jobs
+            scope = transfer_jobs.extended(code, scope, attach)
         site = dict(site, template=dict(site["template"], training_only=scope))
     else:
         _check(scope == training_scope.LEGACY, "未知部署范围")
@@ -413,10 +412,12 @@ def main():
     parser.add_argument("--nodes", nargs="+", type=Path)
     parser.add_argument("--follow", action="store_true", help="从标准输入读取小型研究摘要请求")
     parser.add_argument("--tree-reference", help="04§3：按已安装研究摘要另立同窗训练内强树批次")
-    parser.add_argument("--with-tree", action="store_true", help="04§3：在同一任务图追加配对 CPU 强树")
+    parser.add_argument("--attach", help="03§4.2：在同一任务图追加已安装的编排，名称见 rsi/graphs.py")
+    parser.add_argument("--with-tree", dest="attach", action="store_const", const="paired_tree",
+                        help="04§3：等同 --attach paired_tree")
     args = parser.parse_args()
-    if args.with_tree and (not args.site or args.tree_reference is not None):
-        parser.error("04§3：并行树须绑定网络站点，不能与独立树混用")
+    if args.attach is not None and (not args.site or args.tree_reference is not None):
+        parser.error("03§4.2：附加训练须绑定网络站点，不能与独立树混用")
     if args.tree_reference is not None and (args.follow or not args.site):
         parser.error("04§3：同输入树只接受独立的设备批次")
     if bool(args.site) != bool(args.nodes) or (args.follow and not args.site):
@@ -430,7 +431,7 @@ def main():
             _check(len(raw) <= 4096 and type(request := json.loads(raw)) is dict
                    and raw == core.canonical(request)+b"\n", "续接只接受规范的小型摘要请求")
         result = assemble(json.loads(intake._trusted(args.site)), [json.loads(intake._trusted(p)) for p in args.nodes],
-                          request=request, tree_reference=args.tree_reference, **({"with_tree": True} if args.with_tree else {}))
+                          request=request, tree_reference=args.tree_reference, **({"attach": args.attach} if args.attach else {}))
     else:
         result = discover()
     print(core.canonical(result).decode())

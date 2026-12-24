@@ -20,21 +20,22 @@ from tools.mandate import apply
 def test_joint_graph(tmp_path, monkeypatch):
     pytest.importorskip("lightgbm")
     ctx, net = prepare(tmp_path)
-    scope = tree_reference.parallel_scope(ROOT, ctx.training_scope)
+    scope = transfer_jobs.extended(ROOT, ctx.training_scope, "paired_tree")
     plan = pwm_training.proposal(ROOT, scope=scope)
     assert device_pool.workload(plan) == device_pool.workload(net)
     assert device_pool.plan_family(plan) == device_pool.plan_family(net)
     assert device_pool.job_hours(plan, 7199) == device_pool.job_hours(net, 7199)
     pure = dict(ctx.training_scope, tree_reference=net["goal"]["study_sha256"])
-    assert scope["parallel_tree"] == device_pool.workload(pwm_training.proposal(ROOT, scope=pure))
+    assert scope["extension"]["workload"] == device_pool.workload(pwm_training.proposal(ROOT, scope=pure))
     with pytest.raises(core.LaunchError):
-        training_scope.public(dict(pure, parallel_tree=scope["parallel_tree"]))
-    with pytest.raises(Blocked):
-        pwm_training.proposal(ROOT, scope=dict(scope, parallel_tree="0"*64))
+        training_scope.public(dict(pure, extension=scope["extension"]))
+    for bad in (dict(scope["extension"], workload="0"*64), dict(scope["extension"], kind="missing")):
+        with pytest.raises(Blocked):
+            pwm_training.proposal(ROOT, scope=dict(scope, extension=bad))
     root = ctx.paths["views"].parent
     ctx.training_scope, ctx.pair = scope, plan["pair"]
     ctx.budget.update(goal_sha256=digest(plan["goal"]), classes_sha256=digest(plan["classes"]))
-    ctx.tune = pwm_training.build(code=ROOT, views=ctx.paths["views"], parallel_tree=scope["parallel_tree"],
+    ctx.tune = pwm_training.build(code=ROOT, views=ctx.paths["views"], extension=scope["extension"],
                                   evidence=read(root/"evidence.json"), catalog=read(root/"catalog.json"),
                                   round_id="joint", max_card_hours=device_pool.job_hours(plan, 7199))
     ctx.permit.update(study_sha256=ctx.tune["study_sha256"])
@@ -75,7 +76,7 @@ def test_concurrent_accounting(nodes, tmp_path, monkeypatch, fail):
     frozen = read(ROOT/"recipes/transfer/next/finetune/research_next_freeze_epochs_lr3e-4.json")
     monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
     b, t = batch["budget"], batch["template"]
-    scope = t["training_only"] = tree_reference.parallel_scope(ROOT, t["training_only"])
+    scope = t["training_only"] = transfer_jobs.extended(ROOT, t["training_only"], "paired_tree")
     plan = pwm_training.proposal(ROOT, scope=scope)
     b.update(goal_sha256=digest(plan["goal"]), classes_sha256=digest(plan["classes"]),
              family_sha256=device_pool.plan_family(plan), workload_sha256=device_pool.workload(plan))
@@ -84,10 +85,10 @@ def test_concurrent_accounting(nodes, tmp_path, monkeypatch, fail):
         w["acceptance_sha256"] = campaign.station_hash(t, w)
     campaign.limits(batch)
     apply(root, batch, closing=closing)
-    assert read(root/"active")["parallel_tree"] == scope["parallel_tree"]
+    assert read(root/"active")["attached"] == scope["extension"]["workload"]
     _bind_devices(nodes, batch, root)
     graph = pwm_training.build(**dict(cpu.settings, max_card_hours=t["max_card_hours"],
-                                      parallel_tree=scope["parallel_tree"]))
+                                      extension=scope["extension"]))
     for node in nodes:
         node.training_scope, node.tune = scope, graph
         node.permit["study_sha256"] = graph["study_sha256"]
@@ -157,8 +158,9 @@ def test_concurrent_accounting(nodes, tmp_path, monkeypatch, fail):
             experience.analyze(bad)
 
 
+@pytest.mark.parametrize("field", ["parallel_tree", "attached"])  # 前者是受保护包 24 的历史字段。
 @pytest.mark.parametrize("reverse", [False, True])
-def test_no_repackaged_grid(tmp_path, reverse):
+def test_no_repackaged_grid(tmp_path, reverse, field):
     """03§4.2：无论先独立跑树还是先并行，都不许重放同一工作量。"""
     from tools.mandate import _unseen
     from rsi.schema import save
@@ -166,9 +168,9 @@ def test_no_repackaged_grid(tmp_path, reverse):
     first = dict(seq=1, scope=scope, previous=digest(None), workload_sha256="1"*64)
     second = dict(seq=2, scope=scope, workload_sha256="2"*64)
     if reverse:
-        first["parallel_tree"] = second["workload_sha256"]
+        first[field] = second["workload_sha256"]
     else:
-        second["parallel_tree"] = first["workload_sha256"]
+        second["attached"] = first["workload_sha256"]
     second["previous"] = digest(first)
     save(tmp_path/"1", first)
     with pytest.raises(core.LaunchError, match="禁止换批"):
@@ -192,7 +194,7 @@ def test_joint_windows(tmp_path, monkeypatch):
         scope = dict(ctx.training_scope, inputs_sha256=origin["inputs_sha256"],
                      evidence_sha256=origin["evidence_sha256"], train_ends=doc["data"]["anchors"])
         monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
-        plan = pwm_training.proposal(ROOT, scope=tree_reference.parallel_scope(ROOT, scope))
+        plan = pwm_training.proposal(ROOT, scope=transfer_jobs.extended(ROOT, scope, "paired_tree"))
         summary["proposal"] = plan
         for row in plan["classes"]["tree_search"]["grid"]:
             for seed in doc["seeds"]:

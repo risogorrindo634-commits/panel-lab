@@ -2,45 +2,30 @@
 
 执行端只认本版已冻结网络的摘要，复用其任务、种子、窗口和输入。树不接收网络
 权重或预测。只取训练报告里的留出成绩，不将标签已揭晓的窗口用于回溯推理。
+网格和组合方式在 `rsi/graphs.py`，这里只登记身份、检查能力并投影签名报告。
 """
 
 
-
 def proposal(code, scope, family, tasks):
-    from launcher import research_link, research_plan
-    from rsi import window_controls
+    from launcher import graph_check, research_link, research_plan
+    from rsi import graphs
     from rsi.schema import digest, require
     selected = research_link.select(code, scope["tree_reference"])
     base = research_plan.bind(code, scope, selected, family, tasks)
-    doc = selected["study"]
-    task, seeds = scope["task"], doc["seeds"]
-    require(task == "drop_50" and task in doc["data"]["tasks"] and len(set(seeds)) == len(seeds) >= 3
-            and doc["recipe"]["finetune"]["val_fraction"] == .25,
-            "04§3：需要同窗主任务、配对种子及相同训练内留出")
-    search = window_controls._search(code, scope["train_ends"])
-    pair = {r["arm"]: r["recipe"] for r in search["grid"]}
-    search["trials"] = len(pair) * len(seeds)
+    merged = graph_check.merge(base, graphs.tree_grid(code, dict(scope), base))
+    arms, search = merged["classes"]["attached"], merged["classes"]["tree_search"]
+    pair = {name: merged["pair"][name] for name in arms}
+    task, seeds = scope["task"], selected["study"]["seeds"]
+    require(all(graph_check.cpu(r) for r in pair.values()) and all(a["task"] == task for a in arms.values()),
+            "04§3：独立树批次只能包含同任务的 CPU 对照")
     design = dict(schema="transfer-tree-v1", search=search, reference=scope["tree_reference"],
                   task=task, seeds=seeds, inputs=scope["inputs_sha256"])
     goal = dict(scope, seeds=seeds, labels="train", test_queries=0, promoted=False,
                 study_sha256=digest(design), hypothesis="同窗主候选在配对种子上追平同输入强树",
                 counterexample="主候选平均 AUC 低于同窗入选强树", stop="一次完整网格，固定末轮")
     classes = dict(parent_family=family, tree_search=search, source=base["classes"]["source"],
-                   recipes={k: digest(v) for k, v in pair.items()})
+                   attached=arms, recipes={k: digest(v) for k, v in pair.items()})
     return dict(goal=goal, pair=pair, classes=classes)
-
-
-def jobs(plan, context, hashes, tasks):
-    from rsi.schema import digest
-    task = plan["goal"]["task"]
-    result = []
-    for row in plan["classes"]["tree_search"]["grid"]:
-        for seed in plan["goal"]["seeds"]:
-            job = dict(phase="pwm_train", role="train", arm=row["arm"], seed=seed, backend="cpu",
-                       recipe_sha256=row["recipe_sha256"], task_order=[task], model=None,
-                       view_sha256=hashes[2*tasks.index(task)])
-            result.append(dict(job, fingerprint=digest([context, job])))
-    return result
 
 
 def capabilities(rows):
@@ -81,37 +66,3 @@ def measurement(ctx, job, log, plan):
                 validation=valid_hash(val["sha256"]), users=number(val["n_train"], integer=True, minimum=1),
                 val_auc=bounded(metrics["val_auc"]), val_ap=bounded(metrics["val_ap"]),
                 seconds=number(log["wall_seconds"]), recipe_sha256=job["recipe_sha256"])
-
-
-def parallel_scope(code, scope):
-    """负责人指定的同图对照。先从网络原登记推导工作量，部署方不能手填网格。"""
-    from launcher import device_pool, transfer_jobs
-    from rsi.schema import require
-    require("transfer" in scope and "tree_reference" not in scope and "parallel_tree" not in scope,
-            "04§3：仅可在迁移网络上追加一次强树")
-    network = transfer_jobs.proposal(code, scope)
-    tree = _matched(code, network, transfer_jobs.TASKS)
-    return dict(scope, parallel_tree=device_pool.workload(tree))
-
-
-def _matched(code, network, tasks):
-    from rsi.schema import require
-    goal = network["goal"]
-    require("source" in network["classes"] and "nodes" in network["classes"]
-            and network["classes"]["study"]["recipe"]["finetune"].get("label_fraction", 1) == 1,
-            "04§3：并行树要求已安装 v2 网络和完整匹配监督行")
-    scope = {k: goal[k] for k in ("route", "dataset", "task", "train_ends", "inputs_sha256",
-                                  "evidence_sha256", "transfer")}
-    return proposal(code, dict(scope, tree_reference=goal["study_sha256"]),
-                    network["classes"]["parent_family"], tasks)
-
-
-def attach(code, plan, tasks):
-    from launcher import device_pool
-    from rsi.schema import require
-    tree = _matched(code, plan, tasks)
-    require(plan["goal"]["parallel_tree"] == device_pool.workload(tree)
-            and not set(tree["pair"]).intersection(plan["pair"]), "04§3：并行树工作量漂移或臂名冲突")
-    plan["classes"]["tree_search"] = tree["classes"]["tree_search"]
-    plan["classes"]["recipes"].update(tree["classes"]["recipes"])
-    plan["pair"].update(tree["pair"])
