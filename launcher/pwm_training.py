@@ -107,6 +107,8 @@ def build(*, code, round_id, max_card_hours, evidence, views, catalog, **bound):
     """01§8：按冻结范围只打开训练投影，不构造预测或评测请求。"""
     scope = training_scope.LEGACY
     require(set(bound) <= set(training_scope.BOUND), "00§5.3：未知的附加研究身份")
+    # None 表示没有这项附加身份，与省略相同。真正签发的范围仍由 campaign 逐字比对。
+    bound = {k: v for k, v in bound.items() if v is not None}
     if bound:
         require("transfer" in evidence and evidence.get("schema_version") == training_scope.MANIFEST,
                 "01§8、04§3：续接、独立树和附加训练只接受已登记的单窗迁移投影")
