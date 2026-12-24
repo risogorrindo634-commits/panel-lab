@@ -11,7 +11,7 @@ const TYPES={'.html':'text/html','.js':'text/javascript','.css':'text/css','.jso
 const NOW=new Date('2026-12-22T04:00:00Z')
 const NAV=['home','algorithm-map','routes','research-health','benchmark','system-monitor']
 // 已经发出去过的深链接。删掉任何一条都会让别人收藏的地址失效。
-// 「研究历程」的五个视图和它们的旧地址都归在同一个一级菜单下。
+// 「研究历程」的四个视图和它们的旧地址都归在同一个一级菜单下。
 const JOURNEY=['routes','routes/next','routes/graph','routes/line/readout','routes/map','routes/predictability','process','process/timeline','process/decisions',
   'timeline','decisions','process/lineage','lineage']
 const LINKS=['routes/next','process','timeline','decisions','routes/branches','research-health/1.5/5','research-health/memory',
@@ -188,10 +188,19 @@ test('总览首屏和研究历程直达同一份 NEXT 研究，移除旧入口',
       await link.click()
       await settle(page)
       assert.strictEqual(await page.locator('h1').innerText(),'NEXT 研究')
-      assert.strictEqual(await page.locator('.process-tabs [aria-current]').innerText(),'NEXT 研究')
+      assert.strictEqual(await page.locator('.process-tabs [aria-current]').innerText(),'研究路线')
+      assert.strictEqual(await page.locator('.process-tabs a[href="#routes/next"]').count(),0)
+      assert.strictEqual(await page.locator('.ml-views [aria-current]').innerText(),'NEXT 研究')
       assert.strictEqual(await page.locator('nav [aria-current]').getAttribute('data-page'),'routes')
       assert.match(await page.locator('#paper').innerText(),/第 61 批[\s\S]*训练内留出/)
       assert.strictEqual(await page.locator('#series-picker').count(),0)
+      await page.locator('.process-tabs a[href="#routes"]').click()
+      await settle(page)
+      assert.strictEqual(await page.locator('.ml-views [aria-current]').innerText(),'科研主线')
+      await page.locator('.ml-views a[href="#routes/next"]').click()
+      await settle(page)
+      assert.strictEqual(await page.locator('h1').innerText(),'NEXT 研究')
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       for(const hash of ['routes','algorithm-map','process','pwm/agenda','home']){
         await visit(page,hash)
         assert.strictEqual(await page.locator('a[href="#pwm/next-full"]').count(),0)
@@ -202,7 +211,7 @@ test('总览首屏和研究历程直达同一份 NEXT 研究，移除旧入口',
   }
 })
 
-test('研究历程的五个视图互相切换，旧地址仍归在研究历程下',async()=>{
+test('研究历程的四个视图互相切换，旧地址仍归在研究历程下',async()=>{
   const {context,page,errors}=await open({hash:'routes'})
   try{
     assert.deepStrictEqual(await page.locator('nav a').allInnerTexts(),
@@ -213,8 +222,8 @@ test('研究历程的五个视图互相切换，旧地址仍归在研究历程�
     }
     await visit(page,'routes')
     const tabs=()=>page.locator('.process-tabs a').allInnerTexts()
-    assert.deepStrictEqual(await tabs(),['研究路线','NEXT 研究','任务计划','实验时间线','决策回放'])
-    for(const [name,title] of [['NEXT 研究',/NEXT 研究/],['任务计划',/任务计划/],['实验时间线',/实验时间线/],['决策回放',/决策回放/],['研究路线',/研究路线/]]){
+    assert.deepStrictEqual(await tabs(),['研究路线','任务计划','实验时间线','决策回放'])
+    for(const [name,title] of [['任务计划',/任务计划/],['实验时间线',/实验时间线/],['决策回放',/决策回放/],['研究路线',/研究路线/]]){
       await page.locator('.process-tabs a',{hasText:name}).click()
       await settle(page)
       assert.match(await page.title(),title)

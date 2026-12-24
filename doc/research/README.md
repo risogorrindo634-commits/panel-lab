@@ -10,7 +10,7 @@
 
 ## 入口与监控
 
-主导航按研究总览、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[研究历程](https://risogorrindo634-commits.github.io/panel-lab/#routes)、[RSI 科研评测](https://risogorrindo634-commits.github.io/panel-lab/#research-health)、[基准评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。三页分工：算法地图回答有哪些方向可以研究，研究历程回答实际探索了哪些方向，RSI 科研评测回答科研能力和效率怎么样。算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，见[维护说明](algorithm-map.md)。基准评测单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究历程包含研究路线（默认）、[NEXT 研究](https://risogorrindo634-commits.github.io/panel-lab/#routes/next)、[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)、[实验时间线](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline)和[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions)。任务计划展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。原有的 `#process`、`#timeline`、`#decisions`、`#routes/…` 和 `#research-health/…` 地址继续有效。
+主导航按研究总览、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[研究历程](https://risogorrindo634-commits.github.io/panel-lab/#routes)、[RSI 科研评测](https://risogorrindo634-commits.github.io/panel-lab/#research-health)、[基准评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。三页分工：算法地图回答有哪些方向可以研究，研究历程回答实际探索了哪些方向，RSI 科研评测回答科研能力和效率怎么样。算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，见[维护说明](algorithm-map.md)。基准评测单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究历程包含研究路线（默认）、[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)、[实验时间线](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline)和[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions)。任务计划展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。原有的 `#process`、`#timeline`、`#decisions`、`#routes/…` 和 `#research-health/…` 地址继续有效。
 
 ### 研究路线的两个视图
 
@@ -89,7 +89,7 @@ python3 doc/research/mission.py
 
 [指标与登记](health.md)说明可计算项、历史缺口、反例和后续记录流程。页面读取原有公开摘录、配对结果、计划和结算。新增的[公开索引](health-records.json)由研究 Agent 在整理研究手记时更新，不要求负责人逐轮填表。构建器把脚本、样式和核过摘要的索引打进现有资源，保留七文件发布方式以及逐轮链接。
 
-[研究记忆回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory)分别列出上轮交接、按当时设计找回的历史对照、原登记引用和后来观察。[多窗回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/y9)区分检索、采用和复验进度，原有[五窗历史](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/weekpair)保留。见[检索规则与交接命令](memory.md)。首页「当前核心问题」旁的按钮和研究历程中的「NEXT 研究」都打开 `#routes/next`。先看真实训练内配对、反例和后续研究问题，再看早期快照和合成验证。
+[研究记忆回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory)分别列出上轮交接、按当时设计找回的历史对照、原登记引用和后来观察。[多窗回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/y9)区分检索、采用和复验进度，原有[五窗历史](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/weekpair)保留。见[检索规则与交接命令](memory.md)。从「研究历程」进入「研究路线」，点击[下一层的 NEXT 研究](https://risogorrindo634-commits.github.io/panel-lab/#routes/next)。首页「当前核心问题」旁的按钮也直达此页。先看真实训练内配对、反例和后续研究问题，再看早期快照和合成验证。
 
 ## 怎么读
 

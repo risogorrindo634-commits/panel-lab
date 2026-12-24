@@ -1756,8 +1756,8 @@ function nextMethods(){
  const evidence=item?'<h2>'+safe(windowTitle(item.spec))+'</h2>'+sysQueue(item)+'<div class="links">'+a('pwm/window-study/'+item.spec.key,'核对本批对照与结果')+origin+
     a('system-monitor/'+item.spec.key,'查看训练成本')+'</div>':'<p>尚无本设计的真实执行快照。安装和探针不计作训练。</p>'
  const path=repo+'/blob/1e03fd31ec869f7963dc7b1b5c0268b902e1e471/doc/pwm/'
- return '<section class="paper">'+intro('研究历程   /   时序预训练',nextTitle,
-   '从冻结策略到字段分组，比较同一人群、同一批种子下的预训练与随机初始化。训练内结果只用于选择下一步实验。')+
+ return '<section class="paper">'+intro('研究历程   /   研究路线',nextTitle,
+   '从冻结策略到字段分组，比较同一人群、同一批种子下的预训练与随机初始化。训练内结果只用于选择下一步实验。',routeViews(nextRoute))+
    '<h2>第 61 批 · 冻结骨干的效果取决于任务</h2>'+
    '<p>Yambda 5B · W15 训练内留出 · 3 个种子 · 54 次训练和 54 次独立推理 · 1.245 卡时。表中两组差值均以两轮全冻结为候选。</p>'+
    table(['任务','全冻结 AUC','全冻结 AP','对匹配随机 ΔAUC','对只冻首轮 ΔAUC','对只冻首轮 ΔAP'],[
@@ -1843,11 +1843,10 @@ function selectSeries(tab,current='explore',batchId=null){
    options.push([tab+'/window-study/'+spec.key,'窗口复验 · '+windowTitle(spec)])
  }
  const suffix=current==='explore'?(batchId?'/'+batchId:''):'/'+current
- // 07§5。研究历程共用一条切换栏。只有时间线和回放按研究记录分页。
- const fixed=['routes',nextRoute,'process']
- const modes=[['routes','研究路线'],[nextRoute,nextTitle],['process','任务计划'],['timeline','实验时间线'],['decisions','决策回放']].map(([name,label])=>
-   `<a href="#${safe(fixed.includes(name)?name:publicPath(name+suffix))}"${tab===name?' aria-current="page"':''}>${label}</a>`).join('')
- const picker=fixed.includes(tab)?'':pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)
+ // 07§5。研究历程的四个视图共用一条切换栏；路线与任务计划不按研究记录分页。
+ const modes=[['routes','研究路线'],['process','任务计划'],['timeline','实验时间线'],['decisions','决策回放']].map(([name,label])=>
+   `<a href="#${safe(name==='routes'||name==='process'?name:publicPath(name+suffix))}"${tab===name?' aria-current="page"':''}>${label}</a>`).join('')
+ const picker=tab==='routes'||tab==='process'?'':pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)
  return `<div class="area-switch"><div class="process-tabs" role="group" aria-label="研究历程视图">${modes}</div>${picker}</div>`
 }
 const way=(url,name,desc,state='')=>`<a class="way" href="#${publicPath(url)}">
@@ -2122,10 +2121,14 @@ function mlEvents(main) {
 }
 
 const moelink=repo+'/blob/e49c2f1a430d9c055cf28c168d2b11d43a3f95d7/rsi/decide.py'
-// 两个视图：默认科研主线；evolution / node / path 深链接和 routes/graph 进全部实验关系图。
-const routeViews=graph=>`<div class="ml-views" role="group" aria-label="研究路线视图"><a href="#routes"${graph?'':' aria-current="page"'}>科研主线</a><a href="#routes/graph"${graph?' aria-current="page"':''}>全部实验关系图</a></div>`
+// NEXT 是研究路线的子页面，与科研主线、全部实验关系图共用导航。
+function routeViews(active){
+ const items=[['routes','科研主线'],[nextRoute,nextTitle],['routes/graph','全部实验关系图']]
+ return `<div class="ml-views" role="group" aria-label="研究路线视图">${items.map(([path,label])=>
+   `<a href="#${path}"${active===path?' aria-current="page"':''}>${label}</a>`).join('')}</div>`
+}
 function routesPage(focus,graph){
- const head=selectSeries('routes')+intro('研究历程   /   研究路线','研究路线',graph?'节点是研究轮次和早期批次，演进关系都带原文依据。点选节点或研究路径查看前序、转折和后续。':'',routeViews(graph))
+ const head=selectSeries('routes')+intro('研究历程   /   研究路线','研究路线',graph?'节点是研究轮次和早期批次，演进关系都带原文依据。点选节点或研究路径查看前序、转折和后续。':'',routeViews(graph?'routes/graph':'routes'))
  if(!graph)return head+mlPage(focus?.[0]==='line'?focus[1]:null)
  const s=statusInfo
  return head+
@@ -2729,7 +2732,7 @@ function render(initial=false){
  else if(route==='algorithm-map'){nav=route;content=algorithmPage(k,p)}
  else if(route==='benchmark'){nav=route;content=benchmarkPage(here.split('/').slice(1))}
  else if(route==='system-monitor'){nav=route;content=systemPage(k,p)}
- else if(here===nextRoute){nav='routes';title='研究历程 · '+nextTitle;content=selectSeries(nextRoute)+nextMethods()}
+ else if(here===nextRoute){nav='routes';title='研究路线 · '+nextTitle;content=selectSeries('routes')+nextMethods()}
  else if(route==='pwm'&&k==='window-study'){nav='routes';title='用户状态演化模型 · 窗口复验';content=windowPage(p)}
  else if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
  else if(route==='routes'&&k==='map'){nav='routes';title='研究路径图';content=researchMap(false,p)}
