@@ -1,7 +1,7 @@
 """04 §4、00 §5.3。追加研究记录，重读服务原件。宿主只产生待采纳交接，不持有执行凭据。"""
 from pathlib import Path
 
-from rsi import experience, guard, handoff, research, station, strategies
+from rsi import experience, guard, handoff, research, snapshot, station, strategies, trace
 from rsi.schema import digest, fields, plain, read, require, save
 
 
@@ -24,6 +24,13 @@ def restore(memory, archive, folders, journal):
                     and digest(body["pending"]) == expected and body["previous"] == state["previous"] and body["sequence"] == n,
                     "04 §4：研究处置链损坏或缺页")
             state = dict(body, previous=entry["sha256"])
+    past = snapshot.frozen(plain(memory)) if memory else None
+    if past:
+        # 04 §4。历史快照只认当时登记的回执，不扫描仍在接收新结果的回传目录，也不接受另行指定的来件。
+        require(state["receipts"] == past["receipts"], "04 §4：历史研究记忆与冻结清单不符")
+        require(not archive and {str(plain(p)) for p in folders} <= set(past["receipts"]),
+                "04 §4：历史快照不接收快照之后的回传")
+        state["archives"] = []
     if archive and str(plain(archive)) not in state["archives"]:
         state["archives"].append(str(plain(archive)))
     roots = {plain(p) for p in folders} | {plain(Path(p)) for p in state["receipts"]}
@@ -44,7 +51,11 @@ def restore(memory, archive, folders, journal):
                 "03 §1.1：独立回传与研究索引不一致")
         require(key not in history, "04 §4：同一回执不得多次计票")
         # 03 §4.2。站点账本按中止处理本批。原件和索引保留可追溯，`inquiry.journal` 一律排除。
-        if station.phase(path) == "stopped":
+        stopped = station.phase(path) == "stopped"
+        if past:
+            require(past["halted"] is not None or not stopped, "04 §4：快照没有记录该批当时是否已中止，无法还原")
+            stopped = str(path) in (past["halted"] or [])
+        if stopped:
             record["halted"] = True
         history[key] = record
     if journal:
@@ -179,3 +190,6 @@ def finish(result, state, memory, out, choice=None, *, code=guard.SOURCE):
                     pending=study, offer=selected["proposal"] if selected else None)
         save(memory/f'{body["sequence"]:08}.json', dict(body=body, sha256=digest(body)))
     save(out/"handoff.json", record)
+    if memory:
+        # 04 §4。记忆页和交接都已落盘。追溯记录另存旁路，不改变两者的格式和摘要。
+        trace.write(memory, result, record, code=code, archives=state["archives"])

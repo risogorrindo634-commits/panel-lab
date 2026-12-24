@@ -5,7 +5,7 @@
 1. 动态匹配实验编号：严禁硬编码 `random0` / `random3` 等序号，统一按任务、架构摘要、
    预算类型与完整配方摘要动态定位实验，缺失或歧义即拒绝生成比较。
 2. 真实预算匹配核验：复用 `rsi/levels.py::match` 与预登记容差，基于实际回执核对
-   监督样本量、更新步数、设备类型、上游预训练依赖链成本与卡时；共享预训练成本口径显式
+   监督样本遍数、更新步数、设备类型、上游预训练依赖链成本与卡时；共享预训练成本口径显式
    记录（全链或预登记摊销），既不遗漏也不重复计量。预算不匹配或证据不足时保留原始指标，
    但禁止生成等预算收益结论与突破标志。
 3. 强制独立复验证据链：禁止通过布尔值直接声明 B 臂复验通过。B 臂须经过真实候选训练、
@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from math import isclose
 from statistics import fmean
 
 from rsi import levels, research
@@ -25,13 +26,19 @@ from rsi.recorded import bounded, training_choice, valid_hash
 from rsi.schema import Blocked, digest, number, require
 
 SCHEMA = "next-six-arm-control-v2"
-SELECTION_SCHEMA = "strong-b-selection-v1"
+SELECTION_SCHEMA = "strong-b-selection-v2"
 VERIFICATION_SCHEMA = "strong-b-verification-v1"
 LR_GRID = (0.002, 0.001, 0.0003, 0.0001, 0.00003)
 EPOCH_GRID = (10, 15, 20)
 SCHEDULER_GRID = ("warmup_hold_decay", "cosine", "constant")
 WEIGHT_DECAY_GRID = (0.0001, 0.001, 0.01)
 DROPOUT_GRID = (0.1, 0.2)
+# 04 §4。监督人群只有数千人。沿用预训练方案的大批量时，10 轮仅约 40 次更新，B 臂没有训练充分。
+# 第 61 批在同窗用批量 32，作为 B 臂的默认上限。更小的基准批量保持不变。
+STRONG_B_BATCH = 32
+BATCH_GRID = (32, 128)
+# 第 61 批两轮短训为 204 次更新，已认定偏短。候选池里至少一项不少于它，才算搜索过充分训练。
+MIN_SUPERVISED_UPDATES = 204
 ARCH_KEYS = ("tokenizer", "backbone", "width", "group_size", "event_token", "column_chunks")
 BUDGET_TAGS = ("equal_supervision", "equal_total_compute", "extended_supervision")
 SHARED_PRETRAIN_MODES = ("full_chain", "amortized")
@@ -54,7 +61,8 @@ def budget_policy(*, equal_supervision_tolerance: float = 0.0,
     levels.match([], "updates", equal_supervision_tolerance)
     levels.match([], total_axis, equal_total_tolerance)
     policy = dict(
-        equal_supervision=dict(axis="updates", tolerance=float(equal_supervision_tolerance)),
+        # 等监督指看过同样多的监督样本。两臂批量可以不同，更新次数不作为相等条件。
+        equal_supervision=dict(axis="supervised_samples", tolerance=float(equal_supervision_tolerance)),
         equal_total_compute=dict(axis=total_axis, tolerance=float(equal_total_tolerance),
                                  shared_pretrain_mode=shared_pretrain_mode),
     )
@@ -77,10 +85,20 @@ def architecture_identity(model_cfg: dict) -> dict:
     return dict(label=label, spec=spec, sha256=digest(spec))
 
 
+def strong_batch(finetune: dict) -> int:
+    """04 §4。B 臂默认批量。不继承为预训练方案选的大批量，否则更新次数不足。"""
+    return min(number(finetune["batch_size"], integer=True, minimum=1), STRONG_B_BATCH)
+
+
+def expected_updates(users: int, batch_size: int, epochs: int) -> int:
+    """03 §4。与 `rsi/experience.py` 核验回执的口径一致，末批不足也计一次更新。"""
+    return (users + batch_size - 1) // batch_size * epochs
+
+
 def starter_recipe(base_recipe: dict, *, epochs: int = 10, lr: float = 0.002,
                    scheduler: str = "warmup_hold_decay", weight_decay: float = 0.0001,
                    dropout: float | None = None, batch_size: int | None = None) -> dict:
-    """04 §4。构造与目标结构严格同构的随机初始化强监督起点（默认 10 轮、lr=0.002、不冻结骨干）。"""
+    """04 §4。构造与目标结构严格同构的随机初始化强监督起点（默认 10 轮、lr=0.002、批量不超过 32、不冻结骨干）。"""
     require(base_recipe.get("algorithm") == {"name": "next", "version": 1},
             "04 §4：B 臂强对照只针对已登记的 NEXT v1 结构")
     require(type(epochs) is int and epochs >= 1, "03 §5：B 臂训练轮数须为正整数")
@@ -100,8 +118,7 @@ def starter_recipe(base_recipe: dict, *, epochs: int = 10, lr: float = 0.002,
     )
     if dropout is not None:
         ft["dropout"] = float(dropout)
-    if batch_size is not None:
-        ft["batch_size"] = int(batch_size)
+    ft["batch_size"] = int(batch_size) if batch_size is not None else strong_batch(ft)
     if "aux_objective" in ft:
         ft["aux_objective"] = "none"
     if "aux_init" in ft:
@@ -156,6 +173,10 @@ def search_candidates(base_recipe: dict, *, equal_supervision_epochs: int | None
         if drop != ft.get("dropout", 0.1):
             add(f"b_drop_{drop:g}_e{sup_epochs}", "equal_supervision",
                 epochs=sup_epochs, lr=0.002, scheduler=base_sched, weight_decay=0.0001, dropout=drop)
+    # 批量不改变样本遍数。保留基准批量作对照，由选参结果决定，不预设小批量更好。
+    for size in sorted({*BATCH_GRID, int(ft["batch_size"])} - {strong_batch(ft)}):
+        add(f"b_bs_{size}_e{sup_epochs}", "equal_supervision",
+            epochs=sup_epochs, lr=0.002, scheduler=base_sched, weight_decay=0.0001, batch_size=size)
     # 3. 轮数扩展与等总计算预算初始候选（最终须按实际卡时/步数回执核验）
     for ep in sorted({*EPOCH_GRID, tot_epochs}):
         if ep == sup_epochs:
@@ -188,6 +209,9 @@ def search_variants(base_recipe: dict, tasks: list[str], *, equal_total_epochs: 
     rows = []
     for spec in specs:
         patch = {k: v for k, v in spec.items() if k in ft}
+        # 只在与基准不同时登记，已用小批量的研究保持原摘要。
+        if strong_batch(ft) != ft["batch_size"]:
+            patch["batch_size"] = strong_batch(ft)
         if "aux_objective" in ft:
             patch["aux_objective"] = "none"
         if "aux_init" in ft:
@@ -315,6 +339,14 @@ def _supervised_steps(row: dict) -> int | None:
     return val
 
 
+def _supervised_samples(row: dict) -> int | None:
+    """04 §4、03 §4。监督样本遍数为用户数乘轮数，须与回执更新次数吻合，不能只凭登记轮数。"""
+    users, epochs, batch = (row.get(k) for k in ("users", "finetune_epochs", "finetune_batch"))
+    if any(type(v) is not int or v < 1 for v in (users, epochs, batch)):
+        return None
+    return users * epochs if _supervised_steps(row) == expected_updates(users, batch, epochs) else None
+
+
 def rows_from_observation(record: dict, *, arm: str, task: str | None = None) -> dict[int, dict]:
     """04 §4。从 `rsi.experience.analyze` 回传中抽取指定实验臂的完整实测与溯源记录。"""
     doc = record["study"]
@@ -359,6 +391,8 @@ def rows_from_observation(record: dict, *, arm: str, task: str | None = None) ->
             pretrain_updates=row.get("pretrain_updates", 0),
             finetune_updates=row.get("finetune_updates"),
             supervised_steps=row.get("finetune_updates"),
+            finetune_epochs=recipe["finetune"]["epochs"],
+            finetune_batch=recipe["finetune"]["batch_size"],
             chain_updates=row.get("chain_updates"),
             updates=row.get("updates"),
             card_hours=row.get("card_hours"),
@@ -396,6 +430,7 @@ def _validate_receipt_row(row: dict, *, seed: int, label: str, require_card_hour
     require(isinstance(row.get("device"), str) and row["device"].strip(), f"04 §4：{label} 缺少设备类型")
     steps = _supervised_steps(row)
     number(steps, integer=True, minimum=1)
+    require(_supervised_samples(row) is not None, f"03 §4：{label} 种子 {seed} 的更新次数与用户数、批量和轮数不符")
     ch = number(row.get("card_hours"), minimum=0)
     if require_card_hours_pos:
         require(ch > 0, f"03 §4：{label} 缺少正实测卡时")
@@ -420,6 +455,8 @@ def _validate_receipt_row(row: dict, *, seed: int, label: str, require_card_hour
         device=row["device"],
         finetune_updates=int(steps),
         supervised_steps=int(steps),
+        finetune_epochs=int(row["finetune_epochs"]),
+        finetune_batch=int(row["finetune_batch"]),
         pretrain_updates=int(row.get("pretrain_updates", 0)),
         card_hours=float(ch),
         seconds=float(row["seconds"]),
@@ -439,6 +476,17 @@ def _validate_receipt_row(row: dict, *, seed: int, label: str, require_card_hour
 # P1-3：真实候选训练 → 选参 → 冻结配方 → 独立种子复验 → 防篡改重验
 # ---------------------------------------------------------------------------
 
+def _check_budget_fields(row: dict, recipe: dict, label: str) -> None:
+    ft = recipe["finetune"]
+    require((row["finetune_epochs"], row["finetune_batch"]) == (ft["epochs"], ft["batch_size"]),
+            f"03 §4：{label} 回执的轮数或批量与冻结配方不一致")
+
+
+def _trained_enough(updates: dict[str, int]) -> bool:
+    """04 §4。至少搜索过一项训练充分的候选。大批量候选若在同一池中胜出，仍是有效选择。"""
+    return max(updates.values()) >= MIN_SUPERVISED_UPDATES
+
+
 def select_candidate(candidate_rows: dict[str, dict[int, dict]], *,
                      candidate_recipes: dict[str, dict],
                      candidates: list[str],
@@ -455,6 +503,7 @@ def select_candidate(candidate_rows: dict[str, dict[int, dict]], *,
     cohorts_by_seed: dict[int, tuple] = {}
     seen_receipts, seen_jobs = set(), set()
     scores: dict[str, dict[int, float]] = {}
+    updates: dict[str, int] = {}
     frozen_recipes: dict[str, str] = {}
 
     for arm in candidates:
@@ -485,6 +534,8 @@ def select_candidate(candidate_rows: dict[str, dict[int, dict]], *,
                     f"04 §4：B 臂候选 {arm} 种子 {s} 架构摘要不匹配")
             require(row["recipe_sha256"] == rec_sha,
                     f"04 §4：B 臂候选 {arm} 种子 {s} 执行配方与登记配方不一致")
+            _check_budget_fields(row, recipe, f"B 臂候选 {arm} 种子 {s}")
+            updates[arm] = min(updates.get(arm, row["finetune_updates"]), row["finetune_updates"])
             require(row["receipt"] not in seen_receipts and row["job"] not in seen_jobs,
                     f"03 §1.1：B 臂选参回执或作业重复（{arm}, seed={s}）")
             seen_receipts.add(row["receipt"])
@@ -501,6 +552,9 @@ def select_candidate(candidate_rows: dict[str, dict[int, dict]], *,
                 require(cohort == cohorts_by_seed[s], f"01 §8：B 臂选参种子 {s} 训练/留出人群不一致")
             scores[arm][s] = row["val_auc"]
 
+    require(_trained_enough(updates),
+            f"04 §4：B 臂候选最多只有 {max(updates.values())} 次更新，少于 {MIN_SUPERVISED_UPDATES} 次，"
+            "不能作为充分训练的强对照，请减小批量或增加轮数")
     chosen = training_choice(scores, candidates=candidates, seeds=selection_seeds)
     ranking = sorted(
         (dict(candidate=a, recipe_sha256=frozen_recipes[a],
@@ -516,6 +570,7 @@ def select_candidate(candidate_rows: dict[str, dict[int, dict]], *,
         selected_recipe_sha256=frozen_recipes[chosen],
         candidates=list(candidates),
         candidate_recipes=frozen_recipes,
+        candidate_updates=updates,
         selection_seeds=list(selection_seeds),
         selection_scores={a: {str(s): scores[a][s] for s in selection_seeds} for a in candidates},
         ranking=ranking,
@@ -540,6 +595,8 @@ def _check_selection_integrity(selection: dict) -> dict:
     sel_seeds = selection["selection_seeds"]
     require(bool(candidates) and len(set(candidates)) == len(candidates), "04 §4：选参候选非法")
     require(bool(sel_seeds) and len(set(sel_seeds)) == len(sel_seeds), "03 §3：选参种子非法")
+    require(set(selection["candidate_updates"]) == set(candidates) and _trained_enough(selection["candidate_updates"]),
+            "04 §4：B 臂选参缺少训练充分的候选")
     scores = {a: {s: bounded(selection["selection_scores"][a][str(s)]) for s in sel_seeds} for a in candidates}
     recomputed = training_choice(scores, candidates=candidates, seeds=sel_seeds)
     require(recomputed == selection["selected"], "04 §4：选定 B 臂与选参分数重算结果不一致")
@@ -575,6 +632,7 @@ def verify_selection(selection: dict, verification_rows: dict[int, dict], *,
                 "04 §4：B 臂复验架构与选定架构不匹配，禁止跨结构借用对照")
         require(row["recipe_sha256"] == rec_sha,
                 "04 §4：B 臂复验配方与选定配方不一致，禁止事后替换配方")
+        _check_budget_fields(row, selection["selected_recipe"], f"B 臂复验种子 {s}")
         require(row["task"] == selection["task"],
                 "04 §4：B 臂复验任务与选参任务不一致")
         require(row["anchor"] == selection["anchor"] and row["scope"] == selection["scope"],
@@ -679,6 +737,7 @@ def audit_verification(verification: object, *,
         row = _validate_receipt_row(raw, seed=s, label="B 臂复验重核")
         require(row["recipe_sha256"] == selection["selected_recipe_sha256"],
                 "04 §4：B 臂复验逐种子配方与选定配方不一致")
+        _check_budget_fields(row, selection["selected_recipe"], f"B 臂复验重核种子 {s}")
         require(row["architecture_sha256"] == expected_architecture["sha256"],
                 "04 §4：B 臂复验逐种子架构与目标架构不一致")
         require(row["task"] == expected_task, "04 §4：B 臂复验逐种子任务不一致")
@@ -738,6 +797,7 @@ def _budget_summary(rows_by_seed: dict[int, dict] | None, seeds: list[int]) -> d
     if not rows_by_seed:
         return None
     sup_steps = [_supervised_steps(rows_by_seed[s]) for s in seeds if _supervised_steps(rows_by_seed[s]) is not None]
+    samples = [n for s in seeds if (n := _supervised_samples(rows_by_seed[s])) is not None]
     pre_steps = [rows_by_seed[s].get("pretrain_updates", rows_by_seed[s].get("pretrain_steps", 0)) for s in seeds]
     chain_updates = [rows_by_seed[s].get("chain_updates") for s in seeds if rows_by_seed[s].get("chain_updates") is not None]
     secs = [rows_by_seed[s].get("seconds") for s in seeds if rows_by_seed[s].get("seconds") is not None]
@@ -750,6 +810,7 @@ def _budget_summary(rows_by_seed: dict[int, dict] | None, seeds: list[int]) -> d
         users=users,
         mean_pretrain_steps=fmean(pre_steps) if pre_steps else 0.0,
         mean_supervised_steps=fmean(sup_steps) if sup_steps else None,
+        mean_supervised_samples=fmean(samples) if samples else None,
         mean_total_steps=(fmean(chain_updates) if chain_updates
                           else (fmean(pre_steps) + fmean(sup_steps)) if sup_steps else None),
         mean_seconds=fmean(secs) if secs else None,
@@ -854,14 +915,16 @@ def _extract_e_total_cost(e_row: dict, *, shared_mode: str) -> tuple[float | Non
 
 def verify_budget_match(arm_e: dict[int, dict] | None, arm_b: dict[int, dict] | None, *,
                         seeds: list[int], mode: str, policy: dict = DEFAULT_BUDGET_POLICY) -> dict:
-    """04 §4、03 §4。复用 `rsi/levels.py::match` 基于实际执行回执核验等监督或等总计算预算。
+    """04 §4、03 §4。基于实际执行回执核验预算。等监督比样本遍数，等总计算复用 `rsi/levels.py::match`。
 
     预算不匹配或回执证据不足时绝不伪造通过，清晰区分 `insufficient_evidence` 与 `budget_mismatch`。
     """
     require(mode in ("equal_supervision", "equal_total_compute"), f"04 §4：未知预算核验模式 {mode}")
     cfg = policy[mode]
     axis, tol = cfg["axis"], cfg["tolerance"]
-    levels.match([], axis, tol)  # 再次校验容差合法性（≤ 0.1）
+    if mode == "equal_supervision":
+        require(axis == "supervised_samples", "04 §4：等监督预算只按监督样本遍数核验")
+    levels.match([], "updates" if mode == "equal_supervision" else axis, tol)  # 再次校验容差合法性（≤ 0.1）
 
     if not arm_e or not arm_b:
         return dict(mode=mode, matched=False, status="insufficient_evidence",
@@ -919,19 +982,18 @@ def verify_budget_match(arm_e: dict[int, dict] | None, arm_b: dict[int, dict] | 
             continue
 
         if mode == "equal_supervision":
-            e_val = float(_supervised_steps(er))
-            b_val = float(_supervised_steps(br))
-            # 复用 levels.match 按 updates 尺度核验等监督步数
-            norm_e = dict({k: er[k] for k in common_keys}, seed=s, arm="E", phase="equal_supervision",
-                          evidence="budget_pair", updates=e_val, card_hours=float(er["card_hours"]))
-            norm_b = dict({k: br[k] for k in common_keys}, seed=s, arm="B", phase="equal_supervision",
-                          evidence="budget_pair", updates=b_val, card_hours=float(br["card_hours"]))
-            matched_pairs = levels.match([norm_e, norm_b], axis, tol)
-            ok = len(matched_pairs) == 1
+            e_val, b_val = _supervised_samples(er), _supervised_samples(br)
+            if e_val is None or b_val is None:
+                mark("insufficient_evidence", f"种子 {s}：更新次数与用户数、批量和轮数不符或缺失，无法核验监督样本遍数")
+                per_seed[s] = dict(matched=False, status="insufficient_evidence", reason="监督样本遍数无法核验")
+                continue
+            # 上面已逐项核对任务、种子、设备、人群和来源，这里只比较两臂看过的监督样本数。
+            ok = isclose(e_val, b_val, rel_tol=tol)
             if not ok:
                 mark("budget_mismatch",
-                     f"种子 {s}：等监督步数不匹配（E={int(e_val)} vs B={int(b_val)}，容差 {tol}）")
+                     f"种子 {s}：等监督样本遍数不匹配（E={e_val} vs B={b_val}，容差 {tol}）")
             per_seed[s] = dict(matched=ok, axis=axis, tolerance=tol, e_value=e_val, b_value=b_val,
+                               e_updates=_supervised_steps(er), b_updates=_supervised_steps(br),
                                ratio=round(b_val / e_val, 6) if e_val else None,
                                device=er["device"], users=er["users"])
         else:
@@ -1425,8 +1487,12 @@ def discover_b_candidates(record: dict, history: list[dict], *, task: str) -> di
         if not by_seeds:
             chosen_pools[btag] = None
             continue
-        # 优先选择候选项最多、其次选参种子数最多、再次最新回传的互斥选参池。
-        best_key = max(by_seeds, key=lambda k: (len(by_seeds[k]["candidates"]), len(k)))
+        # 先取训练充分的选参池，避免候选更多但更新不足的批次挡住它。再比候选数和选参种子数。
+        def rank(key):
+            entries = by_seeds[key]["candidates"].values()
+            steps = [min(_supervised_steps(row) or 0 for row in e["rows"].values()) for e in entries]
+            return max(steps) >= MIN_SUPERVISED_UPDATES, len(entries), len(key)
+        best_key = max(by_seeds, key=rank)
         chosen_pools[btag] = by_seeds[best_key]
 
     return dict(

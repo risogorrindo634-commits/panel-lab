@@ -11,8 +11,8 @@ import re
 import subprocess
 from pathlib import Path
 
-from rsi import cycle, experience, guard, handoff, inquiry, research, station
-from rsi.schema import Blocked, canonical, digest, fields, plain, read, require, save
+from rsi import cycle, experience, guard, handoff, inquiry, priors, research, snapshot, station, trace
+from rsi.schema import Blocked, canonical, decode, digest, fields, plain, read, require, save
 
 CONFIG = "workspace.json"
 SCHEMA = "research-progress-v1"
@@ -62,16 +62,7 @@ def configure(root, memory=None, archive=None):
 
 def progress(root):
     """按序号读取追加的交接记录。缺页或改写即报错，不挑能读的部分续用。"""
-    rows, previous = [], None
-    for n, path in enumerate(sorted((root / "progress").glob("*.json")), 1):
-        entry = read(plain(path))
-        fields(entry, "body sha256")
-        body = entry["body"]
-        require(path.name == f"{n:08}.json" and entry["sha256"] == digest(body) and body["previous"] == previous,
-                "04 §4：研究交接记录损坏或缺页")
-        previous = entry["sha256"]
-        rows.append(body)
-    return rows
+    return snapshot.chain(root / "progress", "研究交接记录")
 
 
 def pages(memory):
@@ -117,7 +108,34 @@ def blocked(marks, code):
             for n, m in sorted(found.items())]
 
 
-def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None, arguments=(), pull=None):
+def sources(root, code):
+    """可以被引用的历史经验：已入库的回执、公开登记的批次和 06 经验条目。编不出来的来源不收。"""
+    last = list(pages(settings(root)["memory"]))[-1:]
+    known = {p.source for p in priors.PRIORS} | {"pilot", "bridge", "grouping"}
+    known.update(*(body["receipts"].values() for body in last))
+    for name, key in (("rounds.json", None), ("window-studies.json", "studies")):
+        path = code / "doc" / "research" / name
+        if path.exists():
+            # rounds.json 是数组，不能用只收对象的 schema.read。
+            table = decode(path.read_bytes())
+            known.update(row["key"] for row in (table[key] if key else table))
+    return known
+
+
+def reuse(root, code, uses):
+    """每条写成 来源=它影响了哪项决策。只列来源不写影响，等于没说明是否真的采纳。"""
+    rows = []
+    known = sources(root, code) if uses else ()
+    for item in uses:
+        source, _, influence = item.partition("=")
+        require(source in known, f"04 §4：找不到历史经验 {source}，只可引用已入库回执、已登记批次或 06 条目")
+        require(influence.strip(), "04 §4：须写明这条经验影响了哪项决策，格式为 来源=影响")
+        rows.append(dict(source=source, role="declared", influence=influence.strip()))
+    return rows
+
+
+def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None, arguments=(),
+               pull=None, why=None, uses=(), learned=(), adjust=None):
     """在关键节点追加一页。代码位置从仓库读取，不靠研究者抄写。"""
     require(stage in STAGES, f"04 §4：阶段只能是 {'、'.join(STAGES)}；实验完成只认独立回传件")
     require(all(type(v) is str and v.strip() for v in (intent, next_action)), "04 §4：须写明研究意图和下一步")
@@ -129,6 +147,9 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
             f"04 §4：只可交接研究参数 {' '.join(ARGUMENTS)}")
     require((pull is not None) == (stage == "blocked") and (pull is None or type(pull) is int and pull > 0),
             "00§5.2：记 blocked 须用 --pull 指明等待合入的 PR 编号，其他阶段不带此参数")
+    require(all(type(v) is str and v.strip() for v in (*learned, *(v for v in (why, adjust) if v is not None))),
+            "04 §4：决策理由、新知识和策略变化不能为空")
+    uses = reuse(root, code, uses)
     rows = progress(root)
     if study is None:
         # 只读记忆页。回传目录暂时不可达时，也要能保存进度。
@@ -144,13 +165,19 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
     held = [b["pull"] for b in blocked(rows, code) if b["study_sha256"] == study and not b["resumable"]]
     require(stage != "submitted" or not held,
             f"00§5.2、03§4.2：本题依赖的 PR {held} 尚未合入，不得提交执行。先推进其他方向")
-    halted = halted_batches(root, study) if stage == "adopted" else None
+    noted = bool(why or uses or learned or adjust)
+    visible = visible_batches(root, study) if noted or stage in ("adopted", "submitted") else None
+    halted = (sorted(r["batch"] for r in visible if r["state"] in HALTED)
+              if stage == "adopted" and visible is not None else None)
     changed = git(code, "status", "--porcelain", "--untracked-files=all")
     body = dict(schema=SCHEMA, previous=digest(rows[-1]) if rows else None, stage=stage, study_sha256=study,
                 intent=intent, next_action=next_action, batch=str(plain(batch)) if batch else None, halted=halted,
                 arguments=arguments, commit=git(code, "rev-parse", "HEAD"),
                 branch=git(code, "rev-parse", "--abbrev-ref", "HEAD"),
                 uncommitted=changed.splitlines() if changed else [],
+                # 没填就是没有说明，读的人按未知处理，不从别处推断补上。
+                why=why, uses=uses, learned=list(learned), adjust=adjust, visible=visible,
+                round=len(list(settings(root)["memory"].glob("*.json"))),
                 written=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     if pull is not None:
         version = plain(code / "PROTECTED_VERSION")
@@ -160,16 +187,27 @@ def checkpoint(root, code, *, stage, intent, next_action, study=None, batch=None
     return body
 
 
-def halted_batches(root, key):
-    """写采纳记录时已经看得到的终结批次。读不到回传时返回 None，之后按先后不明处理。"""
+def visible_batches(root, key):
+    """写这页交接时已经看得到的本题批次和归属不明的批次。读不到回传时返回 None，之后按先后不明处理。
+
+    结果可能已经投递、只是还没有研究轮次去读，所以直接看投递目录，不等追溯记录。
+    """
     try:
         where = settings(root)
         bodies = list(pages(where["memory"]))
+        receipts = bodies[-1]["receipts"] if bodies else {}
         archives = list(bodies[-1]["archives"]) if bodies else []
         if where["archive"] and str(where["archive"]) not in archives:
             archives.append(str(where["archive"]))
-        return sorted(r["path"] for r in batches(archives, {})
-                      if r.get("study_sha256") == key and r["state"] in HALTED)
+        if snapshot.frozen(where["memory"]):
+            archives = []
+        rows = batches(archives, {})
+        # 逐份指定的回执不在回传根目录下，同样已经可见。
+        for path in sorted(set(receipts) - {r["path"] for r in rows}):
+            rows.append(dict(path=path, state="indexed", returned=True,
+                             study_sha256=digest(experience.load(plain(Path(path)))["study"])))
+        return [dict(batch=r["path"], state=r["state"], returned=bool(r.get("returned"))) for r in rows
+                if r.get("study_sha256", key) == key]
     except (Blocked, OSError):
         return None
 
@@ -322,7 +360,7 @@ ADVICE = {
 }
 
 
-def brief(root, code):
+def brief(root, code, *, model=None):
     """新会话的第一份材料。只给当前题目和要紧线索，历史结论按需另查。"""
     where = settings(root)
     marks = progress(root)
@@ -419,6 +457,16 @@ def brief(root, code):
     if any(r.get("await_closing") for r in runs):
         warnings.append("有站点批次回传已到但尚未清账（见 batches），清账前站点不接收下一批。")
     result["warnings"] = warnings
+    try:
+        # 04 §4。策略、证据或底层模型有变化才留新的一页，平时只核对。
+        result["snapshot"] = snapshot.keep(code, where["memory"], model=model, archives=state["archives"])
+        if not result["snapshot"]["agent"]:
+            # 未登记是如实的未知，不是要处理的异常，不进 warnings。
+            result["snapshot"]["note"] = "底层模型未登记，快照按未知记录。知道时用 --model 补一次，不要猜。"
+    except (Blocked, OSError, ValueError) as exc:
+        # 留快照是附带工作，失败只提示，不挡住科研。
+        result["snapshot"] = None
+        warnings.append(f"本次没有留下历史快照：{exc}")
     # 首轮把仓库采纳的研究导出到工作区。已有文件是研究者的草案，不覆盖，只指出不一致。
     if not state.get("pending") and study:
         draft = root / "study.json"
@@ -495,6 +543,14 @@ def remembered(bodies, history, excluded, study, current, marks, source):
     return reference, extra
 
 
+def reused(root):
+    """决策追溯：每轮检索了什么、采纳了什么、影响了哪一题，以及那一题后来的独立回传。"""
+    where = settings(root)
+    state, history = cycle.restore(where["memory"], where["archive"], [], None)
+    excluded = inquiry.journal(inquiry.agenda(history), state["events"])["excluded"]
+    return trace.follow(where["memory"], history, progress(root), excluded)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path, help="研究工作区目录，约定见 AGENTS.md")
@@ -508,16 +564,26 @@ def main():
     parser.add_argument("--pull", type=int, help="仅用于 blocked：等待合入的 PR 编号，候选提交取当前 HEAD")
     parser.add_argument("--keep", action="append", default=[],
                         help="交给下一会话的研究参数，逐个给出，例如 --keep=--strategy --keep=local")
+    parser.add_argument("--why", help="为什么选择、继续、暂停、放弃或切换这个方向")
+    parser.add_argument("--use", action="append", default=[],
+                        help="实际采纳的历史经验，写成 来源=它影响了哪项决策。来源是回执摘要、批次编号或 06 条目")
+    parser.add_argument("--learned", action="append", default=[], help="本轮新增的可复用知识，可重复给出")
+    parser.add_argument("--adjust", help="下一轮科研策略因此有什么变化")
+    parser.add_argument("--model", help="当前研究智能体的底层模型标识，记入历史快照")
+    parser.add_argument("--trace", action="store_true", help="只输出决策与经验复用的追溯结果")
     args = parser.parse_args()
     root, code = plain(args.root), guard.SOURCE
-    require(args.stage or not (args.intent or args.next_action or args.study or args.batch or args.keep or args.pull),
+    noted = args.why or args.use or args.learned or args.adjust
+    require(args.stage or not (args.intent or args.next_action or args.study or args.batch or args.keep
+                          or args.pull or noted),
             "04 §4：记录进度须指定 --stage")
     if args.memory or args.archive:
         configure(root, args.memory, args.archive)
     if args.stage:
         checkpoint(root, code, stage=args.stage, intent=args.intent, next_action=args.next_action,
-                   study=args.study, batch=args.batch, arguments=args.keep, pull=args.pull)
-    print(canonical(brief(root, code)).decode())
+                   study=args.study, batch=args.batch, arguments=args.keep, pull=args.pull,
+                   why=args.why, uses=args.use, learned=args.learned, adjust=args.adjust)
+    print(canonical(reused(root) if args.trace else brief(root, code, model=args.model)).decode())
 
 
 if __name__ == "__main__":
