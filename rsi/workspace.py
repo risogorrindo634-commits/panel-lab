@@ -396,7 +396,8 @@ def brief(root, code, *, model=None):
         # 04 §4。策略、证据或底层模型有变化才留新的一页，平时只核对。
         result["snapshot"] = snapshot.keep(code, where["memory"], model=model, archives=state["archives"])
         if not result["snapshot"]["agent"]:
-            warnings.append("底层模型未登记，历史快照按未知记录。知道时用 --model 补一次，不要猜。")
+            # 未登记是如实的未知，不是要处理的异常，不进 warnings。
+            result["snapshot"]["note"] = "底层模型未登记，快照按未知记录。知道时用 --model 补一次，不要猜。"
     except (Blocked, OSError, ValueError) as exc:
         # 留快照是附带工作，失败只提示，不挡住科研。
         result["snapshot"] = None
