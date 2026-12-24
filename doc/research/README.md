@@ -12,9 +12,30 @@
 
 主导航按研究总览、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[研究历程](https://risogorrindo634-commits.github.io/panel-lab/#routes)、[RSI 科研评测](https://risogorrindo634-commits.github.io/panel-lab/#research-health)、[基准评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。三页分工：算法地图回答有哪些方向可以研究，研究历程回答实际探索了哪些方向，RSI 科研评测回答科研能力和效率怎么样。算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，见[维护说明](algorithm-map.md)。基准评测单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究历程含四个视图：研究路线（默认）、[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)、[实验时间线](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline)和[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions)。任务计划展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。原有的 `#process`、`#timeline`、`#decisions`、`#routes/…` 和 `#research-health/…` 地址继续有效。
 
+### 研究路线的两个视图
+
+研究路线页默认是**科研主线**（`#routes`），给科研负责人看：研究了什么、发现了什么、下一步投哪里。原有的完整演进图是**全部实验关系图**（`#routes/graph`），原来的 `#routes/evolution/…`、`#routes/node/…`、`#routes/path/…` 深链接都打开它。单条主线的地址是 `#routes/line/<主线 ID>`。
+
+科研主线分三层。首屏是当前走到哪一步（训练内、跨期、独立锁定分开写）、最多三条重要发现和三条下一步。每条主线一张卡片：问题、结论、一到两项逐种子读数、可复用机制和一行关键转折。展开后是 3 至 7 个节点的局部演进图，原假设的结论和过程中的额外发现分开写。实验编号、完整配对、原文引句、实验记录、决策回放和算法地图链接再折叠一层。
+
+科研逻辑和数字分开维护。[mainlines.json](mainlines.json) 由研究 Agent 读记录后归纳，不写任何指标；页面按登记引用的实验臂从已核验读数现算配对差。[mainline.py](mainline.py) 核对下面几项，测试会拒绝不满足的登记：
+
+- 每条结论带一句能在研究记录、早期批次说明或研究问题里逐字找到的引句；“没有开启某项”要能在配方文件里查不到该字段。
+- 读数声称的方向（全部提高、全部下降、方向不一等）与公开快照的逐种子读数一致。页面上对不上时显示“读数待核”，不给数字。
+- 节点连线只能从靠上的节点引出，不穿过别的节点。
+- 每个登记过的批次都进了某条主线，或在 `unfiled` 里写明原因。快照里出现登记之外的批次时，页面顶部提示“还没归纳进主线”。
+
+每轮科研结束后的更新步骤见[自主科研工作流](../algorithms/research.md#归纳科研主线)。改完登记运行：
+
+```bash
+python3 doc/research/mainline.py --public "$PUBLIC"
+```
+
+`PUBLIC` 是含 `latest.json` 和研究摘录的公开目录。不带 `--public` 时只核对引句和结构。
+
 ### 研究路径、演进图与三页互跳
 
-研究路线页回答“优秀算法是怎样一步步找到的”。演进图的节点是研究轮次和早期批次（B01–B22）。节点颜色是实验自身主假设的结论，早期批次按归一过方向的配对读数归纳。连线另算：
+全部实验关系图回答“每一轮之间是什么关系”。演进图的节点是研究轮次和早期批次（B01–B22）。节点颜色是实验自身主假设的结论，早期批次按归一过方向的配对读数归纳。连线另算：
 
 | 关系 | 来源 | 进不进研究路径 |
 | --- | --- | --- |
