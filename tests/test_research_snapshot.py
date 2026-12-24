@@ -91,6 +91,9 @@ def test_strategy_and_experience_restore_independently(repo, tmp_path):
         snapshot.restore(repo, store, dict(strategy="2026-01-02T23:00:00"), tmp_path/"naive")
     with pytest.raises(schema.Blocked, match="之前没有快照"):
         snapshot.restore(repo, store, dict(strategy="2025-01-02T23:00:00+08:00"), tmp_path/"early")
+    with pytest.raises(schema.Blocked, match="契约目录只读"):
+        snapshot.restore(repo, store, dict(strategy="1"), repo/"contracts"/"back")
+    assert not (repo/"contracts"/"back").exists()
 
 
 def test_unpushed_work_survives_branch_deletion(repo, tmp_path):

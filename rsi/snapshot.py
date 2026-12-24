@@ -318,6 +318,7 @@ def restore(code, store, choice, out, *, memory=None):
     require(choice and set(choice) <= set(PARTS), "04 §4：须指明恢复策略、经验或算法空间")
     out = plain(out)
     require(not out.exists(), "04 §4：恢复目标须是新目录，不覆盖任何现有内容")
+    require(CONTRACTS not in out.parts, "00§7：契约目录只读，恢复目标不能放在里面")
     sources, plan = {}, {}
     for part, key in choice.items():
         n = locate(rows, key)
