@@ -145,7 +145,7 @@ function workRows(state){
   const scope=sysDataset(row.dataset)+' · W'+(consecutive&&weeks.length>1?weeks[0]+'–'+weeks.at(-1):weeks.join('、'))
   const doc=design==='next_full'?'next_transfer':design
   const link=first?ext(repo+'/blob/main/doc/algorithms/windows.md#记录起点的独立检查','范围与反例'):
-    next?a('pwm/next-full','方法与合成验证'):ext(repo+'/blob/main/doc/pwm/'+doc+'.md','方法与反例')
+    next?nextLink():ext(repo+'/blob/main/doc/pwm/'+doc+'.md','方法与反例')
   return `<li><span class="work-no">${String(i+1).padStart(2,'0')}</span>
    <div><div class="work-note"><h3>${safe(name)}</h3><span>${safe(scope)}</span>
     ${badge(row.index!==null?'已登记 · 待快照':({adapter:'依赖接入',transfer:'拟执行',backup:'备选',after_query:'条件分支'})[row.condition]||'拟执行')}</div>
