@@ -261,3 +261,34 @@ def test_reverse_only_changes_priority(pool, monkeypatch):
         assert grant["reservation"]["job"] == jobs[-1]
         assert book["trials"] == len(book["pending"]) == 1
         assert schema.digest(book["graph"]) == graph
+
+
+def test_short_device_lease_skips_only_doomed_probes(tmp_path, monkeypatch):
+    """03§4.2。短租约不唤起驱动，续租后重新探测，探测耗时仍计入租期。"""
+    path = tmp_path.resolve() / "lease"
+    ctx = SimpleNamespace(worker=dict(host="a", slot=0, lease=str(path)), backend="npu",
+                          device_scope=True, permit=dict(authorization_sha256="a"*64),
+                          record=dict(expires=None, site=dict(seconds=60)))
+    lease = dict(host="a", slot=0, authorization_sha256="a"*64, exclusive=True, mapping_checked=True)
+    now, calls = [100], []
+
+    def probe(cmd, **kwargs):
+        calls.append(cmd[3])
+        now[0] += 1
+        return SimpleNamespace(stdout="No process in device." if cmd[3] == "proc-mem" else "Aicore Usage Rate : 0")
+
+    monkeypatch.setattr(c.os, "geteuid", lambda: path.stat().st_uid + 1)
+    monkeypatch.setattr(c.os, "access", lambda p, mode: False)
+    monkeypatch.setattr(c.time, "time", lambda: now[0])
+    monkeypatch.setattr(c.subprocess, "run", probe)
+    for end in (99, 159, 160):
+        schema.save(path, dict(lease, expires=end), replace=True)
+        assert not d._available(ctx) and not calls
+    schema.save(path, dict(lease, expires=160, exclusive=False), replace=True)
+    with pytest.raises(schema.Blocked, match="独占租约"):
+        d._available(ctx)
+    for end, expected in [(162, False), (170, True)]:
+        calls.clear()
+        schema.save(path, dict(lease, expires=end), replace=True)
+        assert d._available(ctx) is expected
+        assert calls == ["proc-mem", "usages"]

@@ -146,6 +146,11 @@ def idle(ctx):
     require(canonical(lease) == canonical(expected), "03§4：没有本次授权的独占租约")
     if hasattr(ctx, "backend") and ctx.lease_end <= time.time():
         return False
+    # 03§4.2。无累计期限时，剩余租期不足单次时限必然被派发端拒绝。
+    # 提前返回，避免探针自身产生短暂映射。派发前仍按最新时钟复核。
+    if (getattr(ctx, "device_scope", False) and ctx.record["expires"] is None
+            and ctx.lease_end <= time.time() + ctx.record["site"]["seconds"]):
+        return False
     service._alive(ctx)
     for kind, marker in (("proc-mem", "No process in device"), ("usages", "Aicore Usage Rate")):
         result = subprocess.run(["npu-smi", "info", "-t", kind, "-i", str(w["slot"])],
