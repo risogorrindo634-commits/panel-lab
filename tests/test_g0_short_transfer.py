@@ -10,6 +10,8 @@ from rsi import development, experience, research, schema
 
 ROOT = Path(__file__).resolve().parents[1]
 FIRST = ROOT / "recipes/transfer/next/finetune/research_next_freeze_epochs_lr3e-4.json"
+# 04 §4：竞争提议必须绑定生成时的学习率研究，新首发研究有独立种子。
+RETEST = FIRST.with_name("research_next_finetune_lr3e-4_6837d195c7.json")
 
 
 @pytest.mark.parametrize("end", [11, 15])
@@ -50,7 +52,7 @@ def test_cannot_promote_a_different_window_or_seed_to_replica():
 @pytest.mark.parametrize("end", [11, 15])
 def test_competing_proposal_must_match_actual_parent_seeds(end):
     """04 §4。能通过单独编译的新种子图，仍不能作为原批的同种子竞争提议。"""
-    original = transfer_jobs._recipe(ROOT)["study"]
+    original = schema.read(RETEST)["study"]
     parent = research.window_replica(original, end)
     assert research_link.select(ROOT, schema.digest(parent))["study"] == parent
     study = research.window_replica(schema.read(FIRST)["study"], end)
@@ -70,7 +72,7 @@ def test_competing_proposal_must_match_actual_parent_seeds(end):
 
 def test_preserve_coverage_and_original_studies():
     """00 §5.3。新入口和原有入口的有效窗口都能按精确身份重建。"""
-    initial = transfer_jobs._recipe(ROOT)["study"]
+    initial = schema.read(RETEST)["study"]
     historical = schema.read(FIRST.with_name("research_next_finetune_lr3e-4.json"))["study"]
     assert historical["seeds"] == [101, 113, 127]
     assert research.register(dict(historical, seeds=initial["seeds"]), historical["variants"]) == initial
@@ -79,3 +81,26 @@ def test_preserve_coverage_and_original_studies():
         for end in taste.TRANSFER_ENDS:
             child = research.window_replica(parent, end)
             assert installed[schema.digest(child)]["study"] == child
+
+
+@pytest.mark.parametrize("end", taste.TRANSFER_ENDS)
+def test_huber_replication_entry_and_matched_windows(end):
+    """04 §4。各窗口目标、种子及随机对照保持一致，平移窗口不共享权重。"""
+    first = transfer_jobs._recipe(ROOT)["study"]
+    assert first["data"]["anchors"] == [15] and first["seeds"] == [134, 135, 136]
+    assert first["factor"] == "pretrain.objective"
+    study = research.window_replica(first, end)
+    frozen = research_link.select(ROOT, schema.digest(study))
+    plan = research.compile_plan(ROOT, study)
+    assert plan["frozen"] == frozen and len(plan["trials"]) == 45
+    pair = plan["pair"]
+    assert pair["candidate-drop_50"]["pretrain"]["objective"] == "huber"
+    assert pair["ablation-drop_50"]["pretrain"]["objective"] == "distribution"
+    for task in study["data"]["tasks"]:
+        candidate, random = pair["candidate-"+task], pair["random-"+task]
+        assert random["model"] == candidate["model"]
+        assert not random["pretrain"]["enabled"]
+        assert random["finetune"] == dict(candidate["finetune"], initialization="random")
+    changed = research.register(dict(study, seeds=[134, 135, 137]), study["variants"])
+    with pytest.raises(schema.Blocked):
+        research_link.select(ROOT, schema.digest(changed))

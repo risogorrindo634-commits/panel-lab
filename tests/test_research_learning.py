@@ -230,6 +230,10 @@ def test_drive_retest_and_choice_provenance(tmp_path, monkeypatch):
     # 模拟该站尚未采纳新版独立种子复验图。
     historical = code/"recipes/transfer/next/finetune/research_next_finetune_lr3e-4.json"
     assert schema.read(historical)["study"] == current()
+    # 04 §4：第 52 批从首发移入归档后，旧安装副本也须去掉这张复验图。
+    replay = historical.with_name("research_next_finetune_lr3e-4_6837d195c7.json")
+    assert schema.read(replay)["study"]["seeds"] == [128, 129, 130]
+    replay.unlink()
     historical.replace(code/"recipes/next_transfer.json")
     doc = current()
     def values(row):
