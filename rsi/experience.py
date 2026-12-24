@@ -16,11 +16,11 @@ def effects(values):
                 deltas=values, mean=fmean(values), spread=pstdev(values), worst=min(values))
 
 
-def load(inbox):
+def load(inbox, *, history=()):
     """部署端隔离写入。研究宿主只读固定名称；无独立投递时不从工作区补证。"""
     handoff._immutable(plain(inbox))
     handoff._immutable(plain(inbox).parent)
-    return analyze(handoff._input(plain(inbox), "round-1.json"))
+    return analyze(handoff._input(plain(inbox), "round-1.json"), history=history)
 
 
 def lineage(packet, plan):
@@ -88,7 +88,7 @@ def interactions(doc, table, findings):
     return rows
 
 
-def analyze(event):
+def analyze(event, *, history=()):
     fields(event, "packet summary budget_id promoted")
     packet, summary = event["packet"], event["summary"]
     plan = summary["proposal"]
@@ -109,21 +109,21 @@ def analyze(event):
             "04 §4：计划、配方、配对或反馈身份不符")
     require(summary["own_hours"] == packet["card_hours"], "03 §4：本批计量与结算不一致")
     if not extra:
-        return observations(doc, packet, proof, pair, nodes)
+        return observations(doc, packet, proof, pair, nodes, history=history)
     rows = packet["rows"]
     require(len(rows) == 2*count + extra == len({valid_hash(r["job"]) for r in rows})
             == len({valid_hash(r["receipt"]) for r in rows}), "03§4：同图作业或回执缺失、重复")
     network = [r for r in rows if r["arm"] in nodes]
-    result = observations(doc, packet, proof, pair, nodes, network_rows=network)
+    result = observations(doc, packet, proof, pair, nodes, network_rows=network, history=history)
     result["same_input"] = same_input.combined_result(event, result, nodes)
     if doc["recipe"]["algorithm"]["name"] == "next":
         from rsi import strong_control
-        result["six_arm"] = strong_control.summarize_observation(result)
-        result["strong_control_decision"] = strong_control.research_decision(result)
+        result["six_arm"] = strong_control.summarize_observation(result, history=history)
+        result["strong_control_decision"] = strong_control.research_decision(result, history=history)
     return result
 
 
-def observations(doc, packet, proof, pair, nodes, *, network_rows=None):
+def observations(doc, packet, proof, pair, nodes, *, network_rows=None, history=()):
     """04 §4。只计算机制观测。站点调用必须先经 analyze 核验独立投递、方案与结算。"""
     count = doc["resources"]["trials"]
     rows = packet["rows"] if network_rows is None else network_rows
@@ -254,8 +254,8 @@ def observations(doc, packet, proof, pair, nodes, *, network_rows=None):
                   status="open", registrable=False, promoted=False)
     if doc["recipe"]["algorithm"]["name"] == "next":
         from rsi import strong_control
-        record["six_arm"] = strong_control.summarize_observation(record)
-        record["strong_control_decision"] = strong_control.research_decision(record)
+        record["six_arm"] = strong_control.summarize_observation(record, history=history)
+        record["strong_control_decision"] = strong_control.research_decision(record, history=history)
     return record
 
 

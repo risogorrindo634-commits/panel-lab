@@ -1293,16 +1293,386 @@ def from_observation(record: dict, *, task: str,
     )
 
 
+# ---------------------------------------------------------------------------
+# P1-3 闭环：基于研究历史与独立回传的 B 臂自动识别、选参、复验安排与关联
+# ---------------------------------------------------------------------------
+
+VERIFICATION_PLAN_SCHEMA = "strong-b-verification-plan-v1"
+
+
+def _is_strong_b_recipe(recipe: dict, *, arch_sha: str) -> bool:
+    """判断已登记实验臂是否为符合 B 臂约束的同架构随机初始化强监督候选。"""
+    if not isinstance(recipe, dict):
+        return False
+    if recipe.get("algorithm") != {"name": "next", "version": 1}:
+        return False
+    if recipe.get("pretrain", {}).get("enabled") is not False:
+        return False
+    ft = recipe.get("finetune", {})
+    if ft.get("initialization") != "random":
+        return False
+    if ft.get("freeze_epochs", 0) != 0:
+        return False
+    if float(ft.get("history_aux", 0.0)) != 0.0:
+        return False
+    if ft.get("aux_objective", "none") not in (None, "none"):
+        return False
+    lr = ft.get("lr")
+    if not isinstance(lr, (int, float)) or isinstance(lr, bool) or not (3e-5 <= float(lr) <= 2e-3):
+        return False
+    try:
+        return architecture_identity(recipe["model"])["sha256"] == arch_sha
+    except Blocked:
+        return False
+
+
+def _classify_b_budget(recipe: dict, *, target_recipe: dict) -> str | None:
+    """按目标轮数将 B 臂候选划分到等监督初始池或等总计算初始池（最终预算仍须经实际回执核验）。"""
+    sup_epochs = max(10, int(target_recipe["finetune"]["epochs"]))
+    ep = int(recipe["finetune"]["epochs"])
+    if ep == sup_epochs:
+        return "equal_supervision"
+    if ep > sup_epochs:
+        return "equal_total_compute"
+    return None
+
+
+def _matching_history_records(record: dict, history: list[dict]) -> list[dict]:
+    """筛出与目标研究同窗口、同数据范围、同代码/输入/环境来源的已核验独立回传。"""
+    doc = record["study"]
+    prov = record.get("provenance")
+    if not prov or len(doc["data"]["anchors"]) != 1:
+        return []
+    anchor = doc["data"]["anchors"][0]
+    scope = digest(doc["data"])
+    algo = doc["recipe"]["algorithm"]
+    seen_ev = set()
+    matched = []
+    for rec in [*history, record]:
+        if not isinstance(rec, dict) or not rec.get("provenance"):
+            continue
+        ev = rec.get("evidence")
+        if ev is not None:
+            if ev in seen_ev:
+                continue
+            seen_ev.add(ev)
+        r_prov = rec["provenance"]
+        if any(r_prov.get(k) != prov.get(k) for k in ("source", "inputs", "env")):
+            continue
+        r_doc = rec.get("study") or {}
+        r_data = r_doc.get("data") or {}
+        if r_doc.get("recipe", {}).get("algorithm") != algo:
+            continue
+        if r_data.get("anchors") != [anchor] or digest(r_data) != scope:
+            continue
+        matched.append(rec)
+    return matched
+
+
+def discover_b_candidates(record: dict, history: list[dict], *, task: str) -> dict:
+    """04 §4。自动从研究历史与独立回传中识别同架构、同窗、同来源的 B 臂候选池与独立复验池。"""
+    doc = record["study"]
+    arch = architecture_identity(doc["recipe"]["model"])
+    target_seeds = list(doc["seeds"])
+    target_seed_set = set(target_seeds)
+    records = _matching_history_records(record, history)
+
+    selection_pools: dict[str, dict[tuple[int, ...], dict]] = {
+        "equal_supervision": {},
+        "equal_total_compute": {},
+    }
+    verification_records: list[dict] = []
+
+    for rec in records:
+        r_doc = rec["study"]
+        if task not in r_doc["data"]["tasks"]:
+            continue
+        r_seeds = list(r_doc["seeds"])
+        r_seed_set = set(r_seeds)
+        if target_seed_set <= r_seed_set:
+            verification_records.append(rec)
+        if not r_seed_set.isdisjoint(target_seed_set):
+            continue
+        pair, nodes = research.design(r_doc)
+        seed_key = tuple(r_seeds)
+        for arm, recipe in pair.items():
+            if nodes[arm]["task"] != task:
+                continue
+            if not _is_strong_b_recipe(recipe, arch_sha=arch["sha256"]):
+                continue
+            btag = _classify_b_budget(recipe, target_recipe=doc["recipe"])
+            if btag is None:
+                continue
+            rec_sha = digest(recipe)
+            pool = selection_pools[btag].setdefault(seed_key, dict(seeds=r_seeds, candidates={}))
+            if rec_sha in pool["candidates"]:
+                continue
+            try:
+                rows = rows_from_observation(rec, arm=arm, task=task)
+            except Blocked:
+                continue
+            pool["candidates"][rec_sha] = dict(
+                name=f"{arm}@{rec_sha[:10]}",
+                arm=arm,
+                recipe=recipe,
+                recipe_sha256=rec_sha,
+                rows=rows,
+                evidence=rec.get("evidence"),
+            )
+
+    chosen_pools: dict[str, dict | None] = {}
+    for btag, by_seeds in selection_pools.items():
+        if not by_seeds:
+            chosen_pools[btag] = None
+            continue
+        # 优先选择候选项最多、其次选参种子数最多、再次最新回传的互斥选参池。
+        best_key = max(by_seeds, key=lambda k: (len(by_seeds[k]["candidates"]), len(k)))
+        chosen_pools[btag] = by_seeds[best_key]
+
+    return dict(
+        task=task,
+        architecture=arch,
+        target_seeds=target_seeds,
+        selection_pools=chosen_pools,
+        verification_records=verification_records,
+    )
+
+
+def plan_b_verification(selection: dict, *, verification_seeds: list[int],
+                        target_study: dict | None = None) -> dict:
+    """04 §4。基于冻结的 B 臂选参结果生成互不重叠种子的独立复验安排。"""
+    _check_selection_integrity(selection)
+    require(bool(verification_seeds) and len(set(verification_seeds)) == len(verification_seeds),
+            "03 §3：独立复验种子空或重复")
+    require(set(selection["selection_seeds"]).isdisjoint(verification_seeds),
+            "04 §4：独立复验种子与选参种子重叠，拒绝安排复验")
+    if target_study is not None:
+        t_arch = architecture_identity(target_study["recipe"]["model"])
+        require(t_arch["sha256"] == selection["architecture"]["sha256"],
+                "04 §4：复验目标研究架构与选定 B 臂不一致")
+        require(selection["task"] in target_study["data"]["tasks"],
+                "04 §4：选定 B 臂任务不在目标研究任务清单中")
+        require(target_study["data"]["anchors"] == [selection["anchor"]]
+                and digest(target_study["data"]) == selection["scope"],
+                "04 §4：复验目标研究窗口与选参窗口不一致")
+    sel_ft = selection["selected_recipe"]["finetune"]
+    ft_patch = {k: deepcopy(v) for k, v in sel_ft.items() if k != "initialization"}
+    if target_study is not None:
+        base_ft_keys = set(target_study["recipe"]["finetune"])
+        ft_patch = {k: v for k, v in ft_patch.items() if k in base_ft_keys}
+    plan = dict(
+        schema=VERIFICATION_PLAN_SCHEMA,
+        budget_tag=selection["budget_tag"],
+        task=selection["task"],
+        anchor=selection["anchor"],
+        scope=selection["scope"],
+        architecture=selection["architecture"],
+        provenance=selection["provenance"],
+        selected=selection["selected"],
+        selected_recipe=deepcopy(selection["selected_recipe"]),
+        selected_recipe_sha256=selection["selected_recipe_sha256"],
+        selection_sha256=selection["selection_sha256"],
+        selection_seeds=list(selection["selection_seeds"]),
+        verification_seeds=list(verification_seeds),
+        variant=dict(task=selection["task"], finetune=ft_patch),
+        status="pending_verification",
+        execution_authorized=False,
+        registrable=False,
+    )
+    return dict(plan, plan_sha256=digest(plan))
+
+
+def build_verification_study(target_study: dict, plans: list[dict], *,
+                             cards: int | None = None) -> dict:
+    """04 §4。将冻结的独立复验安排直接编译为可登记、可执行的 v2 研究图，保证每个选定 B 配方均可唯一解析。"""
+    require(bool(plans), "04 §4：缺少待安排的 B 臂独立复验计划")
+    t_arch = architecture_identity(target_study["recipe"]["model"])
+    t_scope = digest(target_study["data"])
+    t_anchor, = target_study["data"]["anchors"]
+    ver_seeds = list(target_study["seeds"])
+
+    base_doc = deepcopy(target_study)
+    # 独立复验图用 finetune.lr 作为承载轴，确保兼容旧/新配方且允许附加 variants。
+    ft = base_doc["recipe"]["finetune"]
+    lr0 = ft["lr"]
+    alt_lr = 0.0001 if lr0 != 0.0001 else 0.0003
+    base_doc["factor"] = "finetune.lr"
+    base_doc["ablation"] = {"finetune": {"lr": alt_lr}}
+    base_doc["search"] = {"finetune.lr": [lr0, alt_lr]}
+    base_doc["matching"] = None
+    base_doc["question"] = dict(
+        hypothesis="用互不重叠的独立种子复验已冻结选定的随机初始化强对照 B 臂配方",
+        direction="increase",
+        counterexample="独立种子复验中 B 臂配方或预算与冻结选参不一致",
+        stop="按冻结配方与独立复验种子完成训练并签回回执，禁止事后替换配方。",
+    )
+    # 若基础图 random/untrained 臂已包含某个选定配方，不重复添加变体；否则逐项加入 variants。
+    probe = research.register(base_doc, (), cards=cards or base_doc["resources"]["cards"])
+    probe_pair, probe_nodes = research.design(probe)
+    existing = {(probe_nodes[a]["task"], digest(r)) for a, r in probe_pair.items()
+                if r.get("pretrain", {}).get("enabled") is False
+                and r.get("finetune", {}).get("initialization") == "random"}
+
+    variants = []
+    seen_variants = set(existing)
+    for plan in plans:
+        require(plan.get("schema") == VERIFICATION_PLAN_SCHEMA, "04 §4：无效的 B 臂复验计划")
+        require(plan["architecture"]["sha256"] == t_arch["sha256"]
+                and plan["anchor"] == t_anchor and plan["scope"] == t_scope
+                and plan["verification_seeds"] == ver_seeds
+                and set(plan["selection_seeds"]).isdisjoint(ver_seeds),
+                "04 §4：复验计划与目标研究的架构、窗口或独立种子不匹配")
+        key = (plan["task"], plan["selected_recipe_sha256"])
+        if key not in seen_variants:
+            seen_variants.add(key)
+            variants.append(deepcopy(plan["variant"]))
+
+    n_cards = cards if cards is not None else min(16, max(1, len(base_doc["data"]["tasks"]) * len(ver_seeds)))
+    study = research.register(base_doc, variants, cards=n_cards)
+    # 编译后立即反向核验：每个冻结计划都必须在复验图中唯一解析到对应 random 臂。
+    pair, nodes = research.design(study)
+    for plan in plans:
+        resolve_arm(
+            pair, nodes, task=plan["task"],
+            architecture_sha256=plan["architecture"]["sha256"],
+            recipe_sha256=plan["selected_recipe_sha256"],
+            budget_tag=plan["budget_tag"],
+        )
+    return study
+
+
+def resolve_b_pipeline_from_history(record: dict, history: list[dict], *, task: str) -> dict:
+    """04 §4。自动完成 B 臂候选识别 → 选参冻结 → 独立种子复验安排/回传匹配 → 复验证据绑定。"""
+    discovered = discover_b_candidates(record, history, task=task)
+    target_seeds = discovered["target_seeds"]
+    arch = discovered["architecture"]
+    ver_records = discovered["verification_records"]
+
+    stages = {}
+    pending_plans = []
+    for btag in ("equal_supervision", "equal_total_compute"):
+        pool = discovered["selection_pools"][btag]
+        if not pool or not pool["candidates"]:
+            stages[btag] = dict(
+                status="missing_selection",
+                selection=None,
+                verification=None,
+                verification_plan=None,
+                reason=f"研究历史中缺少与目标种子互斥的 {btag} B 臂候选训练回传",
+            )
+            continue
+
+        entries = list(pool["candidates"].values())
+        cand_names = [e["name"] for e in entries]
+        cand_recipes = {e["name"]: e["recipe"] for e in entries}
+        cand_rows = {e["name"]: e["rows"] for e in entries}
+        try:
+            selection = select_candidate(
+                cand_rows, candidate_recipes=cand_recipes, candidates=cand_names,
+                selection_seeds=pool["seeds"], budget_tag=btag, expected_architecture=arch,
+            )
+        except Blocked as exc:
+            stages[btag] = dict(
+                status="selection_rejected",
+                selection=None,
+                verification=None,
+                verification_plan=None,
+                reason=str(exc),
+            )
+            continue
+
+        plan = plan_b_verification(selection, verification_seeds=target_seeds, target_study=record["study"])
+        # 在同窗、同来源、覆盖目标种子的独立回传中动态匹配冻结选定配方。
+        matched_runs = []
+        for vrec in ver_records:
+            pair, nodes = research.design(vrec["study"])
+            try:
+                resolved = resolve_arm(
+                    pair, nodes, task=task, architecture_sha256=arch["sha256"],
+                    recipe_sha256=selection["selected_recipe_sha256"], budget_tag=btag,
+                )
+            except Blocked:
+                continue
+            try:
+                all_rows = rows_from_observation(vrec, arm=resolved["arm"], task=task)
+                rows = {s: all_rows[s] for s in target_seeds}
+            except (Blocked, KeyError):
+                continue
+            matched_runs.append((vrec.get("evidence"), resolved, rows))
+
+        if not matched_runs:
+            pending_plans.append(plan)
+            stages[btag] = dict(
+                status="pending_verification",
+                selection=selection,
+                verification=None,
+                verification_plan=plan,
+                reason=f"已完成 {btag} B 臂选参并冻结配方，等待独立种子 {target_seeds} 复验回传",
+            )
+            continue
+
+        # 多份回传若回执不同视为歧义，拒绝自动选用。
+        receipt_sigs = {digest({str(s): rows[s]["receipt"] for s in target_seeds}) for _, _, rows in matched_runs}
+        if len(receipt_sigs) > 1:
+            stages[btag] = dict(
+                status="ambiguous_verification",
+                selection=selection,
+                verification=None,
+                verification_plan=plan,
+                reason=f"存在多份冲突的 {btag} B 臂独立复验回执，拒绝自动关联",
+            )
+            continue
+
+        _, resolved, ver_rows = matched_runs[0]
+        try:
+            verification = verify_selection(selection, ver_rows, verification_seeds=target_seeds)
+        except Blocked as exc:
+            stages[btag] = dict(
+                status="verification_rejected",
+                selection=selection,
+                verification=None,
+                verification_plan=plan,
+                reason=str(exc),
+            )
+            continue
+
+        stages[btag] = dict(
+            status="verified",
+            selection=selection,
+            verification=verification,
+            verification_plan=None,
+            matched_arm=resolved["arm"],
+            reason=None,
+        )
+
+    return dict(
+        task=task,
+        architecture=arch,
+        equal_supervision=stages["equal_supervision"],
+        equal_total_compute=stages["equal_total_compute"],
+        pending_plans=pending_plans,
+    )
+
+
 def summarize_observation(record: dict, *,
+                          history: list[dict] | tuple[dict, ...] = (),
                           external_controls: dict[str, dict] | None = None,
                           policy: dict = DEFAULT_BUDGET_POLICY) -> dict:
-    """04 §4。供 `rsi/experience.py` 与 RSI 自动分析调用，为研究的全部任务生成六臂追踪汇总。"""
+    """04 §4。供 `rsi/experience.py` 与 RSI 自动分析调用，自动关联历史 B 臂复验证据并生成六臂追踪汇总。"""
     doc = record["study"]
     tasks = doc["data"]["tasks"]
+    hist_list = list(history) if history else []
     by_task = {}
+    pending_verifications = []
     for task in tasks:
-        ext = (external_controls or {}).get(task, {})
-        by_task[task] = from_observation(
+        ext = dict((external_controls or {}).get(task, {}))
+        pipeline = resolve_b_pipeline_from_history(record, hist_list, task=task)
+        if ext.get("b_verification") is None and pipeline["equal_supervision"]["verification"] is not None:
+            ext["b_verification"] = pipeline["equal_supervision"]["verification"]
+        if ext.get("b_total_verification") is None and pipeline["equal_total_compute"]["verification"] is not None:
+            ext["b_total_verification"] = pipeline["equal_total_compute"]["verification"]
+        pending_verifications.extend(pipeline["pending_plans"])
+        rep = from_observation(
             record,
             task=task,
             arm_a=ext.get("arm_a"),
@@ -1313,6 +1683,27 @@ def summarize_observation(record: dict, *,
             b_total_verification=ext.get("b_total_verification"),
             policy=policy,
         )
+        rep["b_pipeline"] = dict(
+            equal_supervision=dict(
+                status=pipeline["equal_supervision"]["status"],
+                selection_sha256=(pipeline["equal_supervision"]["selection"]["selection_sha256"]
+                                  if pipeline["equal_supervision"]["selection"] else None),
+                verification_sha256=(pipeline["equal_supervision"]["verification"]["verification_sha256"]
+                                     if pipeline["equal_supervision"]["verification"] else None),
+                matched_arm=pipeline["equal_supervision"].get("matched_arm"),
+                reason=pipeline["equal_supervision"].get("reason"),
+            ),
+            equal_total_compute=dict(
+                status=pipeline["equal_total_compute"]["status"],
+                selection_sha256=(pipeline["equal_total_compute"]["selection"]["selection_sha256"]
+                                  if pipeline["equal_total_compute"]["selection"] else None),
+                verification_sha256=(pipeline["equal_total_compute"]["verification"]["verification_sha256"]
+                                     if pipeline["equal_total_compute"]["verification"] else None),
+                matched_arm=pipeline["equal_total_compute"].get("matched_arm"),
+                reason=pipeline["equal_total_compute"].get("reason"),
+            ),
+        )
+        by_task[task] = rep
     all_claimable = bool(by_task) and all(r["guard"]["pretraining_breakthrough_claimable"] for r in by_task.values())
     missing = sorted({m for r in by_task.values() for m in r["missing_evidence"]})
     return dict(
@@ -1322,6 +1713,7 @@ def summarize_observation(record: dict, *,
         tasks=by_task,
         tracked_contrasts=["D-C", "E-D", "E-B", "E-A", "E-F"],
         missing_evidence=missing,
+        pending_b_verifications=pending_verifications,
         pretraining_breakthrough_claimable=all_claimable,
         status="verified" if all_claimable else "insufficient_evidence",
         registrable=False,
@@ -1329,12 +1721,15 @@ def summarize_observation(record: dict, *,
     )
 
 
-def research_decision(record: dict, *, external_controls: dict[str, dict] | None = None,
+def research_decision(record: dict, *,
+                      history: list[dict] | tuple[dict, ...] = (),
+                      external_controls: dict[str, dict] | None = None,
                       policy: dict = DEFAULT_BUDGET_POLICY) -> dict:
-    """04 §4。将六臂对照与 B 臂独立复验接入 RSI 研究决策：自动追踪 D−C/E−D/E−B/E−A/E−F 并门控突破声明。"""
-    summary = (record["six_arm"] if (external_controls is None and policy is DEFAULT_BUDGET_POLICY
-                                     and isinstance(record.get("six_arm"), dict))
-               else summarize_observation(record, external_controls=external_controls, policy=policy))
+    """04 §4。将六臂对照与自动关联的 B 臂独立复验接入 RSI 研究决策：追踪 D−C/E−D/E−B/E−A/E−F 并门控突破声明。"""
+    use_cached = (not history and external_controls is None and policy is DEFAULT_BUDGET_POLICY
+                  and isinstance(record.get("six_arm"), dict))
+    summary = (record["six_arm"] if use_cached
+               else summarize_observation(record, history=history, external_controls=external_controls, policy=policy))
     primary = record["primary"]
     tasks = summary["tasks"]
     tracked = {}
@@ -1363,6 +1758,7 @@ def research_decision(record: dict, *, external_controls: dict[str, dict] | None
         verdict=verdict,
         tracked_contrasts=tracked,
         missing_evidence=summary["missing_evidence"],
+        pending_b_verifications=summary.get("pending_b_verifications", []),
         blockers=blockers,
         registrable=False,
         promoted=False,
@@ -1370,7 +1766,7 @@ def research_decision(record: dict, *, external_controls: dict[str, dict] | None
 
 
 def summarize_history(study: dict, history: list[dict]) -> dict | None:
-    """04 §4。供 `tools/research_agent.py` 自动从可比历史回传汇总六臂追踪（D−C/E−D/E−B/E−A/E−F）。"""
+    """04 §4。供 `tools/research_agent.py` 自动跨越完整可比研究历史完成 B 臂闭环与六臂追踪。"""
     if study.get("recipe", {}).get("algorithm", {}).get("name") != "next":
         return None
     arch = architecture_identity(study["recipe"]["model"])
@@ -1383,13 +1779,15 @@ def summarize_history(study: dict, history: list[dict]) -> dict | None:
             latest_evidence=None,
             status="insufficient_evidence",
             missing_evidence=["D-C", "E-D", "E-B", "E-A", "E-F", "E-B-total"],
+            pending_b_verifications=[],
             pretraining_breakthrough_claimable=False,
+            tasks={},
             decision=None,
             registrable=False,
         )
     latest = next((r for r in reversed(matching) if digest(r["study"]) == digest(study)), matching[-1])
-    six = latest.get("six_arm") or summarize_observation(latest)
-    dec = latest.get("strong_control_decision") or research_decision(latest)
+    six = summarize_observation(latest, history=matching)
+    dec = research_decision(latest, history=matching)
     return dict(
         schema=SCHEMA,
         architecture=six["architecture"],
@@ -1397,8 +1795,11 @@ def summarize_history(study: dict, history: list[dict]) -> dict | None:
         latest_evidence=latest.get("evidence"),
         status=six["status"],
         missing_evidence=six["missing_evidence"],
+        pending_b_verifications=six["pending_b_verifications"],
         pretraining_breakthrough_claimable=six["pretraining_breakthrough_claimable"],
+        tasks=six["tasks"],
         decision=dec,
         registrable=False,
     )
+
 

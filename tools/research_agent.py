@@ -339,7 +339,7 @@ def recommend(args, code, doc, history, events, knowledge, chain):
     # 04 §4。首次选题尚无当前研究回传，不能生成有证据的强对照结论。
     decision = None
     if current and current["study"]["recipe"]["algorithm"]["name"] == "next":
-        decision = current.get("strong_control_decision") or strong_control.research_decision(current)
+        decision = strong_control.research_decision(current, history=valid)
     result.update(precedents=hints, diagnosis=diagnosis,
                   strong_control_decision=decision,
                   historical_axes=sorted({h["factor"] for h in hints

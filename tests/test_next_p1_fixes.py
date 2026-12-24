@@ -829,6 +829,206 @@ def test_p1_3_tamper_evident_verification_counterexamples_and_rsi_integration():
     assert ctx["six_arm"]["decision"]["verdict"] == "insufficient_evidence"
 
 
+def test_p1_3_end_to_end_automatic_b_closed_loop_through_rsi(tmp_path, monkeypatch):
+    """P1-3 完整正向集成测试：真实格式候选回传 → 自动选参冻结 → 安排独立复验 → 独立复验回传 → RSI 自动产出有效 E−B 与决策（全程零手工注入）。"""
+    import argparse
+    from math import fsum
+    from rsi import cycle, experience, handoff
+    from tools import research_agent
+    from test_research_replication import observation
+
+    doc = schema.read(ROOT / "recipes/research_next_group_size_lr3e-4.json")["study"]
+    # 单任务单窗全量参考研究与对应 B 臂候选研究，确保三批真实独立回传共享同窗、同来源、同设备与同逐种子人群。
+    single = deepcopy(doc)
+    single["data"] = dict(doc["data"], tasks=["drop_50"])
+    single["feedback"] = dict(doc["feedback"], rule=dict(doc["feedback"]["rule"], tasks=["drop_50"]))
+    single = research.register(single, cards=12)
+
+    sel_seeds = [101, 102, 103]
+    ver_seeds = [201, 202, 203]
+    cases_sel = dict(designs(single, sel_seeds))
+    cases_ver = dict(designs(single, ver_seeds))
+    sel_study = research.register(cases_sel["strong-b-full-reference"], cases_sel["strong-b-full-reference"]["variants"], cards=12)
+    target_study = research.register(cases_ver["full-reference"], cases_ver["full-reference"]["variants"], cards=12)
+
+    def make_real_delivery(study, *, metrics_fn, hours_fn, tag):
+        """构造符合 experience.analyze 全部签名/步数/卡时/人群校验的真实格式独立回传。"""
+        event = observation(study, raw_event=True)
+        body, summary = event["packet"], event["summary"]
+        pair, _ = research.design(study)
+        for row in body["rows"]:
+            if row["role"] != "train":
+                continue
+            s = row["seed"]
+            arm = row["arm"]
+            ft = pair[arm]["finetune"]
+            users = 1024
+            expected_steps = ((users + ft["batch_size"] - 1) // ft["batch_size"]) * ft["epochs"]
+            auc, ap = metrics_fn(arm, pair[arm], s)
+            hrs = hours_fn(arm, pair[arm], s)
+            row.update(
+                device="npu:910b",
+                users=users,
+                training=schema.digest(["train", study["data"]["anchors"][0], s]),
+                population=schema.digest(["pop", study["data"]["anchors"][0], s]),
+                validation=schema.digest(["val", study["data"]["anchors"][0], s]),
+                supervised_steps=expected_steps,
+                val_auc=auc,
+                val_ap=ap,
+                hours=hrs,
+                seconds=hrs * 3600.0,
+                finetune_seconds=max(1.0, hrs * 1800.0),
+                pretrain_seconds=max(0.0, hrs * 1800.0) if pair[arm]["pretrain"]["enabled"] else 0.0,
+            )
+            # 不同批次独立生成作业与回执哈希，避免跨批误撞。
+            new_job = schema.digest([tag, study["data"]["anchors"][0], s, arm, schema.digest(pair[arm])])
+            old_job = row["job"]
+            row["job"] = new_job
+            row["receipt"] = schema.digest(["receipt", new_job])
+            row["_old_job"] = old_job
+        job_map = {r["_old_job"]: r["job"] for r in body["rows"] if r["role"] == "train"}
+        for row in body["rows"]:
+            row.pop("_old_job", None)
+            if row["parent"] in job_map:
+                row["parent"] = job_map[row["parent"]]
+            if row["role"] == "predict":
+                row["hours"] = 0.01
+                row["job"] = schema.digest(["pred_job", tag, row["parent"]])
+                row["receipt"] = schema.digest(["pred_rcpt", row["job"]])
+        total_h = fsum(r["hours"] for r in body["rows"])
+        body["card_hours"] = summary["own_hours"] = total_h
+        summary["feedback"] = schema.digest(body)
+        return event
+
+    # 1. 候选训练回传（选参种子 101/102/103）：lr=0.0003（10 轮）在等监督池胜出，lr=0.002（20 轮）在等总算力池胜出。
+    def sel_metrics(arm, recipe, seed):
+        off = 0.001 * sel_seeds.index(seed)
+        ft = recipe["finetune"]
+        if recipe["pretrain"]["enabled"] is False and ft["initialization"] == "random" and ft["freeze_epochs"] == 0:
+            if ft["epochs"] == 10 and ft["lr"] == 0.0003:
+                return 0.746 + off, 0.396 + off
+            if ft["epochs"] == 10 and ft["lr"] == 0.002:
+                return 0.735 + off, 0.388 + off
+            if ft["epochs"] == 10 and ft["lr"] == 0.0001:
+                return 0.730 + off, 0.385 + off
+            if ft["epochs"] == 20 and ft["lr"] == 0.002:
+                return 0.749 + off, 0.399 + off
+        return 0.720 + off, 0.370 + off
+
+    def b_hours(arm, recipe, _seed):
+        if recipe["pretrain"]["enabled"]:
+            return 0.40  # joint 预训练 10 轮 + 微调 10 轮共 0.40 卡时
+        return 0.40 if recipe["finetune"]["epochs"] == 20 else 0.20
+
+    sel_event = make_real_delivery(sel_study, metrics_fn=sel_metrics, hours_fn=b_hours, tag="batch_sel")
+    sel_obs = experience.analyze(sel_event)
+
+    # 2. 目标 full-reference 研究回传（独立复验种子 201/202/203）：E=0.760 明显高于 D=0.752 与 C=0.730。
+    def target_metrics(arm, _recipe, seed):
+        off = 0.001 * ver_seeds.index(seed)
+        if arm.startswith("candidate-"):
+            return 0.760 + off, 0.415 + off
+        if arm.startswith("ablation-"):
+            return 0.752 + off, 0.405 + off
+        return 0.730 + off, 0.380 + off
+
+    target_event = make_real_delivery(target_study, metrics_fn=target_metrics, hours_fn=b_hours, tag="batch_target")
+
+    # 2a. 独立复验尚未到达前：自动完成候选识别、选参冻结并生成待执行复验计划，但保持拒绝判定逻辑。
+    obs_before = experience.analyze(target_event, history=[sel_obs])
+    rep_before = obs_before["six_arm"]["tasks"]["drop_50"]
+    assert rep_before["b_pipeline"]["equal_supervision"]["status"] == "pending_verification"
+    assert rep_before["b_pipeline"]["equal_total_compute"]["status"] == "pending_verification"
+    assert rep_before["contrasts"]["E-B"] is None
+    assert rep_before["budget_comparisons"]["equal_supervision"]["contrast"] is None
+    assert rep_before["budget_comparisons"]["equal_total_compute"]["contrast"] is None
+    assert obs_before["strong_control_decision"]["pretraining_breakthrough_claimable"] is False
+    assert obs_before["strong_control_decision"]["verdict"] == "insufficient_evidence"
+    pending_plans = obs_before["six_arm"]["pending_b_verifications"]
+    assert len(pending_plans) == 2
+    assert {p["budget_tag"] for p in pending_plans} == {"equal_supervision", "equal_total_compute"}
+    sup_plan = next(p for p in pending_plans if p["budget_tag"] == "equal_supervision")
+    tot_plan = next(p for p in pending_plans if p["budget_tag"] == "equal_total_compute")
+    # 确认自动选参确实冻结了选参池里得分最高的 lr=0.0003（10 轮）和 lr=0.002（20 轮）。
+    assert sup_plan["selected_recipe"]["finetune"]["lr"] == 0.0003
+    assert sup_plan["selected_recipe"]["finetune"]["epochs"] == 10
+    assert tot_plan["selected_recipe"]["finetune"]["lr"] == 0.002
+    assert tot_plan["selected_recipe"]["finetune"]["epochs"] == 20
+    assert sup_plan["verification_seeds"] == ver_seeds
+
+    # 3. 按自动生成的 pending_b_verifications 安排并执行独立种子复验研究（零手工注入最终复验对象）。
+    ver_study = strong_control.build_verification_study(target_study, pending_plans, cards=12)
+
+    def ver_metrics(arm, recipe, seed):
+        off = 0.001 * ver_seeds.index(seed)
+        rsha = schema.digest(recipe)
+        if rsha == sup_plan["selected_recipe_sha256"]:
+            return 0.745 + off, 0.398 + off  # E-B_sup = +0.015, ΔAP = +0.017
+        if rsha == tot_plan["selected_recipe_sha256"]:
+            return 0.749 + off, 0.402 + off  # E-B_tot = +0.011, ΔAP = +0.013
+        return 0.720 + off, 0.370 + off
+
+    ver_event = make_real_delivery(ver_study, metrics_fn=ver_metrics, hours_fn=b_hours, tag="batch_ver")
+    ver_obs = experience.analyze(ver_event)
+
+    # 4a. 通过 experience.analyze(target_event, history=[sel_obs, ver_obs]) 自动产生完整六臂汇总与决策。
+    obs_after = experience.analyze(target_event, history=[sel_obs, ver_obs])
+    rep_after = obs_after["six_arm"]["tasks"]["drop_50"]
+    assert obs_after["six_arm"]["pending_b_verifications"] == []
+    assert rep_after["b_pipeline"]["equal_supervision"]["status"] == "verified"
+    assert rep_after["b_pipeline"]["equal_total_compute"]["status"] == "verified"
+    assert rep_after["budget_comparisons"]["equal_supervision"]["matched"] is True
+    assert rep_after["budget_comparisons"]["equal_total_compute"]["matched"] is True
+    assert rep_after["contrasts"]["D-C"]["val_auc"]["mean"] == pytest.approx(0.022)
+    assert rep_after["contrasts"]["E-D"]["val_auc"]["mean"] == pytest.approx(0.008)
+    assert rep_after["contrasts"]["E-B"]["val_auc"]["mean"] == pytest.approx(0.015)
+    assert rep_after["budget_comparisons"]["equal_total_compute"]["contrast"]["val_auc"]["mean"] == pytest.approx(0.011)
+    assert rep_after["guard"]["pretraining_breakthrough_claimable"] is True
+    assert obs_after["strong_control_decision"]["pretraining_breakthrough_claimable"] is True
+    assert obs_after["strong_control_decision"]["verdict"] == "strong_control_exceeded"
+
+    # 4b. 通过 tools.research_agent.context 与 recommend 自动消费三批独立回传，无需任何手工注入。
+    ctx = research_agent.context(ROOT, target_study, [sel_obs, ver_obs, obs_after])
+    assert ctx["six_arm"]["pretraining_breakthrough_claimable"] is True
+    assert ctx["six_arm"]["pending_b_verifications"] == []
+    assert ctx["six_arm"]["decision"]["verdict"] == "strong_control_exceeded"
+    assert ctx["six_arm"]["decision"]["tracked_contrasts"]["drop_50"]["E-B"]["mean_d_auc"] == pytest.approx(0.015)
+
+    args = argparse.Namespace(
+        memory=tmp_path / "mem", drive=False, choose=None, limit=4, reference=None,
+        strategy="adaptive", discover=True, scale_by=None, tolerance=0.,
+        knowledge_sha256=research_agent.knowledge_hash(ROOT / "doc/research"),
+    )
+    rec_out, _ = research_agent.recommend(args, ROOT, target_study, [sel_obs, ver_obs, obs_after],
+                                          [], ROOT / "doc/research", None)
+    assert rec_out["strong_control_decision"]["pretraining_breakthrough_claimable"] is True
+    assert rec_out["strong_control_decision"]["verdict"] == "strong_control_exceeded"
+    assert rec_out["strong_control_decision"]["tracked_contrasts"]["drop_50"]["E-B"]["mean_d_auc"] == pytest.approx(0.015)
+
+    # 4c. 通过 rsi.cycle.restore 从独立归档目录恢复三批独立回传，同样自动闭合 B 臂证据链。
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    for name, ev in (("01_sel", sel_event), ("02_ver", ver_event), ("03_target", target_event)):
+        box = archive / name
+        box.mkdir()
+        schema.save(box / "round-1.json", ev)
+    monkeypatch.setattr(handoff, "_immutable", lambda _p: None)
+    _, restored = cycle.restore(None, archive, [], None)
+    restored_target = next(r for r in restored if schema.digest(r["study"]) == schema.digest(target_study))
+    assert restored_target["strong_control_decision"]["pretraining_breakthrough_claimable"] is True
+    assert restored_target["six_arm"]["tasks"]["drop_50"]["contrasts"]["E-B"]["val_auc"]["mean"] == pytest.approx(0.015)
+
+    # 5. 负例闭环校验：若复验批次运行的不是冻结选定配方（例如只跑了未被选中的 lr=0.0001），自动拒绝绑定并维持突破不可宣称。
+    wrong_variant = dict(task="drop_50", finetune=dict(sup_plan["variant"]["finetune"], lr=0.0001))
+    wrong_study = deepcopy(ver_study)
+    wrong_study = research.register(wrong_study, [wrong_variant], cards=12)
+    wrong_ver_obs = experience.analyze(make_real_delivery(wrong_study, metrics_fn=ver_metrics, hours_fn=b_hours, tag="batch_wrong"))
+    obs_wrong = experience.analyze(target_event, history=[sel_obs, wrong_ver_obs])
+    assert obs_wrong["six_arm"]["tasks"]["drop_50"]["contrasts"]["E-B"] is None
+    assert obs_wrong["strong_control_decision"]["pretraining_breakthrough_claimable"] is False
+    assert len(obs_wrong["six_arm"]["pending_b_verifications"]) == 2
+
+
 def test_real_execution_six_arms_and_b_arm_on_synthetic_panel(tmp_path):
     """端到端实跑六臂（A 主力、B 充分监督强对照、C 匹配随机、D 纯预训练、E 预训练+事件双辅助、F 同输入强树）。"""
     pytest.importorskip("lightgbm")
