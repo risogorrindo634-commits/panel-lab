@@ -418,7 +418,12 @@ test('数据不变但快照过期时，首页当前实验随刷新改口',async(
 test('各轮 E 一致时画一条共用基线，不一致时改为同轮配对',async()=>{
   const {context,page,errors}=await open()
   try{
+    // 展开状态通过异步 toggle 事件保存。等浏览器派发后再模拟第二次渲染。
+    await page.locator('#home-results').evaluate(el=>{
+      window.resultsOpened=new Promise(resolve=>el.addEventListener('toggle',()=>resolve(el.open),{once:true}))
+    })
     await showResults(page)
+    assert.strictEqual(await page.evaluate(()=>window.resultsOpened),true)
     const look=()=>page.evaluate(()=>({
       lines:[...document.querySelectorAll('.hm-plot .hm-eline')].map(p=>p.getAttribute('d')),
       card:document.querySelector('.hm-card').innerText,stats:document.querySelector('.hm-stats').innerText,

@@ -291,7 +291,8 @@ def _prepare(args, payload, panels, pretrain, ledger):
     if staged and set(primary.tasks) != {args.task}:
         raise TrainError("01 §8、03 §1.1：NEXT 两阶段仅接受只挂载主任务标签的训练视图")
     # 01 §6、§8。只有已核实全周覆盖和原始计数定义的视图允许解释沉默周。
-    if (settings.pretrain and settings.pretrain.objective in ("occurrence", "volume4")
+    events = getattr(settings.model, "event_token", False)
+    if ((events or (settings.pretrain and settings.pretrain.objective in ("occurrence", "volume4", "events", "shift4")))
             and not (is_transfer(primary) and validated[0]["prepared_view"])):
         raise TrainError("01 §8：动态目标必须绑定完整周覆盖的迁移训练视图")
     if checkpoint and not validated[0]["prepared_view"]:

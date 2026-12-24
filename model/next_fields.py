@@ -19,8 +19,12 @@ def check(condition, reason):
         raise ValueError("01 §8–10、04 §2：next_full " + reason)
 
 
-def field_groups(keys):
+def field_groups(keys, size=0):
     """保留声明的组序与组内序。拆分长组，超限时合并最小相邻对。"""
+    # 04 §4。等宽实验使用匿名规范列序，不经过旧语义路径的 24 组归并。
+    check(type(size) is int and size in (0, 4, 8, 16, 32), "未登记的分组粒度")
+    if size:
+        return [list(range(i, min(i + size, len(keys)))) for i in range(0, len(keys), size)]
     mapping = {}
     for i, key in enumerate(keys):
         mapping.setdefault(key, []).append(i)
@@ -85,7 +89,7 @@ def quantile_stats(x, eligible):
 class FieldProjection(nn.Module):
     """两条路径共用字段投影和位置参数。主任务训练不产生遮蔽与未来监督坐标。"""
 
-    def __init__(self, groups, fields, events=0, *, dropped=()):
+    def __init__(self, groups, fields, events=0, *, dropped=(), dim=D):
         super().__init__()
         F, L = fields, events
         self.groups = groups
@@ -105,11 +109,11 @@ class FieldProjection(nn.Module):
         self.field_embed = embedding(F, FIELD)
         self.missing_embed = embedding(F, FIELD)
         self.mask_embed = embedding(FIELD)
-        self.group_proj = nn.ModuleList(nn.Linear(len(g)*FIELD, D) for g in self.groups)
-        self.event_proj = nn.Linear(L, D) if L else None
-        self.state = embedding(D)
-        self.slot_embed = embedding(self.slots, D)
-        self.recency_embed = embedding(PERIODS, D)
+        self.group_proj = nn.ModuleList(nn.Linear(len(g)*FIELD, dim) for g in self.groups)
+        self.event_proj = nn.Linear(L, dim) if L else None
+        self.state = embedding(dim)
+        self.slot_embed = embedding(self.slots, dim)
+        self.recency_embed = embedding(PERIODS, dim)
 
     @torch.no_grad()
     def set_stats(self, edges, count):

@@ -127,8 +127,12 @@ def probe_inputs(model, batch):
     t = torch.arange(x.shape[1], device=x.device)[:, None]
     f = torch.arange(x.shape[2], device=x.device)
     mask = ((t+f) % 7 == 0) & ~missing
+    events = None
+    if getattr(model.mix, "event_proj", None) is not None:
+        from model.next_dynamics import transitions
+        events = transitions(valid, (batch.pad_mask[:, None] > .5).expand_as(valid)).to(x.dtype)
     tok, u = model.mix.project(x.masked_fill(missing, 0), missing, valid, chunks=model.mix.chunks,
-                               masked=mask, supervise=True)
+                               masked=mask, supervise=True, events=events)
     return model.body(tok, valid), valid, u, mask, model.mix.bin_count
 
 

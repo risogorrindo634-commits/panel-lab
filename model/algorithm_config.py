@@ -97,6 +97,15 @@ class NextCapacity(Next):
 
 
 @dataclass(frozen=True)
+class NextAligned(NextCapacity):
+    """04 §4。只有显式扩展的配方才加入新叶子，旧登记保持原字节语义。"""
+    width: int = rule(256, choices=(256, 512, 768))
+    group_size: int = rule(0, choices=(0, 4, 8, 16, 32))
+    event_token: bool = rule(False, choices=(False, True))
+    micro_batch: int = rule(0, 0)
+
+
+@dataclass(frozen=True)
 class Schedule:
     epochs: int = rule(6, 1)
     batch_size: int = rule(64, 1)
@@ -117,7 +126,9 @@ class Pretrain(Schedule):
 @dataclass(frozen=True)
 class NextPretrain(Pretrain):
     """03 §5。变化目标只在支持按列分位箱的 NEXT 中开放。"""
+    scheduler: str = rule("constant", choices=("constant", "cosine", "warmup_hold_decay"))
     objective: str = rule("distribution", choices=("distribution", "huber", "change", "window",
+                                                       "events", "shift4", "group_mask", "block_mask",
                                                        "occurrence", "volume4", "balanced", "period_mask", "no_reconstruction"))
 
 
@@ -134,7 +145,7 @@ class Finetune(Schedule):
 @dataclass(frozen=True)
 class NextFinetune(Finetune):
     """04 §4。逐层调度只改变微调，保留原配方的键和默认值。"""
-    scheduler: str = rule("constant", choices=("constant", "layerwise", "progressive", "cosine"))
+    scheduler: str = rule("constant", choices=("constant", "layerwise", "progressive", "cosine", "warmup_hold_decay"))
 
 
 @dataclass(frozen=True)
@@ -208,7 +219,11 @@ def native(payload, path, tasks):
         raise ConfigError("03 §5：关闭预训练时不得遗留目标或参数")
     if payload.get("inference", {"predictor": "default"}) != {"predictor": "default"}:
         raise ConfigError("03 §5：推理组件未登记")
-    model = strict(spec.config_schema, payload.get("model", {}))
+    raw_model = payload.get("model", {})
+    cls = spec.config_schema
+    if cls is NextAligned and isinstance(raw_model, dict) and raw_model.keys() <= schema(NextCapacity).keys():
+        cls = NextCapacity
+    model = strict(cls, raw_model)
     if isinstance(model, Baseline) and spec.pooling != "default":
         if "pooling" in payload.get("model", {}) and model.pooling != spec.pooling:
             raise ConfigError("03 §5：算法池化与配方冲突")

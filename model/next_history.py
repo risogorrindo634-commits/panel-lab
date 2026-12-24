@@ -18,11 +18,11 @@ from model.next_fields import D, K, check
 class ValueHead(nn.Module):
     """两个视野共用权重。保留时间轴，输出期数是 T-h。"""
 
-    def __init__(self, fields):
+    def __init__(self, fields, dim=D):
         super().__init__()
-        self.horizon_embed = nn.Parameter(torch.zeros(2, D))
-        self.norm = RMSNorm()
-        self.output = nn.Linear(D, fields*K)
+        self.horizon_embed = nn.Parameter(torch.zeros(2, dim))
+        self.norm = RMSNorm(dim)
+        self.output = nn.Linear(dim, fields*K)
 
     def forward(self, states, h=1):
         check(type(h) is int and h in (1, 2), "预测视野须为 1 或 2")
@@ -31,9 +31,9 @@ class ValueHead(nn.Module):
 
 
 class MaskedCellHead(nn.Module):
-    def __init__(self, groups):
+    def __init__(self, groups, dim=D):
         super().__init__()
-        self.outputs = nn.ModuleList(nn.Linear(D, len(g)*K) for g in groups)
+        self.outputs = nn.ModuleList(nn.Linear(dim, len(g)*K) for g in groups)
         self.register_buffer("inverse", torch.tensor([j for g in groups for j in g]).argsort())
 
     def forward(self, hidden):
@@ -150,10 +150,10 @@ def _term(logits, coord, eligible, bins, objective, weights=None):
 class HistoryHeads(nn.Module):
     """训练阶段使用的两个头，随模型一起保存。预测不读取历史目标。"""
 
-    def __init__(self, groups):
+    def __init__(self, groups, dim=D):
         super().__init__()
-        self.value = ValueHead(sum(map(len, groups)))
-        self.cell = MaskedCellHead(groups)
+        self.value = ValueHead(sum(map(len, groups)), dim)
+        self.cell = MaskedCellHead(groups, dim)
         self.register_buffer("weights", None, persistent=False)
 
     def balance(self, ids):
@@ -178,7 +178,7 @@ class HistoryHeads(nn.Module):
         terms = {k: empty for k in ("V1", "V2", "C")}
         window = objective == "window"
         weights = self.weights if objective == "balanced" else None
-        if objective in ("occurrence", "volume4", "period_mask", "balanced", "no_reconstruction"):
+        if objective in ("occurrence", "volume4", "events", "shift4", "group_mask", "block_mask", "period_mask", "balanced", "no_reconstruction"):
             if objective == "no_reconstruction":
                 masked = None
             objective = "distribution"

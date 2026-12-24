@@ -53,11 +53,19 @@ def sample_rows(batches, width, limit=SAMPLE_SIZE):
 
 
 class NumericMixer(FieldProjection):
-    def __init__(self, group_ids, periods, order, chunks, attention, history, signature=()):
+    def __init__(self, group_ids, periods, order, chunks, attention, history, signature=(), *,
+                 dim=D, group_size=0, event_token=False):
         width = len(group_ids)
         if sorted(order) != list(range(width)) or attention not in ("joint", "factored"):
             raise ModelError("05 §2：NEXT 字段排列或注意力类型无效")
-        super().__init__(field_groups(group_ids), width)
+        super().__init__(field_groups(group_ids, group_size), width, 3 if event_token else 0, dim=dim)
+        self.dim = dim
+        self.mask_unit = "cell"
+        ids = [0] * width
+        for i, group in enumerate(self.groups):
+            for j in group:
+                ids[j] = i
+        self.register_buffer("mask_groups", torch.tensor(ids), persistent=False)
         self.periods, self.width, self.order = periods, width, tuple(order)
         self.chunks, self.attention, self.history = chunks, attention, history
         self.mask_ratio = .15
@@ -116,10 +124,23 @@ class NumericMixer(FieldProjection):
         valid = present(batch)
         missing = ~valid[..., None].expand_as(x)
         # 04 §2。整期联合遮蔽避免同一原值从滚动均值、最大值等列被直接复制。
-        sample = x[..., :1] if self.period_mask else x
-        masked = (torch.rand_like(sample) < self.mask_ratio) & ~missing if mask else None
+        masked = None
+        if mask:
+            if self.mask_unit == "group_mask":
+                draws = torch.rand_like(x[..., :len(self.groups)])
+                sample = draws.index_select(-1, self.mask_groups)
+            elif self.mask_unit == "block_mask":
+                # 相邻两期共用一次伯努利抽样，尾部单期仍保持相同边际概率。
+                sample = torch.rand_like(x[:, ::2, :1]).repeat_interleave(2, 1)[:, :self.periods]
+            else:
+                sample = torch.rand_like(x[..., :1] if self.period_mask else x)
+            masked = (sample < self.mask_ratio) & ~missing
+        events = None
+        if self.event_proj is not None:
+            from model.next_dynamics import transitions
+            events = transitions(valid, (batch.pad_mask[:, None] > .5).expand_as(valid)).to(x.dtype)
         tokens, u = self.project(x.masked_fill(missing, 0), missing, valid, chunks=self.chunks,
-                                 masked=masked, supervise=supervise)
+                                 masked=masked, supervise=supervise, events=events)
         return tokens, valid, u, masked
 
     def forward(self, batch):
@@ -128,7 +149,7 @@ class NumericMixer(FieldProjection):
 
 class NextBody(Backbone):
     def __init__(self, mixer, depth=6):
-        super().__init__(mixer.attention, depth)
+        super().__init__(mixer.attention, depth, mixer.dim)
         self.periods, self.slots = mixer.periods, mixer.slots
 
     def cost(self, batch_size):
@@ -136,7 +157,8 @@ class NextBody(Backbone):
         p, s = self.periods, self.slots
         length = p*s if self.attention == "joint" else s+p
         entries = p*s*length
-        macs = p*s*(4*D*D + 3*D*self.layers[0].down.in_features) + 2*D*entries
+        dim = self.norm.scale.numel()
+        macs = p*s*(4*dim*dim + 3*dim*self.layers[0].down.in_features) + 2*dim*entries
         return dict(tokens_per_period=s, bridge_length=length, body_macs_per_user=len(self.layers)*macs,
                     score_bytes_per_layer=batch_size*HEADS*entries*4,
                     note="每层按实际构造的分数矩阵计。乘加不含分词、查询读出、归一化和反向。")
@@ -148,10 +170,10 @@ class NextCore(nn.Module):
         super().__init__()
         self.mix = mixer
         self.body = NextBody(mixer, depth)
-        self.readout = QueryReadout(1)
-        self.head = TaskHead()
+        self.readout = QueryReadout(1, mixer.dim)
+        self.head = TaskHead(mixer.dim)
         if mixer.history:
-            self.pretext = HistoryHeads(mixer.groups)
+            self.pretext = HistoryHeads(mixer.groups, mixer.dim)
 
     def input_stage(self, batch):
         return self.mix(batch)

@@ -29,7 +29,7 @@ class RMSNorm(nn.Module):
 
 
 def heads(x):
-    return x.unflatten(-1, (HEADS, WIDTH)).transpose(1, 2)
+    return x.unflatten(-1, (HEADS, -1)).transpose(1, 2)
 
 
 def block_mask(valid, slots):
@@ -60,14 +60,14 @@ def masked_softmax(scores, visible):
 
 
 class BlockAttention(nn.Module):
-    def __init__(self):
+    def __init__(self, dim=D):
         super().__init__()
-        self.qkv = nn.Linear(D, 3*D, bias=False)
-        self.q_norm = RMSNorm(WIDTH)
-        self.k_norm = RMSNorm(WIDTH)
+        self.qkv = nn.Linear(dim, 3*dim, bias=False)
+        self.q_norm = RMSNorm(dim // HEADS)
+        self.k_norm = RMSNorm(dim // HEADS)
         self.relative = nn.Parameter(torch.zeros(HEADS, PERIODS))
         self.dropout = nn.Dropout(DROP)
-        self.output = nn.Linear(D, D, bias=False)
+        self.output = nn.Linear(dim, dim, bias=False)
 
     def period_bias(self, distance, slots=1):
         """03 §3。在期距表上选择偏置，再按槽展开，同一物理期的槽共享期距。"""
@@ -87,7 +87,7 @@ class BlockAttention(nn.Module):
         if visible.ndim == 5:
             context = self.factored(q, k, v, visible, distance)
         else:
-            scores = q @ k.transpose(-2, -1) / math.sqrt(WIDTH)
+            scores = q @ k.transpose(-2, -1) / math.sqrt(q.size(-1))
             bias = self.period_bias(distance, x.size(1) // distance.size(0))
             scores = scores + bias.to(scores.dtype)
             weights = self.dropout(masked_softmax(scores, visible))
@@ -103,7 +103,7 @@ class BlockAttention(nn.Module):
         # 展平查询后取历史状态，不为每个查询期复制整段历史的键和值。
         same = fields @ keys.transpose(-2, -1)
         past = q @ keys[:, :, :, -1].transpose(-2, -1)
-        scores = torch.cat((same, past.unflatten(2, (t, s))), dim=-1) / math.sqrt(WIDTH)
+        scores = torch.cat((same, past.unflatten(2, (t, s))), dim=-1) / math.sqrt(q.size(-1))
         scores = scores + self.period_bias(distance).unsqueeze(-2).to(scores.dtype)
         weights = self.dropout(masked_softmax(scores, visible))
         local, memory = weights.split((s, t), dim=-1)
@@ -111,13 +111,14 @@ class BlockAttention(nn.Module):
 
 
 class Block(nn.Module):
-    def __init__(self):
+    def __init__(self, dim=D):
         super().__init__()
-        self.attn_norm = RMSNorm()
-        self.attn = BlockAttention()
-        self.ffn_norm = RMSNorm()
-        self.gate_value = nn.Linear(D, 2*INNER, bias=False)
-        self.down = nn.Linear(INNER, D, bias=False)
+        self.attn_norm = RMSNorm(dim)
+        self.attn = BlockAttention(dim)
+        self.ffn_norm = RMSNorm(dim)
+        inner = max(64, round(2.6667 * dim / 64) * 64)
+        self.gate_value = nn.Linear(dim, 2*inner, bias=False)
+        self.down = nn.Linear(inner, dim, bias=False)
         self.dropout = nn.Dropout(DROP)
 
     def forward(self, x, visible, distance, keep):
@@ -128,13 +129,13 @@ class Block(nn.Module):
 
 
 class Backbone(nn.Module):
-    def __init__(self, attention="joint", depth=6):
+    def __init__(self, attention="joint", depth=6, dim=D):
         super().__init__()
         check(attention in ("joint", "factored"), "不支持的注意力结构")
         self.attention = attention
         check(type(depth) is int and depth in (4, 6, 8), "未登记的层数")
-        self.layers = nn.ModuleList(Block() for _ in range(depth))
-        self.norm = RMSNorm()
+        self.layers = nn.ModuleList(Block(dim) for _ in range(depth))
+        self.norm = RMSNorm(dim)
 
     def forward(self, tokens, valid):
         slots = tokens.size(2)
@@ -162,15 +163,15 @@ def last_valid(states, valid):
 
 
 class QueryReadout(nn.Module):
-    def __init__(self, tasks):
+    def __init__(self, tasks, dim=D):
         super().__init__()
-        self.queries = embedding(tasks, D)
-        self.norm = RMSNorm()
-        self.q = nn.Linear(D, D, bias=False)
-        self.k = nn.Linear(D, D, bias=False)
-        self.v = nn.Linear(D, D, bias=False)
-        self.out = nn.Linear(D, D, bias=False)
-        self.final = RMSNorm()
+        self.queries = embedding(tasks, dim)
+        self.norm = RMSNorm(dim)
+        self.q = nn.Linear(dim, dim, bias=False)
+        self.k = nn.Linear(dim, dim, bias=False)
+        self.v = nn.Linear(dim, dim, bias=False)
+        self.out = nn.Linear(dim, dim, bias=False)
+        self.final = RMSNorm(dim)
 
     def forward(self, hidden, valid):
         B, _, slots, _ = hidden.shape
@@ -178,12 +179,12 @@ class QueryReadout(nn.Module):
         q = heads(self.q(self.queries).expand(B, -1, -1))
         k, v = heads(self.k(x)), heads(self.v(x))
         visible = valid.repeat_interleave(slots, dim=1)[:, None, None, :]
-        weights = masked_softmax(q @ k.transpose(-2, -1) / math.sqrt(WIDTH), visible)
+        weights = masked_softmax(q @ k.transpose(-2, -1) / math.sqrt(q.size(-1)), visible)
         context = (weights @ v).transpose(1, 2).flatten(2)
         recent = last_valid(hidden[:, :, -1, :], valid)
         return self.final(self.out(context) + recent[:, None, :])
 
 
 class TaskHead(nn.Sequential):
-    def __init__(self):
-        super().__init__(nn.Linear(D, D), nn.SiLU(), nn.Linear(D, 1))
+    def __init__(self, dim=D):
+        super().__init__(nn.Linear(dim, dim), nn.SiLU(), nn.Linear(dim, 1))
