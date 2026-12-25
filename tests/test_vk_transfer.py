@@ -12,7 +12,7 @@ from rsi.schema import Blocked, file_hash, read, save
 from test_m9_public_windows import ROOT, candidate
 
 
-def sample(tmp_path, end=15):
+def sample(tmp_path, end=20):
     users = [f"u{i:010}" for i in range(5000)]
     users = [u for u in users if panels.split_of(u, "vk") == "train" and keep_fraction(u, .1, "ladder")]
     x = np.zeros((len(users), 25, len(vk.FIELDS)), dtype=np.float32)
@@ -42,17 +42,17 @@ def test_registered_vk_graph(tmp_path):
     from gbdt.control import Control
     extra = transfer_jobs.extended(ROOT, scope, "paired_tree")
     plan = pwm_training.proposal(ROOT, scope=extra)
-    primary = PanelMeta.load(frozen/"views/W15/drop_50/train", allow_view=True)
+    primary = PanelMeta.load(frozen/"views/W20/drop_50/train", allow_view=True)
     assert len(plan["classes"]["attached"]) == 8
     for arm in plan["classes"]["attached"]:
         Control.parse(plan["pair"][arm]).check_layout(primary, "drop_50")
     with pytest.raises(core.LaunchError):
         training_scope.public(dict(scope, dataset="yambda_5b"))
     with pytest.raises(core.LaunchError):
-        training_scope.from_evidence(dict(data, available_at={"15": 20}))
+        training_scope.from_evidence(dict(data, train_ends=[15], available_at={"15": 24}))
     with pytest.raises(Blocked):
-        transfer_jobs._inspect(frozen/"views", end=15)
-    path = frozen/"views/W15/drop_50/train"
+        transfer_jobs._inspect(frozen/"views", end=19)
+    path = frozen/"views/W20/drop_50/train"
     meta = read(path/"meta.json")
     meta["fitted"][0]["max_period"] = 14
     save(path/"meta.json", meta, replace=True)
