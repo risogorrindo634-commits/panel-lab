@@ -11,7 +11,7 @@ jobs:
   replay:
     if: >-
       github.repository == 'risogorrindo634-commits/panel-lab' &&
-      github.event.before == 'f5400d41526ea4fe72838ca1ad07f0f4ddb6612c'
+      github.event.before == 'f992b45855f730745f1c22533d3b1972d5769aab'
     runs-on: ubuntu-latest
     concurrency: audit-v2-4891656d730fe0d16c877c43355aad1e68b763a8
     permissions:
@@ -38,11 +38,32 @@ jobs:
             select(length==1) | .[0].head.sha')
           [[ "$pr" =~ ^[a-f0-9]{40}$ ]]
           test "$(gh api "$repo/git/commits/$pr" --jq .tree.sha)" = "$(git rev-parse "$GITHUB_SHA^{tree}")"
-          gh api "$repo/commits/$pr/statuses" | jq -e '
-            map(select(.context=="audit-v2")) | .[0] |
-            .state=="success" and .creator.login=="github-actions[bot]" and
-            .description=="负责人账号已采纳当前差异"' >/dev/null
-          python3 -I .github/merged_audit.py replay-286
-          gh api "$repo/statuses/4891656d730fe0d16c877c43355aad1e68b763a8" \
-            -f context=audit-v2 -f state=success -f description="负责人账号已采纳当前差异（原事件补验 #286）" \
-            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+          # push 可能先于旧主干的 audit 完成。等候原状态，不替本次修复写入状态。
+          for i in {1..90}; do
+            status=$(gh api "$repo/commits/$pr/statuses" --jq 'map(select(.context=="audit-v2")) | .[0]')
+            if jq -e '.state=="success" and .creator.login=="github-actions[bot]" and
+              .description=="负责人账号已采纳当前差异"' <<<"$status" >/dev/null; then break; fi
+            if [[ $i == 90 ]] || jq -e '.state=="failure" or .state=="error"' <<<"$status" >/dev/null; then exit 1; fi
+            sleep 10
+          done
+          # 两份证据全部核对后才写。重跑时只认本次运行自己已写入的同一条状态。
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          declare -a pending=()
+          for number in 287 286; do
+            if [[ "$number" == 287 ]]; then
+              head=439f729b0f4379f8883f5f99b8677eda658958be
+            else
+              head=4891656d730fe0d16c877c43355aad1e68b763a8
+            fi
+            desc="负责人账号已采纳当前差异（原事件补验 #$number）"
+            if gh api "$repo/commits/$head/statuses" | jq -e --arg url "$url" --arg desc "$desc" '
+              map(select(.context=="audit-v2")) | .[0] |
+              .state=="success" and .creator.login=="github-actions[bot]" and
+              .target_url==$url and .description==$desc' >/dev/null; then continue; fi
+            python3 -I .github/merged_audit.py "replay-$number"
+            pending+=("$head|$desc")
+          done
+          for entry in "${pending[@]}"; do
+            gh api "$repo/statuses/${entry%%|*}" -f context=audit-v2 -f state=success \
+              -f description="${entry#*|}" -f target_url="$url" --silent
+          done
