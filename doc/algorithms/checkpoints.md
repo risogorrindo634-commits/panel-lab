@@ -161,3 +161,7 @@ printf '%s\n' "$run"
 VK 初始研究在 [入口索引](../../recipes/transfer_starts.json) 中按完整研究摘要定位。来源清单将 W11 至 W20 各窗监督的可用期都登记为 W24。首发选 W20，观测 W9 至 W20，监督 W21 至 W24。W15 的结果不能提前当作 W19 已知。准备端、执行端与研究声明分别复核时点和投影。
 
 运行 `python3 -m pytest tests/test_vk_transfer.py tests/test_yambda_transfer.py tests/test_g0_short_transfer.py` 可验证双任务图、父快照、独立推理、同输入树配置和原有报告精度。样例用合成数据，不产生真实收益结论。训练内留出不能作为跨期证据，观看时长可见期问题见[基准说明](../research/benchmark.md)。
+
+VK 大规模来源准备可向 `adapters.transfer_export.prepare` 显式传入正整数
+`workers`，默认 1。先并行核对来源摘要，再按周并行聚合，按周序交付。
+结束前再次核对来源。并行度由准备端按内存和存储带宽设置，不改变训练抽样或 NPU 并发。
