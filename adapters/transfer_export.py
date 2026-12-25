@@ -117,8 +117,10 @@ def project(stream, selected, fitted, out):
     tx.save(out / "catalog.json", dict(evidence_sha256=tx._digest(evidence), views=[row]))
 
 
-def prepare(*, trust, inputs, source, plan, output):
+def prepare(*, trust, inputs, source, plan, output, workers=1):
     """00§5.3。独立准备身份只认登记过的训练输入，绝不消费研究端暂存的标签。"""
+    # 01§10。并行仅覆盖只读摘要和各自独占暂存文件的周聚合，按原周序合并。
+    first.require(type(workers) is int and workers > 0, "迁移准备并行度必须为正整数")
     release = first._authority(trust)
     roots = (trust, inputs, source, plan, output)
     first.require(all(isinstance(p, Path) and p == p.resolve() for p in roots)
@@ -131,13 +133,13 @@ def prepare(*, trust, inputs, source, plan, output):
     first.require(len(ends) == 1
                   and selected["available_at"] == {str(ends[0]): ends[0]+4}, "01§8：需要已登记的完整单窗")
     files = tx._files(inputs, recorded)
-    initial = tx._seal(files, 1)
+    initial = tx._seal(files, workers)
     first.require(tx._digest(initial) == recorded["source_sha256"], "01§10：来源摘要不符")
     with TemporaryDirectory(dir=output.parent) as tmp:
         staged = Path(tmp) / "export"
-        stream, fitted = tx.training_stream(recorded, files, tmp, 1)
+        stream, fitted = tx.training_stream(recorded, files, tmp, workers)
         project(tx._bound(stream, recorded["population_sha256"]), selected, fitted, staged)
-        first.require(initial == tx._seal(files, 1) and first._authority(trust) == release
+        first.require(initial == tx._seal(files, workers) and first._authority(trust) == release
                       and recorded == tx.document(source) and selected == tx.document(plan),
                       "01§10：生成期间来源或版本变化")
         staged.rename(output)

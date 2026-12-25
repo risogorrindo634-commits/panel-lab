@@ -95,3 +95,35 @@ def test_vk_transfer_and_inference(tmp_path):
         log = core.launch(pred)
         assert log["exit_code"] == 0 and core.verify_access_log(pred.out, key.read_bytes(), pred.registry) == log
         assert not any(m["reads"].startswith("labels") for m in log["mounts"])
+
+
+@pytest.mark.parametrize("workers", [False, True, 0, -1, 1.5, "2"])
+def test_invalid_workers_before_access(workers):
+    from panel_io.meta import MetaError
+    with pytest.raises(MetaError, match="并行度"):
+        transfer_export.prepare(trust=None, inputs=None, source=None, plan=None, output=None, workers=workers)
+
+
+def test_vk_parallel_matches_sequential(tmp_path):
+    """01§9–10。不同并行度必须逐用户、逐周、逐列一致，且冻结坐标相同。"""
+    from adapters import training_export
+    from test_public_training_export import raw_files
+
+    weeks = raw_files(tmp_path)
+    files = {str(i): path for i, path in weeks.items()}
+    files.update(items=tmp_path/"items.parquet", users=tmp_path/"users.parquet")
+    recorded = dict(dataset="vk_lsvd", complete_weeks=list(weeks))
+
+    def collect(workers):
+        scratch = tmp_path/str(workers)
+        scratch.mkdir()
+        stream, fitted = training_export.training_stream(recorded, files, scratch, workers)
+        return list(stream), fitted
+
+    serial, reference = collect(1)
+    parallel, fitted = collect(4)
+    assert parallel and fitted == reference
+    for (ids, x, detail), (other_ids, y, other_detail) in zip(serial, parallel, strict=True):
+        assert detail is other_detail is None
+        np.testing.assert_array_equal(ids, other_ids)
+        np.testing.assert_array_equal(x, y)
