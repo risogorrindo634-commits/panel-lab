@@ -325,12 +325,35 @@ def run(ctx, args):
         service._check_site(ctx)
         return _schedule(ctx)
     with ExitStack() as locks:
-        return _work(ctx, locks)
+        return _work(ctx, locks, yield_idle=getattr(args, "yield_idle", False))
 
 
-def _work(ctx, locks):
+def _ready_jobs(book, backend):
+    return (j for j in book["graph"]["jobs"] if j["backend"] == backend
+            and j["fingerprint"] not in book["done"] and j["fingerprint"] not in book["pending"]
+            and (not j["model"] or j["model"] in book["done"]))
+
+
+def npu_demand(book):
+    """03§4.2。供站点按验签快照接卡，只数依赖已满足且并发上限内的空位。"""
+    if book["stop"] or "evaluating" in book:
+        return 0
+    pending = book["pending"]
+    capacity = book["budget"]["cards"]
+    resources = book["proposal"].get("goal", {}).get("resources")
+    if resources is not None:
+        capacity = min(capacity, resources["cards"])
+    free = capacity - sum(r["job"]["backend"] == "npu" for r in pending.values())
+    ready = sum(1 for _ in _ready_jobs(book, "npu"))
+    return max(0, min(free, ready))
+
+
+def _work(ctx, locks, *, yield_idle=False):
     from launcher.mandate import card_lock
 
+    cooperative = (yield_idle and ctx.backend == "npu" and ctx.device_scope and ctx.training_only
+                   and ctx.pin.with_name("datasets.json").is_file())
+    idle_since = None
     loops = policy.loops()
     backoff = policy.queue()["busy"]
     ticket = None
@@ -352,9 +375,22 @@ def _work(ctx, locks):
             return campaign._status(book)
         if not ticket:
             current(ctx.pin, ctx.permit["authorization_sha256"])
-            if not any(j["backend"] == ctx.backend and j["fingerprint"] not in book["done"]
-                       and j["fingerprint"] not in book["pending"]
-                       and (not j["model"] or j["model"] in book["done"]) for j in book["graph"]["jobs"]):
+            # 03§4.2。只在无票、执行子进程已返回、调度端已结算的边界退席。
+            # 短任务交接保留两个调度周期，避免频繁重建外层隔离环境。
+            if cooperative and any(r["worker"] == ctx.worker for r in book["pending"].values()):
+                idle_since = None
+                time.sleep(loops["await_dependency"])
+                continue
+            if cooperative and not npu_demand(book):
+                now = time.monotonic()
+                if idle_since is None:
+                    idle_since = now
+                elif now - idle_since >= 2 * loops["coordinator"]:
+                    return dict(state="idle_released", slot=ctx.worker["slot"], training_authorized=False)
+                time.sleep(loops["await_dependency"])
+                continue
+            idle_since = None
+            if not cooperative and not any(_ready_jobs(book, ctx.backend)):
                 time.sleep(loops["await_dependency"])
                 continue
             if not _available(ctx):
