@@ -1,0 +1,521 @@
+{
+ "source": "public-pages 697aac6 · latest.json 的 research.runs，仅保留主候选对照",
+ "runs": [
+  {
+   "action": "pivot",
+   "algorithm": "next",
+   "anchor": 11,
+   "batch": 53,
+   "dataset": "yambda_5b",
+   "date": "2026-12-23T13:35:22Z",
+   "evidence": "ab8650e35f8b3b403e3ba15f3ec5f7b0de1c941b5f1cb04bf93e94e45bc2e6f2",
+   "factor": "finetune.freeze_epochs",
+   "findings": [
+    {
+     "ap": {
+      "deltas": [
+       0.00028835452229114544,
+       -0.0326848352927156,
+       -0.006114644283940096
+      ],
+      "direction": "mixed",
+      "mean": -0.012837041684788183
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.008029433543132236,
+       0.0055997778600518355,
+       0.003563495001851158
+      ],
+      "direction": "positive",
+      "mean": 0.0057309021350117435
+     },
+     "factor": "finetune.freeze_epochs",
+     "left": "candidate-drop_50",
+     "right": "ablation-drop_50",
+     "task": "drop_50"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.013328648548788236,
+       0.01863669590334671,
+       0.0004182355486048728
+      ],
+      "direction": "positive",
+      "mean": 0.010794526666913273
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.04215259780328273,
+       0.033506108848574634,
+       0.027150438109342256
+      ],
+      "direction": "positive",
+      "mean": 0.034269714920399874
+     },
+     "factor": "initialization",
+     "left": "candidate-drop_50",
+     "right": "random-drop_50",
+     "task": "drop_50"
+    },
+    {
+     "ap": {
+      "deltas": [
+       -0.028032137464553047,
+       -0.014639196221970074,
+       0.01161452567798224
+      ],
+      "direction": "mixed",
+      "mean": -0.010352269336180294
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       -0.027253668763102645,
+       -0.03369272237196763,
+       -0.00519616651692123
+      ],
+      "direction": "negative",
+      "mean": -0.022047519217330502
+     },
+     "factor": "finetune.freeze_epochs",
+     "left": "candidate-drop_75",
+     "right": "ablation-drop_75",
+     "task": "drop_75"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.02541657515155396,
+       0.015741024435900225,
+       -0.04393737089976929
+      ],
+      "direction": "mixed",
+      "mean": -0.0009265904374383682
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.02090446241389643,
+       0.01560347409404017,
+       -0.004746930218628376
+      ],
+      "direction": "mixed",
+      "mean": 0.010587002096436074
+     },
+     "factor": "initialization",
+     "left": "candidate-drop_75",
+     "right": "random-drop_75",
+     "task": "drop_75"
+    },
+    {
+     "ap": {
+      "deltas": [
+       -0.017562579029349323,
+       -0.02496940436467801,
+       0.029114855213833946
+      ],
+      "direction": "mixed",
+      "mean": -0.004472376060064463
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       -0.007004502017934566,
+       -0.019283847937290655,
+       -0.0034225149965039225
+      ],
+      "direction": "negative",
+      "mean": -0.00990362165057638
+     },
+     "factor": "finetune.freeze_epochs",
+     "left": "candidate-drop_days_50",
+     "right": "ablation-drop_days_50",
+     "task": "drop_days_50"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.006147425621378516,
+       0.012371583487441662,
+       0.004108256863699811
+      ],
+      "direction": "positive",
+      "mean": 0.0075424219908399965
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.036236950894883324,
+       0.013076706043989805,
+       0.025601393540156225
+      ],
+      "direction": "positive",
+      "mean": 0.024971683493009784
+     },
+     "factor": "initialization",
+     "left": "candidate-drop_days_50",
+     "right": "random-drop_days_50",
+     "task": "drop_days_50"
+    }
+   ],
+   "hours": 1.227,
+   "level": "L3",
+   "seeds": [
+    128,
+    129,
+    130
+   ],
+   "study": "1675a8dbbdfe321aee7d3656ca1a368d6c337d959a6202c6cb97067834ef29a1",
+   "supported": false,
+   "trials": 54
+  },
+  {
+   "action": "pivot",
+   "algorithm": "next",
+   "anchor": 15,
+   "batch": 55,
+   "dataset": "yambda_5b",
+   "date": "2026-12-23T16:08:52Z",
+   "evidence": "a7bfe579e01e9e43c73763e000a72d6f9f7f2078d5ce51f7e378f9414336aa99",
+   "factor": "finetune.freeze_epochs",
+   "findings": [
+    {
+     "ap": {
+      "deltas": [
+       -0.010030802244828885,
+       0.03666553483206375,
+       0.017370222716735106
+      ],
+      "direction": "mixed",
+      "mean": 0.014668318434656658
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.007924398806852695,
+       0.012401340970883967,
+       0.01659319483673416
+      ],
+      "direction": "positive",
+      "mean": 0.012306311538156941
+     },
+     "factor": "finetune.freeze_epochs",
+     "left": "candidate-drop_50",
+     "right": "ablation-drop_50",
+     "task": "drop_50"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.05479377477035652,
+       0.04887232688748949,
+       0.03693893901236128
+      ],
+      "direction": "positive",
+      "mean": 0.0468683468900691
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.035023625372858636,
+       0.03845524377689202,
+       0.01873663648602275
+      ],
+      "direction": "positive",
+      "mean": 0.030738501878591135
+     },
+     "factor": "initialization",
+     "left": "candidate-drop_50",
+     "right": "random-drop_50",
+     "task": "drop_50"
+    },
+    {
+     "ap": {
+      "deltas": [
+       -0.009650438878032797,
+       0.013157338355677894,
+       0.008048301242723321
+      ],
+      "direction": "mixed",
+      "mean": 0.0038517335734561398
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.01065004647094192,
+       0.006779290361379919,
+       0.003925427806024784
+      ],
+      "direction": "positive",
+      "mean": 0.007118254879448875
+     },
+     "factor": "finetune.freeze_epochs",
+     "left": "candidate-drop_75",
+     "right": "ablation-drop_75",
+     "task": "drop_75"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.005048465554568976,
+       -0.05672317388659848,
+       -0.041398957581103124
+      ],
+      "direction": "mixed",
+      "mean": -0.031024555304377543
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.0150456508665463,
+       0.017669892296757972,
+       -0.0019900497512438386
+      ],
+      "direction": "mixed",
+      "mean": 0.010241831137353477
+     },
+     "factor": "initialization",
+     "left": "candidate-drop_75",
+     "right": "random-drop_75",
+     "task": "drop_75"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.004981936161974954,
+       -0.008328136031441058,
+       0.01847531996382648
+      ],
+      "direction": "mixed",
+      "mean": 0.005043040031453459
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       -0.011177591632318351,
+       -0.009732748304746797,
+       -0.008465186367061062
+      ],
+      "direction": "negative",
+      "mean": -0.009791842101375403
+     },
+     "factor": "finetune.freeze_epochs",
+     "left": "candidate-drop_days_50",
+     "right": "ablation-drop_days_50",
+     "task": "drop_days_50"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.07978956053206873,
+       0.03919293316640843,
+       0.044066734099029725
+      ],
+      "direction": "positive",
+      "mean": 0.054349742599168964
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.020360767628418208,
+       0.025953995479324532,
+       0.017063333776536904
+      ],
+      "direction": "positive",
+      "mean": 0.021126032294759883
+     },
+     "factor": "initialization",
+     "left": "candidate-drop_days_50",
+     "right": "random-drop_days_50",
+     "task": "drop_days_50"
+    }
+   ],
+   "hours": 1.261,
+   "level": "L3",
+   "seeds": [
+    128,
+    129,
+    130
+   ],
+   "study": "6e462c4e7c93a6fb7f2a949c5a39e445aff4c52eb34c103ab4c6167243e546dd",
+   "supported": false,
+   "trials": 54
+  },
+  {
+   "action": "pivot",
+   "algorithm": "next",
+   "anchor": 15,
+   "batch": 61,
+   "dataset": "yambda_5b",
+   "date": "2026-12-24T02:08:18Z",
+   "evidence": "2c5dcd578215e4b311cd51e28b263d969b0c1a4b1cb701d7c81f246ef146986b",
+   "factor": "finetune.freeze_epochs",
+   "findings": [
+    {
+     "ap": {
+      "deltas": [
+       0.02106369227493332,
+       0.02702224036046247,
+       0.03024416643577238
+      ],
+      "direction": "positive",
+      "mean": 0.026110033023722723
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.012380223319166883,
+       0.016524562468653525,
+       0.009270649103819584
+      ],
+      "direction": "positive",
+      "mean": 0.012725144963879997
+     },
+     "factor": "finetune.freeze_epochs",
+     "left": "candidate-drop_50",
+     "right": "ablation-drop_50",
+     "task": "drop_50"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.04560440575581953,
+       0.03665369848444722,
+       0.028951198952190227
+      ],
+      "direction": "positive",
+      "mean": 0.03706976773081899
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.0464007602354618,
+       0.035166169521949175,
+       0.01255444394583316
+      ],
+      "direction": "positive",
+      "mean": 0.031373791234414715
+     },
+     "factor": "initialization",
+     "left": "candidate-drop_50",
+     "right": "random-drop_50",
+     "task": "drop_50"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.008319057848249711,
+       -0.024996468986203807,
+       -0.017857390628222697
+      ],
+      "direction": "mixed",
+      "mean": -0.011511600588725598
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       -0.002996008966158259,
+       -0.00851785030889507,
+       -0.010781258542452488
+      ],
+      "direction": "negative",
+      "mean": -0.007431705939168605
+     },
+     "factor": "finetune.freeze_epochs",
+     "left": "candidate-drop_75",
+     "right": "ablation-drop_75",
+     "task": "drop_75"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.032935446670648405,
+       -0.006443237544133201,
+       -0.03892351623022727
+      ],
+      "direction": "mixed",
+      "mean": -0.0041437690345706895
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.038937182220764366,
+       0.02344322344322347,
+       -0.012202722650483833
+      ],
+      "direction": "mixed",
+      "mean": 0.016725894337834668
+     },
+     "factor": "initialization",
+     "left": "candidate-drop_75",
+     "right": "random-drop_75",
+     "task": "drop_75"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.00707344953311928,
+       0.013161079915920859,
+       0.0032379684429514888
+      ],
+      "direction": "positive",
+      "mean": 0.00782416596399721
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       -0.01235651287506101,
+       -0.00012409697292026234,
+       -0.013118822851571066
+      ],
+      "direction": "negative",
+      "mean": -0.008533144233184112
+     },
+     "factor": "finetune.freeze_epochs",
+     "left": "candidate-drop_days_50",
+     "right": "ablation-drop_days_50",
+     "task": "drop_days_50"
+    },
+    {
+     "ap": {
+      "deltas": [
+       0.06610089471689665,
+       0.088956064207483,
+       0.059924653860869925
+      ],
+      "direction": "positive",
+      "mean": 0.07166053759508319
+     },
+     "attributable": true,
+     "auc": {
+      "deltas": [
+       0.02952621548552936,
+       0.04472809466826211,
+       0.010025262598058804
+      ],
+      "direction": "positive",
+      "mean": 0.028093190917283423
+     },
+     "factor": "initialization",
+     "left": "candidate-drop_days_50",
+     "right": "random-drop_days_50",
+     "task": "drop_days_50"
+    }
+   ],
+   "hours": 1.245,
+   "level": "L3",
+   "seeds": [
+    134,
+    135,
+    136
+   ],
+   "study": "29c6510948cc0e8fc5bf7656200061df6919d2040fec99759070f140a25c3a0a",
+   "supported": false,
+   "trials": 54
+  }
+ ]
+}

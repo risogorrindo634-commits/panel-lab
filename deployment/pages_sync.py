@@ -6,7 +6,7 @@
 页面源码一律取自远端主干，不取当前工作区。数据取自 `public-pages` 上已核验的快照，可另附一份
 新的公开摘录。内容核验仍由 `tools.research_pages` 完成，核验不过时保留线上旧版并报错。
 给出 `--workspace` 时，由主干版 `rsi.public_feed` 重新核验回传件并只取白名单字段，写进 `latest.json`
-的 `research`。它不进构建器：构建器属于冻结配方绑定的交付代码，改动会使旧回执失去可比性。
+的 `research`。主干版 `rsi.registry_public` 随后同步工作区登记，写进 `registry`。两者都不进构建器：构建器属于冻结配方绑定的交付代码，改动会使旧回执失去可比性。
 本文件不随训练包安装，自己不读回传原件、密钥或标签，也不判断研究结论。
 """
 import argparse
@@ -112,6 +112,26 @@ def attach(code, public, out, scratch, workspace=None):
     return feed, json.loads(result.stdout)["changed"]
 
 
+def register(code, public, out, scratch, workspace=None, repo=None):
+    """附上统一登记的公开投影。看板的问题、结论和目标层级都取自它。登记断链或回退时整体停止。"""
+    if not (code / "rsi/registry_public.py").exists():
+        return None      # 旧版主干没有登记
+    args = ["--code", str(code), "--latest", str(out / "latest.json"), "--previous", str(public / "latest.json"),
+            "--out", str(scratch / "registry.json")]
+    if workspace is not None:
+        args += ["--workspace", str(workspace), *(["--repo", str(repo)] if repo else [])]
+    result = subprocess.run([sys.executable, "-B", "-m", "rsi.registry_public", *args], cwd=code,
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise SyncError("研究登记未生成，保留线上旧版：" + (result.stderr or result.stdout).strip()[-600:])
+    doc = json.loads((scratch / "registry.json").read_bytes())
+    if doc is not None:
+        latest = json.loads((out / "latest.json").read_bytes())
+        (out / "latest.json").write_text(json.dumps(dict(latest, registry=doc), ensure_ascii=False, sort_keys=True,
+                                                    separators=(",", ":")) + "\n", encoding="utf-8")
+    return doc
+
+
 def digests(folder):
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(folder.iterdir()) if p.is_file()}
 
@@ -142,12 +162,15 @@ def publish(repo, remote, *, system=None, followup=(), workspace=None, push=Fals
             (tmp / "scratch").mkdir()
             build(tmp / "code", compose(tmp / "public", tmp / "scratch", system, followup), tmp / "out")
             feed, changed = attach(tmp / "code", tmp / "public", tmp / "out", tmp / "scratch", workspace)
+            book = register(tmp / "code", tmp / "public", tmp / "out", tmp / "scratch", workspace, Path(repo).absolute())
             files = digests(tmp / "out")
             latest = json.loads((tmp / "out/latest.json").read_bytes())
             times = [part["at"] for part in (latest.get("system"), feed) if part and "at" in part]
             result = dict(source=main, files=files, data_at=max(times, default=None), attempts=attempt)
             if feed:
                 result.update(research_runs=len(feed["runs"]), research_last=feed["runs"][-1]["date"] if feed["runs"] else None)
+            if book:
+                result.update(questions=len(book["questions"]), registry_problems=book["problems"])
             if changed:
                 # 已公开的读数不改写。出入说明核验代码或原件变过，留给研究会话查。
                 result["research_changed"] = changed

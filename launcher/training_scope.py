@@ -6,7 +6,7 @@
 
 import re
 
-from launcher import core
+from launcher import admission, core
 from panel_io import taste
 
 
@@ -16,7 +16,7 @@ MANIFEST = "m9-public-training-v1"
 TRANSFER = taste.TRANSFER_SIZES[1]
 LEGACY_ENDS = (11, 13, 15, 17, 19)
 #: 只绑定研究身份的附加键，不影响数据、角色或窗口。各环节整体传递，不逐个识别。
-BOUND = ("continuation", "tree_reference", "extension")
+BOUND = ("continuation", "tree_reference", "extension", "ticket")
 
 
 def _check(ok, message):
@@ -48,6 +48,10 @@ def public(scope):
                    and type(extra["workload"]) is str and re.fullmatch("[0-9a-f]{64}", extra["workload"]),
                    "附加训练须绑定名称和独立工作量，且不与纯树混用")
             required.add("extension")
+        if "ticket" in scope:
+            # 04§4：研究登记票据只附加来历，不改变数据、角色或窗口。
+            admission.shape(scope["ticket"])
+            required.add("ticket")
         if "tree_reference" in scope:
             _check("continuation" not in scope and type(scope["tree_reference"]) is str
                    and re.fullmatch("[0-9a-f]{64}", scope["tree_reference"]), "独立树要求已安装研究的完整摘要，不能混用续接")

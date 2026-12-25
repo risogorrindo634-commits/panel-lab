@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "note": "公开回传里查不到的两类历史信息。trees 是只有文字出处的强树对照，读数须能在原文逐字找到，原始回执导入后删掉对应项。nodes 把历史问题对到算法地图节点，新问题在立项时直接写节点。",
+  "nodes": [
+    {"factor": "finetune.lr", "value": 0.0003, "node": "d7.lowlr.lr"},
+    {"factor": "finetune.freeze_epochs", "value": 10, "node": "d7.lowlr.freeze"},
+    {"factor": "finetune.freeze_epochs", "value": 2, "node": "d7.lowlr.freeze"},
+    {"factor": "model.tokenizer", "value": "threshold", "node": "d2.ple.next"},
+    {"factor": "pretrain.objective", "value": "huber", "node": "d6.dist.huber"},
+    {"factor": "pretrain.objective", "value": "change", "node": "d6.task.change"},
+    {"factor": "pretrain.objective", "value": "window", "node": "d6.task.window"},
+    {"factor": "model.backbone", "value": "factored", "node": "d4.block.factored"},
+    {"factor": "model.group_size", "value": 8, "node": "d3.groups.grain"}
+  ],
+  "trees": [
+    {"batch": 58, "network": 53, "task": "drop_50", "auc": -0.014578, "ap": -0.036332, "path": "doc/algorithms/next-alignment.md", "text": "此前第 53/58、55/59 批用另一组种子 128–130 在 W11、W15 核对过同输入强树。drop_50 相对随机 ΔAUC 分别 +0.034270、+0.030739，相对强树 −0.014578、−0.013304，ΔAP −0.036332、−0.034631。"},
+    {"batch": 59, "network": 55, "task": "drop_50", "auc": -0.013304, "ap": -0.034631, "path": "doc/algorithms/next-alignment.md", "text": "此前第 53/58、55/59 批用另一组种子 128–130 在 W11、W15 核对过同输入强树。drop_50 相对随机 ΔAUC 分别 +0.034270、+0.030739，相对强树 −0.014578、−0.013304，ΔAP −0.036332、−0.034631。"}
+  ]
+}

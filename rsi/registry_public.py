@@ -1,0 +1,174 @@
+"""04 §4、07 §5.4。统一登记的公开投影。看板的研究状态只读它，不再拼接几份手工文件。
+
+    python3 -m rsi.registry_public --code . --latest latest.json --out registry.json [--workspace runs/research]
+
+由 `deployment/pages_sync.py` 调用。研究主机带 `--workspace`，先同步工作区登记再投影。GitHub 工作流看不到
+主机，沿用线上已有的投影，线上还没有时由公开回传推导一份历史登记。
+
+只公开 `QUESTION` 等常量列出的字段。登记里的说明文字会公开，登记入口就拒绝路径、网址和标签，这里再核对一次。
+"""
+import argparse
+from datetime import datetime, timezone
+import json
+import math
+from pathlib import Path
+import re
+
+from rsi import goals, public_feed, register, registry, registry_import
+from rsi.schema import Blocked, digest, fields, plain, require
+
+SCHEMA = "research-registry-public-v1"
+VIEW = "schema at source pages head waiting problems gaps pending counts questions comparisons"
+QUESTION = ("id origin hypothesis counterexample stop goal parent nodes change status decision decisions missing_controls "
+            "undecided ladder designs executions")
+DECISION = "id outcome text scope next author at supersedes basis"
+DESIGN = "id role study recipe dataset anchor span tasks seeds"
+EXECUTION = "id design origin batch at progress validity attempt rerun missing cause"
+COMPARISON = "id question execution control batch control_batch reference task arm control_arm anchor auc ap attributable usable quoted"
+LADDER = "goal dataset recipe task result windows missing_windows comparisons confirmation seeds quoted confirmed_by"
+BAD = "07 §5.4：公开登记字段或取值不符"
+SOURCES = ("workspace", "history")
+REFRESH = public_feed.REFRESH
+
+
+def _pick(row, names):
+    return {k: row[k] for k in names.split()}
+
+
+def project(book, *, at, source, waiting, problems, known=None):
+    """登记到公开字段的投影。状态和层级全部取自 `view`，这里不另作判断。"""
+    now = datetime.fromtimestamp(at, timezone.utc)
+    known, view, written = known or {}, book.view(), {}
+    for row in book.rows:
+        if row["kind"] in ("execution", "decision"):
+            written[row["id"]] = row["at"]
+    records, questions = book.records, []
+    for q in view["questions"]:
+        raw = records["question"][q["id"]]
+        mine = {k: v for k, v in records["decision"].items() if v["question"] == q["id"]}
+        study = next((known[records["design"][d]["study"]] for d in q["designs"] if records["design"][d]["study"] in known), None)
+        questions.append(dict(
+            _pick(q, "id goal parent nodes status missing_controls ladder"), origin=raw["origin"], hypothesis=raw["hypothesis"],
+            counterexample=raw["counterexample"], stop=raw["stop"], change=study and registry_import.change(study),
+            decision=q["decision"], undecided=len(q["undecided"]),
+            decisions=[dict(_pick(v, "outcome text scope next author supersedes basis"), id=k, at=written[k]) for k, v in mine.items()],
+            designs=[dict(_pick(records["design"][d], "role study recipe dataset anchor span tasks seeds"), id=d) for d in q["designs"]],
+            executions=[dict(_pick(records["execution"][x["id"]], "design origin batch attempt missing"), id=x["id"],
+                             at=written[x["id"]], progress=x["progress"], validity=x["validity"], cause=x["cause"],
+                             # 重跑说明是自由文本，公开原因即可。
+                             rerun=x["rerun"] and _pick(x["rerun"], "of reason")) for x in q["executions"]]))
+    comparisons = []
+    for k, c in records["comparison"].items():
+        left, right = (records["execution"][c[s]["execution"]] for s in ("candidate", "control"))
+        comparisons.append(dict(id=k, question=book.question_of(k), execution=c["candidate"]["execution"],
+                                control=c["control"]["execution"], batch=left["batch"], control_batch=right["batch"],
+                                reference=c["reference"], task=c["task"], arm=c["candidate"]["arm"], control_arm=c["control"]["arm"],
+                                anchor=records["design"][left["design"]]["anchor"], auc=c["auc"], ap=c["ap"],
+                                attributable=c["attributable"], usable=book.usable(k), quoted=c["basis"]["kind"] == "quote"))
+    return validate(dict(schema=SCHEMA, at=at, source=source, pages=len(book.rows), head=digest(book.rows[-1]) if book.rows else None,
+                         waiting=waiting, problems=problems, gaps=registry_import.gaps(book), pending=register.pending(book, now),
+                         counts=view["counts"], questions=questions, comparisons=comparisons))
+
+
+def _effect(value):
+    fields(value, "mean deltas")
+    require(all(type(x) in (int, float) and math.isfinite(x) and -1 <= x <= 1
+                for x in [value["mean"], *(value["deltas"] or [])]), BAD)
+
+
+def validate(doc):
+    """采集端和发布端共用。未知字段、越界数值和不宜公开的文字一律拒绝。"""
+    try:
+        fields(doc, VIEW)
+        require(doc["schema"] == SCHEMA and doc["source"] in SOURCES and type(doc["at"]) is int, BAD)
+        ids = set()
+        for q in doc["questions"]:
+            fields(q, QUESTION)
+            require(re.fullmatch(r"Q-\d{4,}", q["id"]) and q["status"] in (*registry.OUTCOMES, "needs_review"), BAD)
+            for key in ("hypothesis", "counterexample", "stop"):
+                registry.public_text(q[key])
+            for v in q["decisions"]:
+                fields(v, DECISION)
+                for key in ("text", "scope", "next"):
+                    registry.public_text(v[key])
+            for names, rows in ((DESIGN, q["designs"]), (EXECUTION, q["executions"]), (LADDER, q["ladder"])):
+                for row in rows:
+                    fields(row, names)
+            require(all(r["goal"] in [s.key for s in goals.STAGES] for r in q["ladder"]), BAD)
+            ids.add(q["id"])
+        for c in doc["comparisons"]:
+            fields(c, COMPARISON)
+            require(c["question"] in ids and c["reference"] in registry.CONTROLS, BAD)
+            _effect(c["auc"])
+            _effect(c["ap"])
+        for p in doc["problems"]:
+            fields(p, "batch reason")
+    except (KeyError, TypeError, ValueError) as exc:
+        if isinstance(exc, Blocked):
+            raise
+        raise Blocked(BAD) from exc
+    return doc
+
+
+def advance(old, new):
+    """只能向前更新。线上已有的问题、比较和决定不能消失或被改写。"""
+    if old is None:
+        return new
+    if old["source"] == new["source"]:
+        require(new["pages"] >= old["pages"] and new["at"] >= old["at"], "04 §4：登记比线上旧，拒绝回退")
+    else:
+        # 主机首次接管时可能补上同图强树，比较编号会后移。问题编号和读数仍须与线上一致。
+        require(new["source"] == "workspace", "04 §4：已由主机登记接管，不能退回历史推导")
+    content = lambda c: tuple(c[k] for k in ("question", "batch", "control_batch", "reference", "task", "arm", "control_arm"))
+    fixed = lambda doc: {**{q["id"]: q["hypothesis"] for q in doc["questions"]},
+                         **{content(c): digest([c["auc"], c["ap"]]) for c in doc["comparisons"]},
+                         **{v["id"]: v["text"] for q in doc["questions"] for v in q["decisions"]}}
+    before, after = fixed(old), fixed(new)
+    lost = [k for k in before if after.get(k) != before[k]]
+    require(not lost, f"04 §4：线上已公开的登记 {lost[:3]} 消失或被改写")
+    same = lambda doc: digest({k: v for k, v in doc.items() if k != "at"})
+    return old if same(old) == same(new) and new["at"]-old["at"] < REFRESH else new
+
+
+def current(code, latest, workspace=None, repo=None):
+    old = latest.get("registry")
+    if old is not None:
+        validate(old)
+    if workspace is not None:
+        result = register.sync(workspace, code, repo=repo)
+        return advance(old, project(result["book"], at=result["feed"]["at"], source="workspace", waiting=result["waiting"],
+                                    problems=[dict(p, reason=p["reason"] if not registry.PRIVATE.search(p["reason"]) else "登记被拒，原因见主机日志")
+                                              for p in result["problems"]], known=registry_import.studies(code)))
+    if old is not None and old["source"] == "workspace":
+        return old
+    feed = latest.get("research")
+    if feed is None:
+        return old
+    feed = public_feed.validate(feed)
+    return advance(old, project(registry_import.from_feed(feed, code), at=feed["at"], source="history", waiting=feed["waiting"],
+                                problems=[], known=registry_import.studies(code)))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--code", type=Path, required=True)
+    parser.add_argument("--latest", type=Path, required=True, help="已含公开回传摘录的 latest.json")
+    parser.add_argument("--previous", type=Path, help="线上现有的 latest.json，取其中已公开的登记")
+    parser.add_argument("--workspace", type=Path, help="研究工作区，只在研究主机上用")
+    parser.add_argument("--repo", type=Path, help="带历史的仓库。发布时 --code 是导出的目录，复核强树要从仓库取当时的代码")
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        latest = json.loads(args.latest.read_text(encoding="utf-8"))
+        if args.previous:
+            latest["registry"] = json.loads(args.previous.read_text(encoding="utf-8")).get("registry")
+        doc = current(plain(args.code), latest, args.workspace and plain(args.workspace), args.repo)
+    except (Blocked, OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"公开登记未通过核验：{exc}") from exc
+    with args.out.open("x", encoding="utf-8") as out:
+        json.dump(doc, out, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    print(json.dumps(dict(questions=len(doc["questions"]) if doc else 0, problems=doc["problems"] if doc else [])))
+
+
+if __name__ == "__main__":
+    main()

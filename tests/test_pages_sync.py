@@ -156,6 +156,48 @@ def test_returns_reach_the_page_and_survive_rebuilds(site):
     assert site.api.publish(site.repo, "origin", workspace=work, push=True)["research_changed"] == ["x"]
 
 
+REGISTRY = '''"""替身登记：命令行与 rsi.registry_public 相同。"""
+import argparse, json
+from pathlib import Path
+p = argparse.ArgumentParser()
+for k in ("code", "latest", "previous", "workspace", "repo", "out"): p.add_argument("--" + k, type=Path)
+a = p.parse_args()
+if a.workspace and (a.workspace / "broken").exists(): raise SystemExit("登记断链")
+if a.workspace and not (a.repo / ".git").exists(): raise SystemExit("没有收到仓库")
+old = json.loads(a.previous.read_text()).get("registry")
+doc = json.loads((a.workspace / "registry.json").read_text()) if a.workspace else old
+a.out.write_text(json.dumps(doc))
+'''
+
+
+def test_registry_reaches_the_page_and_survives_rebuilds(site):
+    """登记随回传一起上线。工作流没有工作区时沿用线上那份，断链时线上不动。"""
+    (site.repo / "rsi").mkdir()
+    (site.repo / "rsi/__init__.py").write_text("")
+    (site.repo / "rsi/public_feed.py").write_text(COLLECTOR)
+    site.source("v2")
+    assert "questions" not in site.api.publish(site.repo, "origin", push=True)      # 旧主干没有登记模块
+    (site.repo / "rsi/registry_public.py").write_text(REGISTRY)
+    site.source("v3")
+    assert "registry" not in json.loads(site.show("latest.json"))
+    work = site.tmp / "work"
+    work.mkdir()
+    (work / "feed.json").write_text(json.dumps(dict(at=900, runs=[])))
+    book = dict(questions=[dict(id="Q-0001")], problems=[dict(batch=7, reason="坏件")])
+    (work / "registry.json").write_text(json.dumps(book))
+    result = site.api.publish(site.repo, "origin", workspace=work, push=True)
+    assert result["questions"] == 1 and result["registry_problems"] == book["problems"]
+    assert json.loads(site.show("latest.json"))["registry"] == book
+    site.source("v4")
+    site.api.publish(site.repo, "origin", push=True)
+    assert json.loads(site.show("latest.json"))["registry"] == book and site.show("index.html") == "v4"
+    (work / "broken").write_text("")
+    head = git(site.remote, "rev-parse", "public-pages")
+    with pytest.raises(site.api.SyncError, match="研究登记未生成，保留线上旧版.*断链"):
+        site.api.publish(site.repo, "origin", workspace=work, push=True)
+    assert git(site.remote, "rev-parse", "public-pages") == head
+
+
 def test_rejected_build_keeps_the_live_page(site):
     before = git(site.remote, "rev-parse", "public-pages")
     with pytest.raises(site.api.SyncError, match="保留线上旧版.*已审范围"):

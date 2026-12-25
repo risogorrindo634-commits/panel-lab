@@ -1699,3 +1699,50 @@ body.am-locked{overflow:hidden}
 .ml-from{display:inline}
 }
 .visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* 07§5.4。统一登记的现状、研究问题、比较与执行。 */
+.rg-block{margin:36px 0}
+.rg-block h3{margin:20px 0 6px}
+.rg-ladder{list-style:none;margin:14px 0 8px;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.rg-ladder li{margin:0}
+.rg-stage{border:1px solid var(--fine);border-radius:12px;background:var(--paper);padding:14px;min-width:0}
+.rg-stage header{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.rg-stage header b{font-size:19px}
+.rg-stage header em{font-style:normal;font-size:12px;color:var(--soft)}
+.rg-block .rg-stage h3{font-size:14.5px;line-height:1.45;margin:6px 0 9px}
+.rg-stage p{font-size:13px;line-height:1.6;margin-top:8px}
+.rg-now{border:2px solid var(--rust)}
+.rg-now header em{color:var(--rust);font-weight:600}
+.rg-final{border-style:dashed}
+.rg-todo{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin-top:12px}
+.rg-todo article{border:1px solid var(--fine);border-radius:12px;background:var(--paper);padding:14px 16px;min-width:0}
+.rg-block .rg-todo h3{margin:0 0 8px;display:flex;justify-content:space-between}
+.rg-todo ul{list-style:none;padding:0}
+.rg-todo small,.rg-table small{display:block;color:var(--soft);font-size:12.5px;line-height:1.5}
+.rg-table table{font-variant-numeric:tabular-nums;width:100%}
+.rg-table td{vertical-align:top;white-space:normal}
+.rg-table td:first-child{min-width:220px}
+.rg-table b{font-weight:600}
+.rg-pair{white-space:nowrap;font-size:13.5px}
+.rg-up{color:var(--fern)}.rg-down{color:var(--rust)}.rg-flat{color:var(--quiet)}
+.rg-none{color:var(--quiet);font-size:13px}
+.rg-void{text-decoration:line-through;opacity:.65}
+.rg-tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin:12px 0;font-size:14px;color:var(--soft)}
+.rg-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px 22px;margin:12px 0 0}
+.rg-facts dt,.rg-stats dt{font-size:12.5px;color:var(--soft)}
+.rg-facts dd{margin:3px 0 0;font-size:14px;line-height:1.65;overflow-wrap:anywhere}
+.rg-verdict{border-left:3px solid var(--rust);background:var(--paper);padding:14px 18px;margin-top:12px}
+.rg-verdict>p{margin-top:8px}
+.rg-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:14px 0}
+.rg-stats dd{margin:0;font-size:26px;line-height:1.25;font-variant-numeric:tabular-nums}
+.rg-gaps{font-size:14px;color:var(--soft)}
+.rg-stale{color:var(--rust)}
+.rg-early{margin:40px 0;border-top:1px solid var(--fine);padding-top:16px}
+.rg-early>summary{font-weight:600}
+.area-pages{display:flex;gap:22px;padding-top:20px;font-size:14px}
+.area-pages a{color:var(--soft);padding-bottom:4px}
+.area-pages a[aria-current]{color:var(--ink);font-weight:600;border-bottom:2px solid var(--copper)}
+@media(max-width:1000px){.rg-ladder{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:720px){.rg-facts{grid-template-columns:minmax(0,1fr)}.rg-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.rg-table td:first-child{min-width:170px}}
+@media(max-width:480px){.rg-ladder{grid-template-columns:minmax(0,1fr)}}
+.rg-todo article:only-child ul{columns:300px 3;column-gap:28px}
+.rg-todo li{break-inside:avoid}

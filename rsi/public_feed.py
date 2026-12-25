@@ -2,8 +2,9 @@
 
     python3 -m rsi.public_feed --workspace runs/research --previous old.json --out new.json
 
-由 `deployment/pages_sync.py --workspace` 调用。主机定时运行，不经过智能体，也不需要逐批登记。每份回执都由 `rsi.cycle.restore` 按原规则重新核验，
-链条断裂或任何一份不符就整体失败，线上保留旧版。读数直接取核验器给出的配对差值，这里不另算指标。
+由 `deployment/pages_sync.py --workspace` 调用。主机定时运行，不经过智能体，也不需要逐批登记。每份回执都由 `rsi.cycle.restore` 按原规则重新核验。
+研究记忆断链或已入库的回执不符时整体失败，线上保留旧版。还没入库的新来件不符时只隔离这一批，其余照常发布，
+被隔离的批次由 `rsi.registry_public` 标在登记里。读数直接取核验器给出的配对差值，这里不另算指标。
 公开内容只有 `RUN`、`FINDING` 列出的字段。路径、设备、环境、作业与回执编号和研究者的自由文本都不外传。
 本文件只读，不写研究记忆，不提交训练，也不判断结论。
 """
@@ -46,26 +47,52 @@ def project(record, batch, date):
                           for f in record["findings"]])
 
 
-def collect(root, now=None):
-    """读工作区登记的回传根目录。只读，不写交接、记忆或快照。"""
+def unverified(where):
+    """还没入库、又没通过核验的新来件目录。读不懂的那一批不挡住其他批次。"""
+    from rsi import experience, workspace
+
+    pages = list(workspace.pages(where["memory"]))
+    receipts, archives = (pages[-1]["receipts"], pages[-1]["archives"]) if pages else ({}, [])
+    roots = {*archives, *([str(where["archive"])] if where["archive"] else [])}
+    found = []
+    for child in sorted(c for r in roots for c in plain(Path(r)).iterdir() if (c/"round-1.json").exists()):
+        if str(plain(child)) not in receipts:
+            try:
+                experience.load(plain(child))
+            except (Blocked, KeyError, TypeError, ValueError):
+                found.append(child)
+    return found
+
+
+def batch_number(folder):
+    """目录名只在是纯批次号时公开。其他命名可能带主机信息。"""
+    return int(folder.name) if re.fullmatch("[0-9]{1,6}", folder.name) else None
+
+
+def gather(root, now=None):
+    """读工作区登记的回传根目录。只读，不写交接、记忆或快照。返回摘录、各回执的核验记录和被隔离的目录。"""
     from rsi import cycle, inquiry, station, workspace
 
     where = workspace.settings(root)
     require(where["archive"] or where["memory"].exists(), "04 §4：工作区没有登记回传目录，也没有研究记忆")
-    state, history = cycle.restore(where["memory"], where["archive"], [], None)
+    broken = unverified(where)
+    state, history = cycle.restore(where["memory"], where["archive"], [], None, skip=broken)
     paths = {key: Path(path) for path, key in state["receipts"].items()}
     runs = []
     for record in history:
         folder = paths[record["evidence"]]
         when = datetime.fromtimestamp((folder / "round-1.json").stat().st_mtime, timezone.utc)
-        # 目录名只在是纯批次号时公开。其他命名可能带主机信息。
-        batch = int(folder.name) if re.fullmatch("[0-9]{1,6}", folder.name) else None
-        runs.append(project(record, batch, when.strftime("%Y-%m-%dT%H:%M:%SZ")))
+        runs.append(project(record, batch_number(folder), when.strftime("%Y-%m-%dT%H:%M:%SZ")))
     excluded = inquiry.journal(inquiry.agenda(history), state["events"])["excluded"]
     waiting = sum(station.phase(child) == "accepted" for base in state["archives"]
                   for child in plain(Path(base)).iterdir() if child.is_dir())
-    return validate(dict(schema=SCHEMA, at=int(time.time() if now is None else now), waiting=waiting,
+    feed = validate(dict(schema=SCHEMA, at=int(time.time() if now is None else now), waiting=waiting,
                          excluded=sorted(set(excluded)), runs=sorted(runs, key=_order)))
+    return feed, {r["evidence"]: dict(record=r, folder=paths[r["evidence"]]) for r in history}, broken
+
+
+def collect(root, now=None):
+    return gather(root, now)[0]
 
 
 def _order(run):
