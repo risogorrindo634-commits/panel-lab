@@ -1,0 +1,48 @@
+# 00 §5.2。仅处理既有事故，首次进入主干后自动执行，没有外部输入。
+name: replay-286
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/replay-286.yml]
+
+permissions: {}
+
+jobs:
+  replay:
+    if: >-
+      github.repository == 'risogorrindo634-commits/panel-lab' &&
+      github.event.before == 'f5400d41526ea4fe72838ca1ad07f0f4ddb6612c'
+    runs-on: ubuntu-latest
+    concurrency: audit-v2-4891656d730fe0d16c877c43355aad1e68b763a8
+    permissions:
+      actions: read
+      contents: read
+      issues: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: 核对旧主干已采纳本次修复和原始事件
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          # 修复自身只能由旧主干放行，禁止本工作流给自己写状态。
+          pr=$(gh api "$repo/commits/$GITHUB_SHA/pulls" | jq -er --arg sha "$GITHUB_SHA" --arg base "$BEFORE" '
+            map(select(.merged_at and .merge_commit_sha==$sha and .base.ref=="main" and .base.sha==$base)) |
+            select(length==1) | .[0].head.sha')
+          [[ "$pr" =~ ^[a-f0-9]{40}$ ]]
+          test "$(gh api "$repo/git/commits/$pr" --jq .tree.sha)" = "$(git rev-parse "$GITHUB_SHA^{tree}")"
+          gh api "$repo/commits/$pr/statuses" | jq -e '
+            map(select(.context=="audit-v2")) | .[0] |
+            .state=="success" and .creator.login=="github-actions[bot]" and
+            .description=="负责人账号已采纳当前差异"' >/dev/null
+          python3 -I .github/merged_audit.py replay-286
+          gh api "$repo/statuses/4891656d730fe0d16c877c43355aad1e68b763a8" \
+            -f context=audit-v2 -f state=success -f description="负责人账号已采纳当前差异（原事件补验 #286）" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent

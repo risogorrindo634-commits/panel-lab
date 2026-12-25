@@ -172,3 +172,78 @@ def test_recovery_always_uses_read_only_comparison():
     assert "equivalent|recovery)" in audit and "github.event_name == 'workflow_run'" in audit
     assert '.equivalent == true or .recovery == true' in checks and 'cd "$RUNNER_TEMP/base"' in checks
     assert 'python3 -m tools.check --full' in checks and 'statuses: write' not in checks
+
+
+@pytest.fixture
+def evidence(monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("merged_audit", GITHUB/"merged_audit.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    monkeypatch.setenv("GITHUB_REPOSITORY", m.REPO)
+    owner = dict(id=m.OWNER, type="User")
+    repo = dict(full_name=m.REPO, owner=owner)
+    tree = dict(sha="a"*40)
+    docs = {
+        "pulls/286": dict(number=286, state="closed", merged=True, draft=False, merged_at="03",
+                          merge_commit_sha=m.MERGE, merged_by=owner,
+                          head=dict(sha=m.HEAD, repo=repo), base=dict(sha=m.BASE, ref="main", repo=repo)),
+        "git/commits/"+m.MERGE: dict(sha=m.MERGE, parents=[dict(sha=m.BASE), dict(sha=m.HEAD)], tree=tree),
+        "git/commits/"+m.HEAD: dict(tree=tree),
+        "issues/286/timeline?per_page=100": [
+            dict(event="ready_for_review", id=40659195191, actor=owner, created_at="01"),
+            dict(event="merged", id=40659203957, actor=owner, created_at="03", commit_id=m.MERGE)],
+        "actions/runs/51725431442": dict(id=51725431442, event="pull_request_target",
+            path=".github/workflows/audit.yml", head_sha=m.HEAD, run_attempt=1, actor=owner,
+            created_at="02", conclusion="failure"),
+        "actions/runs/51725431442/jobs": dict(jobs=[
+            dict(name="scope", conclusion="success"),
+            dict(name="audit", conclusion="failure", started_at="04",
+                 steps=[dict(name="Run set -euo pipefail", conclusion="failure")])]),
+        "actions/runs/51725431096": dict(event="pull_request", head_sha=m.HEAD,
+            path=".github/workflows/protected-examples.yml", conclusion="success"),
+        "commits/"+m.HEAD+"/statuses?per_page=100": [],
+    }
+    monkeypatch.setattr(m, "get", docs.__getitem__)
+    return m, docs
+
+
+@pytest.mark.parametrize("case", ["ok", "squash", "closed", "base", "head", "tree", "parents",
+                                   "owner", "synchronize", "rerun", "scope", "early", "examples", "existing"])
+def test_merged_replay(evidence, case):
+    m, docs = evidence
+    pr = docs["pulls/286"]
+    commit = docs["git/commits/"+m.MERGE]
+    events = docs["issues/286/timeline?per_page=100"]
+    jobs = docs["actions/runs/51725431442/jobs"]["jobs"]
+    if case == "squash":
+        commit["parents"].pop()
+        assert m.merged(m.REPO, pr, 286, m.BASE, m.HEAD) == m.MERGE
+        return
+    if case == "ok":
+        m.replay()
+        return
+    if case == "closed":
+        pr["merged"] = False
+    elif case in ("base", "head"):
+        pr[case]["sha"] = "c"*40
+    elif case == "tree":
+        commit["tree"] = dict(sha="b"*40)
+    elif case == "parents":
+        commit["parents"].reverse()
+    elif case == "owner":
+        events[0]["actor"] = dict(id=1, type="User")
+    elif case == "synchronize":
+        events.insert(1, dict(event="committed"))
+    elif case == "rerun":
+        docs["actions/runs/51725431442"]["run_attempt"] = 2
+    elif case == "scope":
+        jobs[0]["conclusion"] = "failure"
+    elif case == "early":
+        jobs[1]["started_at"] = "02"
+    elif case == "examples":
+        docs["actions/runs/51725431096"]["conclusion"] = "failure"
+    elif case == "existing":
+        docs["commits/"+m.HEAD+"/statuses?per_page=100"].append(dict(context="audit-v2", state="failure"))
+    with pytest.raises(ValueError):
+        m.replay()
