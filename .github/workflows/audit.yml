@@ -84,8 +84,15 @@ jobs:
         run: |
           set -euo pipefail
           repo="repos/$GITHUB_REPOSITORY"
-          gh api "$repo/pulls/$PR" | jq -er 'select(.state == "open" and (.draft | not) and
-            .base.ref == "main" and .base.sha == env.BASE_SHA and .head.sha == env.HEAD_SHA) | .number == (env.PR|tonumber)' >/dev/null
+          pull=$(gh api "$repo/pulls/$PR")
+          if jq -e '.state == "closed"' <<<"$pull" >/dev/null; then
+            # 仅核验原事件绑定的合入结果。关闭未合入、变基和树变化均拒绝。
+            python3 -I .github/merged_audit.py <<<"$pull"
+          else
+            jq -er 'select(.state == "open" and (.draft | not) and
+              .base.ref == "main" and .base.sha == env.BASE_SHA and .head.sha == env.HEAD_SHA) |
+              .number == (env.PR|tonumber)' <<<"$pull" >/dev/null
+          fi
           case "$LEVEL" in
             ordinary) state=success; desc="普通改动通过" ;;
             equivalent|recovery)
@@ -108,4 +115,6 @@ jobs:
             version) state=failure; desc="受保护包版本须恰好加一" ;;
             *) state=failure; desc="未知改动类型" ;;
           esac
+          # 迟到的 opened 等事件不能覆盖已经完成的采纳。
+          if [[ "$state" == pending ]] && jq -e '.merged == true' <<<"$pull" >/dev/null; then exit 0; fi
           gh api "$repo/statuses/$HEAD_SHA" -f context=audit-v2 -f state="$state" -f description="$desc" --silent
