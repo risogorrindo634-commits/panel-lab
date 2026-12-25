@@ -67,8 +67,12 @@ def transfer_anchor(mode, end):
 
 
 def is_transfer(meta):
-    return (meta.contract_version == "1.9" and meta.dataset in TRANSFER_PROFILES
-            and meta.anchor in tuple(f"{prefix}{meta.feature_end}" for prefix in "TUV"))
+    if meta.contract_version != "1.9" or meta.dataset not in TRANSFER_PROFILES:
+        return False
+    # 04§4：原域报表摘要只带锚点名。加载完整视图时 check_development 仍逐窗核对时点。
+    if meta.dataset == YAMBDA_LARGE:
+        return meta.anchor in TRANSFER_ANCHORS
+    return meta.anchor in tuple(f"{prefix}{meta.feature_end}" for prefix in "TUV")
 
 
 def weekly_columns():
