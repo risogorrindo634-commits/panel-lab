@@ -12,6 +12,7 @@
 
 - [站点连续研究](doc/algorithms/station.md) 说明分包部署、按完整回传选题、冻结图签收、同一预算清账和三次续接的验收边界。参见[真实反馈只读回放](doc/algorithms/research.md#只读回放)、[事件驱动与开发交接](doc/algorithms/station.md#让完整回传触发下一题)、[决策回放与开发交接](doc/algorithms/station.md#v2-决策回放)、[分级计划和规模矩阵](doc/algorithms/research.md#分级计划和规模矩阵)。
 - [AI Agent 科研操作指南](doc/algorithms/research.md) 从多尺度预训练出发，生成 v2 多路微调计划、检查签名快照复用、按证据复核候选并导出独立算法。
+- [统一研究登记](doc/algorithms/registry.md) 说明问题、设计、执行、比较和决定的格式、校验规则，以及目标层级怎样推导。
 - [算法开发与配方预检](doc/algorithms/README.md) 介绍默认组件、同窗预训练、消融矩阵和签名推理。参见 [RSI 原生搜索](doc/algorithms/search.md)、[主干复用](doc/algorithms/checkpoints.md)和[逐项验收](doc/algorithms/acceptance.md)。[NEXT 迁移规范](doc/algorithms/transfer.md) 配有独立训练器和合成一致性样例。
 
 - [研究手记](https://risogorrindo634-commits.github.io/panel-lab/) 展示公开数据上的并行问题、逐种子证据和决策回放。范围及更新方式见[研究页说明](doc/research/README.md)。

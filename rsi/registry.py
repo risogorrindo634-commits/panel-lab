@@ -1,0 +1,444 @@
+"""04 §4、07 §5.4。统一研究登记：问题、设计、执行、比较、决定，加上执行的状态事件。
+
+    python3 -m rsi.registry <登记目录>            # 核对整条链并输出汇总
+    python3 -m rsi.registry <登记目录> --code .   # 同时逐字核对引述的原文
+
+登记不是执行凭据，也不替代签名回执、账本和评测器。它只把已有证据用编号连起来，
+看板、计划和选题从 `view` 推导，不另写状态。格式说明见 doc/algorithms/registry.md。
+
+- 只追加。已写的页不改，状态变化另写一页，结论用新决定取代旧决定。
+- 比较里的读数从回执搬运，本模块只核对种子数、均值与方向，不另算指标（护栏 3）。
+- 目标层级由 `ladder` 按 `rsi.goals` 的口径推导，只到训练内，不作正式判定。
+- 历史记录缺的身份写进 `missing`，不补猜。
+
+放在 rsi/ 的理由同 `rsi.workspace`：tools/ 计入交付源码摘要，改一行就会让冻结计划和既有回执失配。
+"""
+import argparse
+from collections import Counter
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+
+from rsi import goals, snapshot
+from rsi.schema import Blocked, digest, fields, number, plain, require, words
+
+SCHEMA = "research-registry-v1"
+#: 编号前缀。每种记录各自从 1 连续编号，编号不复用。
+PREFIX = dict(question="Q", design="D", execution="X", comparison="C", decision="V", status="S")
+FIELDS = dict(
+    question="origin hypothesis counterexample stop goal nodes parent",
+    design="origin question role study recipe dataset anchor span tasks seeds needs",
+    execution="origin design batch implementation inputs environment evidence attempt rerun missing",
+    comparison="reference task candidate control auc ap attributable basis",
+    decision="question basis outcome goal text scope next supersedes author",
+    status="execution line value reason proof",
+)
+#: 参照系沿用 rsi.goals。supervised 是充分训练的同结构模型，单独显示，不改写 G0（负责人 2026-12-25 同意）。
+CONTROLS = (*goals.REFERENCES, "supervised")
+ORIGINS = ("registered", "history")
+ROLES = ("network", "tree")
+IDENTITY = ("implementation", "inputs", "environment")
+#: 相同执行默认拒绝，写明下列原因之一才放行（负责人 2026-12-25 同意）。
+RERUNS = ("replay", "recovery", "stability")
+PROGRESS = ("frozen", "accepted", "running", "returned", "closed")
+ENDED = ("closed", "failed", "stopped")
+VALIDITY = ("pending", "usable", "incomparable", "defective")
+#: 效力只能变严。修好的结果另起一次执行，不把旧件改回可用。
+VALID_NEXT = dict(pending=("usable", "incomparable", "defective"), usable=("incomparable", "defective"),
+                  incomparable=("defective",), defective=())
+OUTCOMES = ("open", "support", "oppose", "insufficient", "pause")
+AUTHORS = ("agent", "owner")
+
+
+def _sha(value, what):
+    require(type(value) is str and re.fullmatch("[0-9a-f]{64}", value), f"04 §4：{what}须为 64 位小写摘要")
+
+
+def _text(value, what):
+    require(type(value) is str and value.strip(), f"04 §4：{what}不能为空")
+
+
+def _choice(value, allowed, what):
+    require(type(value) is str and value in allowed, f"04 §4：{what}只认 {tuple(allowed)}")
+
+
+def _distinct(value, what):
+    require(type(value) is list and value and len({digest(v) for v in value}) == len(value),
+            f"04 §4：{what}为空或重复")
+
+
+def _when(value):
+    try:
+        ok = datetime.fromisoformat(value).utcoffset() is not None
+    except (TypeError, ValueError):
+        ok = False
+    require(ok, "04 §4：登记时间须带时区")
+
+
+def direction(deltas):
+    """逐种子差值的方向，与公开摘录同名。持平不算提高。"""
+    signs = {(d > 0) - (d < 0) for d in deltas}
+    return {frozenset({1}): "positive", frozenset({-1}): "negative", frozenset({0}): "flat"}.get(frozenset(signs), "mixed")
+
+
+class Registry:
+    """按顺序重放登记页。每加一页都用同一套规则核对，写入和读取不会有两种口径。"""
+
+    def __init__(self, rows=()):
+        self.records = {kind: {} for kind in PREFIX}
+        self.progress, self.validity = {}, {}
+        self.rows = []
+        for row in rows:
+            self.add(row)
+
+    def next_id(self, kind):
+        return f"{PREFIX[kind]}-{len(self.records[kind]) + 1:04}"
+
+    def get(self, kind, key):
+        require(type(key) is str and key in self.records[kind], f"04 §4：引用了没有登记的{PREFIX[kind]}编号 {key}")
+        return self.records[kind][key]
+
+    def add(self, row):
+        body = {k: v for k, v in row.items() if k != "previous"}
+        fields(body, "schema kind id at record")
+        require(body["schema"] == SCHEMA, "04 §4：登记格式版本不识别")
+        _choice(body["kind"], PREFIX, "记录种类")
+        _when(body["at"])
+        kind, record = body["kind"], body["record"]
+        require(body["id"] == self.next_id(kind), f"04 §4：编号不连续，应为 {self.next_id(kind)}")
+        fields(record, FIELDS[kind])
+        getattr(self, "_" + kind)(record)
+        self.records[kind][body["id"]] = record
+        if kind == "execution":
+            # 历史执行直接从回执导入，进度仍须用状态事件写出，不默认已清账。
+            self.progress[body["id"]], self.validity[body["id"]] = "frozen", "pending"
+        elif kind == "status":
+            (self.progress if record["line"] == "progress" else self.validity)[record["execution"]] = record["value"]
+        self.rows.append(row)
+
+    def _question(self, r):
+        _choice(r["origin"], ORIGINS, "来源")
+        for key, what in (("hypothesis", "假设"), ("counterexample", "反例"), ("stop", "停止条件")):
+            _text(r[key], what)
+        _choice(r["goal"], [s.key for s in goals.STAGES], "目标层级")
+        words(r["nodes"])
+        if r["parent"] is not None:
+            self.get("question", r["parent"])
+
+    def _design(self, r):
+        _choice(r["origin"], ORIGINS, "来源")
+        _choice(r["role"], ROLES, "设计角色")
+        self.get("question", r["question"])
+        for key in ("study", "recipe"):
+            # 只有历史记录可以缺。缺了就无法核对重复，view 会标明。
+            require(r[key] is not None or r["origin"] == "history", f"04 §4：新设计必须有 {key} 摘要")
+            if r[key] is not None:
+                _sha(r[key], key)
+        _text(r["dataset"], "数据集")
+        number(r["anchor"], integer=True)
+        number(r["span"], integer=True, minimum=1)
+        words(r["tasks"])
+        _distinct(r["tasks"], "任务")
+        _distinct(r["seeds"], "种子")
+        for seed in r["seeds"]:
+            number(seed, integer=True)
+        require(type(r["needs"]) is list, "04 §4：必需对照须为列表")
+        for need in r["needs"]:
+            fields(need, "reference task")
+            _choice(need["reference"], CONTROLS, "对照类型")
+            _choice(need["task"], r["tasks"], "对照任务")
+        require(len({digest(n) for n in r["needs"]}) == len(r["needs"]), "04 §4：必需对照重复")
+        require(r["needs"] or r["role"] == "tree", "04 §4：网络设计须先列出必需的对照")
+        # 同一研究摘要只能有一份设计，否则一份回传会被两个问题各计一次。
+        require(r["study"] is None or all(d["study"] != r["study"] for d in self.records["design"].values()),
+                "04 §4：该研究已经登记过设计，重跑请登记新的执行", "DUPLICATE")
+
+    def identity(self, r):
+        """设计、实现、输入、环境四项。缺任何一项都给 None，不能当成相同或不同。"""
+        study = self.records["design"][r["design"]]["study"]
+        parts = [study, *(r[k] for k in IDENTITY)]
+        return None if None in parts else digest(parts)
+
+    def _execution(self, r):
+        _choice(r["origin"], ORIGINS, "来源")
+        design = self.get("design", r["design"])
+        if r["batch"] is not None:
+            number(r["batch"], integer=True)
+            require(all(x["batch"] != r["batch"] for x in self.records["execution"].values()),
+                    "04 §4：批次号已登记", "DUPLICATE")
+        absent = [k for k in (*IDENTITY, "evidence") if r[k] is None]
+        for key in (*IDENTITY, "evidence"):
+            if r[key] is not None:
+                _sha(r[key], key)
+        # 新执行在回传前还没有证据摘要，由 closed 状态的 proof 补上。身份三项任何时候都不能缺。
+        require(r["origin"] == "history" or not set(absent) & set(IDENTITY), "04 §4：新执行必须写明实现、输入和环境")
+        require(r["missing"] == (absent if r["origin"] == "history" else []), "04 §4：历史缺项须逐项写进 missing")
+        require(r["evidence"] is None or all(x["evidence"] != r["evidence"] for x in self.records["execution"].values()),
+                "03 §1.1：同一份回执不能登记两次", "DUPLICATE")
+        key = self.identity(r)
+        same = [k for k, x in self.records["execution"].items() if key is not None and self.identity(x) == key]
+        require(number(r["attempt"], integer=True, minimum=1) == len(same) + 1 or key is None,
+                f"04 §4：相同执行的次数应为 {len(same) + 1}")
+        if r["rerun"] is None:
+            require(not same, f"03 §4.2：与 {same} 的设计、实现、输入、环境都相同，须写明重跑原因", "DUPLICATE")
+        else:
+            fields(r["rerun"], "of reason note")
+            _choice(r["rerun"]["reason"], RERUNS, "重跑原因")
+            _text(r["rerun"]["note"], "重跑说明")
+            earlier = self.get("execution", r["rerun"]["of"])
+            require(earlier["design"] == r["design"], "04 §4：重跑须指向同一设计的执行")
+            require(not same or r["rerun"]["of"] in same, "04 §4：重跑须指向身份相同的执行")
+        require(design["origin"] == "history" or r["origin"] == "registered", "04 §4：新设计不能登记历史执行")
+
+    def _status(self, r):
+        execution = self.get("execution", r["execution"])
+        _choice(r["line"], ("progress", "validity"), "状态线")
+        _text(r["reason"], "状态原因")
+        if r["proof"] is not None:
+            _sha(r["proof"], "状态凭据")
+        if r["line"] == "validity":
+            _choice(r["value"], VALIDITY, "证据效力")
+            old = self.validity[r["execution"]]
+            require(r["value"] in VALID_NEXT[old], f"04 §4：证据效力不能从 {old} 变为 {r['value']}")
+            require(r["value"] != "usable" or self.progress[r["execution"]] == "closed", "03 §4.2：未清账的结果不能标为可用")
+            return
+        _choice(r["value"], (*PROGRESS, "failed", "stopped"), "执行进度")
+        old = self.progress[r["execution"]]
+        require(old not in ENDED, f"04 §4：执行已结束（{old}），不能改写")
+        # 历史导入可以跳过没有留下记录的中间状态，新执行逐级前进。失败和中止可以从任何未结束状态进入。
+        if r["value"] in PROGRESS:
+            step = PROGRESS.index(r["value"]) - PROGRESS.index(old)
+            require(step == 1 or step > 1 and execution["origin"] == "history",
+                    f"04 §4：执行进度不能从 {old} 变为 {r['value']}")
+        require(r["proof"] is not None or execution["origin"] == "history" or r["value"] == "running",
+                "03 §1.1：签收、回传、清账、失败和中止须附执行端凭据")
+
+    def _side(self, side, what):
+        fields(side, "execution arm")
+        _text(side["arm"], what + "臂")
+        execution = self.get("execution", side["execution"])
+        require(self.progress[side["execution"]] == "closed", f"03 §4.2：{what}尚未清账，不能登记比较")
+        return execution, self.records["design"][execution["design"]]
+
+    def _comparison(self, r):
+        _choice(r["reference"], CONTROLS, "对照类型")
+        left, design = self._side(r["candidate"], "候选")
+        right, other = self._side(r["control"], "对照")
+        require(design["role"] == "network", "04 §2：候选必须是神经网络")
+        require((r["reference"] == "tree") == (other["role"] == "tree"), "04 §3：对照类型与对照执行不符")
+        require(r["candidate"] != r["control"], "04 §4：候选和对照不能是同一臂")
+        for key, what in (("dataset", "数据集"), ("anchor", "窗口"), ("span", "预测期")):
+            require(design[key] == other[key], f"04 §3：候选与对照的{what}不同")
+        require(sorted(design["seeds"]) == sorted(other["seeds"]), "04 §3：候选与对照的种子不同")
+        require(r["task"] in design["tasks"] and r["task"] in other["tasks"], "04 §3：任务不在双方设计内")
+        require(type(r["attributable"]) is bool, "04 §4：可归因须为布尔值")
+        basis = r["basis"]
+        require(type(basis) is dict and basis.get("kind") in ("receipt", "quote"), "04 §4：比较须引用回执或原文")
+        if basis["kind"] == "receipt":
+            fields(basis, "kind evidence")
+            known = {x["evidence"] for x in (left, right)}
+            known |= {s["proof"] for s in self.records["status"].values()
+                      if s["execution"] in (r["candidate"]["execution"], r["control"]["execution"])
+                      and s["value"] in ("returned", "closed")}
+            require(basis["evidence"] is not None and basis["evidence"] in known, "03 §1.1：比较引用的回执不属于这两次执行")
+        else:
+            fields(basis, "kind path text")
+            _text(basis["path"], "原文路径")
+            _text(basis["text"], "原文")
+            require({left["origin"], right["origin"]} == {"history"}, "04 §4：新结果只能引用回执，不能引用文字")
+        for metric in ("auc", "ap"):
+            self._effect(r[metric], len(design["seeds"]), basis)
+        key = [r[k] for k in ("reference", "task", "candidate", "control")]
+        require(all([c[k] for k in ("reference", "task", "candidate", "control")] != key
+                    for c in self.records["comparison"].values()), "04 §4：同一比较已登记", "DUPLICATE")
+
+    @staticmethod
+    def _effect(effect, seeds, basis):
+        fields(effect, "mean deltas")
+        mean, deltas = number(effect["mean"], minimum=-1), effect["deltas"]
+        if deltas is None:
+            # 历史文档只留下均值。读数必须在引述的原文里逐字找到，方向按未知处理。
+            require(basis["kind"] == "quote", "04 §4：回执比较必须给出逐种子差值")
+            require(any(f"{sign}{abs(mean):.6f}" in basis["text"] for sign in (("−", "-") if mean < 0 else ("+",))),
+                    "04 §4：引述的原文里找不到这个读数")
+            return
+        require(type(deltas) is list and len(deltas) == seeds, "04 §3：逐种子差值缺项或多项")
+        for delta in deltas:
+            number(delta, minimum=-1)
+        require(abs(sum(deltas)/seeds - mean) <= 1e-9, "04 §4：均值与逐种子差值不符")
+
+    def usable(self, key):
+        """比较两侧的执行都可用、且可归因，才能充当依据。"""
+        c = self.records["comparison"][key]
+        return c["attributable"] and all(self.validity[c[s]["execution"]] == "usable" for s in ("candidate", "control"))
+
+    def question_of(self, key):
+        side = self.records["comparison"][key]["candidate"]["execution"]
+        return self.records["design"][self.records["execution"][side]["design"]]["question"]
+
+    def head(self, question):
+        """当前有效的决定。每条新决定必须取代它，所以至多一条。"""
+        return next((k for k, v in reversed(self.records["decision"].items()) if v["question"] == question), None)
+
+    def _decision(self, r):
+        self.get("question", r["question"])
+        _choice(r["outcome"], OUTCOMES, "结论")
+        _choice(r["author"], AUTHORS, "决定人")
+        for key, what in (("text", "结论说明"), ("scope", "适用范围"), ("next", "下一步")):
+            _text(r[key], what)
+        require(r["supersedes"] == self.head(r["question"]), f"04 §4：须取代当前决定 {self.head(r['question'])}，不能另立一条")
+        require(type(r["basis"]) is list and len(set(map(str, r["basis"]))) == len(r["basis"]), "04 §4：依据重复")
+        for key in r["basis"]:
+            self.get("comparison", key)
+            require(self.question_of(key) == r["question"], f"04 §4：{key} 不属于这个问题")
+            require(self.usable(key), f"04 §4：{key} 的证据不可用，不能充当依据")
+        found = [self.records["comparison"][k]["auc"] for k in r["basis"]]
+        if r["outcome"] in ("support", "oppose"):
+            require(found, "04 §4：支持或反对须引用比较")
+        # 只核对明显矛盾，不替研究者下结论。只有均值的历史读数按均值方向核对。
+        if r["outcome"] == "support":
+            require(all(direction(e["deltas"] or [e["mean"]]) == "positive" for e in found), "04 §4：依据里有未提高的比较，不能记为支持")
+        if r["outcome"] == "oppose":
+            require(any(direction(e["deltas"] or [e["mean"]]) != "positive" for e in found), "04 §4：依据全部提高，不能记为反对")
+        if r["goal"] is not None:
+            # 目标层级变更由负责人确认（2026-12-25 同意），而且只能确认程序推导出的结果。
+            fields(r["goal"], "key task result")
+            require(r["author"] == "owner", "00 §4：目标层级只能由负责人确认", "POLICY_BLOCKED")
+            derived = {(x["goal"], x["task"]): x["result"] for x in self.ladder(r["question"])}
+            require(derived.get((r["goal"]["key"], r["goal"]["task"])) == r["goal"]["result"],
+                    "04 §4：与程序推导的目标层级不符")
+
+    def ladder(self, question):
+        """逐任务推导 G0–G5。口径取自 rsi.goals：每个窗口都够到才算，缺对照与未达到分开。
+
+        同一窗口有多次执行时取最低的一次，不挑好的。同一研究的重跑不增加批次数。
+        不同配方不合并。一个问题下有多份配方时逐份给出。
+        均值够到但有种子没够到时，`seeds` 记 mixed，证据强度最多算初步观察，不写成稳定复验。
+        """
+        groups = {}
+        for d in self.records["design"].values():
+            if d["question"] == question and d["role"] == "network":
+                for task in d["tasks"]:
+                    groups.setdefault((d["dataset"], d["recipe"], task), []).append(d)
+        rows = []
+        for (dataset, recipe, task), designs in groups.items():
+            for stage in goals.STAGES:
+                if stage.formal:
+                    continue   # 最终挑战只由 evaluator/ 判定，这里不给状态。
+                found = [(k, c, self._design_of(c)) for k, c in self.records["comparison"].items()
+                         if c["reference"] == stage.reference and c["task"] == task and self.usable(k)
+                         and self._design_of(c) in designs and self._primary(c)]
+                rows.append(dict(goal=stage.key, dataset=dataset, recipe=recipe, task=task,
+                                 **self._stage(stage, found, {d["anchor"] for d in designs})))
+        return rows
+
+    def _design_of(self, comparison):
+        return self.records["design"][self.records["execution"][comparison["candidate"]["execution"]]["design"]]
+
+    @staticmethod
+    def _primary(comparison):
+        """只看预登记主候选。变体的读数照样登记，但不能事后替换主候选。"""
+        return comparison["candidate"]["arm"].startswith("candidate")
+
+    @staticmethod
+    def _stage(stage, found, anchors):
+        windows = {}
+        for _, c, d in found:
+            windows[d["anchor"]] = min(windows.get(d["anchor"], 1.0), c["auc"]["mean"])
+        missing = sorted(anchors - set(windows))
+        row = dict(windows={str(k): v for k, v in sorted(windows.items())}, missing_windows=missing,
+                   comparisons=[k for k, _, _ in found], confirmation=None, seeds=None,
+                   quoted=any(c["basis"]["kind"] == "quote" for _, c, _ in found))
+        if not windows:
+            return dict(row, result="missing_control")
+        if not all(goals.meets(v, stage) for v in windows.values()):
+            return dict(row, result="not_reached")
+        if missing:
+            return dict(row, result="incomplete")
+        # 预测期重叠的窗口只算一个，避免把同一段未来当成两次复验。
+        periods, last = 0, None
+        for _, d in sorted(((d["anchor"], d) for _, _, d in found), key=lambda x: x[0]):
+            if last is None or d["anchor"] - last >= d["span"]:
+                periods, last = periods + 1, d["anchor"]
+        batches = len({(d["study"], d["anchor"], tuple(d["seeds"])) for _, _, d in found})
+        deltas = [c["auc"]["deltas"] for _, c, _ in found]
+        # 只有均值的历史引述看不到逐种子方向，按未知处理，同样不能算稳定。
+        seeds = "unknown" if None in deltas else "agree" if all(goals.meets(v, stage) for one in deltas for v in one) else "mixed"
+        level = goals.confirmation(batches=batches, periods=periods) if seeds == "agree" else goals.OBSERVED
+        return dict(row, result="reached", seeds=seeds, confirmation=level)
+
+    def view(self):
+        """看板和计划的唯一来源。全部由登记推导，不读任何手填状态。"""
+        questions = []
+        for key, q in self.records["question"].items():
+            designs = {k: d for k, d in self.records["design"].items() if d["question"] == key}
+            runs = {k: x for k, x in self.records["execution"].items() if x["design"] in designs}
+            pairs = [k for k in self.records["comparison"] if self.question_of(k) == key]
+            head = self.head(key)
+            decision = self.records["decision"].get(head)
+            stale = bool(decision) and not all(self.usable(k) for k in decision["basis"])
+            judged = {k for v in self.records["decision"].values() if v["question"] == key for k in v["basis"]}
+            absent = [dict(design=k, **need) for k, d in designs.items() for need in d["needs"]
+                      if not any(self.usable(c) and self._design_of(self.records["comparison"][c]) is d
+                                 and all(self.records["comparison"][c][f] == need[f] for f in ("reference", "task"))
+                                 for c in pairs)]
+            confirmed = {digest(v["goal"]): k for k, v in self.records["decision"].items()
+                         if v["question"] == key and v["goal"] and all(self.usable(c) for c in v["basis"])}
+            ladder = [dict(x, confirmed_by=confirmed.get(digest(dict(key=x["goal"], task=x["task"], result=x["result"]))))
+                      for x in self.ladder(key)]
+            questions.append(dict(
+                id=key, hypothesis=q["hypothesis"], goal=q["goal"], parent=q["parent"], nodes=q["nodes"],
+                status="needs_review" if stale else decision["outcome"] if decision else "open", decision=head,
+                designs=list(designs), missing_controls=absent, ladder=ladder,
+                undecided=[c for c in pairs if self.usable(c) and c not in judged],
+                executions=[dict(id=k, batch=x["batch"], progress=self.progress[k], validity=self.validity[k],
+                                 attempt=x["attempt"], rerun=x["rerun"], missing=x["missing"],
+                                 identity="known" if self.identity(x) else "unknown") for k, x in runs.items()]))
+        return dict(schema=SCHEMA, scope="train_holdout", registrable=False,
+                    counts=dict(Counter(r["kind"] for r in self.rows)), questions=questions)
+
+
+def load(folder):
+    """读整条链并逐页重放。任何一页损坏、缺页或违反规则都整体拒绝。"""
+    return Registry(snapshot.chain(plain(folder), "研究登记"))
+
+
+def append(folder, kind, record, *, at=None):
+    """核对后独占写入下一页，返回编号。并发写到同一页时报冲突，由调用方重读再试。"""
+    book = load(folder)
+    _choice(kind, PREFIX, "记录种类")
+    body = dict(schema=SCHEMA, kind=kind, id=book.next_id(kind), at=at or snapshot.now(), record=record)
+    rows = list(book.rows)
+    book.add(body)
+    snapshot.append(plain(folder), rows, body)
+    return body["id"]
+
+
+def check_quotes(book, code):
+    """引述必须在仓库原文里逐字存在。路径只从登记来，不允许离开仓库。"""
+    root = plain(code)
+    for key, c in book.records["comparison"].items():
+        if c["basis"]["kind"] == "quote":
+            path = plain(root / c["basis"]["path"])
+            require(path.is_relative_to(root) and path.is_file(), f"04 §4：{key} 引用的原文不存在")
+            require(c["basis"]["text"] in path.read_text(encoding="utf-8"), f"04 §4：{key} 的引述与原文不符")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--code", type=Path, help="仓库根目录，给出时逐字核对引述")
+    args = parser.parse_args(argv)
+    try:
+        require(args.folder.is_dir(), "04 §4：登记目录不存在")
+        book = load(args.folder.absolute())
+        if args.code:
+            check_quotes(book, args.code.resolve())
+    except Blocked as exc:
+        parser.exit(1, f"{exc}\n")
+    print(json.dumps(book.view(), ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
