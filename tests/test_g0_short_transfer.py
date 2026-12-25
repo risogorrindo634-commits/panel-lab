@@ -141,7 +141,10 @@ def test_w15_tokenizer_transfer_keeps_independent_pretraining_and_matched_contro
     """04 §4。两种字段编码独立预训练，禁止跨编码借用权重或同时改变辅助损失。"""
     receipt = schema.read(ROOT / "recipes/resume_a375c985edf5.json")
     frozen = research_link.select(ROOT, receipt["recipient"])
-    assert receipt["execution_authorized"] is False and frozen["source"] == receipt["source"]
+    # 00§5.3：第 69 批开发返回件只绑定当时的实现，整件冻结，不为新版本重签。
+    # 当前安装须独立重编并逐字段相等。旧返回件仍由 development.recover 拒绝跨版本复用。
+    assert schema.digest(receipt) == "49ea06065a7c65efbc8c2d44e18a5be9e65e772b1b8109da79d561e6628c6ba3"
+    assert receipt["execution_authorized"] is False and receipt["recipient"] == frozen["study_sha256"]
     study = frozen["study"]
     assert study["data"]["anchors"] == [15] and study["seeds"] == [137, 138, 139]
     assert study["factor"] == "model.tokenizer"
