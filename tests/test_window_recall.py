@@ -184,7 +184,9 @@ def test_recall_versions_are_separate_even_with_identical_windows():
     assert not previous["history"] and not previous["unavailable"]
     older = lookup._history(CODE, SCOPE, target, catalog, batches, version="1.9")
     assert not older["history"] and not older["unavailable"]
-    assert lookup._history(CODE, SCOPE, target, catalog, batches, version="1.10") == now
+    previous = lookup._history(CODE, SCOPE, target, catalog, batches, version="1.10")
+    assert not previous["history"] and not previous["unavailable"]
+    assert lookup._history(CODE, SCOPE, target, catalog, batches, version="1.11") == now
     with pytest.raises(ValueError, match="版本"):
         lookup._history(CODE, SCOPE, target, catalog, batches, version="99.0")
 

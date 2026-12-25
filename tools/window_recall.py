@@ -45,7 +45,7 @@ def training_protocol(code, plan, version):
         # 不能仅按共享的 E、J 或任务名把整轮归入普通监督批，也不能发布输入摘要。
         design = staged[goal["primary"]]
         registered = records._proposal(code, design)
-        versions = ("1.9", "1.10") if design == "next_rate" else ("1.7", "1.8", "1.9", "1.10")
+        versions = ("1.9", "1.10", "1.11") if design == "next_rate" else ("1.7", "1.8", "1.9", "1.10", "1.11")
         _check(version in versions and len(goal["train_ends"]) == 1
                and list(pair) == list(registered["pair"])
                and digest(pair) == digest(registered["pair"])

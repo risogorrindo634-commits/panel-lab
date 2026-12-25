@@ -166,7 +166,7 @@ def _maintenance(path, trust, expected_env):
     root = plain(path).parents[1]
     report, _, env = guard.preflight(root, formal=True, trust=trust)
     require(path == root / "launcher" / "reconcile.py" and report["status"] == "verified"
-            and report["contract"]["version"] == "1.10" and report["env"]["profile"] == "external"
+            and report["contract"]["version"] == "1.11" and report["env"]["profile"] == "external"
             and report["protected"]["version"].isdigit()
             and report["env"]["env_id"] == env == expected_env
             and not any(line.strip() == "# scope: acceptance-only"
