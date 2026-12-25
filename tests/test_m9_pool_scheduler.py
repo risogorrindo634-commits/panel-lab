@@ -277,3 +277,68 @@ def test_release_unused_offer(pool):
         assert book["unassigned"][schema.digest(waiting.worker)] == waiting.ticket
         d._tick(cpu, book, commit)
         assert not d._message(waiting, "grant-"+waiting.ticket)
+
+
+def test_npu_demand():
+    train = dict(backend="npu", fingerprint="a", model=None)
+    jobs = [train, dict(train, fingerprint="b", model="a"), dict(train, backend="cpu")]
+    book = dict(stop=None, graph=dict(jobs=jobs), pending={}, done={}, budget=dict(cards=2),
+                proposal=dict(goal=dict(resources=dict(cards=1))))
+    assert d.npu_demand(book) == 1
+    book["pending"]["other"] = dict(job=train)
+    assert not d.npu_demand(book)
+    book["pending"] = {"a": dict(job=train)}
+    book["budget"]["cards"] = 3
+    book["proposal"] = {}
+    assert not d.npu_demand(book)
+    book["done"]["a"] = book["pending"].pop("a")
+    assert d.npu_demand(book) == 1
+    book["stop"] = "failed"
+    assert not d.npu_demand(book)
+
+
+def test_idle_release_after_settlement(pool, monkeypatch):
+    """03§4.2。签名退票前不让卡，退票后有本卡预留也不让。"""
+    from contextlib import contextmanager
+    from launcher import mandate
+
+    cpu, a, _ = pool
+    a.device_scope = a.training_only = True
+    a.pin.with_name("datasets.json").write_text("{}")
+    monkeypatch.setattr(d, "current", lambda *args: True)
+    monkeypatch.setattr(d, "_available", lambda ctx: True)
+    monkeypatch.setattr(d.service, "_check_site", lambda ctx: None)
+    held = []
+
+    @contextmanager
+    def lock(ctx):
+        held.append(1)
+        yield
+        held.pop()
+
+    monkeypatch.setattr(mandate, "card_lock", lock)
+    with c.ledger(cpu, single=True) as (book, commit):
+        job = dict(book["graph"]["jobs"][0], backend="npu", model=None)
+        book["graph"]["jobs"] = [job]
+        commit()
+        ticks = []
+
+        def step(seconds):
+            ticks.append(seconds)
+            assert len(ticks) < 12
+            if len(ticks) == 1:
+                ticket = d._message(a, "ready-"+schema.digest(a.worker))["ticket"]
+                assert held
+                book["unassigned"] = {schema.digest(a.worker): ticket}
+                book["pending"]["other"] = dict(worker=a.worker, job=job)
+                commit()
+            elif len(ticks) == 5:
+                assert not held
+                book["pending"].clear()
+                book["done"][job["fingerprint"]] = {}
+                commit()
+
+        monkeypatch.setattr(d, "time", SimpleNamespace(sleep=step, monotonic=lambda: len(ticks), time=time.time))
+        result = d.run(a, SimpleNamespace(schedule=False, preflight=False, yield_idle=True))
+        assert len(ticks) >= 7 and not held
+        assert result == dict(state="idle_released", slot=0, training_authorized=False)

@@ -55,3 +55,59 @@ def test_rolling_lease_requires_fresh_evidence():
         assert expiry(now, True, 7200) == now + 7200
         assert expiry(now, False, 7200) == expiry(now, None, 7200) == now
         assert expiry(now, True, 7200, expires=now+10) == now+10
+
+
+def test_resume_only_clean_idle_exit(tmp_path):
+    import json
+    hooks = runpy.run_path(str(Path(__file__).resolve().parents[1] / "deployment/idle_slots.py"))
+    attempt = hooks["released_attempt"]
+    log = tmp_path / "trial-execute-3-1"
+    log.mkdir()
+    assert attempt(tmp_path, 3) is None
+    (log / "stdout").write_text(json.dumps(dict(state="idle_released", slot=3, training_authorized=False))+"\n")
+    (log / "rc").write_text("143\n")
+    assert attempt(tmp_path, 3) is None
+    (log / "rc").write_text("0\n")
+    assert attempt(tmp_path, 3) == 2
+    later = tmp_path / "trial-execute-3-2"
+    later.mkdir()
+    assert attempt(tmp_path, 3) is None
+    (later / "rc").write_text("0\n")
+    (later / "stdout").write_text('{"state":"closed"}\n')
+    assert attempt(tmp_path, 3) is None
+
+
+def test_preferred_demand_expires(tmp_path):
+    import os
+    slots = runpy.run_path(str(Path(__file__).resolve().parents[1] / "deployment/idle_slots.py"))["available_slots"]
+    marker = tmp_path / "demand"
+    assert slots([3, 2], marker, preferred=True, demand=1) == [2, 3]
+    assert slots([3, 2], marker, preferred=False, demand=2) == [3]
+    os.utime(marker, (1, 1))
+    assert slots([3, 2], marker, preferred=False, demand=2) == [2, 3]
+    slots([], marker, preferred=True, demand=0)
+    assert slots([2], marker, preferred=False, demand=1) == [2]
+
+
+def test_rejoin_on_new_demand(tmp_path):
+    hooks = runpy.run_path(str(Path(__file__).resolve().parents[1] / "deployment/idle_slots.py"))
+    log = tmp_path / "trial-execute-0-1"
+    log.mkdir()
+    (log / "stdout").write_text('{"state":"idle_released","slot":0,"training_authorized":false}\n')
+    (log / "rc").write_text("0\n")
+    launches = []
+    snapshot = dict(state="working", npu_demand=0)
+
+    def launch(slot, attempt):
+        launches.append((slot, attempt))
+        (tmp_path / f"trial-execute-{slot}-{attempt}").mkdir()
+
+    def poll():
+        hooks["resume"](tmp_path, [0, 1], lambda: snapshot, launch)
+
+    poll()
+    assert not launches
+    snapshot["npu_demand"] = 1
+    poll()
+    poll()
+    assert launches == [(0, 2)]
