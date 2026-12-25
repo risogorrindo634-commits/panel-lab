@@ -135,3 +135,32 @@ def test_full_reference_entry_and_matched_windows(end):
     changed = research.register(dict(study, seeds=[134, 135, 137]), study["variants"])
     with pytest.raises(schema.Blocked):
         research_link.select(ROOT, schema.digest(changed))
+
+
+def test_w15_tokenizer_transfer_keeps_independent_pretraining_and_matched_controls():
+    """04 §4。两种字段编码独立预训练，禁止跨编码借用权重或同时改变辅助损失。"""
+    receipt = schema.read(ROOT / "recipes/resume_a375c985edf5.json")
+    frozen = research_link.select(ROOT, receipt["recipient"])
+    assert receipt["execution_authorized"] is False and frozen["source"] == receipt["source"]
+    study = frozen["study"]
+    assert study["data"]["anchors"] == [15] and study["seeds"] == [137, 138, 139]
+    assert study["factor"] == "model.tokenizer"
+    plan = research.compile_plan(ROOT, study)
+    assert plan["frozen"] == frozen and len(plan["trials"]) == 36
+    for task in study["data"]["tasks"]:
+        for arm, control, tokenizer in [("candidate", "random", "threshold"),
+                                        ("ablation", "untrained", "piecewise")]:
+            key = f"{arm}-{task}"
+            other = f"{control}-{task}"
+            recipe, baseline = plan["pair"][key], plan["pair"][other]
+            assert recipe["model"] == baseline["model"]
+            assert recipe["model"]["tokenizer"] == tokenizer
+            assert recipe["finetune"]["history_aux"] == 0
+            assert baseline["finetune"] == dict(recipe["finetune"], initialization="random", aux_init="reinit")
+            assert not baseline["pretrain"]["enabled"] and not plan["nodes"][other]["parent"]
+            assert recipe["pretrain"]["enabled"] == (task == "drop_50")
+            assert (plan["nodes"][key]["parent"] or key) == arm + "-drop_50"
+    changed = deepcopy(study)
+    changed["recipe"]["finetune"]["history_aux"] = .1
+    with pytest.raises(schema.Blocked):
+        research_link.select(ROOT, schema.digest(changed))
