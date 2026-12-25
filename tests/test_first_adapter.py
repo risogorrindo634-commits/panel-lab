@@ -419,7 +419,7 @@ def test_preparation_and_execution_target_same_release(tmp_path, version):
     report = NS(status="verified", env=NS(profile="external"), contract=NS(version=version),
                 protected=NS(version="3"))
     if version != "1.11":
-        with pytest.raises(MetaError, match=r"1\.10"):
+        with pytest.raises(MetaError, match=r"1\.11"):
             source._check_release(report, lock)
     else:
         source._check_release(report, lock)

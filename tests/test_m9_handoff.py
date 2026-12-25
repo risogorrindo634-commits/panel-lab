@@ -245,7 +245,7 @@ def test_release_must_match_current_contract_set(tmp_path, monkeypatch, version)
     report = dict(status="verified", contract=dict(version=version), env=dict(profile="external", env_id="a"*64),
                   protected=dict(version="v2"))
     monkeypatch.setattr(guard, "preflight", lambda *a, **kw: (report, "test", "a"*64))
-    with pytest.raises(schema.Blocked, match=r"仅接收 1\.10 外网版"):
+    with pytest.raises(schema.Blocked, match=r"仅接收 1\.11 外网版"):
         handoff._external(code, code)
 
 
