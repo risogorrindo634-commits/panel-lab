@@ -247,3 +247,36 @@ def test_merged_replay(evidence, case):
         docs["commits/"+m.HEAD+"/statuses?per_page=100"].append(dict(context="audit-v2", state="failure"))
     with pytest.raises(ValueError):
         m.replay()
+
+
+@pytest.mark.parametrize("fault", ["none", "wrong_owner", "changed_tree", "old_status", "rerun"])
+def test_transition_replay(evidence, fault):
+    """00 §5.2。切换版本的历史证据不能与上一批混用。"""
+    m, docs = evidence
+    pr = docs["pulls/287"] = docs.pop("pulls/286")
+    pr.update(number=287, merge_commit_sha=m.FIX_MERGE)
+    pr["base"]["sha"] = m.MERGE
+    pr["head"]["sha"] = m.FIX_HEAD
+    events = docs["issues/287/timeline?per_page=100"] = docs.pop("issues/286/timeline?per_page=100")
+    events[0]["id"] = 40667902941
+    events[1].update(id=40667913412, commit_id=m.FIX_MERGE)
+    docs["git/commits/"+m.FIX_HEAD] = docs.pop("git/commits/"+m.HEAD)
+    commit = docs["git/commits/"+m.FIX_MERGE] = docs.pop("git/commits/"+m.MERGE)
+    commit.update(sha=m.FIX_MERGE, parents=[dict(sha=m.MERGE), dict(sha=m.FIX_HEAD)])
+    audit = docs["actions/runs/51740128825"] = docs.pop("actions/runs/51725431442")
+    audit.update(id=51740128825, head_sha=m.FIX_HEAD)
+    docs["actions/runs/51740128825/jobs"] = docs.pop("actions/runs/51725431442/jobs")
+    docs["commits/"+m.FIX_HEAD+"/statuses?per_page=100"] = []
+    if fault == "none":
+        m.transition()
+        return
+    if fault == "wrong_owner":
+        audit["actor"] = dict(id=9)
+    elif fault == "changed_tree":
+        commit["tree"] = dict(sha="c"*40)
+    elif fault == "old_status":
+        docs["commits/"+m.FIX_HEAD+"/statuses?per_page=100"].append(dict(context="audit-v2"))
+    else:
+        audit["run_attempt"] = 2
+    with pytest.raises(ValueError):
+        m.transition()
