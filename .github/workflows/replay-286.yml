@@ -55,7 +55,7 @@ jobs:
             else
               head=4891656d730fe0d16c877c43355aad1e68b763a8
             fi
-            desc="负责人账号已采纳当前差异（原事件补验 #$number）"
+            desc="负责人账号已采纳当前差异（原事件补验 #${number}）"
             if gh api "$repo/commits/$head/statuses" | jq -e --arg url "$url" --arg desc "$desc" '
               map(select(.context=="audit-v2")) | .[0] |
               .state=="success" and .creator.login=="github-actions[bot]" and
