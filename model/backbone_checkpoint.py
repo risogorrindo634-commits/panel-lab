@@ -115,7 +115,9 @@ def inherit(model, directory: Path, flow, view, anchor, validation, seed):
     panel = anchor["panel"]
     # 01 §8–9。扩量视图的历史范围由接收方从同一投影独立重建。监督身份始终另行比对。
     from panel_io import taste
-    history = anchor.get("history") if panel in {taste.YAMBDA_LARGE + "/" + a for a in taste.EXPANDED_ANCHORS} else anchor
+    dataset, _, window = panel.partition("/")
+    expanded = dataset in taste.TRANSFER_PROFILES and window.startswith(("U", "V")) and window[1:].isdigit()
+    history = anchor.get("history") if expanded else anchor
     if not history:
         raise TrainError("01 §8：没有扩量预训练用户摘要")
     mounted = dict(panel=panel, dataset=panel.split("/")[0], view_sha256=old["view_sha256"])

@@ -1,7 +1,7 @@
 """01 §3、§9。旧复听面板与首轮开发投影分别校验窗口，共用首窗冻结的曲目坐标系。"""
 
 from panel_io import repertoire
-from panel_io.bridge import YAMBDA_LARGE
+from panel_io.bridge import YAMBDA_LARGE, VK_CLUSTERS, VK_CLUSTER_GROUP
 from panel_io.item_context import DIM
 from panel_io.listens import BASE, check_base_layout
 from panel_io.repertoire import INTERVAL_WIDTH, TRAIN_ENDS, WINDOWS
@@ -40,19 +40,62 @@ TRANSFER_ANCHORS = {f"{prefix}{e}" for e in TRANSFER_ENDS for prefix in "TUV"}
 EXPANDED_ANCHORS = {a for a in TRANSFER_ANCHORS if a[0] in "UV"}
 
 
+TRANSFER_TASKS = ("drop_50", "drop_75", "drop_days_50")
+# 01§8。档位只描述采样。旧凭据保留原数据身份，周计数投影不借用音乐域名称。
+WEEKLY_MODES = {m.replace("next-yambda-", "next-weekly-"): m for m in TRANSFER_MODES}
+WEEKLY_TASKS = ("drop_50", "drop_75")
+TRANSFER_PROFILES = {YAMBDA_LARGE: ("yambda", TRANSFER_TASKS), "vk_lsvd": ("vk", WEEKLY_TASKS)}
+
+
+def accepts(dataset, mode, end):
+    """各域沿用自己的截止证明。周计数的最晚窗口由覆盖清单决定。"""
+    if type(dataset) is not str or dataset not in TRANSFER_PROFILES or type(mode) is not str or type(end) is not int:
+        return False
+    if dataset == YAMBDA_LARGE:
+        return mode in TRANSFER_MODES and end in TRANSFER_ENDS
+    return mode in WEEKLY_MODES and end >= END
+
+
 def transfer_anchor(mode, end):
     """01 §8。旧 T11、U11 名称不变。V 额外包含有历史、未达主任务门槛的训练用户。"""
-    if mode not in TRANSFER_MODES or type(end) is not int or end not in TRANSFER_ENDS:
+    if type(end) is not int or not (end >= END if mode in WEEKLY_MODES else
+                                    mode in TRANSFER_MODES and end in TRANSFER_ENDS):
         raise ValueError("01 §8：迁移档位或时点越界")
+    mode = WEEKLY_MODES.get(mode, mode)
     prefix = "V" if mode in SPARSE_SIZES.values() else "U" if mode in HISTORY_SIZES.values() else "T"
     return f"{prefix}{end}"
 
 
-TRANSFER_TASKS = ("drop_50", "drop_75", "drop_days_50")
-
-
 def is_transfer(meta):
-    return meta.contract_version == "1.9" and meta.dataset == YAMBDA_LARGE and meta.anchor in TRANSFER_ANCHORS
+    return (meta.contract_version == "1.9" and meta.dataset in TRANSFER_PROFILES
+            and meta.anchor in tuple(f"{prefix}{meta.feature_end}" for prefix in "TUV"))
+
+
+def weekly_columns():
+    """01§5：周统计、均值、标准差、最大值的字段次序与变换均需一致。"""
+    groups = ["活跃", "活跃", "有效次数"] + ["反馈"]*6 + ["时长"]*5 + [VK_CLUSTER_GROUP]*4
+    return [dict(name=f"c_{i:03}", kind="numeric", group=g,
+                 transform="log1p" if i < len(groups) else "none") for i, g in enumerate(groups * 4)]
+
+
+def _weekly(meta, role):
+    e = meta.feature_end
+    expected = weekly_columns()
+    if (role not in ("train", "inference") or e < END or meta.schema_version != "panel-2"
+            or meta.feature_start != e - 11 or meta.n_periods != 12 or meta.period_unit != "week"
+            or meta.static or len(meta.tasks) != 1 or not set(meta.tasks) <= set(WEEKLY_TASKS)
+            or len(meta.columns) != len(expected) or len(meta.fitted) != 1):
+        raise ValueError("01§8：周计数迁移任务、时间或列布局不符")
+    task, = meta.tasks.values()
+    fit, = meta.fitted
+    if (task.eval_users is not None or (task.label_start, task.label_end, task.available_at) != (e+1, e+4, e+4)
+            or fit.name != VK_CLUSTERS or fit.max_period != END):
+        raise ValueError("01§9：监督可用期或冻结坐标不符")
+    for c, spec in zip(meta.columns, expected, strict=True):
+        if (any(getattr(c, k) != v for k, v in spec.items())
+                or any(v is not None for v in (c.n_values, c.window, c.reveal_lag, c.negatives))):
+            raise ValueError("01§5：迁移周统计字段不符")
+    return check_digest(fit.sha256)
 
 
 def is_development_layout(meta):
@@ -64,6 +107,8 @@ def is_development_layout(meta):
 def check_development(meta, role):
     """01§5、§9：角色由调用入口给定，不能由面板自报。单个视图不决定整轮排布。"""
     e = meta.feature_end
+    if is_transfer(meta) and meta.dataset != YAMBDA_LARGE:
+        return _weekly(meta, role)
     aliases = DEVELOPMENT.get(role, {}).get(e)
     if meta.contract_version == "1.6":
         # 新训练投影按首窗坐标和首个判定时点推导可用区间，旧七窗清单仍逐名核对。
