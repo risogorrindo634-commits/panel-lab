@@ -109,12 +109,18 @@ def test_huber_replication_entry_and_matched_windows(end):
 
 @pytest.mark.parametrize("end", taste.TRANSFER_ENDS)
 def test_full_reference_entry_and_matched_windows(end):
-    """04 §4。新首发只平移时点，四臂同构且只在微调阶段改变辅助权重。"""
+    """04 §4。新首发固定切片后只平移时点，四臂同构且只在微调阶段改变辅助权重。"""
     first = transfer_jobs._recipe(ROOT)["study"]
-    # 04 §4。故障后的独立复验只更换整组种子，原始研究与同窗副本仍可按摘要定位。
+    # 04 §4。先核对旧版独立复验，再逐字段核对新版只改切片。
     prior = schema.read(FIRST.with_name("research_next_history_aux_lr3e-5_4549954d22.json"))["study"]
     assert prior["data"]["anchors"] == [15] and prior["seeds"] == [134, 135, 136]
-    assert first == research.register(dict(prior, seeds=[137, 138, 139]), prior["variants"])
+    replay = research.register(dict(prior, seeds=[137, 138, 139]), prior["variants"])
+    assert replay["recipe"]["model"]["micro_batch"] == 4
+    archived = research.window_replica(replay, end)
+    assert research_link.select(ROOT, schema.digest(archived))["study"] == archived
+    updated = deepcopy(replay)
+    updated["recipe"]["model"]["micro_batch"] = 64
+    assert first == research.register(updated, updated["variants"])
     original = research.window_replica(prior, end)
     assert research_link.select(ROOT, schema.digest(original))["study"] == original
     assert first["factor"] == "finetune.history_aux"
