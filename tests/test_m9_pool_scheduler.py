@@ -261,3 +261,19 @@ def test_reverse_only_changes_priority(pool, monkeypatch):
         assert grant["reservation"]["job"] == jobs[-1]
         assert book["trials"] == len(book["pending"]) == 1
         assert schema.digest(book["graph"]) == graph
+
+
+def test_release_unused_offer(pool):
+    """03§4.2。两卡竞争最后一个名额，未派发的就绪票应退回且不可再次发单。"""
+    cpu, a, b = pool
+    with c.ledger(cpu, single=True) as (book, commit):
+        book["graph"]["jobs"] = [dict(j, backend="npu") for j in book["graph"]["jobs"]]
+        commit()
+        for node in (a, b):
+            node.shared_slot = node.device_scope = True
+            node.ticket = d._ready(node)
+        d._tick(cpu, book, commit)
+        waiting, = [node for node in (a, b) if not d._message(node, "grant-"+node.ticket)]
+        assert book["unassigned"][schema.digest(waiting.worker)] == waiting.ticket
+        d._tick(cpu, book, commit)
+        assert not d._message(waiting, "grant-"+waiting.ticket)

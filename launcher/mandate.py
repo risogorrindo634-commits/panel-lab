@@ -4,7 +4,7 @@ import json
 import os
 import time
 
-from launcher import core, device_pool
+from launcher import core, device_pool, training_scope
 from launcher.core import record_digest as sha
 
 
@@ -30,6 +30,24 @@ def valid(ok, why):
         raise core.LaunchError("03§4.2：" + why)
 
 
+def dataset(record):
+    """00§5.3。只认签发件内已冻结的公开训练范围，不从路径、配方名推断。"""
+    t = record["template"]
+    valid(device_pool.active(record["budget"]) and training_scope.public(t["training_only"])
+          and t["truth_sha256"] == {} and not record["budget"]["prior_queries"],
+          "仅无测试查询的公开设备训练可并行")
+    return t["training_only"]["dataset"]
+
+
+def suffix(index, name):
+    valid(name in index["datasets"], "数据集未登记")
+    return "" if name == index["primary"] else "." + name
+
+
+def slot_name(worker):
+    return "slot-" + sha([worker["host"], worker["slot"]])
+
+
 def current(path, expected, record=None):
     read_state(path, expected, record)
     return True
@@ -40,22 +58,63 @@ def read_state(path, expected, record=None):
     try:
         raw = _trusted(path)
         item = json.loads(raw)
+        extra = ""
+        registry = path.with_name("datasets.json")
+        if os.path.lexists(registry):
+            index = json.loads(_trusted(registry))
+            anchor = json.loads(_trusted(path.with_name(str(index["anchor"]))))
+            valid(sha(anchor) == index["origin"] and anchor["authorization"] == index["datasets"][index["primary"]]
+                  and all(p.name[7:] in index["datasets"] for p in path.parent.glob("active.*")),
+                  "并行登记与原账不符")
+            name = item.get("dataset", index["primary"])
+            extra = suffix(index, name)
+            valid(index["budget_id"] == path.parent.name and (record is None or dataset(record) == name),
+                  "登记与数据集不匹配")
+            if extra:
+                first = json.loads(_trusted(path.with_name("1"+extra)))
+                valid(first["authorization"] == index["datasets"][name], "数据集首批不匹配")
+                valid(item.get("origin") == index["origin"] and item["scope"]["route"] == training_scope.PUBLIC,
+                      "分支未绑定原账")
+        else:
+            valid("dataset" not in item and not any(path.parent.glob("active.*")), "缺少并行登记索引")
         valid(raw == core.canonical(item)+b"\n" and item["authorization"] == expected
-              and path.name == "active" and path.parent.name == item["scope"]["budget_id"]
+              and path.name == "active"+extra and path.parent.name == item["scope"]["budget_id"]
               and (device_pool.active(item["scope"]) or item["scope"]["expires"] > time.time()),
               "授权范围、编号或有效期不符")
         if record is not None:
             valid(item["scope"] == binding(record) and item["prior"] == initial(record), "审批与结转不符")
             if device_pool.active(item["scope"]):
                 training = record["template"]["training_only"]
-                extra = training.get("extension", {}).get("workload") if isinstance(training, dict) else None
-                valid(item.get("attached") == extra, "附加训练与登记不符")
+                attached = training.get("extension", {}).get("workload") if isinstance(training, dict) else None
+                valid(item.get("attached") == attached, "附加训练与登记不符")
                 valid(item.get("workload_sha256") == record["budget"]["workload_sha256"], "实际训练与登记不符")
         # 下一条事件先落盘，再原子切换快照。中断或回退时不能依据旧的 active 启动。
         n = item["seq"]
-        valid(type(n) is int and n > 0 and _trusted(path.with_name(str(n))) == raw
-              and not os.path.lexists(path.with_name(str(n+1))), "授权有更新或回退")
+        valid(type(n) is int and n > 0 and _trusted(path.with_name(str(n)+extra)) == raw
+              and not os.path.lexists(path.with_name(str(n+1)+extra)), "授权有更新或回退")
         valid(item["action"] in ("register", "advance"), "授权已关闭")
         return item
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise core.LaunchError("03§4.2：独立授权记录缺失或损坏") from exc
+
+
+def card_lock(ctx):
+    """03§4.2。同一主机同一卡位跨批互斥，锁从发送就绪到本次执行结束。"""
+    import fcntl
+    from launcher.intake import _trusted
+
+    if ctx.backend == "cpu" or not getattr(ctx, "device_scope", False):
+        return None
+    path = ctx.pin.with_name(slot_name(ctx.worker))
+    if not os.path.lexists(ctx.pin.with_name("datasets.json")):
+        valid(ctx.pin.name == "active", "并行登记索引缺失")
+        return None
+    valid(_trusted(path) == b"", "卡锁不是受信空文件")
+    handle = path.open("rb")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        valid(os.path.samestat(os.fstat(handle.fileno()), path.stat()), "物理卡锁已被替换")
+        return handle
+    except BaseException:
+        handle.close()
+        raise

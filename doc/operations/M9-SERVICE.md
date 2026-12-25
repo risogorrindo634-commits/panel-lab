@@ -79,11 +79,25 @@ run_m9_service intake --draft "$DELIVERY/reviewed.json" --review "$REVIEW" \
 
 准备端发布 `freeze.json` 和 `draft.json`。常规流程由独立审计任务核对来源、对应范围的窗口、授权和摘要后投递 REVIEW，内容为草案规范 JSON 字节（不含末尾 LF）的 SHA-256 小写十六进制加 LF。禁止自动回填起草端自报的摘要。卡位离线不阻塞签发。
 
-签发成功后，部署端核对签发结果，将审批原件的系统只读副本作为 VERIFIED_COPY，按预算编号唯一登记。控制目录只有系统端可写，所有节点读取一致的历史与 `active`。同版恢复无需重新登记。
+签发成功后，部署端核对签发结果，将审批原件的系统只读副本作为 VERIFIED_COPY，按预算编号登记，公开设备训练按数据集区分当前批。控制目录只有系统端可写，所有节点读取一致的历史与 `active`。同版恢复无需重新登记。
 
 ```bash
 python3 -m tools.mandate --directory "$BUDGET_DIR" --approval "$VERIFIED_COPY"
 ```
+
+### 同一设备账本并行训练（00 §5.3、03 §4.2）
+
+只有公开训练且无评测、无查询时适用。原数据集继续用 `active` 和原编号，不停机、不迁移。新数据集沿用原 `series_id`、调度主机和设备范围，单独冻结视图、验收、签发，首次 `closing=null`，只累计自身新增消耗。每批使用独立的 state、work 和 inbox，state 末级仍是账本编号。部署端使用已验签的当前主登记和新批原件，在所有节点先预写同一事件，核对一致后再切换。登记操作串行，训练可以并行。
+
+```bash
+python3 -m tools.mandate --directory "$BUDGET_DIR" --approval "$NEW_COPY" --alongside "$PRIMARY_COPY" --stage
+# 全部节点预写成功后在各节点执行
+python3 -m tools.mandate --directory "$BUDGET_DIR" --approval "$NEW_COPY" --alongside "$PRIMARY_COPY"
+```
+
+调度器和工作端的 `--authority` 指向 `$BUDGET_DIR/active.<数据集标识>`，取值以签发范围为准。随后该数据集只使用自己的 `--closing`，不再传 `--alongside`。中断恢复须重放同一预写事件，不得删除索引、锁或历史。每台宿主机共用同一控制目录、卡位锁和设备租约，包含旧版工作进程的宿主机须保留原有跨版本物理卡互斥。CPU 调度进程按数据集区分，禁止跨批复用输出目录。
+
+调度端调用 `launcher.dispatch.joint_usage(directory, contexts)`，传入同一登记目录和按数据集标识索引的全部已核验调度上下文。按各链最新签名账本汇总，主链历史只计一次，次数含已派发未结算的训练，卡时按已结算和在途预留分列。缺链、验签失败、快照变化时不得报告总计。汇总不能用于结转。回滚时停止新增派发，逐链排空并保留原版结算能力，禁止以不识别索引的旧工具继续写并行账本。
 
 下列评测和 CPU 工作进程命令只用于普通跨期研究。评测套接字放在按预算编号固定的持久目录，评测账号独占写入，组仅允许执行账号连接。评测端在同目录按问题写入 `query-*.json` 独立计数，重启、换机或升级须保留，重复查询拒绝执行。调度端和评测端共用原审批摘要。各执行进程按所在节点选用一条命令，现场单独预检可追加 `--preflight`。
 

@@ -2413,7 +2413,7 @@ function checkTraining(info,parent,previous,expected,design,stage,earlier=[],cap
    const allowed=['arm','seed','state',...(closed?['card_hours','exit_code']:[]),...(info.verified?evidence:[])]
    if(Object.keys(r).length!==allowed.length||allowed.some(k=>!Object.hasOwn(r,k)))throw Error(stage+'存在额外或缺失字段')
    if(!Object.hasOwn(pilotState,r.state)||r.arm!==design[Math.floor(i/seeds.length)][0]||r.seed!==seeds[i%seeds.length]||
-      (closed&&(!Number.isInteger(r.exit_code)||!Number.isFinite(r.card_hours)||r.card_hours<0||r.card_hours>(version==='1.10'?Number.MAX_SAFE_INTEGER:2)||(r.state==='settled'&&r.card_hours===0)||
+      (closed&&(!Number.isInteger(r.exit_code)||!Number.isFinite(r.card_hours)||r.card_hours<0||r.card_hours>(['1.10','1.11'].includes(version)?Number.MAX_SAFE_INTEGER:2)||(r.state==='settled'&&r.card_hours===0)||
         (r.state==='failed')!==(r.exit_code!==0)||(r.state==='failed'&&!info.stop))))throw Error(stage+'状态或计费不匹配')
    if(['started','reserved'].includes(r.state))live++
    if(info.verified){

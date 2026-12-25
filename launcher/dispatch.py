@@ -2,7 +2,7 @@
 
 from copy import copy
 import os
-from contextlib import suppress
+from contextlib import suppress, ExitStack
 import sys
 import time
 
@@ -34,6 +34,8 @@ def _renew(ctx, ticket):
     if getattr(ctx, "device_scope", False) and ctx.backend == "npu":
         # 03 §4.2。调度端读不到异机租约，只用工作端已核实的到期时间预留，执行前再次核实。
         body["lease_end"] = ctx.lease_end
+        if getattr(ctx, "shared_slot", False):
+            body["shared"] = True
     doc = dict(body=body, approval=ctx.permit["authorization_sha256"])
     doc["signature"] = core.sign(doc, core.read_key(ctx.key))
     save(ctx.paths["state"] / ("ready-" + digest(ctx.worker) + ".json"), doc, replace=True)
@@ -205,13 +207,18 @@ def _tick(ctx, book, commit):
             offer = _message(ctx, "ready-" + digest(worker))
             if not offer or offer["ticket"] in book.get("used", {}) or offer["until"] <= time.time():
                 continue
+            if book.get("unassigned", {}).get(digest(worker)) == offer["ticket"]:
+                continue
             require(offer["worker"] == worker, "03§4：工作节点与批准清单不符")
             node = copy(ctx)
             node.worker, node.ticket = worker, offer["ticket"]
             node.backend = "cpu" if worker["slot"] == "cpu" else "npu"
             if getattr(node, "device_scope", False) and node.backend == "npu":
                 node.lease_end = offer["lease_end"]
-            campaign.claim(node, book, reverse=queue["jobs"] == "reverse")
+            claimed = campaign.claim(node, book, reverse=queue["jobs"] == "reverse")
+            if claimed is None and offer.get("shared"):
+                # 最后几个任务可能已被其他卡领走。签名账本退回空票，旧票不得再次派发。
+                book.setdefault("unassigned", {})[digest(worker)] = node.ticket
             if book["stop"]:
                 break
     commit()
@@ -317,6 +324,13 @@ def run(ctx, args):
     if args.schedule:
         service._check_site(ctx)
         return _schedule(ctx)
+    with ExitStack() as locks:
+        return _work(ctx, locks)
+
+
+def _work(ctx, locks):
+    from launcher.mandate import card_lock
+
     loops = policy.loops()
     backoff = policy.queue()["busy"]
     ticket = None
@@ -339,6 +353,7 @@ def run(ctx, args):
         if not ticket:
             current(ctx.pin, ctx.permit["authorization_sha256"])
             if not any(j["backend"] == ctx.backend and j["fingerprint"] not in book["done"]
+                       and j["fingerprint"] not in book["pending"]
                        and (not j["model"] or j["model"] in book["done"]) for j in book["graph"]["jobs"]):
                 time.sleep(loops["await_dependency"])
                 continue
@@ -346,15 +361,34 @@ def run(ctx, args):
                 time.sleep(backoff[retry])
                 retry = min(len(backoff) - 1, retry + 1)
                 continue
+            # 在发布就绪通知之前竞争卡位，未获卡时不预留、不生成失败记录。
+            try:
+                handle = card_lock(ctx)
+            except BlockingIOError:
+                time.sleep(backoff[retry])
+                retry = min(len(backoff) - 1, retry + 1)
+                continue
+            if handle is not None:
+                ctx.shared_slot = True
+                locks.enter_context(handle)
+                if not _available(ctx):
+                    locks.close()
+                    time.sleep(backoff[retry])
+                    continue
             if not checked:
                 service._check_site(ctx)
                 checked = True
             ticket, retry = _ready(ctx), 0
             refresh = time.monotonic() + loops["renew_after"]
         if ticket:
+            if book.get("unassigned", {}).get(digest(ctx.worker)) == ticket:
+                locks.close()
+                ticket = None
+                continue
             grant = _message(ctx, "grant-" + ticket)
             if grant:
                 _execute(ctx, ticket, grant)
+                locks.close()
                 ticket = None
                 continue
             if time.monotonic() >= refresh:
@@ -362,3 +396,41 @@ def run(ctx, args):
                 _renew(ctx, ticket)
                 refresh = time.monotonic() + loops["renew_after"]
         time.sleep(loops["await_grant"])
+
+
+def joint_usage(directory, contexts):
+    """03§4.2。调度端按登记全集核对签名账本，只读汇总。不可用作签发或结转回执。"""
+    import json
+    import math
+    from launcher.intake import _trusted
+    from launcher.mandate import suffix
+
+    index_path = directory/"datasets.json"
+    raw = _trusted(index_path)
+    index = json.loads(raw)
+    require(set(contexts) == set(index["datasets"]) and index["budget_id"] == directory.name,
+            "03§4.2：并行账本覆盖不全")
+    snapshots = {}
+    rows = {}
+    for name, ctx in contexts.items():
+        path = directory/("active"+suffix(index, name))
+        require(ctx.pin == path, "03§4.2：登记路径不匹配")
+        event = read_state(path, ctx.permit["authorization_sha256"])
+        book = _message(ctx, "campaign")
+        require(book and device_pool.active(book["budget"]) and book["budget"] == ctx.budget
+                and book["queries"] == 0, "03§4.2：缺少当前批次的签名训练记录")
+        pending = book["pending"]
+        reserve = math.fsum(r["reserve"] + extension(ctx, r)/3600 for r in pending.values())
+        rows[name] = dict(trials=book["trials"], card_hours=book["hours"], queries=book["queries"],
+                          rounds=book["budget"]["prior_rounds"] + len(book["history"]),
+                          pending=len(pending), reserved_card_hours=reserve)
+        snapshots[name] = (event, book)
+    # 二次读取，拒绝把切批前后的不同代拼成同一快照。
+    for name, ctx in contexts.items():
+        event, book = snapshots[name]
+        require(read_state(ctx.pin, ctx.permit["authorization_sha256"]) == event
+                and _message(ctx, "campaign") == book, "03§4.2：核算期间账本变化，请重新读取")
+    require(_trusted(index_path) == raw, "03§4.2：核算期间登记变化")
+    totals = {k: (math.fsum if k.endswith("hours") else sum)(r[k] for r in rows.values())
+              for k in (*device_pool.COUNTERS, "pending", "reserved_card_hours")}
+    return dict(budget_id=directory.name, datasets=rows, totals=totals)

@@ -145,7 +145,7 @@ def test_original_service_and_maintenance_release_are_both_required(incident, mo
     for kind, env, code in (("测试", expected, 2), ("旧版", expected, 2), ("站点", "f"*64, 2),
                             ("伪版", expected, 2), ("正式", expected, 0)):
         lock.write_text("# scope: acceptance-only" if kind == "测试" else "")
-        report = dict(status="verified", contract=dict(version="1.8" if kind == "旧版" else "1.10"),
+        report = dict(status="verified", contract=dict(version="1.8" if kind == "旧版" else "1.11"),
                       protected=dict(version="acceptance-1" if kind == "伪版" else "13"),
                       env=dict(profile="external", env_id=env))
         monkeypatch.setattr(guard, "preflight", lambda *a, **kw: (report, "new", env))

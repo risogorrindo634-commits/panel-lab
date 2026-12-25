@@ -12,7 +12,7 @@ CATALOG = "be8259f940efc2428a75496030fa5fd0c8bf42a1d4ccd335911077452a34c254"
 EXCLUSIONS = {"36673b38b8234dabac6c4954f80bf7d7f584ad9ae8873be545b007de5766ccec": "cutoff_and_device"}
 BAD = "系统观测缺少证据或超出登记范围"
 # 00 §7。只读登记保留各版原始证据，训练入口仍仅接受当前版本。研究组的摘要逐版绑定。
-WINDOW_CONTRACTS = ("1.6", "1.7", "1.8", "1.9", "1.10")
+WINDOW_CONTRACTS = ("1.6", "1.7", "1.8", "1.9", "1.10", "1.11")
 # 按 UTC 秒取左开右闭区间。只有资源读数过期，03§4 的结算和研究证据继续保留。
 WEEK = 7 * 24 * 3600
 # 04 §4。分别冻结每个新问题的主候选、臂序和比较。允许先有方法，窗口登记只收实际执行的设计。
@@ -90,13 +90,13 @@ def _single(data, index):
     if rate:
         from rsi.pwm_pilot import RATE_PARENT
         # 04 §4。同一训练视图上的干预不能计入跨期复现。这里只链接原问题，不能借用它的成果。
-        _check(mode == "first" and spec["version"] in ("1.9", "1.10") and len(prior) == 1
+        _check(mode == "first" and spec["version"] in ("1.9", "1.10", "1.11") and len(prior) == 1
                and spec["paired_with"] == prior[0]["key"] and prior[0]["design"] == "next_full"
                and not prior[0].get("exclusion") and prior[0]["proposal"] == RATE_PARENT)
     elif mode in ("prior", "first"):
         # 04 §4。前窗来自同一数据集已核验的 NEXT 末窗问题。只链接历史，不借用成绩或训练回执。
         old = [p for p in data["studies"][:index] if p["key"] == spec["time_check_of"]]
-        _check(not prior and len(old) == 1 and spec["version"] in ("1.8", "1.9", "1.10") and spec["design"] == "next_full"
+        _check(not prior and len(old) == 1 and spec["version"] in ("1.8", "1.9", "1.10", "1.11") and spec["design"] == "next_full"
                and all(old[0][k] == spec[k] for k in ("task", "design", "primary"))
                and old[0]["audit"] is not None and old[0]["audit"] != spec["audit"] and not old[0].get("exclusion")
                and data["preparations"][old[0]["prep"]][:2] == [dataset, "single"])
@@ -104,7 +104,7 @@ def _single(data, index):
             # 04 §4。只核对前窗已经独立登记，不用前窗成败或分数来选择首窗。
             earlier = [p for p in data["studies"][:index] if p.get("time_check_of") == spec["time_check_of"]
                        and data["preparations"][p["prep"]][:2] == [dataset, "prior"]]
-            _check(spec["version"] in ("1.9", "1.10") and len(earlier) == 1)
+            _check(spec["version"] in ("1.9", "1.10", "1.11") and len(earlier) == 1)
     _check(all(p["design"] in SINGLE_CANDIDATES and p["design"] != spec["design"]
                and p["audit"] is not None and p["audit"] != spec["audit"]
                and all(p[k] == spec[k] for k in ("version", "task"))
@@ -158,7 +158,7 @@ def catalog(source):
         if "after_failure" in spec:
             # 03 §4.2。原执行服务完成核账后才在下批登记公开摘要。技术失败没有研究成绩。
             _sha(spec["after_failure"])
-            _check(index > 0 and spec["version"] in ("1.9", "1.10") and specs[index - 1]["audit"] is None)
+            _check(index > 0 and spec["version"] in ("1.9", "1.10", "1.11") and specs[index - 1]["audit"] is None)
         note = spec["memory"]
         if note is not None:
             pages.exact(note, "visible retrieval use")
@@ -303,7 +303,7 @@ def _phases(phase, row, version):
         _check(row["state"] == "settled")
         _array(phase, 5)
         for value in phase:
-            _integer(value, 2**53 - 1 if version == "1.10" else 7_200_000)
+            _integer(value, 2**53 - 1 if version in ("1.10", "1.11") else 7_200_000)
         _check(0 < sum(phase) <= row["card_hours"] * 3_600_000 + 10)
 
 
@@ -416,7 +416,7 @@ def validate(data, definitions, plans, history, *, incoming=False):
         # 配方顺序可复用，参数量、步数和回执不能跨窗口借用。整批成绩另绑定已核验的摘录摘要。
         parent = previous[-1]
         if "after_failure" in spec:
-            _check(index > 0 and spec["version"] in ("1.9", "1.10") and definitions["studies"][index - 1]["audit"] is None
+            _check(index > 0 and spec["version"] in ("1.9", "1.10", "1.11") and definitions["studies"][index - 1]["audit"] is None
                    and spec["after_failure"] == failed_transition(parent, spec["study"]))
         else:
             _check(parent["verified"])
