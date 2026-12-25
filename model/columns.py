@@ -152,6 +152,7 @@ def return_indices(plan):
 def check_activity(meta, task, mode, daily_encoder=False, *, return_days=False):
     """历史桥数据沿用原语义。新训练视图须明确声明有效次数，不按列号猜测。"""
     from panel_io.bridge import is_training_view
+    from panel_io.taste import is_transfer
 
     if return_days and (mode != "qualified" or daily_encoder or sorted(
             (c.name, c.kind, c.transform) for c in meta.columns if c.group == DAY_GROUP
@@ -173,7 +174,8 @@ def check_activity(meta, task, mode, daily_encoder=False, *, return_days=False):
         mode not in ("qualified", "multi")
         or task != "drop_50"
         or (meta.dataset not in ("vk_ur01_eighth", "yambda_500m", "yambda_50m", "yambda_5b")
-            and not (mode == "qualified" and is_training_view(meta)))
+            and not (mode == "qualified" and (is_training_view(meta) or (is_transfer(meta)
+                     and len(meta.columns) >= 3 and meta.columns[2].group == "有效次数"))))
         or meta.n_periods != 12
         or meta.period_unit != "week"
         or [(c.name, c.kind, c.transform) for c in meta.columns[:3]]

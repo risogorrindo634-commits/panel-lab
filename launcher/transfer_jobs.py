@@ -27,7 +27,7 @@ def freeze(export, root, catalog, evidence):
 
     scope = training_scope.for_catalog(evidence, catalog)
     window, = training_scope.anchors(scope)
-    for task in TASKS:
+    for task in taste.TRANSFER_PROFILES[scope["dataset"]][1]:
         for role in ROLES:
             sub = Path("views") / window / task / role
             src = plain(export / sub)
@@ -41,7 +41,7 @@ def freeze(export, root, catalog, evidence):
     save(root / "snapshots.json", {})
 
 
-def _inspect(views, mode=training_scope.TRANSFER, end=11):
+def _inspect(views, mode=training_scope.TRANSFER, end=11, dataset=taste.YAMBDA_LARGE):
     """独立执行端重验训练、留出、用户顺序、物理特征和坐标。宿主不读取用户数据。"""
     import numpy as np
     import pandas as pd
@@ -49,13 +49,13 @@ def _inspect(views, mode=training_scope.TRANSFER, end=11):
     from panel_io.hashing import keep_fraction
     from panel_io.meta import PanelMeta, meta_fingerprint
 
-    sizes = taste.TRANSFER_MODES
-    require(type(mode) is str and mode in sizes, "01§8：未登记的迁移档位")
-    percent, supervised = sizes[mode]
-    require(type(end) is int and end in taste.TRANSFER_ENDS, "01§8：迁移时点越界")
+    require(taste.accepts(dataset, mode, end), "01§8：迁移档位与数据或时点不符")
+    domain, tasks = taste.TRANSFER_PROFILES[dataset]
+    sampling = taste.WEEKLY_MODES.get(mode, mode)
+    percent, supervised = taste.TRANSFER_MODES[sampling]
     anchor = taste.transfer_anchor(mode, end)
-    sparse = mode in taste.SPARSE_SIZES.values()
-    paths = [Path(f"W{end}") / t / r for t in TASKS for r in ROLES]
+    sparse = sampling in taste.SPARSE_SIZES.values()
+    paths = [Path(f"W{end}") / t / r for t in tasks for r in ROLES]
     expected = {p / name for p in paths for name in _files(*p.parts[-2:])}
     require({p.relative_to(views) for p in views.rglob("*") if p.is_symlink() or p.is_file()} == expected,
             "01§8：含有未登记的迁移输入")
@@ -67,7 +67,7 @@ def _inspect(views, mode=training_scope.TRANSFER, end=11):
         meta = PanelMeta.load(base, allow_view=True)
         require(taste.is_transfer(meta) and list(meta.tasks) == [task], "01§8：任务投影错位")
         mounts = core.panel_mounts(base, role, task=task)
-        require(len(mounts) == 2 and mounts[0]["panel"] == taste.YAMBDA_LARGE + "/" + anchor and mounts[0]["cutoff"] == end,
+        require(len(mounts) == 2 and mounts[0]["panel"] == dataset + "/" + anchor and mounts[0]["cutoff"] == end,
                 "01§9：训练范围不一致")
         fingerprints.add(meta_fingerprint(meta))
         hashes.append(view_digest(base))
@@ -78,7 +78,7 @@ def _inspect(views, mode=training_scope.TRANSFER, end=11):
             features[role] = signature
             data = pd.read_parquet(base / FEATURE)
             ids = data.user_id.iloc[::12].tolist()
-            require(ids and ids == sorted(set(ids)) and all(split_of(u) == "train"
+            require(ids and ids == sorted(set(ids)) and all(split_of(u, domain) == "train"
                     and keep_fraction(u, percent / 100, "ladder") for u in ids)
                     and data.user_id.tolist() == [u for u in ids for _ in range(12)]
                     and data.period.tolist() == list(range(12)) * len(ids)
@@ -146,10 +146,11 @@ def proposal(code, scope, budget=None):
     """04§4：先核验既有研究身份。旧版只验复用，新版从冻结声明派生匹配对照。"""
     require(training_scope.public(scope) and "transfer" in scope
             and "inputs_sha256" in scope, "00§5.3：缺少冻结的迁移范围")
+    tasks = taste.TRANSFER_PROFILES[scope["dataset"]][1]
     original = pwm_pilot.public_plan(code, {k: v for k, v in scope.items() if k not in ("transfer", *training_scope.BOUND)})
     if "tree_reference" in scope:
         from launcher import tree_reference
-        plan = tree_reference.proposal(code, scope, device_pool.plan_family(original), TASKS)
+        plan = tree_reference.proposal(code, scope, device_pool.plan_family(original), tasks)
         if budget is not None:
             require(device_pool.active(budget) and budget["goal_sha256"] == digest(plan["goal"])
                     and budget["classes_sha256"] == digest(plan["classes"]), "00§4：树网格与原登记不符")
@@ -163,6 +164,12 @@ def proposal(code, scope, budget=None):
                 "03 §4.2：续接交付版本或预算链不符")
     else:
         recipe = _recipe(code)
+        if scope["transfer"] in taste.WEEKLY_MODES:
+            # 00§5.3。新域首发引用安装包内完整研究身份，不能把其他域的计划改名后运行。
+            from launcher import research_link
+            starts = read(code / "recipes" / "transfer_starts.json")
+            recipe = research_link.select(code, starts.get(scope["dataset"]))
+            require(recipe["study"]["data"]["dataset"] == scope["dataset"], "01§8：初始研究与数据来源不符")
         if "schema" in recipe and scope["train_ends"] != recipe["study"]["data"]["anchors"]:
             # 00 §5.3。只有精确平移且已随版本冻结的副本能首发。禁止隐式换时点或训练参数。
             from launcher import research_link
@@ -171,7 +178,7 @@ def proposal(code, scope, budget=None):
             recipe = research_link.select(code, digest(target))
     if "schema" in recipe:
         from launcher import research_plan
-        plan = research_plan.bind(code, scope, recipe, device_pool.plan_family(original), TASKS)
+        plan = research_plan.bind(code, scope, recipe, device_pool.plan_family(original), tasks)
         if "extension" in scope:
             plan = graph_check.merge(plan, graphs.extend(code, dict(scope), deepcopy(plan), scope["extension"]["kind"]))
             require(device_pool.workload(plan, attached=True) == scope["extension"]["workload"],
@@ -209,15 +216,16 @@ def extended(code, scope, kind):
 
 
 def build(code, round_id, hours, views, catalog, scope):
-    hashes = _inspect(views, scope["transfer"], scope["train_ends"][0])
+    tasks = taste.TRANSFER_PROFILES[scope["dataset"]][1]
+    hashes = _inspect(views, scope["transfer"], scope["train_ends"][0], scope["dataset"])
     require(digest(hashes) == catalog["views"][0]["view_sha256"] and hours > 0,
             "01§10：迁移视图摘要或预留不符")
     plan = proposal(code, scope)
     context = digest([round_id, hours, catalog, plan])
     legacy = not {"nodes", "attached"}.intersection(plan["classes"])
     # 00§5.1：顺序和依赖由普通代码给出。副本交出，返回的图逐项独立复算后才进入登记。
-    jobs = _legacy_jobs(plan, context, hashes) if legacy else graphs.jobs(deepcopy(plan), context, list(hashes), TASKS)
-    graph_check.check(plan, jobs, context, hashes, TASKS)
+    jobs = _legacy_jobs(plan, context, hashes) if legacy else graphs.jobs(deepcopy(plan), context, list(hashes), tasks)
+    graph_check.check(plan, jobs, context, hashes, tasks)
     graph = dict(round_id=round_id, max_card_hours=hours, proposal_sha256=context,
                  study_sha256=digest([context, jobs]), matrix_sha256=None, jobs=jobs, comparisons=[])
     return dict(graph, graph_sha256=digest(graph))

@@ -20,7 +20,8 @@ import pyarrow.parquet as pq
 from adapters import first_round as first, panels, taste, vk, vk_complete
 from adapters.first_round import canonical, checked_file, checked_hash, document, require, save
 from panel_io import integrity
-from panel_io.bridge import VK_CLUSTERS, VK_CLUSTER_GROUP
+from panel_io.bridge import VK_CLUSTERS
+from panel_io.taste import weekly_columns
 from panel_io.views import manifest, verify_view, view_digest
 
 
@@ -60,10 +61,9 @@ def _check_plan(source, selected):
 
 
 def _vk_columns():
-    groups = ["活跃", "活跃", "有效次数"] + ["反馈"]*6 + ["时长"]*5 + [VK_CLUSTER_GROUP]*4
-    require(len(groups) == len(vk.FIELDS), "视频字段布局发生变化")
-    return [dict(name=f"c_{i:03}", kind="numeric", group=g,
-                 transform="log1p" if i < len(groups) else "none") for i, g in enumerate(groups * 4)]
+    columns = weekly_columns()
+    require(len(columns) == 4 * len(vk.FIELDS), "视频字段布局发生变化")
+    return columns
 
 
 def _features(base, details, end):
@@ -231,6 +231,19 @@ def _bound(blocks, expected):
     require(state.hexdigest() == expected, "训练来源人群或读序改变")
 
 
+def training_stream(recorded, files, temp, workers):
+    """01§9：监督与迁移从同一封存来源拟合，复用相同的训练人群与坐标。"""
+    if recorded["dataset"] == first.DATASET:
+        ref, _ = taste.read_record(files["weekly"])
+        stream = _music(files["weekly"], recorded["training_cutoff"])
+    else:
+        weeks = {w: files[str(w)] for w in recorded["complete_weeks"]}
+        ids, arrays, centers = vk_complete.aggregate(weeks, files["items"], files["users"], temp, workers)
+        ref = dict(name=VK_CLUSTERS, max_period=11, sha256=_digest(dict(centers=centers.tolist(), max_period=11)))
+        stream = ((users, x, None) for users, x in vk_complete.blocks(ids, arrays))
+    return stream, ref
+
+
 def prepare(*, trust, inputs, source, plan, scratch, output, workers):
     """03§1：来源来自受保护的登记目录，程序选窗结果不能扩大它。失败时不交付部分结果。"""
     release = first._authority(trust)
@@ -247,14 +260,7 @@ def prepare(*, trust, inputs, source, plan, scratch, output, workers):
     initial = _seal(files, workers)
     require(_digest(initial) == recorded["source_sha256"], "文件与登记摘要不符")
     with tempfile.TemporaryDirectory(dir=scratch) as temp, tempfile.TemporaryDirectory(dir=output.parent) as publish:
-        if recorded["dataset"] == first.DATASET:
-            ref, _ = taste.read_record(files["weekly"])
-            stream = _music(files["weekly"], recorded["training_cutoff"])
-        else:
-            weeks = {w: files[str(w)] for w in recorded["complete_weeks"]}
-            ids, arrays, centers = vk_complete.aggregate(weeks, files["items"], files["users"], temp, workers)
-            ref = dict(name=VK_CLUSTERS, max_period=11, sha256=_digest(dict(centers=centers.tolist(), max_period=11)))
-            stream = ((users, x, None) for users, x in vk_complete.blocks(ids, arrays))
+        stream, ref = training_stream(recorded, files, temp, workers)
         staged = Path(publish)/"export"
         rows = project(_bound(stream, recorded["population_sha256"]), recorded, selected, ref, staged)
         require(initial == _seal(files, workers) and document(plan) == selected and document(source) == recorded

@@ -41,7 +41,7 @@ from model.config import (
 from model.errors import TrainError
 from model.backend import resolve_device, train_epochs
 from panel_io.tables import canonical_user_digest
-from panel_io.taste import EXPANDED_ANCHORS, is_transfer
+from panel_io.taste import is_transfer
 from panel_io.bridge import training_order
 from panel_io.hashing import SALTS
 from panel_io.integrity import TARGET_CONTRACT_SET
@@ -345,7 +345,7 @@ def _open_data(args, panels, ledger, run):
     # 01 §8–9、03 §1。同窗同人，仅复用已登记训练窗的可见历史；从不外接预训练语料。
     # 不把带标签的批次去掉标签后充当预训练流。预训练单独登记 features 及截止期。
     history_reader = None
-    expanded = is_transfer(primary) and primary.anchor in EXPANDED_ANCHORS
+    expanded = is_transfer(primary) and primary.anchor.startswith(("U", "V"))
     if expanded and (not validated[0]["prepared_view"] or not settings.staged or recipe.train.val_fraction != .25):
         raise TrainError("01 §8：扩量只接受固定留出的同窗训练投影")
     eligible = UserFilter(eligible=unique_users)

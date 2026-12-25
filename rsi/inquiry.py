@@ -220,7 +220,7 @@ def discover(code, study, tried, *, diagnostic=False):
             if axis == "model.backbone":
                 options = [v for v in options if research.matched_backbone(old, v)]
             if axis in ("pretrain.objective", "model.event_token", "finetune.aux_objective") and (
-                    study["data"]["dataset"] != "yambda_5b" or study["data"]["history"] != 12):
+                    study["data"]["unit"] != "week" or study["data"]["history"] != 12):
                 if axis == "model.event_token":
                     continue
                 if axis == "finetune.aux_objective":
