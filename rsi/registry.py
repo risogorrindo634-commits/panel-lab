@@ -415,6 +415,15 @@ def append(folder, kind, record, *, at=None):
     return body["id"]
 
 
+def write(folder, book):
+    """把已核对的整份登记写进空目录。逐页调用 append 会每页重放全链，历史导入用不起。"""
+    folder = plain(folder)
+    require(not any(folder.glob("*.json")), "04 §4：登记目录已有内容")
+    rows = []
+    for row in book.rows:
+        rows.append(snapshot.append(folder, rows, {k: v for k, v in row.items() if k != "previous"}))
+
+
 def check_quotes(book, code):
     """引述必须在仓库原文里逐字存在。路径只从登记来，不允许离开仓库。"""
     root = plain(code)

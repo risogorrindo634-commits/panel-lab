@@ -38,6 +38,19 @@ python3 -m rsi.registry <登记目录> --code .
 
 命令核对整条链和引述原文，输出各问题的状态、缺少的对照、目标层级和待决定的比较。任何一页损坏、缺页或违反规则都以退出码 1 拒绝。写入用 `registry.append(目录, 种类, 记录)`，先核对再独占创建下一页。
 
+## 导入历史
+
+```bash
+python3 -m rsi.registry_import --latest <公开目录>/latest.json --code . --out <新目录>
+```
+
+一次性把公开回传写进空目录，已有内容时拒绝。同一份来源重复导入得到相同的字节。
+
+- 数据集、算法、因素、候选值和消融值都相同的批次归到同一问题，换窗口或种子不另立问题。问题文本取最早一批的原文。
+- 读数逐位搬运，不重算。公开摘录没有实现、输入和环境摘要，一律写进 `missing`。
+- 同一研究跑过多批时，公开数据说不清是重放、恢复还是别的原因。命令在 `unexplained_repeats` 里列出批次，并注明读数是否相同。
+- 只有文字出处的强树对照写在 [registry-history.json](../research/registry-history.json)，原始回执导入后删掉对应项。
+
 ## 样例
 
 [tests/test_registry.py](../../tests/test_registry.py) 用第 53、55、61 批的公开逐种子读数，加上第 58、59 批强树对照的[文字记录](next-alignment.md)，推导出主任务 `drop_50` 的层级：
