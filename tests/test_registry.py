@@ -157,7 +157,7 @@ def fresh(goal="G0"):
 
 def design(question, name="一", anchor=11, **more):
     return dict(dict(origin="registered", question=question, role="network", study=sha("研究"+name), recipe=sha("配方"),
-                     dataset="yambda_5b", anchor=anchor, span=4, tasks=[TASK], seeds=[1, 2, 3], needs=NEEDS[:1]), **more)
+                     dataset="yambda_5b", anchor=anchor, span=4, tasks=[TASK], seeds=[1, 2, 3], needs=NEEDS), **more)
 
 
 def run(d, **more):
@@ -193,13 +193,14 @@ def ready(deltas=(0.01, 0.02, 0.03)):
 def test_design_needs_a_question_and_declared_controls():
     b, q = fresh()
     for change, reason in ((dict(question="Q-0009"), "没有登记的Q编号"), (dict(needs=[]), "必需的对照"),
+                           (dict(needs=NEEDS[:1]), "缺少必需的对照"), (dict(needs=NEEDS[1:]), "缺少必需的对照"),
                            (dict(study=None), "必须有 study"), (dict(needs=[NEEDS[0]]*2), "必需对照重复"),
                            (dict(seeds=[1, 1, 2]), "种子为空或重复")):
         with pytest.raises(Blocked, match=reason):
             b.add("design", **dict(design(q), **change))
     b.add("design", **design(q))
     with pytest.raises(Blocked, match="已经登记过设计"):
-        b.add("design", **design(q, needs=NEEDS))
+        b.add("design", **design(q))
 
 
 def test_same_execution_is_refused_without_a_reason():

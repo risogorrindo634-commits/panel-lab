@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from rsi import handoff, public_feed, research, schema, workspace
+from rsi import cycle, handoff, public_feed, research, schema, workspace
 from rsi.schema import Blocked, digest, read, save
 from test_research_replication import observation
 
@@ -62,15 +62,26 @@ def test_only_listed_fields_leave_the_host(lab):
     assert not [s for s in secrets if s in text] and '"device"' not in text and '"env"' not in text
 
 
-def test_unverified_return_blocks_the_whole_feed(lab):
+def _memory(lab, folder):
+    """一页已入库该回执的研究记忆。"""
+    body = dict(receipts={str(folder): "a" * 64}, events=[], notes=[], archives=[], previous=None, sequence=1,
+                decision=dict(recipient=None, parent=digest(DURATION)), pending=DURATION)
+    save(lab.root / "memory/00000001.json", dict(body=body, sha256=digest(body)))
+    return lab.root / "memory"
+
+
+def test_unverified_return_is_isolated_unless_already_indexed(lab):
     lab.deliver("61")
     lab.deliver("62", seeds=(5, 7, 11))
     path = lab.archive / "62/round-1.json"
     event = read(path)
     next(r for r in event["packet"]["rows"] if r["role"] == "train")["val_auc"] = .99      # 改数但不重算摘要
     path.write_bytes(schema.canonical(event))
-    with pytest.raises(Blocked):
-        public_feed.collect(lab.root, now=AT)
+    feed, _, broken = public_feed.gather(lab.root, now=AT)
+    assert [r["batch"] for r in feed["runs"]] == [61] and [p.name for p in broken] == ["62"]
+    # 已入库的回执后来不符，说明证据被改过，不能当成坏来件跳过。
+    with pytest.raises(Blocked, match="不能跳过"):
+        cycle.restore(_memory(lab, path.parent), lab.archive, [], None, skip=[path.parent])
 
 
 def test_stopped_batch_is_published_as_excluded(lab):

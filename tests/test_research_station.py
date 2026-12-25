@@ -6,9 +6,9 @@ import sys
 
 import pytest
 
-from launcher import campaign, core, device_pool, dispatch, pwm_training, research_link, research_plan
+from launcher import admission, campaign, core, device_pool, dispatch, pwm_training, research_link, research_plan
 from launcher import intake, round_jobs, service, training_scope, transfer_jobs
-from rsi import guard, handoff, inquiry, research, schema, station, strategies
+from rsi import guard, handoff, inquiry, registry, research, schema, station, strategies
 from rsi.schema import digest, read, save
 from tools import research_agent
 from tools.mandate import apply
@@ -54,6 +54,12 @@ def test_reject_mismatched_population():
     assert research.register(doc)
     with pytest.raises(schema.Blocked, match="同人群"):
         research.register(dict(doc, matching=dict(axis="parameters",tolerance=0.)))
+
+
+def ticket(study, rerun=None):
+    """登记票据夹具。正常流程由 rsi.register 从工作区登记生成。"""
+    return dict(schema="research-ticket-v1", question="Q-0001", design="D-0001", study=digest(study), rerun=rerun,
+                needs=sorted([n["reference"], n["task"]] for n in registry.required(study["data"]["tasks"])), registry="e"*64)
 
 
 def simulate(monkeypatch):
@@ -155,6 +161,7 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
             assert research_link.follow(site,scope,previous,old)["continuation"] == old
             with pytest.raises(core.LaunchError):
                 training_scope.public(dict(current,continuation=dict(request,code="other")))
+        chosen = research_link.select(code,request["recipient"])["study"] if request else frozen["study"]
         plan = pwm_training.proposal(code,scope=current)
         release = dict(version="synthetic",env_id="b"*64,protected_version=str(19+min(n,1)),
                        protected_sha256=digest(min(n,1)),test_only=False)
@@ -167,16 +174,34 @@ def test_budget_series(tmp_path, monkeypatch, nodes, export):
                                     site=dict(seconds=120,runtime=[],bwrap="",bwrap_sha256="a"*64,dev="",proc="",env={})))
         if request:
             config["previous_inbox"] = str(previous)
-        spec = device_pool.assemble(config,[dict(host=h,slots=list(range(8))) for h in ("a","b")],request=request)
+        roster = [dict(host=h,slots=list(range(8))) for h in ("a","b")]
+        good = ticket(chosen)
+        # 没有编号、缺对照、拿别的研究的票据，都不能组装新批次。
+        for bad in (None, dict(good,question=None), dict(good,needs=[["random_init","drop_50"]]), dict(good,study="f"*64)):
+            with pytest.raises(core.LaunchError):
+                device_pool.assemble(config,roster,request=request,ticket=bad)
+        if n:
+            # 首批研究已经受理过。换批重提须写明原因，写了原因也只过登记这一关。
+            first = dict(ticket(frozen["study"]))
+            assert previous.parent.is_dir()
+            scoped = dict(scope,ticket=first)
+            with pytest.raises(core.LaunchError,match="须写明重跑原因"):
+                admission.admit(scoped,archive/str(n))
+            admission.admit(dict(scoped,ticket=dict(first,rerun=dict(of="X-0001",reason="recovery",note="断电"))),archive/str(n))
+        spec = device_pool.assemble(config,roster,request=request,ticket=good)
         delivery = tmp_path/("frozen"+str(n))
         delivery.mkdir()
         record = intake._draft(spec,delivery)
         device_pool.verify_delivery(spec,record,delivery,read(delivery/"freeze.json"))
+        bare = deepcopy(spec)
+        del bare["template"]["training_only"]["ticket"]
+        with pytest.raises(core.LaunchError,match="缺少登记票据"):
+            device_pool.verify_delivery(bare,record,delivery,read(delivery/"freeze.json"))
         t = record["template"]
         assert record["budget"]["workload_sha256"] == device_pool.workload(plan)
         apply(ledger,record,closing=closing)
         graph = pwm_training.build(code=code,round_id="study"+str(n),max_card_hours=t["max_card_hours"],
-                                   evidence=data,views=cpu.paths["views"],catalog=catalog,continuation=request)
+                                   evidence=data,views=cpu.paths["views"],catalog=catalog,continuation=request,ticket=good)
         assert graph["study_sha256"] == t["study_sha256"]
         previous = archive/str(n)
         closing = run_batch(cpu,nodes,record,ledger,code,previous,graph)

@@ -9,7 +9,7 @@ import json
 import math
 import re
 
-from launcher import core, graph_check, history_training, training_scope
+from launcher import admission, core, graph_check, history_training, training_scope
 
 
 REMINDER_SECONDS = 12 * 3600  # 03 §4.1，单次训练提醒，不参与终止或晋级。
@@ -323,6 +323,8 @@ def verify_delivery(spec, draft, directory, frozen):
     scope = spec["template"]["training_only"]
     if training_scope.public(scope):
         _check(spec["anchors"] == training_scope.anchors(scope), "交付锚点与本批范围不符")
+        # 04§4：签发端也要求票据。准备端漏核或旧版配置不能绕过登记。
+        _check("transfer" not in scope or "ticket" in scope, "迁移研究缺少登记票据，不予签发")
     else:
         _check(len(spec["anchors"]) == len(set(spec["anchors"])) == 5, "旧版须为五个训练窗")
     _check(set(pin) == {"commit", "catalog_sha256", "family_sha256", "env_id", "protected_sha256",
@@ -350,7 +352,7 @@ def verify_delivery(spec, draft, directory, frozen):
     _check(core.canonical(draft) == core.canonical(expected), "部署配置、清账或训练范围与冻结结果不符")
 
 
-def assemble(site, nodes, *, request=None, tree_reference=None, attach=None):
+def assemble(site, nodes, *, request=None, tree_reference=None, attach=None, ticket=None):
     """00§5.3：由无密钥的部署进程把现场事实整理为两端共用的只读配置。"""
     from pathlib import Path
 
@@ -390,6 +392,11 @@ def assemble(site, nodes, *, request=None, tree_reference=None, attach=None):
         if request is not None:
             from launcher import research_link
             scope = research_link.follow(site, scope, previous, request)
+        _check(ticket is None or "transfer" in scope, "登记票据只用于迁移研究")
+        if "transfer" in scope:
+            scope = dict(scope, **({} if ticket is None else {"ticket": ticket}))
+            admission.admit(scope, Path(site["paths"]["inbox"]))
+            training_scope.public(scope)
         if attach is not None:
             from launcher import transfer_jobs
             scope = transfer_jobs.extended(code, scope, attach)
@@ -419,7 +426,10 @@ def main():
     parser.add_argument("--attach", help="03§4.2：在同一任务图追加已安装的编排，名称见 rsi/graphs.py")
     parser.add_argument("--with-tree", dest="attach", action="store_const", const="paired_tree",
                         help="04§3：等同 --attach paired_tree")
+    parser.add_argument("--ticket", help="04§4：研究登记票据的规范 JSON，由 rsi.register ticket 生成")
     args = parser.parse_args()
+    if args.ticket is not None and not args.site:
+        parser.error("04§4：登记票据只随新批次提交")
     if args.attach is not None and (not args.site or args.tree_reference is not None):
         parser.error("03§4.2：附加训练须绑定网络站点，不能与独立树混用")
     if args.tree_reference is not None and (args.follow or not args.site):
@@ -428,14 +438,17 @@ def main():
         parser.error("03§4.2：部署端需要站点和实际探测结果")
     service.start_isolated(0)
     if args.site:
-        request = None
+        request = ticket = None
+        if args.ticket is not None:
+            _check(len(args.ticket.encode()) <= 4096 and type(ticket := json.loads(args.ticket)) is dict
+                   and args.ticket.encode() == core.canonical(ticket), "登记票据须为规范的小型 JSON")
         if args.follow:
             import sys
             raw = sys.stdin.buffer.read(4097)
             _check(len(raw) <= 4096 and type(request := json.loads(raw)) is dict
                    and raw == core.canonical(request)+b"\n", "续接只接受规范的小型摘要请求")
         result = assemble(json.loads(intake._trusted(args.site)), [json.loads(intake._trusted(p)) for p in args.nodes],
-                          request=request, tree_reference=args.tree_reference, **({"attach": args.attach} if args.attach else {}))
+                          request=request, tree_reference=args.tree_reference, ticket=ticket, **({"attach": args.attach} if args.attach else {}))
     else:
         result = discover()
     print(core.canonical(result).decode())

@@ -1,0 +1,273 @@
+"""04 §4、07 §5.4。登记入口、回传同步和公开投影。回传件与核验走真实代码，只模拟目录的只读身份。"""
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+import json
+import subprocess
+import sys
+
+import pytest
+
+from rsi import public_feed, register, registry, registry_import, registry_public
+from rsi.schema import Blocked, canonical, digest, read, save
+from test_public_feed import AT, ROOT, lab  # noqa: F401
+from test_registry_import import RUNS
+
+NOW = datetime.fromtimestamp(AT, timezone.utc)
+ASK = dict(hypothesis="冻结更久能提高迁移", counterexample="任一窗口均值降低", stop="两窗末轮")
+
+
+def plan(lab, study, **more):
+    q = register.question(lab.root, **ASK)
+    return q, register.design(lab.root, question=q, study=study)
+
+
+def edit(folder, change):
+    """改合成回传后重算自身摘要。模拟执行端签发的内容，不模拟篡改。"""
+    event = read(folder/"round-1.json")
+    change(event)
+    save(folder/"round-1.json", event, replace=True)
+
+
+def test_registered_return_is_recorded_without_manual_edits(lab):
+    study = lab.deliver("70")
+    q, d = plan(lab, study)
+    result = register.sync(lab.root, ROOT, now=NOW)
+    assert result["problems"] == [] and result["waiting"] == 0
+    row, = result["book"].view()["questions"]
+    run, = row["executions"]
+    assert (run["batch"], run["progress"], run["validity"], run["identity"]) == (70, "closed", "usable", "known")
+    assert result["book"].records["execution"][run["id"]]["origin"] == "registered"
+    assert {c["reference"] for c in result["book"].records["comparison"].values()} == {"random_init", "ablation"}
+    # 强树还没有，必须显示为缺对照。
+    assert [m["reference"] for m in row["missing_controls"]] == ["tree"]
+    pages = len(list((lab.root/"registry").iterdir()))
+    register.sync(lab.root, ROOT, now=NOW)
+    assert len(list((lab.root/"registry").iterdir())) == pages
+
+
+def test_unplanned_return_is_history_and_grouped_by_change(lab):
+    lab.deliver("70")
+    lab.deliver("71", seeds=(5, 7, 11))
+    book = register.sync(lab.root, ROOT, now=NOW)["book"]
+    row, = book.view()["questions"]
+    assert [x["batch"] for x in row["executions"]] == [70, 71] and len(row["designs"]) == 2
+    assert {x["origin"] for x in book.records["execution"].values()} == {"history"}
+
+
+def test_bad_return_is_isolated(lab):
+    lab.deliver("70")
+    lab.deliver("71", seeds=(5, 7, 11))
+    event = read(lab.archive/"71/round-1.json")
+    next(r for r in event["packet"]["rows"] if r["role"] == "train")["val_auc"] = .99
+    (lab.archive/"71/round-1.json").write_bytes(canonical(event))
+    result = register.sync(lab.root, ROOT, now=NOW)
+    assert result["problems"] == [dict(batch=71, reason="回传没有通过核验")]
+    assert [x["batch"] for x in result["book"].records["execution"].values()] == [70]
+
+
+def test_halted_batch_makes_its_evidence_unusable(lab):
+    study = lab.deliver("70")
+    q, _ = plan(lab, study)
+    book = register.sync(lab.root, ROOT, now=NOW)["book"]
+    basis = next(k for k, c in book.records["comparison"].items() if c["reference"] == "random_init")
+    first = register.decide(lab.root, question=q, outcome="insufficient", text="只有一窗", scope="训练内", next="补第二窗",
+                            basis=[basis])
+    save(lab.archive/"70/research-stopped.json", dict(reason="x"))
+    view = register.sync(lab.root, ROOT, now=NOW)["book"].view()["questions"][0]
+    assert view["status"] == "needs_review" and view["decision"] == first
+
+
+def test_design_controls_cannot_be_chosen_by_the_researcher(lab):
+    study = lab.deliver("70")
+    _, d = plan(lab, study)
+    needs = registry.load(lab.root/"registry").records["design"][d]["needs"]
+    assert needs == registry.required(study["data"]["tasks"]) and dict(reference="tree", task="drop_50") in needs
+
+
+def test_ticket_needs_a_reason_only_for_reruns(lab):
+    study = lab.deliver("70")
+    _, d = plan(lab, study)
+    first = register.ticket(lab.root, design=d)
+    assert first["study"] == digest(study) and first["rerun"] is None
+    with pytest.raises(Blocked, match="还没有执行"):
+        register.ticket(lab.root, design=d, reason="replay", of="X-0001", note="核对")
+    register.sync(lab.root, ROOT, now=NOW)
+    with pytest.raises(Blocked, match="须写明重跑原因") as caught:
+        register.ticket(lab.root, design=d)
+    assert caught.value.code == "DUPLICATE"
+    with pytest.raises(Blocked, match="对应的执行编号"):
+        register.ticket(lab.root, design=d, reason="replay", of="X-0009", note="核对")
+    again = register.ticket(lab.root, design=d, reason="replay", of="X-0001", note="核对确定性")
+    assert again["rerun"] == dict(of="X-0001", reason="replay", note="核对确定性")
+
+
+def test_registered_text_must_be_publishable(lab):
+    for text in ("见 /home/me/x", "见 https://a.b", "主机 10.0.0.8", "<b>好</b>", "问 a@b.c", " "):
+        with pytest.raises(Blocked, match="会公开"):
+            register.question(lab.root, **dict(ASK, hypothesis=text))
+    # 普通分数、比例和仓库内相对路径不受影响。
+    register.question(lab.root, **dict(ASK, hypothesis="两窗 1/2 的种子提高，见 doc/algorithms/station.md"))
+
+
+def test_results_without_a_decision_become_pending_after_a_day(lab):
+    plan(lab, lab.deliver("70"))
+    book = register.sync(lab.root, ROOT, now=NOW)["book"]
+    kinds = lambda hours: {r["kind"] for r in register.pending(book, NOW+timedelta(hours=hours))}
+    assert kinds(23) == {"missing_control"} and kinds(25) == {"missing_control", "no_decision"}
+
+
+def history(at=1798111093, runs=RUNS):
+    return dict(schema="research-feed-v1", at=at, waiting=0, excluded=[], runs=deepcopy(runs))
+
+
+def test_projection_has_only_public_fields_and_matches_the_registry():
+    doc = registry_public.current(ROOT, dict(research=history()))
+    q, = doc["questions"]
+    assert doc["source"] == "history" and q["change"] == dict(factor="finetune.freeze_epochs", value=2, control=1)
+    found = {(r["goal"], r["task"]): r["result"] for r in q["ladder"]}
+    assert found["G0", "drop_50"] == "reached" and found["G1", "drop_50"] == "not_reached"
+    text = json.dumps(doc)
+    assert not any(word in text for word in ("implementation\": \"", "note", "proof"))
+    for change in (lambda d: d.update(host="n1"), lambda d: d["questions"][0].update(path="x"),
+                   lambda d: d["questions"][0].update(hypothesis="/data/x"), lambda d: d["comparisons"][0]["auc"].update(mean=2),
+                   lambda d: d["comparisons"][0].update(question="Q-0099"), lambda d: d["questions"][0].update(status="done")):
+        bad = deepcopy(doc)
+        change(bad)
+        with pytest.raises(Blocked):
+            registry_public.validate(bad)
+
+
+def test_published_registry_only_moves_forward():
+    old = registry_public.current(ROOT, dict(research=history(runs=RUNS[:2])))
+    new = registry_public.current(ROOT, dict(research=history(at=1798111093+60), registry=old))
+    assert len(new["comparisons"]) > len(old["comparisons"])
+    with pytest.raises(Blocked, match="拒绝回退"):
+        registry_public.advance(new, old)
+    changed = deepcopy(new)
+    changed["comparisons"][0]["auc"]["mean"] += 0.001
+    with pytest.raises(Blocked, match="消失或被改写"):
+        registry_public.advance(old, changed)
+    host = dict(new, source="workspace")
+    assert registry_public.advance(new, host) is host
+    # 主机接管后，看不到主机的工作流只沿用，不能退回历史推导。
+    assert registry_public.current(ROOT, dict(research=history(), registry=host)) is host
+    with pytest.raises(Blocked, match="不能退回"):
+        registry_public.advance(host, new)
+
+
+def test_host_takes_over_with_the_same_numbers(lab):
+    lab.deliver("70")
+    lab.deliver("71", seeds=(5, 7, 11))
+    feed = public_feed.collect(lab.root, now=AT)
+    # 合成研究不在 recipes/ 里，这里直接用回传自带的研究本体推导历史登记。
+    known = {digest(i["record"]["study"]): i["record"]["study"] for i in public_feed.gather(lab.root, now=AT)[1].values()}
+    kw = dict(at=AT, waiting=0, problems=[], known=known)
+    old = registry_public.project(registry_import.build(feed, known, at=NOW.isoformat()), source="history", **kw)
+    new = registry_public.project(register.sync(lab.root, ROOT, now=NOW)["book"], source="workspace", **kw)
+    assert registry_public.advance(old, new) is new
+    # 主机能补上公开数据里没有的身份。
+    assert all(x["missing"] == [] for q in new["questions"] for x in q["executions"])
+
+
+def test_command_line_reports_refusals(lab):
+    run = lambda *a: subprocess.run([sys.executable, "-m", "rsi.register", str(lab.root), *a], cwd=ROOT,
+                                    capture_output=True, text=True)
+    asked = [x for k, v in ASK.items() for x in ("--"+k, v)]
+    assert json.loads(run("question", *asked).stdout) == dict(id="Q-0001")
+    bad = run("decide", "--question", "Q-0001", "--outcome", "support", "--text", "好", "--scope", "训练内", "--next", "无")
+    assert bad.returncode == 1 and "须引用比较" in bad.stderr
+    save(lab.root/"study.json", read(ROOT/"tests/fixtures/next/duration.json"))
+    assert json.loads(run("design", "--question", "Q-0001", "--study", str(lab.root/"study.json")).stdout) == dict(id="D-0001")
+    assert json.loads(run("ticket", "--design", "D-0001").stdout)["question"] == "Q-0001"
+    claim = run("decide", "--question", "Q-0001", "--outcome", "open", "--text", "确认", "--scope", "训练内", "--next", "无",
+                "--confirm", "G0:drop_50:reached")
+    assert claim.returncode == 1 and "与程序推导的目标层级不符" in claim.stderr
+
+
+def test_cause_is_added_later_and_only_for_history(lab):
+    study = lab.deliver("70")
+    register.sync(lab.root, ROOT, now=NOW)
+    # 同一研究换环境再跑一次：公开数据说不清原因，查明后补记。
+    lab.deliver("72", at=AT-500)
+    edit(lab.archive/"72", lambda e: e["packet"].update(rows=[dict(r, job=digest([r["job"]]), receipt=digest([r["receipt"]]),
+         **(dict(parent=digest([r["parent"]])) if r["parent"] else {})) for r in e["packet"]["rows"]]))
+    edit(lab.archive/"72", lambda e: e["summary"].update(feedback=digest(e["packet"])))
+    result = register.sync(lab.root, ROOT, now=NOW)
+    assert result["problems"] == []
+    book = result["book"]
+    x = book.records["execution"]["X-0002"]
+    assert x["attempt"] == 2 and x["rerun"]["reason"] == registry.UNRECORDED
+    assert [r["batches"] for r in registry_import.gaps(book)["unexplained_repeats"]] == [[70, 72]]
+    register.cause(lab.root, batch=72, value="recovery", text="交接记录写明断电后重跑")
+    book = registry.load(lab.root/"registry")
+    assert registry_import.gaps(book)["unexplained_repeats"] == [] and book.causes == {"X-0002": "recovery"}
+    with pytest.raises(Blocked, match="已经补记"):
+        register.cause(lab.root, batch=72, value="replay", text="改口")
+    with pytest.raises(Blocked, match="没有带回执的登记"):
+        register.cause(lab.root, batch=99, value="replay", text="无")
+    assert digest(study) == book.records["design"]["D-0001"]["study"]
+
+
+def test_halted_batch_without_a_return_keeps_its_number(lab):
+    study = lab.deliver("70")
+    save(lab.archive/"71/research-accepted.json", dict(study=digest(study), source="a"*64))
+    save(lab.archive/"71/research-stopped.json", dict(reason="failed"))
+    book = register.sync(lab.root, ROOT, now=NOW)["book"]
+    x = book.records["execution"]["X-0002"]
+    assert x["batch"] == 71 and book.progress["X-0002"] == "stopped" and "evidence" in x["missing"]
+    gaps = registry_import.gaps(book)
+    assert gaps == dict(absent_batches=[], unexplained_repeats=[], quoted_only=[])
+
+
+def test_tree_receipts_replace_the_quoted_reading(lab, tmp_path, monkeypatch):
+    """第 53 批和它的强树第 58 批。先只有文字，找到原始回执后由逐种子差值取代。"""
+    from test_research_replication import observation
+    from test_transfer_tree import context
+    from rsi import same_input
+    ctx, tree = context(tmp_path/"plan")
+    doc = read(ROOT/"recipes/transfer/next/finetune/research_next_freeze_epochs_lr3e-4.json")["study"]
+    net = observation(doc, raw_event=True)
+    source, goal = net["summary"]["proposal"]["goal"], tree["goal"]
+    source.update(transfer=goal["transfer"], dataset=goal["dataset"])
+    goal.update({k: source[k] for k in ("inputs_sha256", "evidence_sha256")})
+    design = dict(schema="transfer-tree-v1", search=tree["classes"]["tree_search"], reference=digest(doc), task="drop_50",
+                  seeds=doc["seeds"], inputs=source["inputs_sha256"])
+    goal["study_sha256"] = digest(design)
+    rows = [dict(job=j["fingerprint"], receipt=digest(j["fingerprint"]), arm=j["arm"], anchor=11, task="drop_50", role="train",
+                 hours=0, seed=j["seed"], population="1"*64, validation="0"*64, seconds=11, users=8, val_auc=.6, val_ap=.4,
+                 recipe_sha256=j["recipe_sha256"]) for j in ctx.tune["jobs"]]
+    body = dict(schema="transfer-tree-report-v1", study_sha256=digest(design), env="synthetic", graph="8"*64, queries=0,
+                rows=rows, trials=24, predictions=0, promoted=False, registrable=False, card_hours=0)
+    event = dict(packet=body, promoted=False, budget_id=net["budget_id"],
+                 summary=dict(proposal=tree, feedback=digest(body), queries=0, graph=body["graph"], own_hours=0, own_trials=24))
+    save(lab.archive/"53/round-1.json", net)
+    book = register.sync(lab.root, ROOT, now=NOW)["book"]
+    assert registry_import.gaps(book)["quoted_only"] == [58]
+
+    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    archive = tmp_path/"trees"
+    save(archive/"58/round-1.json", event)
+    save(archive/"58/research-accepted.json", dict(commit=head))
+    original, used = same_input.verify, []
+
+    def verify(code, item):
+        used.append((code/"rsi/same_input.py").is_file() and code != ROOT)   # 复核用的是签收提交里的代码
+        return original(ROOT, item)                                          # 工作区可能有未提交改动，摘要仍按工作区算
+
+    monkeypatch.setattr(same_input, "verify", verify)
+    with pytest.raises(Blocked, match="归档目录不存在"):
+        register.tree_folders(lab.root, tmp_path/"none")
+    register.tree_folders(lab.root, archive)
+    # 没有清账件的强树批次先不读。
+    assert registry_import.gaps(register.sync(lab.root, ROOT, now=NOW)["book"])["quoted_only"] == [58] and not used
+    save(archive/f"58/closing-{'0'*64}.json", dict(closed=True))
+    result = register.sync(lab.root, ROOT, now=NOW)
+    assert result["problems"] == [] and used == [True]
+    book = result["book"]
+    assert registry_import.gaps(book)["quoted_only"] == []
+    live = [c for k, c in book.records["comparison"].items() if c["reference"] == "tree" and book.usable(k)]
+    assert [c["auc"]["mean"] for c in live] == [pytest.approx(.01)] and len(live[0]["auc"]["deltas"]) == 3
+    row = next(r for r in book.view()["questions"][0]["ladder"] if (r["goal"], r["task"]) == ("G1", "drop_50"))
+    assert row["result"] == "reached" and not row["quoted"]
+    pages = len(book.rows)
+    assert len(register.sync(lab.root, ROOT, now=NOW)["book"].rows) == pages

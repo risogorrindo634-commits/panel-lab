@@ -41,6 +41,12 @@ ROLES = ("network", "tree")
 IDENTITY = ("implementation", "inputs", "environment")
 #: 相同执行默认拒绝，写明下列原因之一才放行（负责人 2026-12-25 同意）。
 RERUNS = ("replay", "recovery", "stability")
+#: 历史回传里身份相同、又没有留下原因的重复。只有历史导入能用，新执行必须写明原因。
+UNRECORDED = "unrecorded"
+#: 事后查明的历史重跑原因，用状态事件补记，不改原页。implementation 指交付实现变化后重跑。
+CAUSES = (*RERUNS, "implementation")
+#: 主任务。同输入强树只在它上面做（04 §3，`rsi.same_input`）。
+PRIMARY = "drop_50"
 PROGRESS = ("frozen", "accepted", "running", "returned", "closed")
 ENDED = ("closed", "failed", "stopped")
 VALIDITY = ("pending", "usable", "incomparable", "defective")
@@ -51,12 +57,31 @@ OUTCOMES = ("open", "support", "oppose", "insufficient", "pause")
 AUTHORS = ("agent", "owner")
 
 
+def required(tasks):
+    """每份网络设计至少要有的对照：每个任务对匹配随机初始化，主任务对同输入强树。
+
+    执行端在 `launcher/admission.py` 独立写了同一条规则，两处由测试对账。
+    """
+    needs = [dict(reference="random_init", task=t) for t in tasks]
+    return needs + ([dict(reference="tree", task=PRIMARY)] if PRIMARY in tasks else [])
+
+
 def _sha(value, what):
     require(type(value) is str and re.fullmatch("[0-9a-f]{64}", value), f"04 §4：{what}须为 64 位小写摘要")
 
 
 def _text(value, what):
     require(type(value) is str and value.strip(), f"04 §4：{what}不能为空")
+
+
+#: 登记的说明文字会公开。绝对路径、网址、IP 地址、邮箱和 HTML 标签一律不收。
+PRIVATE = re.compile(r"(?:^|[\s（(：:\"'`])[~/][\w.-]+/|[A-Za-z]:\\|\w+://|\b\d{1,3}(?:\.\d{1,3}){3}\b|[<>&]|\w@\w")
+
+
+def public_text(value, limit=600):
+    require(type(value) is str and value.strip() and len(value) <= limit and not PRIVATE.search(value),
+            "07 §5.4：登记说明会公开，不能为空，不能含路径、网址、邮箱或标签，也不能超过 600 字")
+    return value
 
 
 def _choice(value, allowed, what):
@@ -87,7 +112,7 @@ class Registry:
 
     def __init__(self, rows=()):
         self.records = {kind: {} for kind in PREFIX}
-        self.progress, self.validity = {}, {}
+        self.progress, self.validity, self.causes = {}, {}, {}
         self.rows = []
         for row in rows:
             self.add(row)
@@ -114,7 +139,7 @@ class Registry:
             # 历史执行直接从回执导入，进度仍须用状态事件写出，不默认已清账。
             self.progress[body["id"]], self.validity[body["id"]] = "frozen", "pending"
         elif kind == "status":
-            (self.progress if record["line"] == "progress" else self.validity)[record["execution"]] = record["value"]
+            dict(progress=self.progress, validity=self.validity, cause=self.causes)[record["line"]][record["execution"]] = record["value"]
         self.rows.append(row)
 
     def _question(self, r):
@@ -150,6 +175,8 @@ class Registry:
             _choice(need["task"], r["tasks"], "对照任务")
         require(len({digest(n) for n in r["needs"]}) == len(r["needs"]), "04 §4：必需对照重复")
         require(r["needs"] or r["role"] == "tree", "04 §4：网络设计须先列出必需的对照")
+        absent = [n for n in required(r["tasks"]) if n not in r["needs"]] if r["role"] == "network" else []
+        require(r["origin"] == "history" or not absent, f"04 §3：设计缺少必需的对照 {absent}", "MISSING_CONTROL")
         # 同一研究摘要只能有一份设计，否则一份回传会被两个问题各计一次。
         require(r["study"] is None or all(d["study"] != r["study"] for d in self.records["design"].values()),
                 "04 §4：该研究已经登记过设计，重跑请登记新的执行", "DUPLICATE")
@@ -165,7 +192,9 @@ class Registry:
         design = self.get("design", r["design"])
         if r["batch"] is not None:
             number(r["batch"], integer=True)
-            require(all(x["batch"] != r["batch"] for x in self.records["execution"].values()),
+            # 只有文字出处的批次后来找到原始回执时，另登记一次执行来取代它。
+            require(all(x["batch"] != r["batch"] or x["evidence"] is None and r["evidence"] is not None
+                        and self.validity[k] == "incomparable" for k, x in self.records["execution"].items()),
                     "04 §4：批次号已登记", "DUPLICATE")
         absent = [k for k in (*IDENTITY, "evidence") if r[k] is None]
         for key in (*IDENTITY, "evidence"):
@@ -184,7 +213,7 @@ class Registry:
             require(not same, f"03 §4.2：与 {same} 的设计、实现、输入、环境都相同，须写明重跑原因", "DUPLICATE")
         else:
             fields(r["rerun"], "of reason note")
-            _choice(r["rerun"]["reason"], RERUNS, "重跑原因")
+            _choice(r["rerun"]["reason"], (*RERUNS, UNRECORDED) if r["origin"] == "history" else RERUNS, "重跑原因")
             _text(r["rerun"]["note"], "重跑说明")
             earlier = self.get("execution", r["rerun"]["of"])
             require(earlier["design"] == r["design"], "04 §4：重跑须指向同一设计的执行")
@@ -193,10 +222,15 @@ class Registry:
 
     def _status(self, r):
         execution = self.get("execution", r["execution"])
-        _choice(r["line"], ("progress", "validity"), "状态线")
+        _choice(r["line"], ("progress", "validity", "cause"), "状态线")
         _text(r["reason"], "状态原因")
         if r["proof"] is not None:
             _sha(r["proof"], "状态凭据")
+        if r["line"] == "cause":
+            _choice(r["value"], CAUSES, "重跑原因")
+            require(execution["origin"] == "history", "04 §4：新执行的重跑原因在开票据时写明，不能事后补记")
+            require(r["execution"] not in self.causes, "04 §4：重跑原因已经补记")
+            return
         if r["line"] == "validity":
             _choice(r["value"], VALIDITY, "证据效力")
             old = self.validity[r["execution"]]
@@ -226,7 +260,9 @@ class Registry:
         left, design = self._side(r["candidate"], "候选")
         right, other = self._side(r["control"], "对照")
         require(design["role"] == "network", "04 §2：候选必须是神经网络")
-        require((r["reference"] == "tree") == (other["role"] == "tree"), "04 §3：对照类型与对照执行不符")
+        # 强树可以是独立批次，也可以和网络在同一张任务图里训练。同图时用臂名区分。
+        inside = r["control"]["execution"] == r["candidate"]["execution"] and r["control"]["arm"].startswith("tree-")
+        require((r["reference"] == "tree") == (other["role"] == "tree" or inside), "04 §3：对照类型与对照执行不符")
         require(r["candidate"] != r["control"], "04 §4：候选和对照不能是同一臂")
         for key, what in (("dataset", "数据集"), ("anchor", "窗口"), ("span", "预测期")):
             require(design[key] == other[key], f"04 §3：候选与对照的{what}不同")
@@ -394,6 +430,7 @@ class Registry:
                 undecided=[c for c in pairs if self.usable(c) and c not in judged],
                 executions=[dict(id=k, batch=x["batch"], progress=self.progress[k], validity=self.validity[k],
                                  attempt=x["attempt"], rerun=x["rerun"], missing=x["missing"],
+                                 cause=self.causes.get(k),
                                  identity="known" if self.identity(x) else "unknown") for k, x in runs.items()]))
         return dict(schema=SCHEMA, scope="train_holdout", registrable=False,
                     counts=dict(Counter(r["kind"] for r in self.rows)), questions=questions)

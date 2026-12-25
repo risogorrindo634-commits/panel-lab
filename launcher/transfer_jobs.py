@@ -187,7 +187,7 @@ def proposal(code, scope, budget=None):
             require(device_pool.active(budget) and budget["goal_sha256"] == digest(plan["goal"])
                     and budget["classes_sha256"] == digest(plan["classes"]), "00 §4：配对研究登记不符")
         return plan
-    require("extension" not in scope and scope["transfer"] == training_scope.TRANSFER and scope["train_ends"] == [11], "04§4：扩大人群须使用已登记的配对研究")
+    require(not {"extension", "ticket"}.intersection(scope) and scope["transfer"] == training_scope.TRANSFER and scope["train_ends"] == [11], "04§4：扩大人群须使用已登记的配对研究")
     ft = recipe["finetune"]
     common = dict(algorithm=dict(name="next", version=1), model=recipe["model"])
     pair = {TASKS[0]: dict(common, pretrain=dict(recipe["pretrain"], enabled=True),

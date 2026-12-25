@@ -5,8 +5,11 @@ from rsi import experience, guard, handoff, research, snapshot, station, strateg
 from rsi.schema import digest, fields, plain, read, require, save
 
 
-def restore(memory, archive, folders, journal):
-    """索引只保存位置和摘要。重启不能用研究者写入的副本冒充独立回传。"""
+def restore(memory, archive, folders, journal, *, skip=()):
+    """索引只保存位置和摘要。重启不能用研究者写入的副本冒充独立回传。
+
+    `skip` 只给公开页用：还没入库、又没通过核验的新来件单独隔离。已入库的回执出问题仍整体停止。
+    """
     state = dict(receipts={}, events=[], notes=[], archives=[], previous=None, sequence=0)
     if memory and plain(memory).exists():
         for n, path in enumerate(sorted(memory.glob("*.json")), 1):
@@ -43,8 +46,9 @@ def restore(memory, archive, folders, journal):
                 roots.add(plain(child))
             elif child.is_dir() and (child/"feedback.json").exists():
                 require(False, "03 §1.1：仅有反馈投影，需要服务只读投递完整 round-1.json")
+    require(not {str(plain(Path(p))) for p in skip} & set(state["receipts"]), "03 §1.1：已入库的回执不能跳过核验")
     history = {}
-    for path in sorted(roots):
+    for path in sorted(roots - {plain(Path(p)) for p in skip}):
         record = experience.load(path)
         key = record["evidence"]
         require(state["receipts"].setdefault(str(path), key) == key,
