@@ -126,6 +126,8 @@ def main():
     parser.add_argument("--eval-socket", type=Path)
     parser.add_argument("--preflight", action="store_true",
                         help="00§5、03§1.1：只核验首轮材料与隔离设备，不投递、不登记、不训练")
+    parser.add_argument("--yield-idle", action="store_true",
+                        help="03§4.2：支持重新接卡的并行训练站点，空闲时退出本卡工作进程")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--cpu", dest="slot", action="store_const", const="cpu")
     mode.add_argument("--close", action="store_true", help="03§4.2：停机后核对既有账本，输出版本结转原件")
