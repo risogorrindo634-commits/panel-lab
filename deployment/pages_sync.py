@@ -112,14 +112,14 @@ def attach(code, public, out, scratch, workspace=None):
     return feed, json.loads(result.stdout)["changed"]
 
 
-def register(code, public, out, scratch, workspace=None):
+def register(code, public, out, scratch, workspace=None, repo=None):
     """附上统一登记的公开投影。看板的问题、结论和目标层级都取自它。登记断链或回退时整体停止。"""
     if not (code / "rsi/registry_public.py").exists():
         return None      # 旧版主干没有登记
     args = ["--code", str(code), "--latest", str(out / "latest.json"), "--previous", str(public / "latest.json"),
             "--out", str(scratch / "registry.json")]
     if workspace is not None:
-        args += ["--workspace", str(workspace)]
+        args += ["--workspace", str(workspace), *(["--repo", str(repo)] if repo else [])]
     result = subprocess.run([sys.executable, "-B", "-m", "rsi.registry_public", *args], cwd=code,
                             capture_output=True, text=True)
     if result.returncode:
@@ -162,7 +162,7 @@ def publish(repo, remote, *, system=None, followup=(), workspace=None, push=Fals
             (tmp / "scratch").mkdir()
             build(tmp / "code", compose(tmp / "public", tmp / "scratch", system, followup), tmp / "out")
             feed, changed = attach(tmp / "code", tmp / "public", tmp / "out", tmp / "scratch", workspace)
-            book = register(tmp / "code", tmp / "public", tmp / "out", tmp / "scratch", workspace)
+            book = register(tmp / "code", tmp / "public", tmp / "out", tmp / "scratch", workspace, Path(repo).absolute())
             files = digests(tmp / "out")
             latest = json.loads((tmp / "out/latest.json").read_bytes())
             times = [part["at"] for part in (latest.get("system"), feed) if part and "at" in part]

@@ -123,14 +123,14 @@ def tree_folders(root, add=None):
     return [plain(Path(p)) for p in doc["trees"]]
 
 
-def _tree(load, folder, code, items):
+def _tree(load, folder, repo, items):
     """独立强树批次的原始回执。按签收件写明的提交取出当时的代码复核，再与它对照的网络批次配对。"""
     event = handoff._input(folder, "round-1.json")
     commit = handoff._input(folder, "research-accepted.json")["commit"]
     require(re.fullmatch("[0-9a-f]{40}", commit), "03 §4.2：签收件的提交编号不符")
     book, batch = load.book, public_feed.batch_number(folder)
     with tempfile.TemporaryDirectory() as tmp:
-        raw = subprocess.run(["git", "-C", str(code), "archive", "--format=tar", commit], capture_output=True)
+        raw = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit], capture_output=True)
         require(raw.returncode == 0, f"04 §4：本地没有提交 {commit[:12]}，先取回再同步")
         with tarfile.open(fileobj=io.BytesIO(raw.stdout)) as archive:
             archive.extractall(tmp, filter="data")
@@ -161,7 +161,7 @@ def _tree(load, folder, code, items):
              control=dict(execution=c, arm="tree-"+pair["selected"]), basis=dict(kind="receipt", evidence=tree["evidence"]))
 
 
-def _extras(root, code, book, items, attempt):
+def _extras(root, repo, book, items, attempt):
     """网络回传之外的两类来件：没有回传就中止的批次，和单独归档的强树批次。"""
     seen = {x["batch"] for x in book.records["execution"].values()}
     where = workspace.settings(root)
@@ -173,10 +173,10 @@ def _extras(root, code, book, items, attempt):
         for child in sorted(p for p in archive.iterdir() if (p/"round-1.json").exists()):
             evidence = digest(handoff._input(child, "round-1.json")["packet"])
             if evidence not in {x["evidence"] for x in book.records["execution"].values()} and _closing(child):
-                attempt(child, lambda load, child=child: _tree(load, child, code, items))
+                attempt(child, lambda load, child=child: _tree(load, child, repo, items))
 
 
-def sync(root, code, *, now=None):
+def sync(root, code, *, repo=None, now=None):
     """读入全部已核验回传，把没登记过的补上。逐批隔离：一批登记不了只列出原因，不挡住其他批次。"""
     root, code = plain(root), plain(code)
     now = now or datetime.now(timezone.utc)
@@ -227,7 +227,7 @@ def sync(root, code, *, now=None):
         commit(root, book, trial)
         book = trial
 
-    _extras(root, code, book, items, attempt)
+    _extras(root, repo or code, book, items, attempt)
     return dict(book=book, problems=problems, waiting=feed["waiting"] + len(feed["runs"]) - len(ready), feed=feed)
 
 

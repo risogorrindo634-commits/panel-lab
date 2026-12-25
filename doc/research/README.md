@@ -10,7 +10,17 @@
 
 ## 入口与监控
 
-主导航按研究总览、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[研究历程](https://risogorrindo634-commits.github.io/panel-lab/#routes)、[RSI 科研评测](https://risogorrindo634-commits.github.io/panel-lab/#research-health)、[基准评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[系统监控](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)排列。三页分工：算法地图回答有哪些方向可以研究，研究历程回答实际探索了哪些方向，RSI 科研评测回答科研能力和效率怎么样。算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，见[维护说明](algorithm-map.md)。基准评测单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究历程包含研究路线（默认）、[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)、[实验时间线](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline)和[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions)。任务计划展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。原有的 `#process`、`#timeline`、`#decisions`、`#routes/…` 和 `#research-health/…` 地址继续有效。
+主导航有五项：[现状](https://risogorrindo634-commits.github.io/panel-lab/#home)、[研究](https://risogorrindo634-commits.github.io/panel-lab/#research)、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[运行与效能](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)。
+
+- 现状：最新决定、训练内目标走到哪一级、待处理事项。
+- 研究：一个问题一页，从假设、反例、对照、执行到结论。登记之前的早期实验在[研究历程](https://risogorrindo634-commits.github.io/panel-lab/#routes)。
+- 算法地图：有哪些方向可以研究，哪些已有登记的问题。
+- 评测：登记里的全部训练内比较，随机初始化和强树对照同行显示。早期基准报告在下方。
+- 运行与效能：执行进度、重跑原因、历史缺口和设备读数。科研能力评价在[科研评测](https://risogorrindo634-commits.github.io/panel-lab/#research-health)。
+
+问题、结论、目标层级和待处理事项只取自[统一登记](../algorithms/registry.md)的公开投影，不在页面或本目录手工填写。线上快照还没有登记时，页面退回早期窗口实验的显示。`rounds.json`、`window-studies.json`、`health-records.json` 和 `lineage.json` 覆盖的早期轮次没有导入登记，作为历史保留。
+
+算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，没有配对读数的节点取登记里的结论，见[维护说明](algorithm-map.md)。早期基准报告单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究历程包含研究路线（默认）、[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)、[实验时间线](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline)和[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions)。任务计划展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。原有的 `#process`、`#timeline`、`#decisions`、`#routes/…` 和 `#research-health/…` 地址继续有效。
 
 ### 研究路线的两个视图
 
@@ -73,7 +83,9 @@ python3 doc/research/lineage.py --study <研究摘录 study-*.json>
 python3 doc/research/mission.py
 ```
 
-首页、主线页和评测页只读公开快照。执行端回传里已经过线、读数还没进快照时，在 `mission.json` 的 `reported` 里记一条：层级、批次、结论、限制和记录它的 PR，再运行上面这条命令。页面把它标成“记录已过、待核对”，不参与达成层级的计算；读数进了快照、够到稳定复验后自动不再显示在首页卡片上，这时删掉这条记录。正式达成不能这样声明。
+`mission.json` 的 `reported` 已停用，不再新增。它只在线上快照没有登记时显示，有登记后读数和层级都以登记为准。
+
+以下口径用于早期窗口实验和没有登记的快照。登记的层级按 [rsi/registry.py](../../rsi/registry.py) 推导，同一窗口多次执行取最低的一次。
 
 每一级分开列开发（训练内）、独立验证和正式达成。页面只把已核验读数与门槛相比：停发、未核验、排除计分和缺种子的批次不计，复用同一训练只计一次；至少两批、两个评测时点全部够到才记“稳定复验”。“当前攻坚”取最低的、尚未稳定复验的一级。它与 `rsi/goals.py` 的 `FOCUS`（RSI 排实验优先级用）是两件事，页面同时写出两者。正式达成一栏只认评测判定，目前没有接入项，写“尚无”。首屏只写方向，数值差在对照记录和“查看实测结果”里。
 
@@ -168,14 +180,14 @@ python3 -m tools.research_pages --source doc/research --study "$PUBLIC"/study-*.
 改页面脚本或样式后，先按上一节构建出 `OUTPUT`，再运行：
 
 ```bash
-node --test tests/mission.cjs
+node --test tests/mission.cjs tests/registry_view.cjs
 ```
 
 ```bash
 SITE="$OUTPUT" node --test tests/research_browser.cjs
 ```
 
-它检查每个导航页和旧链接能打开、控制台无报错、数据更新后阅读位置和草稿保留、摘要不符时给出拒绝原因、手机宽度没有横向滚动。断言只看页面上能看到的东西，页面内部如何拆分不影响它。
+它检查每个导航页和旧链接能打开、控制台无报错、数据更新后阅读位置和草稿保留、摘要不符时给出拒绝原因、手机宽度没有横向滚动。登记相关的页面用 `tests/fixtures/registry-public.json` 检查，格式由 Python 测试核对。断言只看页面上能看到的东西，页面内部如何拆分不影响它。
 
 ## 第二轮研究与执行
 

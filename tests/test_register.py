@@ -271,3 +271,11 @@ def test_tree_receipts_replace_the_quoted_reading(lab, tmp_path, monkeypatch):
     assert row["result"] == "reached" and not row["quoted"]
     pages = len(book.rows)
     assert len(register.sync(lab.root, ROOT, now=NOW)["book"].rows) == pages
+
+
+def test_browser_fixture_matches_the_public_format():
+    """看板的浏览器测试用这份登记。格式改了而测试数据没跟上，页面就会测着一份不存在的格式。"""
+    doc = registry_public.validate(json.loads((ROOT/"tests/fixtures/registry-public.json").read_text(encoding="utf-8")))
+    assert {q["status"] for q in doc["questions"]} == {"open", "support"} and doc["problems"]
+    with pytest.raises(Blocked):
+        registry_public.validate(dict(doc, extra=1))

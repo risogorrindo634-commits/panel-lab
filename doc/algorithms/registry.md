@@ -28,7 +28,7 @@
 
 `supervised` 是充分训练的同结构模型对照，单独显示，不改写已有的 G0 记录。
 
-程序无法核实 `author` 的真实身份。接入写入端时，由写入入口保证只有负责人能写 `owner`。
+程序无法核实 `author` 的真实身份。`--author owner` 只在负责人亲自运行或明确授权时使用。
 
 ## 使用
 
@@ -50,6 +50,60 @@ python3 -m rsi.registry_import --latest <公开目录>/latest.json --code . --ou
 - 读数逐位搬运，不重算。公开摘录没有实现、输入和环境摘要，一律写进 `missing`。
 - 同一研究跑过多批时，公开数据说不清是重放、恢复还是别的原因。命令在 `unexplained_repeats` 里列出批次，并注明读数是否相同。
 - 只有文字出处的强树对照写在 [registry-history.json](../research/registry-history.json)，原始回执导入后删掉对应项。
+
+## 日常流程
+
+主机上的登记放在工作区 `registry/` 目录，只由 [rsi/register.py](../../rsi/register.py) 写入。
+
+| 时机 | 命令 | 谁做 |
+| --- | --- | --- |
+| 立项 | `question` 写假设、反例、停止条件和算法地图节点 | 研究 Agent |
+| 冻结配方后 | `design --question Q-… --study study.json`，必需对照自动列出 | 研究 Agent |
+| 签发前 | `ticket --design D-…`，重跑另给 `--rerun` 原因 | 研究 Agent |
+| 回传清账后 | `sync` 登记执行和比较。每次发布看板也会自动运行 | 定时任务 |
+| 看完结果 | `decide`，引用比较编号，写明范围和下一步 | 研究 Agent |
+| 目标层级变更 | `decide --confirm 层级:任务:结果` | 负责人 |
+
+```bash
+python3 -m rsi.register runs/research pending
+```
+
+`pending` 列出缺的对照、清账超过一天还没有结论的问题，和依据失效的结论。看板首页显示同一份清单。单批回传登记失败只影响这一批，原因写进 `problems`，其余照常。
+
+## 执行票据
+
+迁移研究的新批次须带票据，否则执行端拒收。票据写明问题、设计、必需对照和重跑原因，执行端用 [launcher/admission.py](../../launcher/admission.py) 独立核对，不读登记目录。
+
+```bash
+python3 -m rsi.register runs/research ticket --design D-0025
+```
+
+输出整段传给 `launcher.device_pool --ticket`。三种情况会被拒：没有问题编号，配方里缺必需对照，与已签收的执行相同而没写原因。已签发和在途批次不受影响，非迁移的窗口研究不需要票据。
+
+代码、配方、种子和输入都相同的工作量，`tools/mandate.py` 仍然绝对拒绝，写原因也不放行。
+
+## 公开投影
+
+`deployment/pages_sync.py` 每次发布时调用 [rsi/registry_public.py](../../rsi/registry_public.py)，把登记写进 `latest.json` 的 `registry`。只公开代码里 `QUESTION`、`DECISION` 等常量列出的字段。说明文字会公开，写入时就拒绝路径、网址、邮箱和标签。
+
+线上已有的问题、决定和读数不能消失或改写。研究主机还没有同步过时，从公开回传推导一份历史登记，主机第一次同步后由它接管，之后不再退回。
+
+## 补齐历史
+
+两条命令都可以重复执行：
+
+```bash
+python3 -m rsi.register runs/research sync --trees <强树批次归档目录>
+```
+
+```bash
+python3 -m rsi.register runs/research cause --batch 50 --value implementation --text "依据写在这里"
+```
+
+- `sync` 从主机归档补上实现、输入和环境摘要。`--trees` 登记强树归档目录，之后自动读入。强树回执用签收时的提交复核，复核通过后取代文字引述。
+- 有签收、已中止、没有回传的批次登记为“已中止”，编号不再显示为缺失。
+- `cause` 给历史重跑补记原因，每批只能记一次。可选重放核对、故障恢复、稳定性检查和实现变化。查不到依据就不要记。
+- 输出的 `gaps` 列出还剩哪些缺口。
 
 ## 样例
 

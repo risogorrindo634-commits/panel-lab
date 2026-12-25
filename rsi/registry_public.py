@@ -130,12 +130,12 @@ def advance(old, new):
     return old if same(old) == same(new) and new["at"]-old["at"] < REFRESH else new
 
 
-def current(code, latest, workspace=None):
+def current(code, latest, workspace=None, repo=None):
     old = latest.get("registry")
     if old is not None:
         validate(old)
     if workspace is not None:
-        result = register.sync(workspace, code)
+        result = register.sync(workspace, code, repo=repo)
         return advance(old, project(result["book"], at=result["feed"]["at"], source="workspace", waiting=result["waiting"],
                                     problems=[dict(p, reason=p["reason"] if not registry.PRIVATE.search(p["reason"]) else "登记被拒，原因见主机日志")
                                               for p in result["problems"]], known=registry_import.studies(code)))
@@ -155,13 +155,14 @@ def main():
     parser.add_argument("--latest", type=Path, required=True, help="已含公开回传摘录的 latest.json")
     parser.add_argument("--previous", type=Path, help="线上现有的 latest.json，取其中已公开的登记")
     parser.add_argument("--workspace", type=Path, help="研究工作区，只在研究主机上用")
+    parser.add_argument("--repo", type=Path, help="带历史的仓库。发布时 --code 是导出的目录，复核强树要从仓库取当时的代码")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     try:
         latest = json.loads(args.latest.read_text(encoding="utf-8"))
         if args.previous:
             latest["registry"] = json.loads(args.previous.read_text(encoding="utf-8")).get("registry")
-        doc = current(plain(args.code), latest, args.workspace and plain(args.workspace))
+        doc = current(plain(args.code), latest, args.workspace and plain(args.workspace), args.repo)
     except (Blocked, OSError, json.JSONDecodeError) as exc:
         raise SystemExit(f"公开登记未通过核验：{exc}") from exc
     with args.out.open("x", encoding="utf-8") as out:
