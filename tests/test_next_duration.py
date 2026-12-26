@@ -11,6 +11,60 @@ from test_yambda_transfer import prepare
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_finetune_duration_pairs(tmp_path, monkeypatch):
+    """04 §4。固定微调学习率，只改变训练轮数。每个种子只预训练一次。"""
+    from launcher import research_link
+    from model.config import parse_recipe
+    from model.pipeline import rate
+    from rsi import decisions, experience
+
+    frozen = schema.read(ROOT/"recipes/research_next_epochs_lr3e-5.json")
+    assert research_link.select(ROOT, frozen["study_sha256"]) == frozen
+    study = frozen["study"]
+    assert study["data"]["anchors"] == [15] and study["data"]["available_at"] == [19]
+    assert study["data"]["tasks"] == list(transfer_jobs.TASKS)
+    assert study["seeds"] == [140, 141, 142] and study["matching"] is None
+    assert study["search"] == {"finetune.epochs": [4, 10]}
+    assert decisions.rule(study)["tasks"] == ["drop_50"]
+    assert len(list(experience.comparisons(study))) == 9
+    assert research.compile_plan(ROOT, study)["frozen"] == frozen
+
+    # 合成夹具只有 W11。仅在测试里平移窗口，不改变部署时的起始研究。
+    smoke = research.compile_plan(ROOT, research.window_replica(study, 11))["frozen"]
+    monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: smoke)
+    ctx, plan = prepare(tmp_path)
+    jobs = ctx.tune["jobs"]
+    assert len(jobs) == len({j["fingerprint"] for j in jobs}) == 72
+    assert plan["goal"]["test_queries"] == 0 and not ctx.tune["comparisons"]
+    train = {(j["arm"], j["seed"]): j for j in jobs if j["role"] == "train"}
+    assert len(train) == 36
+    primary = "candidate-drop_50"
+    for job, predict in zip(jobs[::2], jobs[1::2], strict=True):
+        assert predict["role"] == "predict" and predict["model"] == job["fingerprint"]
+        arm, seed = job["arm"], job["seed"]
+        branch = plan["classes"]["nodes"][arm]["arm"]
+        recipe = ctx.pair[arm]
+        cfg = parse_recipe(research.placeholder(recipe), path=None, tasks=tuple(job["task_order"]))
+        ft = cfg.settings.finetune
+        assert ft.epochs == (4 if branch in ("candidate", "random") else 10)
+        assert ft.freeze_epochs == 1 and ft.history_aux == 0
+        assert [rate(ft, epoch) for epoch in range(1, ft.epochs+1)] == [3e-5]*ft.epochs
+        assert recipe["pretrain"]["enabled"] == (arm == primary)
+        if arm == primary:
+            assert job["model"] is None and recipe["pretrain"]["epochs"] == 10
+            assert recipe["pretrain"]["scheduler"] == "warmup_hold_decay"
+        elif branch in ("random", "untrained"):
+            assert job["model"] is None and ft.initialization == "random"
+        else:
+            assert job["model"] == train[primary, seed]["fingerprint"]
+            assert ft.initialization == "checkpoint"
+
+    # 轮数不等，在相同人群和批量下不能声称更新次数相同。
+    bad = dict(study, matching=dict(axis="updates", tolerance=0))
+    with pytest.raises(schema.Blocked, match="相等更新步数"):
+        research.register(bad)
+
+
 def test_duration_graph(tmp_path, monkeypatch):
     # 04 §4：用独立旧题复算原研究图，生产配方可继续切换。
     study = schema.read(ROOT/"tests/fixtures/next/duration.json")
