@@ -1,4 +1,4 @@
-"""04 §4、07 §5.4。统一研究登记：路线、问题、设计、执行、比较、决定、路线结论，加上执行的状态事件。
+"""04 §4、07 §5.4。统一研究登记：路线、问题、设计、步骤、执行、比较、决定、路线结论，加上执行的状态事件。
 
     python3 -m rsi.registry <登记目录>            # 核对整条链并输出汇总
     python3 -m rsi.registry <登记目录> --code .   # 同时逐字核对引述的原文
@@ -26,7 +26,7 @@ from rsi.schema import Blocked, digest, fields, number, plain, require, words
 SCHEMA = "research-registry-v1"
 #: 编号前缀。每种记录各自从 1 连续编号，编号不复用。
 PREFIX = dict(question="Q", design="D", execution="X", comparison="C", decision="V", status="S",
-              route="R", link="L", verdict="W")
+              route="R", link="L", verdict="W", step="P")
 FIELDS = dict(
     question="origin hypothesis counterexample stop goal nodes parent",
     design="origin question role study recipe dataset anchor span tasks seeds needs",
@@ -37,6 +37,7 @@ FIELDS = dict(
     route="origin title aim parent",
     link="question route reason",
     verdict="route dataset state cause text next basis supersedes author",
+    step="design after title reason supersedes author",
 )
 #: 参照系沿用 rsi.goals。supervised 是充分训练的同结构模型，单独显示，不改写 G0（负责人 2026-12-25 同意）。
 CONTROLS = (*goals.REFERENCES, "supervised")
@@ -255,6 +256,26 @@ class Registry:
                     f"04 §4：执行进度不能从 {old} 变为 {r['value']}")
         require(r["proof"] is not None or execution["origin"] == "history" or r["value"] == "running",
                 "03 §1.1：签收、回传、清账、失败和中止须附执行端凭据")
+
+    def _step(self, r):
+        """这份设计从哪一步来、为什么走这一步。没有前一步的写空，表示新起点。"""
+        own = self.get("design", r["design"])
+        require(own["role"] == "network", "04 §4：只有网络设计有来历，强树是对照")
+        _text(r["reason"], "走这一步的理由")
+        if r["title"] is not None:
+            _text(r["title"], "这一步的名称")
+        _choice(r["author"], AUTHORS, "决定人")
+        head = self.step_of(r["design"])
+        require(r["supersedes"] == head, f"04 §4：须取代当前来历 {head}，不能另立一条")
+        if r["after"] is not None:
+            last = self.get("design", r["after"])
+            order = list(self.records["design"])
+            require(last["role"] == "network" and order.index(r["after"]) < order.index(r["design"]), "04 §4：前一步须是更早登记的网络设计")
+            require(last["recipe"] is None or (last["dataset"], last["recipe"]) != (own["dataset"], own["recipe"]),
+                    "04 §4：配方相同是对同一步的复验，不是下一步")
+
+    def step_of(self, design):
+        return next((k for k, s in reversed(self.records["step"].items()) if s["design"] == design), None)
 
     def _route(self, r):
         _choice(r["origin"], ORIGINS, "来源")

@@ -13,7 +13,7 @@
 主导航有五项：[现状](https://risogorrindo634-commits.github.io/panel-lab/#home)、[研究](https://risogorrindo634-commits.github.io/panel-lab/#routes)、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[模型评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[运行与效能](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)。
 
 - 现状：最新决定、主数据集的目标走到哪一级、其他数据集、正在做和下一步、待处理事项。
-- 研究：[研究路线](https://risogorrindo634-commits.github.io/panel-lab/#routes)写每条路走到哪、通没通、为什么停，可以[按时间看](https://risogorrindo634-commits.github.io/panel-lab/#routes/time)。研究问题一个问题一页，从假设、反例、对照、执行到结论。登记之前的实验、手写路线和旧统计收在[早期档案](https://risogorrindo634-commits.github.io/panel-lab/#archive)，每页都写明截止时间，不代表现状。
+- 研究：[研究路线](https://risogorrindo634-commits.github.io/panel-lab/#routes)写每条路走到哪、通没通、为什么停，也可以[按时间看](https://risogorrindo634-commits.github.io/panel-lab/#routes/time)。研究问题一个问题一页，从假设、反例、对照、执行到结论。登记之前的实验、手写路线和旧统计收在[早期档案](https://risogorrindo634-commits.github.io/panel-lab/#archive)，每页都写明截止时间，不代表现状。
 - 算法地图：有哪些方向可以研究，哪些已有登记的问题。
 - 模型评测：评的是模型。先看各数据集走到哪一步，再按数据集看训练内比较。正式判定在[跨期与锁定](https://risogorrindo634-commits.github.io/panel-lab/#benchmark/formal)，每种对照能说明什么见[对照说明](https://risogorrindo634-commits.github.io/panel-lab/#benchmark/controls)。
 - 运行与效能：执行进度、中止、重跑原因、历史缺口和设备采样。[科研效能](https://risogorrindo634-commits.github.io/panel-lab/#research-health)评的是研究过程，口径见[下文](#科研效能)。
@@ -40,7 +40,17 @@
 
 ### 研究路线
 
-`#routes` 的路线、问题归属和结局只取自[统一登记](../algorithms/registry.md#研究路线)。登记里还没有路线的旧快照，按 [registry-history.json](registry-history.json) 的 `routes` 临时归类，一律显示进行中。没有登记结局的路线也显示进行中，页面不根据问题结论推断。早期 5 条路线来自 [mainlines.json](mainlines.json) 的 `outcome`，标为早期记录。
+`#routes` 是实战记录，算法地图是总体指南，两边互相链接。
+
+上半页画[演进路径](../algorithms/registry.md#演进路径)，由 `viewer.js` 的 `registryCore.paths` 从公开登记推导：
+
+- 每个起点取走得最远的一步当终点，往回连成一条路，其余收成支路。先比从 G0 起连续稳定复验到哪一级，再比复验强弱，最后比离强树多远，不打总分。
+- 每一步的自身结论和在路上的作用分开标。自己不成立的一步，只要引出了后面的结果就保留。
+- 终点仍在沿用、又没有配对证据的改动列为“还没查清”。中途换掉的不列。
+- 最多写“训练内领先”，有效与否由跨期和锁定判定。
+- 名称取登记里的 `title`，没有时把配方翻成做法，不用编号或字母代替。
+
+下半页按主题列路线结论。路线、问题归属和结局只取自[统一登记](../algorithms/registry.md#研究路线)。登记里还没有路线的旧快照，按 [registry-history.json](registry-history.json) 的 `routes` 临时归类，一律显示进行中。没有登记结局的路线也显示进行中，页面不根据问题结论推断。早期 5 条路线来自 [mainlines.json](mainlines.json) 的 `outcome`，标为早期记录。
 
 ### 数据集目录
 

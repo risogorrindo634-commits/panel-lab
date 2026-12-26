@@ -14,18 +14,20 @@ import math
 from pathlib import Path
 import re
 
-from rsi import goals, public_feed, register, registry, registry_import
+from rsi import goals, path, public_feed, register, registry, registry_import
 from rsi.schema import Blocked, digest, fields, plain, require
 
 SCHEMA = "research-registry-public-v1"
 VIEW = "schema at source pages head waiting problems gaps pending counts questions comparisons"
-#: 2026-12-26 增加。线上旧文档没有这两项，读取时放行，下次投影自动补上。
-ADDED = "routes flying"
+#: 2026-12-26 增加。线上旧文档没有这几项，读取时放行，下次投影自动补上。
+ADDED = "routes flying steps"
 QUESTION = ("id origin hypothesis counterexample stop goal parent nodes change status decision decisions missing_controls "
             "undecided ladder designs executions")
 DECISION = "id outcome text scope next author at supersedes basis"
 ROUTE = "id origin title aim parent questions current verdicts"
 VERDICT = "id dataset state cause text next author at supersedes basis"
+STEP = "id dataset question designs after via via_changes changes settings source title reason author step"
+CHANGE = "factor before after tested"
 FLYING = "batch phase design question change dataset anchor"
 DESIGN = "id role study recipe dataset anchor span tasks seeds"
 EXECUTION = "id design origin batch at progress validity attempt rerun missing cause"
@@ -73,7 +75,7 @@ def project(book, *, at, source, waiting, problems, known=None, flying=None):
     routes = [dict(r, verdicts=[dict(_pick(v, "dataset state cause text next author supersedes basis"), id=k, at=written[k])
                                 for k, v in records["verdict"].items() if v["route"] == r["id"]]) for r in view["routes"]]
     # flying 为空值表示发布端看不到主机，不等于没有在途批次。
-    return validate(dict(schema=SCHEMA, routes=routes, flying=flying, at=at, source=source, pages=len(book.rows), head=digest(book.rows[-1]) if book.rows else None,
+    return validate(dict(schema=SCHEMA, routes=routes, flying=flying, steps=register.lineage(book, known), at=at, source=source, pages=len(book.rows), head=digest(book.rows[-1]) if book.rows else None,
                          waiting=waiting, problems=problems, gaps=registry_import.gaps(book), pending=register.pending(book, now),
                          counts=view["counts"], questions=questions, comparisons=comparisons))
 
@@ -118,6 +120,17 @@ def validate(doc):
             for c in r["current"].values():
                 fields(c, "verdict status")
                 require(c["verdict"] in {v["id"] for v in r["verdicts"]} and c["status"] in (*registry.STATES, "needs_review"), BAD)
+        seen = set()
+        for s in doc.get("steps", []):
+            fields(s, STEP)
+            # 前一步必须排在前面，页面顺着往回走不会成环。
+            require(s["question"] in ids and s["source"] in path.SOURCES and (s["after"] is None or s["after"] in seen), BAD)
+            for text, limit in ((s["title"], 40), (s["reason"], None)):
+                if text is not None:
+                    registry.public_text(text, *([limit] if limit else []))
+            for c in s["changes"] + s["via_changes"]:
+                fields(c, CHANGE)
+            seen.add(s["id"])
         for x in doc.get("flying") or []:
             fields(x, FLYING)
             require(x["question"] is None or x["question"] in ids, BAD)
@@ -165,7 +178,7 @@ def current(code, latest, workspace=None, repo=None):
         result = register.sync(workspace, code, repo=repo)
         return advance(old, project(result["book"], at=result["feed"]["at"], source="workspace", waiting=result["waiting"],
                                     problems=[dict(p, reason=p["reason"] if not registry.PRIVATE.search(p["reason"]) else "登记被拒，原因见主机日志")
-                                              for p in result["problems"]], known=registry_import.studies(code),
+                                              for p in result["problems"]], known=result["known"],
                                     flying=result["flying"]))
     if old is not None and old["source"] == "workspace":
         return old

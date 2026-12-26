@@ -3,7 +3,9 @@
     python3 -m rsi.register runs/research sync                                    # 读入新回传，自动登记执行和比较
     python3 -m rsi.register runs/research route --title … --aim … --parent R-0001  # 新开一条路线或分支
     python3 -m rsi.register runs/research question --route R-0002 --hypothesis … --counterexample … --stop … --node d7.lowlr.freeze
-    python3 -m rsi.register runs/research design --question Q-0008 --study study.json
+    python3 -m rsi.register runs/research design --question Q-0008 --study study.json --after D-0013 --why …
+    python3 -m rsi.register runs/research path                                    # 每一步从哪来、改了什么
+    python3 -m rsi.register runs/research step --design D-0014 --after D-0013 --why …
     python3 -m rsi.register runs/research ticket --design D-0025                  # 交给执行端的票据
     python3 -m rsi.register runs/research decide --question Q-0008 --outcome support --basis C-0310 --text … --scope … --next …
     python3 -m rsi.register runs/research conclude --route R-0002 --dataset yambda_5b --state pause --cause insufficient --basis V-0001 --text … --next …
@@ -27,7 +29,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from rsi import guard, handoff, public_feed, registry, registry_import, same_input, snapshot, station, workspace
+from rsi import guard, handoff, path, public_feed, registry, registry_import, same_input, snapshot, station, workspace
 from rsi.schema import Blocked, digest, fields, plain, read, require, save
 
 FOLDER = "registry"
@@ -186,7 +188,7 @@ def sync(root, code, *, repo=None, now=None):
     ready = [r for r in feed["runs"] if _closing(items[r["evidence"]]["folder"])]
     problems = [dict(batch=public_feed.batch_number(p), reason="回传没有通过核验") for p in broken]
     book = registry.load(folder(root))
-    known = {**registry_import.studies(code), **{digest(i["record"]["study"]): i["record"]["study"] for i in items.values()}}
+    known = bodies(root, code, items)
     past = registry_import.history(code)
     trees = {t["network"]: t for t in past["trees"]}
     present = {x["evidence"]: k for k, x in book.records["execution"].items()}
@@ -232,7 +234,14 @@ def sync(root, code, *, repo=None, now=None):
     _extras(root, repo or code, book, items, attempt)
     attempt(folder(root), lambda load: load.routes(past["routes"]))
     waiting = feed["waiting"] + len(feed["runs"]) - len(ready)
-    return dict(book=book, problems=problems, waiting=waiting, feed=feed, flying=flying(root, book, known))
+    return dict(book=book, problems=problems, waiting=waiting, feed=feed, flying=flying(root, book, known), known=known)
+
+
+def bodies(root, code, items=None):
+    """认得出的研究本体：仓库里的和已回传的。其余只有摘要，来历标为不知道。"""
+    if items is None:
+        items = public_feed.gather(root, now=int(datetime.now(timezone.utc).timestamp()))[1]
+    return {**registry_import.studies(code), **{digest(i["record"]["study"]): i["record"]["study"] for i in items.values()}}
 
 
 def flying(root, book, known):
@@ -298,14 +307,67 @@ def conclude(root, *, route, dataset, state, text, next, cause=None, basis=(), a
                                                          basis=list(basis), supersedes=book.verdict_head(route, dataset), author=author))
 
 
-def design(root, *, question, study):
-    """冻结一份设计。必需的对照由规则补全，不由研究者挑选。"""
+def design(root, *, question, study, after=None, reason=None, title=None):
+    """冻结一份设计，同时写明它从哪一步来。必需的对照由规则补全，不由研究者挑选。
+
+    `after` 是前一步的设计编号，新起点给 None。同一做法换窗口、换种子的复验沿用原来的来历，两项都给 None。
+    """
     data = study["data"]
+    book = registry.load(folder(root))
+    again = _same(book, study)
+    if again:
+        require(after is None and reason is None, f"04 §4：{again} 已经是同一做法，这次是复验，不用再写来历")
+    else:
+        require(reason is not None, "04 §4：须写明从哪一步来（--after 设计编号，新起点写 none）和理由（--why）")
+        registry.public_text(reason)
+        if after is not None:
+            require(book.get("design", after)["role"] == "network", "04 §4：前一步须是网络设计")
     require(len(data["anchors"]) == 1, "04 §4：一份设计只对应一个训练窗，多个窗口分别登记")
-    return registry.append(folder(root), "design", dict(
+    key = registry.append(folder(root), "design", dict(
         origin="registered", question=question, role="network", study=digest(study), recipe=digest(study["recipe"]),
         dataset=data["dataset"], anchor=data["anchors"][0], span=data["span"], tasks=data["tasks"], seeds=study["seeds"],
         needs=registry.required(data["tasks"])))
+    if not again:
+        step(root, design=key, after=after, reason=reason, title=title)
+    return key
+
+
+def lineage(book, known):
+    """登记里每一步从哪来。看板和命令行共用。"""
+    rows = [dict(d, id=k) for k, d in book.records["design"].items() if d["role"] == "network"]
+    return path.steps(rows, known, [dict(s, id=k) for k, s in book.records["step"].items()])
+
+
+def _same(book, study):
+    """同一数据集上配方相同的早先设计。"""
+    return next((k for k, d in book.records["design"].items() if d["role"] == "network"
+                 and (d["dataset"], d["recipe"]) == (study["data"]["dataset"], digest(study["recipe"]))), None)
+
+
+def step(root, *, design, after, reason, title=None, author="agent"):
+    """写明或改写一份设计从哪一步来。看板按配方比对得出的来历，也用它确认。
+
+    `title` 是这一步在看板上的名称，写实际做法，例如“微调两轮，全程冻结骨干”。不写时看板按配方取名。
+    """
+    registry.public_text(reason)
+    if title is not None:
+        registry.public_text(title, 40)
+    book = registry.load(folder(root))
+    return registry.append(folder(root), "step", dict(design=design, after=after, title=title, reason=reason,
+                                                      supersedes=book.step_of(design), author=author))
+
+
+def untold(book):
+    """事先登记、却没写从哪一步来的设计。复验沿用同一配方已写的来历。历史设计由配方比对给出，不催。"""
+    told = {(d["dataset"], d["recipe"]) for d in (book.records["design"][s["design"]] for s in book.records["step"].values())}
+    seen, rows = set(), []
+    for k, d in book.records["design"].items():
+        key = (d["dataset"], d["recipe"])
+        if d["role"] == "network" and d["origin"] == "registered" and key not in told | seen:
+            rows.append(k)
+        if d["role"] == "network":
+            seen.add(key)
+    return rows
 
 
 def ticket(root, *, design, reason=None, of=None, note=None):
@@ -313,6 +375,7 @@ def ticket(root, *, design, reason=None, of=None, note=None):
     book = registry.load(folder(root))
     row = book.get("design", design)
     require(row["role"] == "network" and row["study"], "04 §4：只能为网络设计开票据，强树随网络设计一起核对")
+    require(design not in untold(book), f"04 §4：{design} 还没写从哪一步来，先运行 step --design {design} --after … --why …")
     runs = [k for k, x in book.records["execution"].items() if x["design"] == design]
     require(bool(runs) == bool(reason), f"03 §4.2：该设计已有执行 {runs}，须写明重跑原因" if runs
             else "03 §4.2：该设计还没有执行，不需要重跑原因", "DUPLICATE" if runs else "SCHEMA_INVALID")
@@ -344,8 +407,8 @@ def cause(root, *, batch, value, text):
 
 
 def pending(book, now=None):
-    """要人或 Agent 处理的事：清账超过一天没有决定的问题、缺少的对照、依据失效的结论，以及没有归入路线的
-    问题和该下结论的路线。"""
+    """要人或 Agent 处理的事：清账超过一天没有决定的问题、缺少的对照、依据失效的结论，没有归入路线的
+    问题、没写来历的设计和该下结论的路线。"""
     now = now or datetime.now(timezone.utc)
     closed = {}
     for row in book.rows:
@@ -363,6 +426,9 @@ def pending(book, now=None):
         if q["missing_controls"]:
             rows.append(dict(question=q["id"], kind="missing_control",
                              items=[f"{m['design']} {m['reference']} {m['task']}" for m in q["missing_controls"]]))
+        bare = [d for d in untold(book) if book.records["design"][d]["question"] == q["id"]]
+        if bare:
+            rows.append(dict(question=q["id"], kind="no_step", items=bare))
         if book.route_of(q["id"]) is None:
             rows.append(dict(question=q["id"], kind="no_route", items=[]))
     state = {q["id"]: q["status"] for q in view["questions"]}
@@ -412,6 +478,15 @@ def main(argv=None):
     one = sub.add_parser("design")
     one.add_argument("--question", required=True)
     one.add_argument("--study", type=Path, required=True)
+    one.add_argument("--after", help="前一步的设计编号，新起点写 none。同一配方的复验不用写")
+    one.add_argument("--why", dest="reason", help="为什么走这一步")
+    one.add_argument("--title", help="这一步的名称，写实际做法，不写编号或字母")
+    one = sub.add_parser("step")
+    one.add_argument("--design", required=True)
+    one.add_argument("--after", required=True, help="前一步的设计编号，新起点写 none")
+    one.add_argument("--why", dest="reason", required=True, help="为什么走这一步")
+    one.add_argument("--title", help="这一步的名称，写实际做法，不写编号或字母")
+    sub.add_parser("path")
     one = sub.add_parser("ticket")
     one.add_argument("--design", required=True)
     one.add_argument("--rerun", dest="reason", choices=registry.RERUNS)
@@ -434,6 +509,8 @@ def main(argv=None):
                           gaps=registry_import.gaps(result["book"]))
         elif action == "cause":
             result = dict(id=cause(root, **args))
+        elif action == "path":
+            result = lineage(registry.load(folder(root)), bodies(root, guard.SOURCE))
         elif action in ("pending", "view"):
             book = registry.load(folder(root))
             result = pending(book) if action == "pending" else book.view()
@@ -448,7 +525,10 @@ def main(argv=None):
         else:
             if action == "design":
                 args["study"] = read(args["study"].absolute())
-            result = dict(id=dict(question=question, design=design, route=route, assign=assign, conclude=conclude)[action](root, **args))
+            if action in ("design", "step") and args["after"] == "none":
+                require(args["reason"] is not None, "04 §4：新起点也要写理由（--why）")
+                args["after"] = None
+            result = dict(id=dict(question=question, design=design, step=step, route=route, assign=assign, conclude=conclude)[action](root, **args))
     except Blocked as exc:
         parser.exit(1, f"{exc}\n")
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")) if action == "ticket"

@@ -18,7 +18,7 @@ ASK = dict(hypothesis="冻结更久能提高迁移", counterexample="任一窗�
 
 def plan(lab, study, **more):
     q = register.question(lab.root, **ASK)
-    return q, register.design(lab.root, question=q, study=study)
+    return q, register.design(lab.root, question=q, study=study, reason="第一次试")
 
 
 def edit(folder, change):
@@ -177,7 +177,8 @@ def test_command_line_reports_refusals(lab):
     bad = run("decide", "--question", "Q-0001", "--outcome", "support", "--text", "好", "--scope", "训练内", "--next", "无")
     assert bad.returncode == 1 and "须引用比较" in bad.stderr
     save(lab.root/"study.json", read(ROOT/"tests/fixtures/next/duration.json"))
-    assert json.loads(run("design", "--question", "Q-0001", "--study", str(lab.root/"study.json")).stdout) == dict(id="D-0001")
+    assert json.loads(run("design", "--question", "Q-0001", "--study", str(lab.root/"study.json"),
+                          "--after", "none", "--why", "第一次试").stdout) == dict(id="D-0001")
     assert json.loads(run("ticket", "--design", "D-0001").stdout)["question"] == "Q-0001"
     claim = run("decide", "--question", "Q-0001", "--outcome", "open", "--text", "确认", "--scope", "训练内", "--next", "无",
                 "--confirm", "G0:drop_50:reached")
@@ -287,7 +288,7 @@ def test_routes_are_opened_filled_and_concluded_from_the_command_line(lab, capsy
     top = call("route", "--title", "预训练", "--aim", "胜过随机初始化")["id"]
     leaf = call("route", "--title", "冻结", "--aim", "冻结多久", "--parent", top)["id"]
     q = call("question", "--route", leaf, *[x for k, v in ASK.items() for x in ("--"+k, v)])["id"]
-    register.design(lab.root, question=q, study=study)
+    register.design(lab.root, question=q, study=study, reason="第一次试")
     book = register.sync(lab.root, ROOT, now=NOW)["book"]
     assert book.under(top) == [q] == book.under(leaf)
     pair = next(k for k, c in book.records["comparison"].items() if c["reference"] == "ablation" and c["attributable"])
@@ -354,3 +355,44 @@ def test_batches_in_flight_name_their_question(lab):
     assert rows[72]["question"] is None and rows[72]["change"] is None
     doc = registry_public.project(result["book"], at=AT, source="workspace", waiting=2, problems=[], flying=result["flying"])
     assert doc["flying"] == result["flying"]
+
+
+def test_a_new_design_says_which_step_it_came_from(lab, capsys):
+    """立项时写明从哪一步来。复验沿用原来的来历，不重复写。"""
+    study = read(ROOT/"tests/fixtures/next/duration.json")
+    after = deepcopy(study)
+    after["recipe"]["finetune"]["epochs"] += 1
+    q = register.question(lab.root, **ASK)
+    with pytest.raises(Blocked, match="须写明从哪一步来"):
+        register.design(lab.root, question=q, study=study)
+    first = register.design(lab.root, question=q, study=study, reason="第一次试", title="短微调")
+    again = deepcopy(study)
+    again["seeds"] = [x+100 for x in study["seeds"]]
+    with pytest.raises(Blocked, match="这次是复验"):
+        register.design(lab.root, question=q, study=again, after=first, reason="换种子")
+    replica = register.design(lab.root, question=q, study=again)
+    with pytest.raises(Blocked, match="没有登记的D编号"):
+        register.design(lab.root, question=q, study=after, after="D-0099", reason="接着试")
+    save(lab.root/"after.json", after)
+    second = (register.main([str(lab.root), "design", "--question", q, "--study", str(lab.root/"after.json"), "--after", first,
+                             "--why", "微调太短，多练一轮"]), json.loads(capsys.readouterr().out)["id"])[1]
+    book = registry.load(register.folder(lab.root))
+    known = {digest(s): s for s in (study, again, after)}
+    top, leaf = register.lineage(book, known)
+    assert (top["designs"], top["after"], top["title"], top["source"]) == ([first, replica], None, "短微调", "registered")
+    assert (leaf["after"], leaf["reason"], leaf["author"]) == (first, "微调太短，多练一轮", "agent")
+    assert "finetune.epochs" in {c["factor"] for c in leaf["changes"]}
+    # 旧流程登记的设计没有来历：列入待处理，也不能开票据。
+    bare = registry.append(register.folder(lab.root), "design", dict(book.records["design"][second], study="1"*64, recipe="2"*64))
+    assert dict(question=q, kind="no_step", items=[bare]) in register.pending(registry.load(register.folder(lab.root)), NOW)
+    with pytest.raises(Blocked, match="还没写从哪一步来"):
+        register.ticket(lab.root, design=bare)
+    register.step(lab.root, design=bare, after=second, reason="补写来历")
+    assert register.ticket(lab.root, design=bare)["design"] == bare
+    register.step(lab.root, design=bare, after=None, reason="其实是新起点")
+    assert registry.load(register.folder(lab.root)).step_of(bare) == "P-0004"
+    for kw, why in ((dict(design=first, after=second), "更早登记"), (dict(design=replica, after=first), "复验")):
+        with pytest.raises(Blocked, match=why):
+            register.step(lab.root, reason="倒着走", **kw)
+    with pytest.raises(Blocked, match="不能为空"):
+        register.step(lab.root, design=bare, after=None, reason="看 /data/x")
