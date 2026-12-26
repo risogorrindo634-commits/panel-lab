@@ -7757,7 +7757,9 @@ const registryCore = (() => {
  function runs(book) {
   const all = book.questions.flatMap(q => q.executions.map(x => ({ ...x, question: q.id, role: q.designs.find(d => d.id === x.design)?.role })))
   const proven = new Set(all.filter(x => !x.missing.includes('evidence')).map(x => x.batch))
-  return all.map(x => ({ ...x, superseded: x.batch !== null && x.missing.includes('evidence') && x.validity === 'incomparable' && proven.has(x.batch) }))
+  const halted = x => ['stopped', 'failed'].includes(x.progress)
+  // 登记里两种原因共用一个字段。中止的原因不能当成重跑原因。
+  return all.map(x => ({ ...x, cause: halted(x) ? null : x.cause, halt: halted(x) ? x.cause : null, superseded: x.batch !== null && x.missing.includes('evidence') && x.validity === 'incomparable' && proven.has(x.batch) }))
  }
  // 重跑：登记过原因或次数大于 1，加上身份缺失、只能按同一份设计认出的历史重复。
  function again(book) {
@@ -7914,6 +7916,7 @@ const rgFactor = { 'finetune.lr': '微调学习率', 'finetune.freeze_epochs': '
  'finetune.scheduler': '微调调度', 'finetune.epochs': '微调轮数', 'model.width': '模型宽度', 'finetune.batch_size': '微调批大小', 'pretrain.batch_size': '预训练批大小',
  'pretrain.lr': '预训练学习率', 'pretrain.scheduler': '预训练调度', 'finetune.aux_objective': '辅助目标', 'finetune.aux_init': '辅助头初始化', 'model.event_token': '事件 Token' }
 const rgCause = { replay: '重放核对', recovery: '故障恢复', stability: '检验稳定性', implementation: '实现变化', unrecorded: '原因没有记录' }
+const rgHalt = { technical: '技术故障', priority: '优先级让位', unrecorded: '原因没有记录' }
 const rgProgress = { frozen: '配方已冻结', accepted: '已签收', running: '执行中', returned: '已回传', closed: '已清账', stopped: '已中止', failed: '执行失败' }
 const rgValidity = { pending: '等核对', incomparable: '不可比', defective: '有缺陷' }
 const rgLost = { inputs: '输入', implementation: '实现', environment: '环境', evidence: '原始回执' }
@@ -7946,6 +7949,8 @@ function rgPending() {
   }
   if (p.kind === 'needs_review') return `${name}<small>结论引用的执行已失效，须重新决定</small>`
   if (p.kind === 'no_step') return `${name}<small>${p.items.length} 份设计没写从哪一步来，补写前不能开票据</small>`
+  if (p.kind === 'no_node') return `${name}<small>没写对应算法地图的哪个节点</small>`
+  if (p.kind === 'no_cause') return `${name}<small>${p.items.map(id => rgBatch(q?.executions.find(x => x.id === id)?.batch ?? null)).join('、')}中止，还没写原因</small>`
   if (p.kind === 'no_route') return `${name}<small>立项时没有写属于哪条路线</small>`
   return `${name}<small>${p.items.length} 次执行清账超过一天，还没有结论</small>`
  }
@@ -7956,7 +7961,7 @@ function rgPending() {
  const broken = researchBook.problems.length ? `<article><h3>没能登记的回传<b>${researchBook.problems.length}</b></h3><ul>${researchBook.problems
   .map(p => `<li>${rgBatch(p.batch)}<small>${safe(p.reason)}</small></li>`).join('')}</ul></article>` : ''
  return group('no_step', '没写从哪一步来') + group('needs_review', '结论待复核') + group('route_review', '路线结论待复核') + broken + group('no_decision', '等结论') + group('no_verdict', '等路线结论') +
-  group('no_route', '没有归入路线') + group('missing_control', '缺对照')
+  group('no_route', '没有归入路线') + group('no_node', '没有对应算法地图') + group('no_cause', '中止没写原因') + group('missing_control', '缺对照')
 }
 function rgProblem() {
  const now = registryCore.current(researchBook, missionCatalog.stages, datasetCatalog.main)
@@ -8329,7 +8334,7 @@ function rgRuns(q) {
   // 中止和在途的执行本来就没有结果，不写成等核对。
   const validity = x.validity === 'usable' || x.validity === 'pending' && x.progress !== 'closed' ? '' : `<small>${rgValidity[x.validity]}</small>`
   return [`${rgBatch(x.batch)}<small>${sent ? stamp(sent) + ' 回传' : stamp(x.at) + ' 登记，没有回传时间'}</small>`,
-   safe(rgProgress[x.progress] ?? x.progress ?? '—') + validity,
+   safe(rgProgress[x.progress] ?? x.progress ?? '—') + validity + (x.halt ? `<small>${rgHalt[x.halt]}</small>` : ''),
    `${x.attempt}${why ? `<small>${safe(rgCause[why] ?? why)}</small>` : ''}`,
    x.missing.length ? safe(x.missing.map(m => rgLost[m] ?? m).join('、')) + '记录' : '—']
  }), 'rg-table')
@@ -8395,7 +8400,7 @@ function rgOperations() {
   ${sysTransferSummary()}
   ${again.length ? '<h3>重跑</h3>' + table(['批次', '问题', '原因'], again.sort(byBatch).map(x => [rgBatch(x.batch) + (x.attempt > 1 ? `<small>第 ${x.attempt} 次</small>` : ''), rgLink(x.question, x.question + ' ' + rgName(rgFind(x.question))),
    safe(rgCause[x.cause ?? x.rerun?.reason] ?? rgCause.unrecorded)]), 'rg-table rg-batch') : ''}
-  ${lost.length ? '<h3>中止或失败</h3>' + table(['批次', '问题', '进度'], lost.sort(byBatch).map(x => [rgBatch(x.batch), rgLink(x.question, x.question + ' ' + rgName(rgFind(x.question))), rgProgress[x.progress]]), 'rg-table rg-batch') : ''}
+  ${lost.length ? '<h3>中止或失败</h3>' + table(['批次', '问题', '进度', '原因'], lost.sort(byBatch).map(x => [rgBatch(x.batch), rgLink(x.question, x.question + ' ' + rgName(rgFind(x.question))), rgProgress[x.progress], rgHalt[x.halt] ?? '还没写']), 'rg-table rg-batch') : ''}
   ${gaps.length ? `<h3>历史缺口</h3><ul class="rg-gaps">${gaps.map(t => `<li>${safe(t)}</li>`).join('')}</ul>` : ''}</section>`
 }
 // 设备采样有自己的时间。超过两天没有新采样就收起，标题写明是哪一次，不当成现在的设备状态。
@@ -8437,7 +8442,7 @@ function efficiencyPage() {
   ${open ? `<section class="rg-block" aria-label="等待结论"><div class="linehead"><h2>还没有结论的问题</h2><span>等得最久的在前</span></div>
   ${table(['问题', '可用比较', '等了多久', '已用卡时'], e.waits.map(w => [`<b>${rgLink(w.id, w.id + ' ' + rgName(rgFind(w.id)))}</b>`, w.ready ? w.ready + ' 组' : '没有', w.days === null ? '没有回传' : w.days.toFixed(1) + ' 天', w.hours === null ? '未知' : w.hours.toFixed(1)]), 'rg-table')}</section>` : ''}`
 }
-// 登记过但地图上没有节点的问题。节点在立项时写，登记只追加不改，所以这里如实列出，不替它猜一个。
+// 登记过但地图上没有节点的问题。节点由研究 Agent 立项时写或事后补写，这里如实列出，不替它猜一个。
 function rgLoose() {
  const list = (researchBook?.questions ?? []).filter(q => !q.nodes.some(id => Object.hasOwn(algorithmIndex, id)))
  return list.length ? `<p class="rg-loose"><b>还没有归入地图的问题</b>　${list.map(q => rgLink(q.id, q.id + ' ' + rgName(q))).join('　')}</p>` : ''
