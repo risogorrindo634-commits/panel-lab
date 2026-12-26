@@ -1,21 +1,24 @@
 // 07§5.4。观测不驱动调度。卡时、累计 CPU 时间和设备采样分别展示。
-let monitorData,monitorSnapshot,expiryTimer
-function setMonitor(snapshot){
+let monitorData,monitorSnapshot,expiryTimer,deviceSnapshot,devicePools=[]
+function setMonitor(snapshot,devices){
  clearTimeout(expiryTimer)
  monitorSnapshot=snapshot
- monitorData=systemMonitor.visible(snapshot,Math.floor(Date.now()/1000))
- if(!monitorData)return
+ deviceSnapshot=devices
+ const now=Math.floor(Date.now()/1000)
+ monitorData=systemMonitor.visible(snapshot,now)
+ devicePools=systemMonitor.retainedDevices(devices,now)
  // 仅在下一个读数到期时更新本地显示。不轮询执行端，也不请求新的网页数据。
  let first=Infinity
- for(const p of monitorData.preparations)if(p&&p[0]!==null)first=Math.min(first,p[1])
- for(const b of monitorData.batches){
+ for(const p of devicePools)first=Math.min(first,p.rows[0][0])
+ for(const p of monitorData?.preparations??[])if(p&&p[0]!==null)first=Math.min(first,p[1])
+ for(const b of monitorData?.batches??[]){
    for(const rows of b.pools)if(rows.length)first=Math.min(first,rows[0][0])
    if(b.phases.some(Boolean))first=Math.min(first,Date.parse(b.progress.date)/1000)
  }
  if(!Number.isFinite(first))return
  expiryTimer=setTimeout(()=>{
-   setMonitor(monitorSnapshot)
-   if(currentPath.startsWith('system-monitor')||currentPath==='process'){
+   setMonitor(monitorSnapshot,deviceSnapshot)
+   if(currentPath.startsWith('system-monitor')||currentPath==='process'||currentPath==='home'){
      const y=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      render(true)
      $('paper').querySelectorAll('details').forEach((d,i)=>{d.open=!!opened[i]})
@@ -448,10 +451,10 @@ function sysDiagnosis(r){
 }
 // 只生成当前选择的明细段。切换段落复用核过的观测，无额外请求或设备访问。
 const sysChunk=48
-function sysReadings(rows,offset=0){
- return table(['北京时间','进程数','占卡 / 可观测','AI Core','占用卡 AI Core','CPU 核秒','逻辑读 MiB','逻辑写 MiB'],
-   rows.slice(Math.max(0,rows.length-offset-sysChunk),rows.length-offset).reverse().map(x=>[
-     sysClock(x[0]),x[1],x[2]?x[3]+' / '+x[2]:'—',sysPct(x[2]?x[4]/x[2]:null),
+function sysReadings(rows,offset=0,slots=null){
+ return table(['北京时间','进程数',slots?'占卡 / 可观测 / 范围':'占卡 / 可观测','AI Core','占用卡 AI Core','CPU 核秒','逻辑读 MiB','逻辑写 MiB'],
+   rows.slice(Math.max(0,rows.length-offset-sysChunk),rows.length-offset).reverse().map((x,i)=>[
+     sysClock(x[0]),x[1],(x[2]?x[3]+' / '+x[2]:'—')+(slots?' / '+slots[rows.length-offset-i-1]:''),sysPct(x[2]?x[4]/x[2]:null),
      sysPct(x[3]?x[5]/x[3]:null),x[10]?num(x[11]/1000,2):'—',x[10]?x[12]:'—',x[10]?x[13]:'—']))
 }
 function sysGroup(g,item,minutes,short){
@@ -463,15 +466,57 @@ function sysGroup(g,item,minutes,short){
  }
  const picker=options.length?`<label class="sys-range">${name}明细时段
    <select data-samples="${g.i}" data-key="${item.spec.key}" data-range="${short?-1:minutes}">${options.join('')}</select></label>`:''
- return details(name+' · '+g.n+' 个采样点',g.n?picker+'<div class="sys-values">'+sysReadings(g.rows)+'</div>':sub('未覆盖'))
+ return details(name+' · '+g.n+' 个采样点',g.n?picker+'<div class="sys-values">'+sysReadings(g.rows,0,g.slots)+'</div>':sub('未覆盖'))
 }
 function sysChange(menu){
- const item=sysItem(menu.dataset.key),i=Number(menu.dataset.samples),range=Number(menu.dataset.range)
+ const item=sysTransfer(menu.dataset.key)??sysItem(menu.dataset.key),i=Number(menu.dataset.samples),range=Number(menu.dataset.range)
  if(!item||!Number.isInteger(i)||!item.b.pools[i]||![-1,0,30].includes(range))return
  const r=systemMonitor.report(item.b,item.spec,Math.max(0,range),i,range<0)
  const rows=r.groups[0].rows, offset=Number(menu.value)
  if(offset<0||offset>=rows.length||offset%sysChunk!==0)return
- menu.closest('details').querySelector('.sys-values').innerHTML=sysReadings(rows,offset)
+ menu.closest('details').querySelector('.sys-values').innerHTML=sysReadings(rows,offset,r.groups[0].slots)
+}
+// 只把本批的采样交给原有统计函数，不拼接并行批次，不从进程数推断队列或费用。
+function sysTransfer(key){
+ const pools=devicePools.filter(p=>'transfer-'+p.batch===key)
+ if(!pools.length)return null
+ const spec={key,interval:300,diagnostic_until:0,pools:pools.map(p=>p.slots.at(-1)),sampleSizes:pools.map(p=>p.slots)}
+ return {spec,b:{pools:pools.map(p=>p.rows)},regular:true,diag:false}
+}
+function sysTransferList(){
+ const batches=[...new Set(devicePools.map(p=>p.batch))]
+ return batches.map(batch=>{
+   const key='transfer-'+batch,item=sysTransfer(key)
+   const latest=systemMonitor.report(item.b,item.spec).latest
+   return {batch,key,latest}
+ }).sort((a,b)=>b.latest.end-a.latest.end||b.batch-a.batch)
+}
+function sysTransferSummary(){
+ const items=sysTransferList()
+ if(!items.length)return ''
+ const rows=items.map(({batch,key,latest:s})=>[
+   a('system-monitor/'+key,'第 '+batch+' 批 →'),sysClock(s.end),
+   s.seen?s.active+' / '+s.own:'—',s.seen+' / '+s.cap,sysPct(s.work),s.matched+' / '+s.nodes])
+ return `<section class="rg-block" aria-label="迁移批次设备读数"><h2>设备采样</h2>
+ ${table(['批次','末次采样 · 北京时间','有计算 / 占用','可观测 / 采样范围','占用卡 AI Core','对齐节点'],rows,'bm-table')}
+ <p class="note">各批次分别取最近的实际读数。超过半个采样周期的节点不合并，缺测不算空闲。点批次查看曲线和原始计数。</p></section>`
+}
+function sysTransferTeaser(){
+ const item=sysTransferList()[0]
+ if(!item)return ''
+ const s=item.latest
+ return `<a class="sys-teaser" href="#system-monitor"><b>设备采样</b>
+ <span>第 ${item.batch} 批 · ${sysClock(s.end)} 北京时间</span>
+ <span>${s.seen?'有计算 '+s.active+' / 占用 '+s.own+' 张 · 占用卡 AI Core '+sysPct(s.work):'没有可判断的读数'}</span>
+ <b>查看各批次 →</b></a>`
+}
+function sysTransferPage(key,range){
+ const item=sysTransfer(key)
+ const back=a('system-monitor','← 执行与设备')
+ if(!item)return back+tip('最近 7 天没有本批读数','读数已过期或尚未采到。')
+ return '<section class="sys">'+back+intro('运行与效能','第 '+key.slice(9)+' 批 · 设备采样',
+   '进程数与 CPU 时间覆盖本批训练，包括强树。设备只看每段实际采样的卡，扩卡后训练进程可能多于采样卡数。')+
+   sysObservations(item,range)+'</section>'
 }
 function sysObservations(item,range){
  const {spec,b,regular,diag}=item
@@ -486,7 +531,7 @@ function sysObservations(item,range){
  ${sysCard('AI Core 平均利用率',sysPct(r.load),r.seen+' 个有效卡次，含空闲卡')}
  ${sysCard('本轮占卡率',sysFraction(r.own,r.seen),'本轮占用卡的 AI Core 均值 '+sysPct(r.work))}
  ${sysCard('训练 CPU 时间',r.cpu===null?'—':num(r.cpu/60,1)+' 核分','用户态与内核态 · 匹配 '+r.linked+' / '+r.possible+' 个进程区间')}
- ${sysCard('设备采样覆盖',r.coverage===null?'不完整':sysPct(r.coverage*100),'本轮占用卡的 HBM 使用率 '+(r.memory===null?'—':sysPct(100*r.memory)))}
+ ${sysCard('设备采样覆盖',r.variable?'范围有变':r.coverage===null?'不完整':sysPct(r.coverage*100),r.variable?'各段卡数不同，缺口内范围未知。可查看逐点明细。':'本轮占用卡的 HBM 使用率 '+(r.memory===null?'—':sysPct(100*r.memory)))}
  </div>`
  const summary=r.groups.map(g=>['节点 '+String.fromCharCode(65+g.i),g.n+' / '+g.expected,
    g.latest?g.latest[1]+' 个':'—',g.latest?.[2]?g.latest[3]+' / '+g.latest[2]:'—',

@@ -96,4 +96,4 @@ journalctl --user -u research-publish.service -n 20
 
 输出的 `research_last` 是最近一批回传的时间，`data_at` 是主机最近一次同步的时间。没有新内容时 `data_at` 每 6 小时更新一次，所以页面能区分“没有新实验”和“主机没有同步”：超过 12 小时没有同步，「最近回传」会直接提示检查主机。
 
-早期窗口实验的设备和进度摘录仍用 `tools.system_monitor` 生成，再以 `--system`、`--followup` 传给同一脚本。迁移研究不需要这一步。
+早期窗口实验的设备和进度摘录仍用 `tools.system_monitor` 生成，再以 `--system`、`--followup` 传给同一脚本。迁移实验的设备摘要与窗口任务图分开，在原发布命令使用 `--device-samples` 接收只读计数目录。采集边界、中继与核验步骤见[系统监控](../doc/research/system.md#迁移实验如何进入发布)。没有目录的离线重建也会保留并校验既有摘要。

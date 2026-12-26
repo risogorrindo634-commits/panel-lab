@@ -132,6 +132,21 @@ def register(code, public, out, scratch, workspace=None, repo=None):
     return doc
 
 
+def devices(code, public, out, samples=None):
+    """07 §5.4。与研究登记共用本次构建。GitHub 重建没有新样本，也须核验并保留未过期的观测。"""
+    previous, latest = public / "latest.json", out / "latest.json"
+    if samples is None and "devices" not in json.loads(previous.read_bytes()):
+        return None
+    args = ["--previous", str(previous.absolute()), "--latest", str(latest.absolute())]
+    if samples is not None:
+        args += ["--samples", str(samples.absolute())]
+    result = subprocess.run([sys.executable, "-B", "-m", "deployment.device_samples", *args],
+                            cwd=code, capture_output=True)
+    if result.returncode:
+        raise SyncError("07 §5.4：设备采样未通过核验，保留线上版本")
+    return json.loads(latest.read_bytes()).get("devices")
+
+
 def digests(folder):
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(folder.iterdir()) if p.is_file()}
 
@@ -149,7 +164,7 @@ def commit(repo, parent, out, message):
         return git(repo, "commit-tree", tree, "-p", parent, data=message.encode(), env=env).decode().strip()
 
 
-def publish(repo, remote, *, system=None, followup=(), workspace=None, push=False, attempts=3):
+def publish(repo, remote, *, system=None, followup=(), workspace=None, samples=None, push=False, attempts=3):
     """重建并推送。期间有别的发布时按最新快照重来，不强推，不覆盖别人的数据。"""
     for attempt in range(1, attempts + 1):
         git(repo, "fetch", "--no-tags", remote, f"+refs/heads/main:refs/remotes/{remote}/main",
@@ -163,10 +178,13 @@ def publish(repo, remote, *, system=None, followup=(), workspace=None, push=Fals
             build(tmp / "code", compose(tmp / "public", tmp / "scratch", system, followup), tmp / "out")
             feed, changed = attach(tmp / "code", tmp / "public", tmp / "out", tmp / "scratch", workspace)
             book = register(tmp / "code", tmp / "public", tmp / "out", tmp / "scratch", workspace, Path(repo).absolute())
+            readings = devices(tmp / "code", tmp / "public", tmp / "out", samples)
             files = digests(tmp / "out")
             latest = json.loads((tmp / "out/latest.json").read_bytes())
             times = [part["at"] for part in (latest.get("system"), feed) if part and "at" in part]
             result = dict(source=main, files=files, data_at=max(times, default=None), attempts=attempt)
+            if readings is not None:
+                result["sampled_at"] = max((p["rows"][-1][0] for p in readings["pools"]), default=None)
             if feed:
                 result.update(research_runs=len(feed["runs"]), research_last=feed["runs"][-1]["date"] if feed["runs"] else None)
             if book:
@@ -225,6 +243,7 @@ def main():
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--remote", default="origin")
     parser.add_argument("--system", type=Path, help="tools.system_monitor 生成的公开摘录")
+    parser.add_argument("--device-samples", type=Path, help="迁移批次的 14 整数观测专用目录，只读")
     parser.add_argument("--followup", type=Path, action="append", default=[], help="按登记顺序追加的公开批次摘录")
     parser.add_argument("--workspace", type=Path, help="研究工作区。从已核验的回传件自动生成公开摘录，只在研究主机上用")
     parser.add_argument("--push", action="store_true", help="有变化时推送静态分支，省略时只报告是否过期")
@@ -238,7 +257,7 @@ def main():
         parser.error("--rebuild 后缺少命令")
     try:
         result = publish(args.repo.resolve(), args.remote, system=args.system, followup=args.followup,
-                         workspace=args.workspace and args.workspace.resolve(), push=args.push)
+                         workspace=args.workspace and args.workspace.resolve(), samples=args.device_samples, push=args.push)
         if args.verify and result["state"] != "outdated":
             if result["state"] == "published" and args.rebuild:
                 rebuild(args.rebuild)

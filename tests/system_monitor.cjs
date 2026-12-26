@@ -11,6 +11,39 @@ const mechanismCode=system=>system.slice(system.indexOf('const windowMechanisms=
 const t=1797770000
 const spec={interval:300,diagnostic_until:t-10,pools:[8,8]}
 const point=(time,ms=0)=>[time,8,8,4,40,40,4,1024,2048,ms,ms?8:0,ms*3,ms?512:0,0]
+test('迁移批次可附加 CPU 进程，不能把它算成设备，也不能匿名换批、改数或越过七天边界',async()=>{
+ const book={questions:[{executions:[{batch:8}]}],flying:[{batch:9,question:null}]}
+ const row=(time,ms=0)=>[time,3,2,2,110,110,2,25,256,ms,ms?2:0,ms*2,0,0]
+ const pool={batch:9,pool:0,slots:[2,2],cpu:1,rows:[row(t),row(t+300,300000)]}
+ const pack=(pools,at=t+300)=>{
+   const data={schema:1,at,pools}
+   return {...data,digest:hash(JSON.stringify(monitor.devicePayload(data)))}
+ }
+ const check=(d,old)=>monitor.devices(d,old,book,hash)
+ assert.equal(await check(undefined),undefined)
+ const old=await check(pack([pool]))
+ assert.deepEqual(monitor.retainedDevices(old,t+monitor.week)[0].rows,[row(t+300)])
+ assert.deepEqual(monitor.retainedDevices(old,t+monitor.week+300),[])
+ await check(pack([{...pool,rows:[row(t+300)],slots:[2]}],t+monitor.week),old)
+ await assert.rejects(check(undefined,old))
+ await assert.rejects(check({...old,digest:'0'.repeat(64)}))
+ for(const bad of [[{...pool,host:'禁止'}],[{...pool,batch:88}],[{...pool,cpu:2}],
+   [{...pool,slots:[2,3]}],[{...pool,slots:[2],rows:[[t,3,3,...row(t).slice(3)]]}],[pool,pool]])await assert.rejects(check(pack(bad)))
+ for(const bad of [[],[{...pool,slots:[3,3]}],[{...pool,slots:[2],rows:[row(t)]}],[{...pool,rows:[row(t),row(t+300)]}]])
+   await assert.rejects(check(pack(bad),old))
+})
+test('扩卡时保留原卡数和原进程数，不把新范围套到旧时段',()=>{
+ const pools=[[[t,4,1,1,36,36,1,10,20,0,0,0,0,0],point(t+2700)]]
+ const spec={interval:300,diagnostic_until:0,pools:[8],sampleSizes:[[1,8]]}
+ const full=monitor.report({pools},spec)
+ assert.equal(full.latest.cap,8)
+ assert.equal(full.load,76/9)
+ assert.equal(full.coverage,null)
+ assert.deepEqual(full.groups[0].slots,[1,8])
+ const last=monitor.report({pools},spec,30)
+ assert.deepEqual(last.groups[0].slots,[8])
+ assert.equal(last.coverage,1)
+})
 const data={pools:[[point(t-25),point(t),point(t+300,300000)],[point(t)]]}
 
 test('缺一个节点采样点，分母使用共同跨度。缺测不作零值',()=>{
