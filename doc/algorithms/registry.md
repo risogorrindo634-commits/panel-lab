@@ -4,12 +4,13 @@
 
 登记不是执行凭据。签名回执、账本和评测器照旧是事实来源，契约规则不变。目前只有格式、校验和推导，研究主机、看板和执行端还没有接入。
 
-## 八种记录
+## 九种记录
 
 | 记录 | 编号 | 回答什么 | 谁写 |
 | --- | --- | --- | --- |
 | 问题 `question` | Q | 要验证什么。假设、反例、停止条件、目标层级、父问题 | 研究 Agent 或负责人，立项时 |
 | 设计 `design` | D | 怎么验证。研究摘要、配方、窗口、任务、种子、必需的对照 | 冻结时，之后不可改 |
+| 步骤 `step` | P | 这份设计从哪一步来、为什么走这一步、看板上叫什么。可以改写，最近一条有效 | 研究 Agent |
 | 执行 `execution` | X | 实际跑了什么。设计、实现、输入、环境、第几次、重跑原因 | 由回执导入 |
 | 比较 `comparison` | C | 差多少。两侧各自来自哪次执行、逐种子差值、对照类型 | 核验程序搬运 |
 | 路线 `route` | R | 哪条研究方向。名称、目标、上级路线 | 研究 Agent 或负责人 |
@@ -64,7 +65,7 @@ python3 -m rsi.registry_import --latest <公开目录>/latest.json --code . --ou
 | --- | --- | --- |
 | 开新路线 | `route` 写名称和目标，分支另给 `--parent` | 研究 Agent |
 | 立项 | `question` 写假设、反例、停止条件、算法地图节点和 `--route` | 研究 Agent |
-| 冻结配方后 | `design --question Q-… --study study.json`，必需对照自动列出 | 研究 Agent |
+| 冻结配方后 | `design --question Q-… --study study.json --after D-… --why 理由 --title 名称`，必需对照自动列出。新起点写 `--after none`，同一配方的复验不写来历 | 研究 Agent |
 | 签发前 | `ticket --design D-…`，重跑另给 `--rerun` 原因 | 研究 Agent |
 | 回传清账后 | `sync` 登记执行和比较。每次发布看板也会自动运行 | 定时任务 |
 | 看完结果 | `decide`，引用比较编号，写明范围和下一步 | 研究 Agent |
@@ -75,7 +76,7 @@ python3 -m rsi.registry_import --latest <公开目录>/latest.json --code . --ou
 python3 -m rsi.register runs/research pending
 ```
 
-`pending` 列出已有结果但缺对照的设计、清账超过一天还没有结论的问题，依据失效的结论，没有归入路线的问题，以及问题都有结论而自己还没有结论的路线。在途、中止和还没执行的设计不算缺对照。看板首页显示同一份清单。单批回传登记失败只影响这一批，原因写进 `problems`，其余照常。
+`pending` 列出已有结果但缺对照的设计、清账超过一天还没有结论的问题，依据失效的结论，没有归入路线的问题，没写从哪一步来的设计，以及问题都有结论而自己还没有结论的路线。在途、中止和还没执行的设计不算缺对照。看板首页显示同一份清单。单批回传登记失败只影响这一批，原因写进 `problems`，其余照常。
 
 ## 研究路线
 
@@ -98,6 +99,26 @@ python3 -m rsi.register runs/research conclude --route R-0002 --dataset yambda_5
 - 问题改归用 `assign --question Q-… --route R-… --reason …`。
 - 历史问题由 `sync` 按 [registry-history.json](../research/registry-history.json) 的 `routes` 归入一次，改归之后不会搬回。
 
+## 演进路径
+
+路线按主题归类，路径写实际走过的先后。A 引出 B，B 引出 C，最后 C 稳定，整条路都保留，其余收成支路。
+
+```bash
+python3 -m rsi.register runs/research path
+python3 -m rsi.register runs/research step --design D-0014 --after D-0013 --why "理由" --title "微调两轮，全程冻结骨干"
+```
+
+`path` 列出每一步从哪来、改了什么。没有登记来历的设计由 [rsi/path.py](../../rsi/path.py) 比对配方推出：
+
+- 一步是同一数据集上的一份主候选做法。换窗口、换种子是复验，算同一步。
+- 新研究的消融臂是它的出发点。早先哪一步跑过最接近的做法，就从哪一步来，并列时取最早的一步。变体也算跑过的做法。
+- 除了本次检验的因素，最多还能有三项不同，再多就算新起点。
+- 看不到配方的标为不知道，不按批次先后或名称相似补猜。
+
+配方只能说明改了什么，说不出为什么。研究 Agent 用 `step` 确认或改写来历，登记过的以登记为准。`--title` 写实际做法，不写编号或字母。前一步须是更早登记的设计。
+
+事先登记的新设计必须写来历，否则不能开票据，并列入 `pending`。
+
 ## 执行票据
 
 迁移研究的新批次须带票据，否则执行端拒收。票据写明问题、设计、必需对照和重跑原因，执行端用 [launcher/admission.py](../../launcher/admission.py) 独立核对，不读登记目录。
@@ -112,7 +133,7 @@ python3 -m rsi.register runs/research ticket --design D-0025
 
 ## 公开投影
 
-`deployment/pages_sync.py` 每次发布时调用 [rsi/registry_public.py](../../rsi/registry_public.py)，把登记写进 `latest.json` 的 `registry`。只公开代码里 `QUESTION`、`DECISION` 等常量列出的字段。`flying` 列出在途批次各自在回答哪个问题，认不出研究的只写批次号。说明文字会公开，写入时就拒绝路径、网址、邮箱和标签。
+`deployment/pages_sync.py` 每次发布时调用 [rsi/registry_public.py](../../rsi/registry_public.py)，把登记写进 `latest.json` 的 `registry`。只公开代码里 `QUESTION`、`DECISION` 等常量列出的字段。`flying` 列出在途批次各自在回答哪个问题，认不出研究的只写批次号。`steps` 是每一步的来历和配方。说明文字会公开，写入时就拒绝路径、网址、邮箱和标签。
 
 线上已有的问题、决定和读数不能消失或改写。研究主机还没有同步过时，从公开回传推导一份历史登记，主机第一次同步后由它接管，之后不再退回。
 

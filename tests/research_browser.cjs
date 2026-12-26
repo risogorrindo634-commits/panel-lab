@@ -1009,7 +1009,7 @@ test('研究路线：结局、原因和下一步取自登记，技术故障不�
   try{
     assert.strictEqual(await page.locator('.area-pages [aria-current]').innerText(),'研究路线')
     assert.strictEqual(await page.locator('.rg-archive').count(),0)
-    const row=name=>page.locator('section[aria-label="当前路线"] tbody tr',{hasText:name})
+    const row=name=>page.locator('section[aria-label="按主题看结论"] tbody tr',{hasText:name})
     assert.match(await row('微调学习率与冻结').innerText(),/训练内走通[\s\S]*VK-LSVD 未验证[\s\S]*测试用路线结论[\s\S]*补强树对照/)
     assert.match(await row('预训练目标').innerText(),/终止[\s\S]*效果被否定[\s\S]*三个任务都没有普遍提高/)
     assert.match(await row('测试用：先胜过').innerText(),/进行中[\s\S]*还没有路线结论[\s\S]*见各分支/)
@@ -1025,14 +1025,55 @@ test('研究路线：结局、原因和下一步取自登记，技术故障不�
     assert.match((await visit(page,'routes/R-0099')).text,/没有这条路线/)
     assert.deepStrictEqual(errors,[])
   }finally{await context.close()}
-  const old=await open({hash:'routes',patch:withRegistry(({routes,flying,...r})=>r)})
+  const old=await open({hash:'routes',patch:withRegistry(({routes,flying,steps,...r})=>r)})
   try{
     const text=await old.page.locator('#paper').innerText()
+    assert.match(text,/这份快照还没有每一步的来历/)
     assert.match(text,/主机还没有登记路线[\s\S]*微调学习率与冻结[\s\S]*进行中/)
-    assert.doesNotMatch(await old.page.locator('section[aria-label="当前路线"]').innerText(),/走通|终止/)
+    assert.doesNotMatch(await old.page.locator('section[aria-label="按主题看结论"]').innerText(),/走通|终止/)
     assert.match((await visit(old.page,'home')).text,/有 2 批在途。主机还没有公开/)
     assert.deepStrictEqual(old.errors,[])
   }finally{await old.context.close()}
+})
+
+test('演进路径：整条路保留，每一步用实际做法命名，与算法地图互相链接',async()=>{
+  const live=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/registry-path.json'),'utf8'))
+  const {context,page,errors}=await open({hash:'routes',patch:withRegistry(()=>structuredClone(live))})
+  try{
+    const lines=page.locator('.rg-path'),first=lines.first()
+    assert.strictEqual(await lines.count(),2)
+    assert.deepStrictEqual(await first.locator('h4').allInnerTexts(),['微调 10 轮，只冻首轮','全程冻结骨干','全程冻结骨干，微调 2 轮','下一级 G1'])
+    const steps=await first.locator('li').allInnerTexts()
+    assert.match(steps[0],/没胜过随机初始化[\s\S]*起点/)
+    assert.match(steps[1],/转折点[\s\S]*同批另试“微调 2 轮，只冻首轮”/)
+    assert.match(steps[2],/配对各种子都提高[\s\S]*稳定胜过随机初始化[\s\S]*对强树 −0\.015 至 −0\.013/)
+    assert.match(await first.innerText(),/训练内领先[\s\S]*还没查清\s*微调学习率 0\.0003：配对方向不一/)
+    assert.doesNotMatch(await page.locator('#paper').innerText(),/跨期已|锁定已/)
+    await first.locator('summary').click()
+    assert.strictEqual(await first.locator('tbody tr').count(),14)
+    assert.match(await first.locator('tbody').innerText(),/中止，没有结果/)
+    await first.locator('li a[href="#algorithm-map/d7.lowlr.freeze"]').first().click()
+    await settle(page)
+    assert.match(await page.locator('#am-panel').innerText(),/在实战路线里[\s\S]*在演进路径上/)
+    await visit(page,'algorithm-map')
+    await page.locator('[data-am-view="walked"]').click()
+    assert.ok(await page.locator('.am-leaf.is-walked').count()>=2)
+    assert.ok(await page.locator('.am-leaf').count()>await page.locator('.am-leaf.is-walked').count(),'支路上试过的也列出')
+    await page.setViewportSize({width:390,height:844})
+    await visit(page,'routes')
+    assert.strictEqual(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+  // 登记写了名称和理由就用登记的，文字按纯文本显示。
+  const told=await open({hash:'routes',patch:withRegistry(()=>{
+    const r=structuredClone(live),s=r.steps.find(x=>x.id==='D-0014')
+    Object.assign(s,{source:'registered',title:'只练读出层两轮',reason:'缩短后变好 <b>粗</b>',author:'agent',step:'P-0001'})
+    return r})})
+  try{
+    assert.strictEqual(await told.page.locator('.rg-path h3').first().innerText(),'只练读出层两轮')
+    assert.match(await told.page.locator('.rg-path .rg-end').first().innerText(),/为什么走这一步：缩短后变好 <b>粗<\/b>/)
+    assert.deepStrictEqual(told.errors,[])
+  }finally{await told.context.close()}
 })
 
 test('在途批次写明在回答哪个问题，按时间看不猜没有回传的日期',async()=>{

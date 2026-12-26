@@ -166,3 +166,40 @@ test('逐日统计：同一问题当天改写几次结论只算一次',()=>{
  const got=core.daily(world(),feed([1,2,3],[2,4,1]))
  assert.deepEqual(got.map(d=>[d.day,d.batches,d.hours,d.decided]),[['2026-12-25',1,4,1],['2026-12-23',1,2,0]])
 })
+
+// 三步一条路：起点不成立，第二步转折，第三步稳定；另有一条支路和一个没有结果的起点。
+const LINE=()=>{
+ const node=(id,question,after,settings,extra={})=>({id,question,after,settings,dataset:MAIN,designs:[id],via:after?'candidate':null,via_changes:[],changes:[],source:'recipe',title:null,reason:null,author:null,step:null,...extra})
+ const q=(n,rungs,change)=>({id:'Q-000'+n,change,decisions:[],ladder:rungs.map(r=>({...r,recipe:'r'+n})),designs:[{id:'D-000'+n,dataset:MAIN,recipe:'r'+n,anchor:11,seeds:[1,2],role:'network'}],
+  executions:n===5?[]:[{id:'X-000'+n,design:'D-000'+n,batch:n,validity:'usable',progress:'closed',missing:[],attempt:1}]})
+ const c=(n,reference,deltas,arm='candidate-drop_50')=>pair(reference,{question:'Q-000'+n,execution:'X-000'+n,batch:n,arm,auc:{mean:deltas.reduce((x,y)=>x+y)/deltas.length,deltas}})
+ const move=(factor,before,after,tested=true)=>({factor,before,after,tested})
+ return {questions:[q(1,[rung('G0','not_reached')],{factor:'lr',control:1,value:3}),q(2,[rung('G0','reached','初步观察')]),q(3,[rung('G0','reached','稳定复验'),rung('G1','not_reached')]),
+   q(4,[rung('G0','reached','稳定复验')]),q(5,[])],
+  comparisons:[c(1,'ablation',[.1,-.1]),c(2,'ablation',[.1,.1]),c(2,'ablation',[.2,.1],'variant0-drop_50'),c(3,'ablation',[.1,.2]),c(3,'tree',[-.01,-.02]),c(4,'ablation',[-.1,-.1]),c(4,'tree',[-.04,-.05])],
+  steps:[node('D-0001','Q-0001',null,{lr:3,ep:10}),node('D-0002','Q-0002','D-0001',{lr:3,ep:10,fz:10},{changes:[move('fz',1,10)]}),
+   node('D-0003','Q-0003','D-0002',{lr:3,ep:2,fz:2,wd:5},{via:'variant0',via_changes:[move('ep',10,2,false)],changes:[move('fz',1,2),move('wd',1,5,false)]}),
+   node('D-0004','Q-0004','D-0002',{lr:3,ep:2,fz:1},{changes:[move('obj','a','b')]}),node('D-0005','Q-0005',null,null)]}
+}
+test('路径从走得最远的一步往回连，不成立的起点也保留，其余是支路',()=>{
+ const {list,idle}=core.paths(LINE())
+ assert.equal(list.length,1)
+ assert.deepEqual(list[0].steps.map(s=>[s.id,s.turn,s.pair]),[['D-0001',false,'mixed'],['D-0002',true,'up'],['D-0003',false,'up']])
+ assert.deepEqual([list[0].end.level,list[0].branches.map(b=>[b.id,b.join])],['G0',[['D-0004','D-0002']]])
+ assert.deepEqual(idle.map(n=>n.id),['D-0005'])
+})
+test('没查清的只列终点还在沿用的改动，变体有配对证据就不列',()=>{
+ assert.deepEqual(core.paths(LINE()).list[0].doubts.map(d=>[d.factor,d.why]),[['lr','mixed'],['wd','untested']])
+ const b=LINE()
+ b.comparisons.find(c=>c.arm.startsWith('variant0')).auc={mean:0,deltas:[.1,-.1]}
+ assert.deepEqual(core.paths(b).list[0].doubts.map(d=>d.factor),['lr','wd','ep'])
+})
+test('别的数据集够到更高也不当终点，旧快照没有来历时不猜',()=>{
+ const b=LINE()
+ b.steps.push({...b.steps[2],id:'D-0006',question:'Q-0006',designs:['D-0006'],after:'D-0003',dataset:'vk_lsvd'})
+ b.questions.push({...b.questions[2],id:'Q-0006',ladder:['G0','G1'].map(g=>({...rung(g,'reached','稳定复验','drop_50','vk_lsvd'),recipe:'r6'})),
+  designs:[{...b.questions[2].designs[0],id:'D-0006',dataset:'vk_lsvd',recipe:'r6'}],executions:[{...b.questions[2].executions[0],id:'X-0006',design:'D-0006',batch:6}]})
+ const {list}=core.paths(b)
+ assert.deepEqual([list[0].end.id,list[0].branches.map(n=>n.id)],['D-0003',['D-0004','D-0006']])
+ assert.equal(core.paths({...b,steps:undefined}),null)
+})

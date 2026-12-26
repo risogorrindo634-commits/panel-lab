@@ -1791,3 +1791,27 @@ body.am-locked{overflow:hidden}
 .rg-table td details{margin:0;padding:0;border:0}
 .rg-table td summary{font-size:14px;padding:0}
 .rg-table td details ul{margin-top:8px}
+.rg-path{border:1px solid var(--fine);border-radius:14px;background:var(--paper);padding:18px 20px;margin-top:14px;min-width:0}
+.rg-path>header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px 28px}
+.rg-block .rg-path h3{margin:0 0 6px;font-size:19px}
+.rg-path dl{display:flex;flex-wrap:wrap;gap:8px 24px;margin:0}
+.rg-path dt{font-size:12.5px;color:var(--soft)}
+.rg-path dd{margin:2px 0 0;font-size:14.5px;font-variant-numeric:tabular-nums}
+.rg-path>ol{list-style:none;padding:0;margin:16px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px 30px}
+.rg-path>ol>li{position:relative;display:flex;flex-direction:column;min-width:0}
+.rg-path>ol>li>article{flex:1;border:1px solid var(--fine);border-radius:10px;padding:12px 14px;margin-top:auto}
+.rg-path>ol>li+li::before{content:"→";position:absolute;left:-23px;bottom:46px;color:var(--fern);font-size:17px}
+.rg-path .rg-end>article{border:2px solid var(--fern)}
+.rg-path .rg-goal>article{border-style:dashed;color:var(--soft);flex:none}
+.rg-path h4{margin:0 0 6px;font-size:15px;line-height:1.45}
+.rg-path p{margin:6px 0 0;font-size:13.5px;line-height:1.6}
+.rg-path small{display:block;margin-top:5px;font-size:12.5px;line-height:1.55;color:var(--soft)}
+.rg-link{font-size:12.5px;line-height:1.6;color:var(--soft);padding:0 2px 8px}
+.rg-link b,.rg-link span{display:block;font-weight:400}
+.rg-link span:not(.am-status){color:var(--ink)}
+.rg-link .am-status{display:inline-block;margin:2px 0}
+.rg-role{font-style:normal;font-size:12px;border:1px solid var(--fine);border-radius:5px;padding:2px 7px;margin-left:6px;white-space:nowrap}
+.rg-path .rg-doubt{margin-top:14px;border-left:3px solid var(--copper);padding-left:10px}
+.am-leaf.is-walked{outline:2px solid var(--fern);outline-offset:1px}
+.am-tag.walk{color:var(--fern)}
+@media(max-width:720px){.rg-path{padding:14px}.rg-path>ol{grid-template-columns:minmax(0,1fr)}.rg-path>ol>li+li::before{content:"↓";left:2px;top:-15px;bottom:auto}.rg-link{padding-left:22px}}
