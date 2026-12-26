@@ -262,6 +262,26 @@ def test_new_execution_needs_full_identity_and_proof():
         b.status(x, "progress", "accepted", proof=sha("改写"))
 
 
+def test_stop_notice_cannot_supply_evidence_or_turn_into_a_result():
+    b, q = fresh()
+    d = b.add("design", **design(q))
+    notice = run(d, origin="stop_notice", batch=71, inputs=None, environment=None,
+                 missing=["inputs", "environment", "evidence"])
+    for change in ({"batch": None}, {"evidence": sha("回传")}, {"missing": []}, {"implementation": None},
+                   {"rerun": {}}, {"attempt": 2}, {"inputs": sha("输入")}):
+        with pytest.raises(Blocked, match="中止通报"):
+            b.add("execution", **dict(notice, **change))
+    x = b.add("execution", **notice)
+    for line, value in (("progress", "accepted"), ("progress", "closed"), ("validity", "usable"), ("cause", "replay")):
+        with pytest.raises(Blocked, match="中止通报"):
+            b.status(x, line, value, proof=sha("伪造"))
+    with pytest.raises(Blocked, match="中止通报"):
+        b.status(x, "progress", "stopped")
+    b.status(x, "progress", "stopped", proof=sha("签收与中止"))
+    with pytest.raises(Blocked, match="尚未清账"):
+        b.add("comparison", **compare(b, x))
+
+
 def test_comparison_checks_both_sides_and_the_arithmetic():
     b, q, x, _ = ready()
     other = b.add("execution", **run(b.add("design", **design(q, "二", anchor=15))))

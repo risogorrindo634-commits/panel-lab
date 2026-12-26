@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import subprocess
 import sys
 
@@ -155,6 +156,52 @@ def test_published_registry_only_moves_forward():
         registry_public.advance(host, new)
 
 
+def test_question_added_during_execution_is_not_preregistration(lab):
+    # 先投递只读签收件，回传还未送达。签收件不包含研究问题编号。
+    study = lab.deliver("71")
+    folder = lab.archive/"71"
+    (folder/"round-1.json").unlink()
+    ack = folder/"research-accepted.json"
+    save(ack, dict(schema="research-accepted-v1", study=digest(study)))
+    os.utime(ack, (1, 1))
+    q, d = plan(lab, study)
+    doc = registry_public.current(ROOT, {}, lab.root)
+    assert doc["registration"] == {q: "after"} and doc["questions"][0]["origin"] == "registered"
+    assert [(x["batch"], x["design"], x["question"]) for x in doc["flying"]] == [(71, d, q)]
+    old = dict(doc)
+    del old["registration"]
+    assert registry_public.validate(old) is old
+    for bad in ([], {q: "/private"}, {"Q-9000": "before"}, {q: {"batch": 71}}):
+        with pytest.raises(Blocked):
+            registry_public.validate(dict(doc, registration=bad))
+    # 新复制文件的时间偏晚，不能单凭文件的新旧反过来证明立项在先。
+    os.utime(ack, (2_000_000_000, 2_000_000_000))
+    assert registry_public.current(ROOT, {}, lab.root)["registration"] == {}
+
+
+def test_registration_requires_the_first_receipt_and_its_original_ticket(lab):
+    study = lab.deliver("72")
+    q, d = plan(lab, study)
+    ticket = register.ticket(lab.root, design=d)
+    folder = lab.archive/"72"
+    # 没有核准的时点证据时保留未知，不因从登记命令写入而认作预登记。
+    book = register.sync(lab.root, ROOT)["book"]
+    assert registry_public._registration(lab.root, book, []) == {}
+    ack = folder/"research-accepted.json"
+    save(ack, dict(schema="research-accepted-v1", study=digest(study)))
+    os.utime(ack, (2_000_000_000, 2_000_000_000))
+    assert registry_public._registration(lab.root, book, []) == {}
+    for change in ({"question": "Q-9999"}, {"design": "D-9999"}, {"study": "b"*64},
+                   {"registry": digest(book.rows[0])}, {"registry": digest(book.rows[-1])}, {}):
+        edit(folder, lambda e: e["summary"]["proposal"]["goal"].update(ticket=dict(ticket, **change)))
+        assert registry_public._registration(lab.root, book, []) == ({} if change else {q: "before"})
+    # 更早一批仍在途，后来复验的票据不能追认它。
+    earlier = lab.archive/"70/research-accepted.json"
+    save(earlier, read(ack))
+    os.utime(earlier, (1, 1))
+    assert registry_public._registration(lab.root, book, [dict(batch=70, design=d)]) == {q: "after"}
+
+
 def test_host_takes_over_with_the_same_numbers(lab):
     lab.deliver("70")
     lab.deliver("71", seeds=(5, 7, 11))
@@ -218,6 +265,48 @@ def test_halted_batch_without_a_return_keeps_its_number(lab):
     assert x["batch"] == 71 and book.progress["X-0002"] == "stopped" and "evidence" in x["missing"]
     gaps = registry_import.gaps(book)
     assert gaps == dict(absent_batches=[], unexplained_repeats=[], quoted_only=[])
+
+
+def test_registered_batch_stops_with_no_return_and_cannot_be_used(lab, monkeypatch):
+    study = lab.deliver("71")
+    folder = lab.archive/"71"
+    (folder/"round-1.json").unlink()
+    common = dict(budget_id="one", authorization="a"*64, graph="b"*64)
+    ack = dict(common, schema="research-accepted-v1", study=digest(study), source="f"*64)
+    save(folder/"research-accepted.json", ack)
+    os.utime(folder/"research-accepted.json", (1, 1))
+    q, d = plan(lab, study)
+    assert register.sync(lab.root, ROOT)["flying"][0]["question"] == q
+    stop = dict(common, schema="research-stopped-v1", reason="failed")
+    for change in ({"graph": "c"*64}, {"authorization": "c"*64}, {"budget_id": "other"}, {"reason": ""}):
+        save(folder/"research-stopped.json", dict(stop, **change), replace=True)
+        result = register.sync(lab.root, ROOT)
+        assert result["problems"][0]["batch"] == 71 and not result["book"].records["execution"]
+    save(folder/"research-stopped.json", stop, replace=True)
+    # 模拟在执行页与中止状态页之间中断，下一次同步须能接续原编号。
+    append = register.snapshot.append
+
+    def pause(path, rows, body):
+        if body["kind"] == "status":
+            raise OSError("模拟写入中断")
+        return append(path, rows, body)
+
+    with monkeypatch.context() as m:
+        m.setattr(register.snapshot, "append", pause)
+        with pytest.raises(OSError, match="模拟写入中断"):
+            register.sync(lab.root, ROOT)
+    doc = registry_public.current(ROOT, {}, lab.root)
+    assert not doc["problems"] and not doc["flying"] and doc["registration"] == {q: "after"}
+    row, = doc["questions"]
+    notice, = row["executions"]
+    assert (notice["design"], notice["batch"], notice["origin"], notice["progress"]) == (d, 71, "stop_notice", "stopped")
+    assert notice["missing"] == ["inputs", "environment", "evidence"]
+    assert not row["missing_controls"] and not doc["comparisons"] and not row["decision"]
+    again = register.sync(lab.root, ROOT)["book"]
+    assert len(again.rows) == doc["pages"] and digest(again.rows[-1]) == doc["head"]
+    assert next(iter(again.records["status"].values()))["proof"] == digest([ack, stop])
+    with pytest.raises(Blocked, match="重跑原因"):
+        register.ticket(lab.root, design=d)
 
 
 def test_tree_receipts_replace_the_quoted_reading(lab, tmp_path, monkeypatch):
