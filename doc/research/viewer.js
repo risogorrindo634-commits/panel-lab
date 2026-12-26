@@ -2754,7 +2754,10 @@ function render(initial=false){
  else if(here==='benchmark/controls'){nav='controls';content=rgControls()}
  else if(route==='benchmark'&&p==='train_holdout'){nav='archive';title='早期训练内基准';content=selectSeries(bmEarly)+benchmarkPage(here.split('/').slice(1))}
  else if(route==='benchmark'){nav='formal';if(k!=='formal'&&rgSets().includes(k))rgSet=k;content=benchmarkPage(k==='formal'?[rgSet]:here.split('/').slice(1))}
- else if(route==='system-monitor'){nav=route;content=k?systemPage(k,p):rgOperations()+rgDevices()}
+ else if(route==='system-monitor'){
+   nav=route
+   content=/^transfer-[1-9]\d*$/.test(k)?sysTransferPage(k,p):k?systemPage(k,p):rgOperations()+rgDevices()
+ }
  else if(here==='routes'||route==='routes'&&/^[RS]-\d+$/.test(k)){nav='lines';content=rgRoutes(k)}
  else if(here==='routes/time'){nav='lines';title='研究路线 · 按时间看';content=rgTimeline()}
  else if(here===nextRoute){nav='routes';title='研究路线 · '+nextTitle;content=selectSeries('routes')+nextMethods()}
@@ -5018,7 +5021,7 @@ function rgHero() {
 }
 function rgHome() {
  const pending = rgPending()
- return rgHero() + rgLadder() + rgNext() +
+ return rgHero() + rgLadder() + rgNext() + sysTransferTeaser() +
   `<section class="rg-block" aria-label="待处理事项"><div class="linehead"><h2>待处理事项</h2>${a('system-monitor', '执行与重跑 →')}</div>
    ${pending ? `<div class="rg-todo">${pending}</div>` : '<p class="note">没有待处理事项。</p>'}</section>
   <section class="rg-block" aria-label="研究问题"><div class="linehead"><h2>研究问题</h2>${a('research', '假设与依据 →')}</div>${rgQuestions()}</section>`
@@ -5285,6 +5288,7 @@ function rgOperations() {
  return head + `<section class="rg-block" aria-label="研究执行"><div class="linehead"><h2>研究执行</h2><span>${rgFresh()}${rgHours() >= 12 ? ` · 已 ${rgHours()} 小时没有更新` : ''}</span></div>
   <dl class="rg-stats">${stat(runs.length, '登记的执行')}${stat(flying, '在途')}${stat(again.length, '重跑')}${stat(stopped, '中止或失败')}${stat(bad, '结果不可用')}</dl>
   ${flying ? '<h3>在途</h3>' + rgFlying() : ''}
+  ${sysTransferSummary()}
   ${again.length ? '<h3>重跑</h3>' + table(['批次', '问题', '原因'], again.sort(byBatch).map(x => [rgBatch(x.batch) + (x.attempt > 1 ? `<small>第 ${x.attempt} 次</small>` : ''), rgLink(x.question, x.question + ' ' + rgName(rgFind(x.question))),
    safe(rgCause[x.cause ?? x.rerun?.reason] ?? rgCause.unrecorded)]), 'rg-table rg-batch') : ''}
   ${lost.length ? '<h3>中止或失败</h3>' + table(['批次', '问题', '进度'], lost.sort(byBatch).map(x => [rgBatch(x.batch), rgLink(x.question, x.question + ' ' + rgName(rgFind(x.question))), rgProgress[x.progress]]), 'rg-table rg-batch') : ''}
@@ -5293,9 +5297,10 @@ function rgOperations() {
 // 设备采样有自己的时间。超过两天没有新采样就收起，标题写明是哪一次，不当成现在的设备状态。
 function rgDevices() {
  const item = sysItem(), page = systemPage()
- if (!item) return page
+ if (!item) return devicePools.length ? '' : page
  const end = systemMonitor.report(item.b, item.spec, 0, -1, !item.regular && item.diag).end
  const note = '<p class="note">这是登记启用之前窗口批次的采样和队列，不代表设备现在的状态。</p>'
+ if (devicePools.length) return details('早期窗口采样与队列', note + page)
  if (!end) return details('设备 · 最近 7 天没有采样', note + page)
  return Date.now() / 1000 - end > 48 * 3600 ? details(`设备 · 最近一次采样 ${stamp(new Date(end * 1000).toISOString())} 北京时间`, note + page) : page
 }
@@ -5651,7 +5656,10 @@ async function refresh(manual=false){
    const latest=checkFollowups(next.followups===undefined?[]:next.followups,pilot,bridge,grouping)
    const resources=await systemMonitor.validate(next.system,monitorSnapshot,systemCatalog,plans,
      [pilot,bridge,grouping,...latest.map(r=>r.info)],checkTraining,checksum)
-   const telemetryChanged=JSON.stringify(systemMonitor.visible(resources,Math.floor(Date.now()/1000)))!==JSON.stringify(monitorData)
+   const devices=await systemMonitor.devices(next.devices,deviceSnapshot,book,checksum)
+   const now=Math.floor(Date.now()/1000)
+   const telemetryChanged=JSON.stringify(systemMonitor.visible(resources,now))!==JSON.stringify(monitorData)||
+     JSON.stringify(systemMonitor.retainedDevices(devices,now))!==JSON.stringify(devicePools)
    const checkedReview=await matchesReview(pilot)
    const aligned=await checkedTreeRuns([bridge,grouping,...latest.map(item=>item.info)])
    const pilotChanged=JSON.stringify(pilot)!==JSON.stringify(pilotInfo)||JSON.stringify(bridge)!==JSON.stringify(bridgeInfo)||
@@ -5673,7 +5681,7 @@ async function refresh(manual=false){
    bridgeInfo=bridge
    groupingInfo=grouping
    followups=latest
-   setMonitor(resources)
+   setMonitor(resources,devices)
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)

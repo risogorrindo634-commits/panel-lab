@@ -39,6 +39,41 @@ const systemMonitor=(()=>{
      last=row
    }
  }
+ // 07 §5.4。迁移实验按公开批号关联。强树可以多一个训练进程，不能多一张卡。
+ function retainedDevices(data,now){
+   if(!data)return []
+   const cutoff=Math.max(data.at,now)-week
+   return data.pools.flatMap(p=>{
+     const rows=recent(p.rows,cutoff)
+     return rows.length?[{...p,rows,slots:p.slots.slice(-rows.length)}]:[]
+   })
+ }
+ const devicePayload=d=>[1,d.at,d.pools.map(p=>[p.batch,p.pool,p.slots,p.cpu,p.rows])]
+ async function devices(data,old,book,sha){
+   if(data===undefined){assert(!old);return}
+   exact(data,'schema at pools digest')
+   assert(data.schema===1&&count(data.at,4102444800)&&data.at>0&&data.at>=(old?.at??0)&&Array.isArray(data.pools))
+   const known=new Set([...(book?.flying??[]),...(book?.questions??[]).flatMap(q=>q.executions)].map(r=>r.batch))
+   const key=p=>p.batch*16+p.pool
+   const kept=new Map(retainedDevices(old,data.at).map(p=>[key(p),p]))
+   let last=0
+   for(const p of data.pools){
+     exact(p,'batch pool slots cpu rows')
+     assert(count(p.batch,1e9)&&p.batch>0&&count(p.pool,15)&&count(p.cpu,1))
+     const id=key(p),before=kept.get(id)
+     assert(id>last&&(!before||before.cpu===p.cpu))
+     series(p.rows,16+p.cpu,300,data.at-week+1,data.at,before?.rows)
+     list(p.slots,p.rows.length)
+     assert(!before||same(p.slots.slice(0,before.slots.length),before.slots))
+     assert(p.rows.length&&p.slots.every((size,i)=>count(size,16)&&size>0&&p.rows[i][2]<=size&&
+       (!i||size===p.slots[i-1]||!p.rows[i][9])))
+     assert(known.has(p.batch))
+     kept.delete(id)
+     last=id
+   }
+   assert(!kept.size&&await sha(JSON.stringify(devicePayload(data)))===data.digest)
+   return data
+ }
  function floats(values){
    const bytes=new Uint8Array(values.length*8),view=new DataView(bytes.buffer)
    values.forEach((x,i)=>view.setFloat64(8*i,x))
@@ -239,9 +274,15 @@ const systemMonitor=(()=>{
    const groups=streams.flatMap((series,i)=>{
      if(pool!==-1&&pool!==i)return []
      const rows=series.filter(r=>r[0]>=cutoff).map((r,k)=>k?r:r.slice(0,9).concat([0,0,0,0,0]))
-     return [{i,rows,...stats(rows,spec.pools[i],step)}]
+     const slots=spec.sampleSizes&&rows.length?spec.sampleSizes[i].slice(-rows.length):null
+     return [{i,rows,slots,...stats(rows,spec.pools[i],step)}]
    })
    const result=combine(groups,step)
+   // 采样范围切换时，断档内何时扩卡未知。保留按实际卡次计算的均值，不能推算整段覆盖率。
+   if(groups.some(g=>g.slots&&g.slots.some(n=>n!==g.cap))){
+     result.variable=true
+     result.coverage=null
+   }
    for(const g of groups)g.expected=result.end?Math.max(g.n,1+Math.round((result.end-result.start)/step)):0
    return {groups,step,...result,latest:lastReadings(groups,step,result.end)}
  }
@@ -312,5 +353,6 @@ const systemMonitor=(()=>{
    if(!total)return null
    return {parts,before,total,count:rows.length,settled:batch.progress.rows.filter(r=>r.state==='settled').length}
  }
- return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan,timing,studyWindow}
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan,timing,studyWindow,
+   devices,devicePayload,retainedDevices}
 })()
