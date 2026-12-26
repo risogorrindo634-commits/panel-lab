@@ -2495,6 +2495,41 @@ const systemMonitor=(()=>{
      last=row
    }
  }
+ // 07 §5.4。迁移实验按公开批号关联。强树可以多一个训练进程，不能多一张卡。
+ function retainedDevices(data,now){
+   if(!data)return []
+   const cutoff=Math.max(data.at,now)-week
+   return data.pools.flatMap(p=>{
+     const rows=recent(p.rows,cutoff)
+     return rows.length?[{...p,rows,slots:p.slots.slice(-rows.length)}]:[]
+   })
+ }
+ const devicePayload=d=>[1,d.at,d.pools.map(p=>[p.batch,p.pool,p.slots,p.cpu,p.rows])]
+ async function devices(data,old,book,sha){
+   if(data===undefined){assert(!old);return}
+   exact(data,'schema at pools digest')
+   assert(data.schema===1&&count(data.at,4102444800)&&data.at>0&&data.at>=(old?.at??0)&&Array.isArray(data.pools))
+   const known=new Set([...(book?.flying??[]),...(book?.questions??[]).flatMap(q=>q.executions)].map(r=>r.batch))
+   const key=p=>p.batch*16+p.pool
+   const kept=new Map(retainedDevices(old,data.at).map(p=>[key(p),p]))
+   let last=0
+   for(const p of data.pools){
+     exact(p,'batch pool slots cpu rows')
+     assert(count(p.batch,1e9)&&p.batch>0&&count(p.pool,15)&&count(p.cpu,1))
+     const id=key(p),before=kept.get(id)
+     assert(id>last&&(!before||before.cpu===p.cpu))
+     series(p.rows,16+p.cpu,300,data.at-week+1,data.at,before?.rows)
+     list(p.slots,p.rows.length)
+     assert(!before||same(p.slots.slice(0,before.slots.length),before.slots))
+     assert(p.rows.length&&p.slots.every((size,i)=>count(size,16)&&size>0&&p.rows[i][2]<=size&&
+       (!i||size===p.slots[i-1]||!p.rows[i][9])))
+     assert(known.has(p.batch))
+     kept.delete(id)
+     last=id
+   }
+   assert(!kept.size&&await sha(JSON.stringify(devicePayload(data)))===data.digest)
+   return data
+ }
  function floats(values){
    const bytes=new Uint8Array(values.length*8),view=new DataView(bytes.buffer)
    values.forEach((x,i)=>view.setFloat64(8*i,x))
@@ -2695,9 +2730,15 @@ const systemMonitor=(()=>{
    const groups=streams.flatMap((series,i)=>{
      if(pool!==-1&&pool!==i)return []
      const rows=series.filter(r=>r[0]>=cutoff).map((r,k)=>k?r:r.slice(0,9).concat([0,0,0,0,0]))
-     return [{i,rows,...stats(rows,spec.pools[i],step)}]
+     const slots=spec.sampleSizes&&rows.length?spec.sampleSizes[i].slice(-rows.length):null
+     return [{i,rows,slots,...stats(rows,spec.pools[i],step)}]
    })
    const result=combine(groups,step)
+   // 采样范围切换时，断档内何时扩卡未知。保留按实际卡次计算的均值，不能推算整段覆盖率。
+   if(groups.some(g=>g.slots&&g.slots.some(n=>n!==g.cap))){
+     result.variable=true
+     result.coverage=null
+   }
    for(const g of groups)g.expected=result.end?Math.max(g.n,1+Math.round((result.end-result.start)/step)):0
    return {groups,step,...result,latest:lastReadings(groups,step,result.end)}
  }
@@ -2768,27 +2809,31 @@ const systemMonitor=(()=>{
    if(!total)return null
    return {parts,before,total,count:rows.length,settled:batch.progress.rows.filter(r=>r.state==='settled').length}
  }
- return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan,timing,studyWindow}
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan,timing,studyWindow,
+   devices,devicePayload,retainedDevices}
 })()
 
 // 07§5.4。观测不驱动调度。卡时、累计 CPU 时间和设备采样分别展示。
-let monitorData,monitorSnapshot,expiryTimer
-function setMonitor(snapshot){
+let monitorData,monitorSnapshot,expiryTimer,deviceSnapshot,devicePools=[]
+function setMonitor(snapshot,devices){
  clearTimeout(expiryTimer)
  monitorSnapshot=snapshot
- monitorData=systemMonitor.visible(snapshot,Math.floor(Date.now()/1000))
- if(!monitorData)return
+ deviceSnapshot=devices
+ const now=Math.floor(Date.now()/1000)
+ monitorData=systemMonitor.visible(snapshot,now)
+ devicePools=systemMonitor.retainedDevices(devices,now)
  // 仅在下一个读数到期时更新本地显示。不轮询执行端，也不请求新的网页数据。
  let first=Infinity
- for(const p of monitorData.preparations)if(p&&p[0]!==null)first=Math.min(first,p[1])
- for(const b of monitorData.batches){
+ for(const p of devicePools)first=Math.min(first,p.rows[0][0])
+ for(const p of monitorData?.preparations??[])if(p&&p[0]!==null)first=Math.min(first,p[1])
+ for(const b of monitorData?.batches??[]){
    for(const rows of b.pools)if(rows.length)first=Math.min(first,rows[0][0])
    if(b.phases.some(Boolean))first=Math.min(first,Date.parse(b.progress.date)/1000)
  }
  if(!Number.isFinite(first))return
  expiryTimer=setTimeout(()=>{
-   setMonitor(monitorSnapshot)
-   if(currentPath.startsWith('system-monitor')||currentPath==='process'){
+   setMonitor(monitorSnapshot,deviceSnapshot)
+   if(currentPath.startsWith('system-monitor')||currentPath==='process'||currentPath==='home'){
      const y=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      render(true)
      $('paper').querySelectorAll('details').forEach((d,i)=>{d.open=!!opened[i]})
@@ -3221,10 +3266,10 @@ function sysDiagnosis(r){
 }
 // 只生成当前选择的明细段。切换段落复用核过的观测，无额外请求或设备访问。
 const sysChunk=48
-function sysReadings(rows,offset=0){
- return table(['北京时间','进程数','占卡 / 可观测','AI Core','占用卡 AI Core','CPU 核秒','逻辑读 MiB','逻辑写 MiB'],
-   rows.slice(Math.max(0,rows.length-offset-sysChunk),rows.length-offset).reverse().map(x=>[
-     sysClock(x[0]),x[1],x[2]?x[3]+' / '+x[2]:'—',sysPct(x[2]?x[4]/x[2]:null),
+function sysReadings(rows,offset=0,slots=null){
+ return table(['北京时间','进程数',slots?'占卡 / 可观测 / 范围':'占卡 / 可观测','AI Core','占用卡 AI Core','CPU 核秒','逻辑读 MiB','逻辑写 MiB'],
+   rows.slice(Math.max(0,rows.length-offset-sysChunk),rows.length-offset).reverse().map((x,i)=>[
+     sysClock(x[0]),x[1],(x[2]?x[3]+' / '+x[2]:'—')+(slots?' / '+slots[rows.length-offset-i-1]:''),sysPct(x[2]?x[4]/x[2]:null),
      sysPct(x[3]?x[5]/x[3]:null),x[10]?num(x[11]/1000,2):'—',x[10]?x[12]:'—',x[10]?x[13]:'—']))
 }
 function sysGroup(g,item,minutes,short){
@@ -3236,15 +3281,57 @@ function sysGroup(g,item,minutes,short){
  }
  const picker=options.length?`<label class="sys-range">${name}明细时段
    <select data-samples="${g.i}" data-key="${item.spec.key}" data-range="${short?-1:minutes}">${options.join('')}</select></label>`:''
- return details(name+' · '+g.n+' 个采样点',g.n?picker+'<div class="sys-values">'+sysReadings(g.rows)+'</div>':sub('未覆盖'))
+ return details(name+' · '+g.n+' 个采样点',g.n?picker+'<div class="sys-values">'+sysReadings(g.rows,0,g.slots)+'</div>':sub('未覆盖'))
 }
 function sysChange(menu){
- const item=sysItem(menu.dataset.key),i=Number(menu.dataset.samples),range=Number(menu.dataset.range)
+ const item=sysTransfer(menu.dataset.key)??sysItem(menu.dataset.key),i=Number(menu.dataset.samples),range=Number(menu.dataset.range)
  if(!item||!Number.isInteger(i)||!item.b.pools[i]||![-1,0,30].includes(range))return
  const r=systemMonitor.report(item.b,item.spec,Math.max(0,range),i,range<0)
  const rows=r.groups[0].rows, offset=Number(menu.value)
  if(offset<0||offset>=rows.length||offset%sysChunk!==0)return
- menu.closest('details').querySelector('.sys-values').innerHTML=sysReadings(rows,offset)
+ menu.closest('details').querySelector('.sys-values').innerHTML=sysReadings(rows,offset,r.groups[0].slots)
+}
+// 只把本批的采样交给原有统计函数，不拼接并行批次，不从进程数推断队列或费用。
+function sysTransfer(key){
+ const pools=devicePools.filter(p=>'transfer-'+p.batch===key)
+ if(!pools.length)return null
+ const spec={key,interval:300,diagnostic_until:0,pools:pools.map(p=>p.slots.at(-1)),sampleSizes:pools.map(p=>p.slots)}
+ return {spec,b:{pools:pools.map(p=>p.rows)},regular:true,diag:false}
+}
+function sysTransferList(){
+ const batches=[...new Set(devicePools.map(p=>p.batch))]
+ return batches.map(batch=>{
+   const key='transfer-'+batch,item=sysTransfer(key)
+   const latest=systemMonitor.report(item.b,item.spec).latest
+   return {batch,key,latest}
+ }).sort((a,b)=>b.latest.end-a.latest.end||b.batch-a.batch)
+}
+function sysTransferSummary(){
+ const items=sysTransferList()
+ if(!items.length)return ''
+ const rows=items.map(({batch,key,latest:s})=>[
+   a('system-monitor/'+key,'第 '+batch+' 批 →'),sysClock(s.end),
+   s.seen?s.active+' / '+s.own:'—',s.seen+' / '+s.cap,sysPct(s.work),s.matched+' / '+s.nodes])
+ return `<section class="rg-block" aria-label="迁移批次设备读数"><h2>设备采样</h2>
+ ${table(['批次','末次采样 · 北京时间','有计算 / 占用','可观测 / 采样范围','占用卡 AI Core','对齐节点'],rows,'bm-table')}
+ <p class="note">各批次分别取最近的实际读数。超过半个采样周期的节点不合并，缺测不算空闲。点批次查看曲线和原始计数。</p></section>`
+}
+function sysTransferTeaser(){
+ const item=sysTransferList()[0]
+ if(!item)return ''
+ const s=item.latest
+ return `<a class="sys-teaser" href="#system-monitor"><b>设备采样</b>
+ <span>第 ${item.batch} 批 · ${sysClock(s.end)} 北京时间</span>
+ <span>${s.seen?'有计算 '+s.active+' / 占用 '+s.own+' 张 · 占用卡 AI Core '+sysPct(s.work):'没有可判断的读数'}</span>
+ <b>查看各批次 →</b></a>`
+}
+function sysTransferPage(key,range){
+ const item=sysTransfer(key)
+ const back=a('system-monitor','← 执行与设备')
+ if(!item)return back+tip('最近 7 天没有本批读数','读数已过期或尚未采到。')
+ return '<section class="sys">'+back+intro('运行与效能','第 '+key.slice(9)+' 批 · 设备采样',
+   '进程数与 CPU 时间覆盖本批训练，包括强树。设备只看每段实际采样的卡，扩卡后训练进程可能多于采样卡数。')+
+   sysObservations(item,range)+'</section>'
 }
 function sysObservations(item,range){
  const {spec,b,regular,diag}=item
@@ -3259,7 +3346,7 @@ function sysObservations(item,range){
  ${sysCard('AI Core 平均利用率',sysPct(r.load),r.seen+' 个有效卡次，含空闲卡')}
  ${sysCard('本轮占卡率',sysFraction(r.own,r.seen),'本轮占用卡的 AI Core 均值 '+sysPct(r.work))}
  ${sysCard('训练 CPU 时间',r.cpu===null?'—':num(r.cpu/60,1)+' 核分','用户态与内核态 · 匹配 '+r.linked+' / '+r.possible+' 个进程区间')}
- ${sysCard('设备采样覆盖',r.coverage===null?'不完整':sysPct(r.coverage*100),'本轮占用卡的 HBM 使用率 '+(r.memory===null?'—':sysPct(100*r.memory)))}
+ ${sysCard('设备采样覆盖',r.variable?'范围有变':r.coverage===null?'不完整':sysPct(r.coverage*100),r.variable?'各段卡数不同，缺口内范围未知。可查看逐点明细。':'本轮占用卡的 HBM 使用率 '+(r.memory===null?'—':sysPct(100*r.memory)))}
  </div>`
  const summary=r.groups.map(g=>['节点 '+String.fromCharCode(65+g.i),g.n+' / '+g.expected,
    g.latest?g.latest[1]+' 个':'—',g.latest?.[2]?g.latest[3]+' / '+g.latest[2]:'—',
@@ -5606,7 +5693,10 @@ function render(initial=false){
  else if(here==='benchmark/controls'){nav='controls';content=rgControls()}
  else if(route==='benchmark'&&p==='train_holdout'){nav='archive';title='早期训练内基准';content=selectSeries(bmEarly)+benchmarkPage(here.split('/').slice(1))}
  else if(route==='benchmark'){nav='formal';if(k!=='formal'&&rgSets().includes(k))rgSet=k;content=benchmarkPage(k==='formal'?[rgSet]:here.split('/').slice(1))}
- else if(route==='system-monitor'){nav=route;content=k?systemPage(k,p):rgOperations()+rgDevices()}
+ else if(route==='system-monitor'){
+   nav=route
+   content=/^transfer-[1-9]\d*$/.test(k)?sysTransferPage(k,p):k?systemPage(k,p):rgOperations()+rgDevices()
+ }
  else if(here==='routes'||route==='routes'&&/^[RS]-\d+$/.test(k)){nav='lines';content=rgRoutes(k)}
  else if(here==='routes/time'){nav='lines';title='研究路线 · 按时间看';content=rgTimeline()}
  else if(here===nextRoute){nav='routes';title='研究路线 · '+nextTitle;content=selectSeries('routes')+nextMethods()}
@@ -7870,7 +7960,7 @@ function rgHero() {
 }
 function rgHome() {
  const pending = rgPending()
- return rgHero() + rgLadder() + rgNext() +
+ return rgHero() + rgLadder() + rgNext() + sysTransferTeaser() +
   `<section class="rg-block" aria-label="待处理事项"><div class="linehead"><h2>待处理事项</h2>${a('system-monitor', '执行与重跑 →')}</div>
    ${pending ? `<div class="rg-todo">${pending}</div>` : '<p class="note">没有待处理事项。</p>'}</section>
   <section class="rg-block" aria-label="研究问题"><div class="linehead"><h2>研究问题</h2>${a('research', '假设与依据 →')}</div>${rgQuestions()}</section>`
@@ -8137,6 +8227,7 @@ function rgOperations() {
  return head + `<section class="rg-block" aria-label="研究执行"><div class="linehead"><h2>研究执行</h2><span>${rgFresh()}${rgHours() >= 12 ? ` · 已 ${rgHours()} 小时没有更新` : ''}</span></div>
   <dl class="rg-stats">${stat(runs.length, '登记的执行')}${stat(flying, '在途')}${stat(again.length, '重跑')}${stat(stopped, '中止或失败')}${stat(bad, '结果不可用')}</dl>
   ${flying ? '<h3>在途</h3>' + rgFlying() : ''}
+  ${sysTransferSummary()}
   ${again.length ? '<h3>重跑</h3>' + table(['批次', '问题', '原因'], again.sort(byBatch).map(x => [rgBatch(x.batch) + (x.attempt > 1 ? `<small>第 ${x.attempt} 次</small>` : ''), rgLink(x.question, x.question + ' ' + rgName(rgFind(x.question))),
    safe(rgCause[x.cause ?? x.rerun?.reason] ?? rgCause.unrecorded)]), 'rg-table rg-batch') : ''}
   ${lost.length ? '<h3>中止或失败</h3>' + table(['批次', '问题', '进度'], lost.sort(byBatch).map(x => [rgBatch(x.batch), rgLink(x.question, x.question + ' ' + rgName(rgFind(x.question))), rgProgress[x.progress]]), 'rg-table rg-batch') : ''}
@@ -8145,9 +8236,10 @@ function rgOperations() {
 // 设备采样有自己的时间。超过两天没有新采样就收起，标题写明是哪一次，不当成现在的设备状态。
 function rgDevices() {
  const item = sysItem(), page = systemPage()
- if (!item) return page
+ if (!item) return devicePools.length ? '' : page
  const end = systemMonitor.report(item.b, item.spec, 0, -1, !item.regular && item.diag).end
  const note = '<p class="note">这是登记启用之前窗口批次的采样和队列，不代表设备现在的状态。</p>'
+ if (devicePools.length) return details('早期窗口采样与队列', note + page)
  if (!end) return details('设备 · 最近 7 天没有采样', note + page)
  return Date.now() / 1000 - end > 48 * 3600 ? details(`设备 · 最近一次采样 ${stamp(new Date(end * 1000).toISOString())} 北京时间`, note + page) : page
 }
@@ -8503,7 +8595,10 @@ async function refresh(manual=false){
    const latest=checkFollowups(next.followups===undefined?[]:next.followups,pilot,bridge,grouping)
    const resources=await systemMonitor.validate(next.system,monitorSnapshot,systemCatalog,plans,
      [pilot,bridge,grouping,...latest.map(r=>r.info)],checkTraining,checksum)
-   const telemetryChanged=JSON.stringify(systemMonitor.visible(resources,Math.floor(Date.now()/1000)))!==JSON.stringify(monitorData)
+   const devices=await systemMonitor.devices(next.devices,deviceSnapshot,book,checksum)
+   const now=Math.floor(Date.now()/1000)
+   const telemetryChanged=JSON.stringify(systemMonitor.visible(resources,now))!==JSON.stringify(monitorData)||
+     JSON.stringify(systemMonitor.retainedDevices(devices,now))!==JSON.stringify(devicePools)
    const checkedReview=await matchesReview(pilot)
    const aligned=await checkedTreeRuns([bridge,grouping,...latest.map(item=>item.info)])
    const pilotChanged=JSON.stringify(pilot)!==JSON.stringify(pilotInfo)||JSON.stringify(bridge)!==JSON.stringify(bridgeInfo)||
@@ -8525,7 +8620,7 @@ async function refresh(manual=false){
    bridgeInfo=bridge
    groupingInfo=grouping
    followups=latest
-   setMonitor(resources)
+   setMonitor(resources,devices)
    treeRuns=aligned
    reviewMatches=checkedReview
    if(start)render(true)
