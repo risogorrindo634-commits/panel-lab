@@ -140,7 +140,25 @@ class Importer:
                  basis=dict(kind="quote", path=tree["path"], text=tree["text"]))
 
 
-def build(feed, known, trees=(), *, at, nodes=(), identities=None):
+    def routes(self, seeds):
+        """历史问题按改动因素归入路线。路线已在、问题已归入的不重复写，之后的改归由研究 Agent 登记。"""
+        book, ids = self.book, {}
+        have = {r["title"]: k for k, r in book.records["route"].items()}
+        for s in seeds:
+            fields(s, "title aim parent factors")
+            require(s["parent"] is None or s["parent"] in ids, "04 §4：上级路线须写在前面")
+            ids[s["title"]] = have.get(s["title"]) or self.add(
+                "route", origin="history", title=s["title"], aim=s["aim"], parent=ids.get(s["parent"]))
+        for key, q in book.records["question"].items():
+            if q["origin"] != "history" or book.route_of(key):
+                continue
+            studies = [self.known[d["study"]] for d in book.records["design"].values() if d["question"] == key and d["study"] in self.known]
+            home = next((s for s in seeds if studies and studies[0]["factor"] in s["factors"]), None)
+            if home:
+                self.add("link", question=key, route=ids[home["title"]], reason="历史问题按改动因素归入")
+
+
+def build(feed, known, trees=(), *, at, nodes=(), routes=(), identities=None):
     """返回登记。同样的输入和时间给出同样的字节，便于重复核对。
 
     强树紧跟它对照的网络批次写入，之后再来的批次只会往后编号。`identities` 只在研究主机上有，
@@ -156,6 +174,7 @@ def build(feed, known, trees=(), *, at, nodes=(), identities=None):
         for tree in [t for t in left.values() if t["network"] == run["batch"]]:
             load.quoted(left.pop(tree["batch"]), x)
     require(not left, f"04 §4：强树批次 {sorted(left)} 找不到对应的网络批次")
+    load.routes(routes)
     return load.book
 
 
@@ -187,7 +206,7 @@ def gaps(book):
 
 def history(code):
     doc = read(code/HISTORY)
-    fields(doc, "schema note nodes trees")
+    fields(doc, "schema note nodes routes trees")
     for node in doc["nodes"]:
         fields(node, "factor value node")
     return doc
@@ -197,7 +216,8 @@ def from_feed(feed, code, *, identities=None):
     """由公开摘录建出历史登记，并逐字核对引述。登记时间取摘录的同步时间，重复导入得到同样的链。"""
     past = history(code)
     at = datetime.fromtimestamp(feed["at"], timezone.utc).isoformat()
-    book = build(feed, studies(code), past["trees"], at=at, nodes=past["nodes"], identities=identities)
+    book = build(feed, studies(code), past["trees"], at=at, nodes=past["nodes"], routes=past["routes"],
+                 identities=identities)
     registry.check_quotes(book, code)
     return book
 

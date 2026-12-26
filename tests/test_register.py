@@ -113,7 +113,7 @@ def test_results_without_a_decision_become_pending_after_a_day(lab):
     plan(lab, lab.deliver("70"))
     book = register.sync(lab.root, ROOT, now=NOW)["book"]
     kinds = lambda hours: {r["kind"] for r in register.pending(book, NOW+timedelta(hours=hours))}
-    assert kinds(23) == {"missing_control"} and kinds(25) == {"missing_control", "no_decision"}
+    assert kinds(23) == {"missing_control", "no_route"} and kinds(25) == {"missing_control", "no_route", "no_decision"}
 
 
 def history(at=1798111093, runs=RUNS):
@@ -279,3 +279,78 @@ def test_browser_fixture_matches_the_public_format():
     assert {q["status"] for q in doc["questions"]} == {"open", "support"} and doc["problems"]
     with pytest.raises(Blocked):
         registry_public.validate(dict(doc, extra=1))
+
+
+def test_routes_are_opened_filled_and_concluded_from_the_command_line(lab, capsys):
+    study = lab.deliver("70")
+    call = lambda *args: (register.main([str(lab.root), *args]), json.loads(capsys.readouterr().out))[1]
+    top = call("route", "--title", "预训练", "--aim", "胜过随机初始化")["id"]
+    leaf = call("route", "--title", "冻结", "--aim", "冻结多久", "--parent", top)["id"]
+    q = call("question", "--route", leaf, *[x for k, v in ASK.items() for x in ("--"+k, v)])["id"]
+    register.design(lab.root, question=q, study=study)
+    book = register.sync(lab.root, ROOT, now=NOW)["book"]
+    assert book.under(top) == [q] == book.under(leaf)
+    pair = next(k for k, c in book.records["comparison"].items() if c["reference"] == "ablation" and c["attributable"])
+    v = register.decide(lab.root, question=q, outcome="insufficient", basis=[pair], text="一窗", scope="训练内", next="换窗")
+    dataset = study["data"]["dataset"]
+    due = lambda: {(r.get("route"), r["kind"]) for r in register.pending(registry.load(register.folder(lab.root)), NOW) if "route" in r}
+    # 只催直接带问题的分支，上级路线不催。
+    assert due() == {(leaf, "no_verdict")}
+    w = call("conclude", "--route", leaf, "--dataset", dataset, "--state", "pause", "--cause", "insufficient", "--basis", v,
+             "--text", "只有一个窗口", "--next", "补第二个窗口")["id"]
+    assert not due()
+    doc = registry_public.project(registry.load(register.folder(lab.root)), at=AT, source="workspace", waiting=0, problems=[])
+    shown = next(r for r in doc["routes"] if r["id"] == leaf)
+    assert shown["current"] == {dataset: dict(verdict=w, status="pause")} and shown["verdicts"][0]["text"] == "只有一个窗口"
+    # 问题有了新结论，路线结论就要重新看。
+    register.decide(lab.root, question=q, outcome="pause", text="先停", scope="训练内", next="等排期")
+    assert due() == {(leaf, "route_review")}
+    for change in (lambda d: d["routes"][0].update(host="n1"), lambda d: d["routes"][-1].update(title="/data/x"),
+                   lambda d: next(r for r in d["routes"] if r["verdicts"])["verdicts"][0].update(state="done")):
+        bad = deepcopy(doc)
+        change(bad)
+        with pytest.raises(Blocked):
+            registry_public.validate(bad)
+    lost = deepcopy(doc)
+    lost["routes"] = [r for r in lost["routes"] if r["id"] != leaf]
+    with pytest.raises(Blocked, match="消失或被改写"):
+        registry_public.advance(doc, dict(lost, at=doc["at"]+1))
+
+
+def test_history_questions_join_the_seeded_routes_once(lab):
+    doc = registry_public.current(ROOT, dict(research=history()))
+    home = next(r for r in doc["routes"] if r["questions"])
+    assert home["title"] == "微调学习率与冻结" and home["origin"] == "history" and home["parent"] == "R-0001"
+    # 改归之后，同步不会再搬回去。
+    lab.deliver("70")
+    pages = len(register.sync(lab.root, ROOT, now=NOW)["book"].rows)
+    book = register.sync(lab.root, ROOT, now=NOW)["book"]
+    assert len(book.rows) == pages and len(book.records["route"]) == 4
+    q = next(iter(book.records["question"]))
+    old = book.route_of(q)
+    new = next(k for k in book.records["route"] if k != old)
+    register.assign(lab.root, question=q, route=new, reason="改归")
+    assert register.sync(lab.root, ROOT, now=NOW)["book"].route_of(q) == new
+
+
+def test_published_document_without_routes_is_still_accepted():
+    """主机更新之前，线上仍是没有路线的旧文档。发布不能因此中断。"""
+    new = registry_public.current(ROOT, dict(research=history()))
+    old = {k: v for k, v in new.items() if k not in ("routes", "flying")}
+    assert registry_public.validate(old) is old
+    assert registry_public.current(ROOT, dict(research=history(), registry=dict(old, source="workspace")))["source"] == "workspace"
+    assert "routes" in registry_public.advance(old, dict(new, source="workspace", at=new["at"]+1))
+
+
+def test_batches_in_flight_name_their_question(lab):
+    study = lab.deliver("70")
+    q, d = plan(lab, study)
+    for n, key in (("71", digest(study)), ("72", "b"*64)):
+        save(lab.archive/n/"research-accepted.json", dict(study=key, source="a"*64))
+    result = register.sync(lab.root, ROOT, now=NOW)
+    rows = {r["batch"]: r for r in result["flying"]}
+    assert set(rows) == {71, 72} and len(rows) == result["waiting"]
+    assert (rows[71]["question"], rows[71]["design"], rows[71]["dataset"]) == (q, d, study["data"]["dataset"])
+    assert rows[72]["question"] is None and rows[72]["change"] is None
+    doc = registry_public.project(result["book"], at=AT, source="workspace", waiting=2, problems=[], flying=result["flying"])
+    assert doc["flying"] == result["flying"]

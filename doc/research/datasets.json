@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "note": "看板认识的数据集。加一个数据集只需在 datasets 里加一条，再运行 python3 doc/research/catalogs.py。这里只写定义和注意事项，不写任何成绩。main 是首页目标进度所看的数据集（负责人 2026-12-26 决定），改动须由负责人确认。",
+  "main": "yambda_5b",
+  "datasets": [
+    {
+      "key": "yambda_5b",
+      "name": "Yambda 5B",
+      "about": "音乐收听",
+      "task": "drop_50",
+      "action": "收听",
+      "rule": "一首歌播放到 50% 或以上，计 1 次有效收听。",
+      "features": "喜欢、不喜欢及撤销操作只作历史特征。",
+      "source": "yambda.py#L105-L106",
+      "tasks": {
+        "drop_50": "未来 4 周有效收听次数比最近 4 周下降超过 50%",
+        "drop_75": "未来 4 周有效收听次数比最近 4 周下降超过 75%",
+        "drop_days_50": "未来 4 周有效收听天数比最近 4 周下降超过 50%"
+      },
+      "caveat": null
+    },
+    {
+      "key": "vk_lsvd",
+      "name": "VK-LSVD",
+      "about": "短视频观看",
+      "task": "drop_50",
+      "action": "观看",
+      "rule": "观看时长达到视频时长的一半，计 1 次有效观看。",
+      "features": "观看超过 10 秒、点赞、点踩、分享、收藏、点击作者和打开评论只作历史特征。",
+      "source": "vk_complete.py#L80-L88",
+      "tasks": {
+        "drop_50": "未来 4 周有效观看次数比最近 4 周下降超过 50%"
+      },
+      "caveat": {
+        "title": "时间边界待核实",
+        "text": "同一用户和视频只有一条记录，时长可累计多次观看。尚不能确认历史周的数值当周就已可见。原任务保留，不据此判断跨期收益。",
+        "link": "https://arxiv.org/pdf/2602.04567#page=3",
+        "label": "查看作者的数据说明 →"
+      }
+    }
+  ]
+}

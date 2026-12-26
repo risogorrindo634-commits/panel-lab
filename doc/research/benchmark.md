@@ -99,7 +99,7 @@
 
 ## 如何扩展
 
-现有摘要继续经各自的发布流程进入。无需为日常更新另做评测。在 [benchmark.json](benchmark.json) 中维护数据集编号和公开展示名。后续已有独立公开报告时，按下表追加 `reports`，与公开出处一同复核，更新 [research_benchmark.py](../../tools/research_benchmark.py) 中绑定的原文件 SHA-256。仅登记可公开的、预先指定的神经网络模型，禁止把开发选优结果登记为独立验证。
+现有摘要继续经各自的发布流程进入。无需为日常更新另做评测。数据集名称、任务定义和注意事项写在 [datasets.json](datasets.json)，新增数据集只改它。只有要追加公开评测报告时，才在 [benchmark.json](benchmark.json) 登记同一编号和展示名。后续已有独立公开报告时，按下表追加 `reports`，与公开出处一同复核，更新 [research_benchmark.py](../../tools/research_benchmark.py) 中绑定的原文件 SHA-256。仅登记可公开的、预先指定的神经网络模型，禁止把开发选优结果登记为独立验证。
 
 | 字段 | 登记口径 |
 | --- | --- |

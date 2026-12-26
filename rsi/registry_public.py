@@ -19,9 +19,14 @@ from rsi.schema import Blocked, digest, fields, plain, require
 
 SCHEMA = "research-registry-public-v1"
 VIEW = "schema at source pages head waiting problems gaps pending counts questions comparisons"
+#: 2026-12-26 增加。线上旧文档没有这两项，读取时放行，下次投影自动补上。
+ADDED = "routes flying"
 QUESTION = ("id origin hypothesis counterexample stop goal parent nodes change status decision decisions missing_controls "
             "undecided ladder designs executions")
 DECISION = "id outcome text scope next author at supersedes basis"
+ROUTE = "id origin title aim parent questions current verdicts"
+VERDICT = "id dataset state cause text next author at supersedes basis"
+FLYING = "batch phase design question change dataset anchor"
 DESIGN = "id role study recipe dataset anchor span tasks seeds"
 EXECUTION = "id design origin batch at progress validity attempt rerun missing cause"
 COMPARISON = "id question execution control batch control_batch reference task arm control_arm anchor auc ap attributable usable quoted"
@@ -35,12 +40,12 @@ def _pick(row, names):
     return {k: row[k] for k in names.split()}
 
 
-def project(book, *, at, source, waiting, problems, known=None):
+def project(book, *, at, source, waiting, problems, known=None, flying=None):
     """登记到公开字段的投影。状态和层级全部取自 `view`，这里不另作判断。"""
     now = datetime.fromtimestamp(at, timezone.utc)
     known, view, written = known or {}, book.view(), {}
     for row in book.rows:
-        if row["kind"] in ("execution", "decision"):
+        if row["kind"] in ("execution", "decision", "verdict"):
             written[row["id"]] = row["at"]
     records, questions = book.records, []
     for q in view["questions"]:
@@ -65,7 +70,10 @@ def project(book, *, at, source, waiting, problems, known=None):
                                 reference=c["reference"], task=c["task"], arm=c["candidate"]["arm"], control_arm=c["control"]["arm"],
                                 anchor=records["design"][left["design"]]["anchor"], auc=c["auc"], ap=c["ap"],
                                 attributable=c["attributable"], usable=book.usable(k), quoted=c["basis"]["kind"] == "quote"))
-    return validate(dict(schema=SCHEMA, at=at, source=source, pages=len(book.rows), head=digest(book.rows[-1]) if book.rows else None,
+    routes = [dict(r, verdicts=[dict(_pick(v, "dataset state cause text next author supersedes basis"), id=k, at=written[k])
+                                for k, v in records["verdict"].items() if v["route"] == r["id"]]) for r in view["routes"]]
+    # flying 为空值表示发布端看不到主机，不等于没有在途批次。
+    return validate(dict(schema=SCHEMA, routes=routes, flying=flying, at=at, source=source, pages=len(book.rows), head=digest(book.rows[-1]) if book.rows else None,
                          waiting=waiting, problems=problems, gaps=registry_import.gaps(book), pending=register.pending(book, now),
                          counts=view["counts"], questions=questions, comparisons=comparisons))
 
@@ -79,7 +87,7 @@ def _effect(value):
 def validate(doc):
     """采集端和发布端共用。未知字段、越界数值和不宜公开的文字一律拒绝。"""
     try:
-        fields(doc, VIEW)
+        fields({k: v for k, v in doc.items() if k not in ADDED.split()}, VIEW)
         require(doc["schema"] == SCHEMA and doc["source"] in SOURCES and type(doc["at"]) is int, BAD)
         ids = set()
         for q in doc["questions"]:
@@ -96,6 +104,23 @@ def validate(doc):
                     fields(row, names)
             require(all(r["goal"] in [s.key for s in goals.STAGES] for r in q["ladder"]), BAD)
             ids.add(q["id"])
+        known = {r["id"] for r in doc.get("routes", [])}
+        for r in doc.get("routes", []):
+            fields(r, ROUTE)
+            require(re.fullmatch(r"R-\d{4,}", r["id"]) and (r["parent"] is None or r["parent"] in known) and set(r["questions"]) <= ids, BAD)
+            registry.public_text(r["title"], 40)
+            registry.public_text(r["aim"])
+            for v in r["verdicts"]:
+                fields(v, VERDICT)
+                require(v["state"] in registry.STATES and v["cause"] in (None, *registry.STOPS), BAD)
+                registry.public_text(v["text"])
+                registry.public_text(v["next"])
+            for c in r["current"].values():
+                fields(c, "verdict status")
+                require(c["verdict"] in {v["id"] for v in r["verdicts"]} and c["status"] in (*registry.STATES, "needs_review"), BAD)
+        for x in doc.get("flying") or []:
+            fields(x, FLYING)
+            require(x["question"] is None or x["question"] in ids, BAD)
         for c in doc["comparisons"]:
             fields(c, COMPARISON)
             require(c["question"] in ids and c["reference"] in registry.CONTROLS, BAD)
@@ -122,7 +147,9 @@ def advance(old, new):
     content = lambda c: tuple(c[k] for k in ("question", "batch", "control_batch", "reference", "task", "arm", "control_arm"))
     fixed = lambda doc: {**{q["id"]: q["hypothesis"] for q in doc["questions"]},
                          **{content(c): digest([c["auc"], c["ap"]]) for c in doc["comparisons"]},
-                         **{v["id"]: v["text"] for q in doc["questions"] for v in q["decisions"]}}
+                         **{v["id"]: v["text"] for q in doc["questions"] for v in q["decisions"]},
+                         **{r["id"]: r["title"] for r in doc.get("routes", [])},
+                         **{v["id"]: v["text"] for r in doc.get("routes", []) for v in r["verdicts"]}}
     before, after = fixed(old), fixed(new)
     lost = [k for k in before if after.get(k) != before[k]]
     require(not lost, f"04 §4：线上已公开的登记 {lost[:3]} 消失或被改写")
@@ -138,7 +165,8 @@ def current(code, latest, workspace=None, repo=None):
         result = register.sync(workspace, code, repo=repo)
         return advance(old, project(result["book"], at=result["feed"]["at"], source="workspace", waiting=result["waiting"],
                                     problems=[dict(p, reason=p["reason"] if not registry.PRIVATE.search(p["reason"]) else "登记被拒，原因见主机日志")
-                                              for p in result["problems"]], known=registry_import.studies(code)))
+                                              for p in result["problems"]], known=registry_import.studies(code),
+                                    flying=result["flying"]))
     if old is not None and old["source"] == "workspace":
         return old
     feed = latest.get("research")

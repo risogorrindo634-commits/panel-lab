@@ -1,10 +1,12 @@
 """04 §4、07 §5.4。研究 Agent 和定时任务写入统一登记的唯一入口。登记放在工作区的 registry/。
 
     python3 -m rsi.register runs/research sync                                    # 读入新回传，自动登记执行和比较
-    python3 -m rsi.register runs/research question --hypothesis … --counterexample … --stop … --node d7.lowlr.freeze
+    python3 -m rsi.register runs/research route --title … --aim … --parent R-0001  # 新开一条路线或分支
+    python3 -m rsi.register runs/research question --route R-0002 --hypothesis … --counterexample … --stop … --node d7.lowlr.freeze
     python3 -m rsi.register runs/research design --question Q-0008 --study study.json
     python3 -m rsi.register runs/research ticket --design D-0025                  # 交给执行端的票据
     python3 -m rsi.register runs/research decide --question Q-0008 --outcome support --basis C-0310 --text … --scope … --next …
+    python3 -m rsi.register runs/research conclude --route R-0002 --dataset yambda_5b --state pause --cause insufficient --basis V-0001 --text … --next …
     python3 -m rsi.register runs/research pending                                 # 待处理事项
 
 补齐历史只需要两条，都可以重复执行：
@@ -228,7 +230,30 @@ def sync(root, code, *, repo=None, now=None):
         book = trial
 
     _extras(root, repo or code, book, items, attempt)
-    return dict(book=book, problems=problems, waiting=feed["waiting"] + len(feed["runs"]) - len(ready), feed=feed)
+    attempt(folder(root), lambda load: load.routes(past["routes"]))
+    waiting = feed["waiting"] + len(feed["runs"]) - len(ready)
+    return dict(book=book, problems=problems, waiting=waiting, feed=feed, flying=flying(root, book, known))
+
+
+def flying(root, book, known):
+    """在途批次各自在回答哪个问题。只读签收件里的研究摘要，认不出的只留批次号。"""
+    rows, where = [], workspace.settings(root)
+    for child in sorted(p for p in where["archive"].iterdir() if p.is_dir()) if where["archive"] else []:
+        # 中止件优先，清账后就不再在途。来件坏了只少一行说明，不挡同步。
+        if station.phase(child) not in ("accepted", "await_closing") or _closing(child):
+            continue
+        try:
+            key = handoff._input(child, "research-accepted.json")["study"]
+        except (Blocked, KeyError, TypeError, OSError):
+            key = None
+        design = next((k for k, d in book.records["design"].items() if key and d["study"] == key), None)
+        study = known.get(key)
+        own = book.records["design"].get(design)
+        rows.append(dict(batch=public_feed.batch_number(child), phase=station.phase(child), design=design,
+                         question=own and own["question"], change=study and registry_import.change(study),
+                         dataset=own["dataset"] if own else study and study["data"]["dataset"],
+                         anchor=own["anchor"] if own else study and study["data"]["anchors"][0]))
+    return rows
 
 
 def commit(root, before, after):
@@ -240,11 +265,37 @@ def commit(root, before, after):
     after.rows[:] = rows
 
 
-def question(root, *, hypothesis, counterexample, stop, goal="G0", nodes=(), parent=None):
+def question(root, *, hypothesis, counterexample, stop, goal="G0", nodes=(), parent=None, route=None):
     for value in (hypothesis, counterexample, stop):
         registry.public_text(value)
-    return registry.append(folder(root), "question", dict(origin="registered", hypothesis=hypothesis, nodes=list(nodes),
-                                                          counterexample=counterexample, stop=stop, goal=goal, parent=parent))
+    if route is not None:
+        registry.load(folder(root)).get("route", route)
+    key = registry.append(folder(root), "question", dict(origin="registered", hypothesis=hypothesis, nodes=list(nodes),
+                                                         counterexample=counterexample, stop=stop, goal=goal, parent=parent))
+    if route is not None:
+        assign(root, question=key, route=route, reason="立项时归入")
+    return key
+
+
+def route(root, *, title, aim, parent=None):
+    """新开一条研究路线，或者在已有路线下开一个分支。"""
+    registry.public_text(title, 40)
+    registry.public_text(aim)
+    return registry.append(folder(root), "route", dict(origin="registered", title=title, aim=aim, parent=parent))
+
+
+def assign(root, *, question, route, reason):
+    registry.public_text(reason)
+    return registry.append(folder(root), "link", dict(question=question, route=route, reason=reason))
+
+
+def conclude(root, *, route, dataset, state, text, next, cause=None, basis=(), author="agent"):
+    """路线在一个数据集上的去向。依据是当前有效的问题结论编号。"""
+    for value in (text, next):
+        registry.public_text(value)
+    book = registry.load(folder(root))
+    return registry.append(folder(root), "verdict", dict(route=route, dataset=dataset, state=state, cause=cause, text=text, next=next,
+                                                         basis=list(basis), supersedes=book.verdict_head(route, dataset), author=author))
 
 
 def design(root, *, question, study):
@@ -293,15 +344,16 @@ def cause(root, *, batch, value, text):
 
 
 def pending(book, now=None):
-    """要人或 Agent 处理的事：清账超过一天没有决定的问题、缺少的对照、依据失效的结论。"""
+    """要人或 Agent 处理的事：清账超过一天没有决定的问题、缺少的对照、依据失效的结论，以及没有归入路线的
+    问题和该下结论的路线。"""
     now = now or datetime.now(timezone.utc)
     closed = {}
     for row in book.rows:
         r = row["record"]
         if row["kind"] == "status" and (r["line"], r["value"]) == ("validity", "usable"):
             closed[r["execution"]] = datetime.fromisoformat(row["at"])
-    rows = []
-    for q in book.view()["questions"]:
+    rows, view = [], book.view()
+    for q in view["questions"]:
         fresh = {book.records["comparison"][c]["candidate"]["execution"] for c in q["undecided"]}
         late = sorted(x for x in fresh if now - closed[x] > OVERDUE)
         if q["status"] == "needs_review":
@@ -311,6 +363,17 @@ def pending(book, now=None):
         if q["missing_controls"]:
             rows.append(dict(question=q["id"], kind="missing_control",
                              items=[f"{m['design']} {m['reference']} {m['task']}" for m in q["missing_controls"]]))
+        if book.route_of(q["id"]) is None:
+            rows.append(dict(question=q["id"], kind="no_route", items=[]))
+    state = {q["id"]: q["status"] for q in view["questions"]}
+    for r in view["routes"]:
+        moved = [d for d, c in r["current"].items() if c["status"] == "needs_review"]
+        if moved:
+            rows.append(dict(route=r["id"], kind="route_review", items=moved))
+        # 直属问题都有结论，路线却没有。只有分支、没有直属问题的上级路线不催。
+        bare = [d for d in book.datasets(r["questions"]) if d not in r["current"]]
+        if bare and all(state[q] not in ("open", "needs_review") for q in r["questions"]):
+            rows.append(dict(route=r["id"], kind="no_verdict", items=bare))
     return rows
 
 
@@ -332,6 +395,20 @@ def main(argv=None):
     one.add_argument("--goal", default="G0")
     one.add_argument("--node", dest="nodes", action="append", default=[], help="算法地图节点，可重复给出")
     one.add_argument("--parent")
+    one.add_argument("--route", help="归入哪条研究路线")
+    one = sub.add_parser("route")
+    one.add_argument("--title", required=True)
+    one.add_argument("--aim", required=True)
+    one.add_argument("--parent", help="上级路线")
+    one = sub.add_parser("assign")
+    for key in ("question", "route", "reason"):
+        one.add_argument("--"+key, required=True)
+    one = sub.add_parser("conclude")
+    for key in ("route", "dataset", "text", "next"):
+        one.add_argument("--"+key, required=True)
+    one.add_argument("--state", choices=registry.STATES, required=True)
+    one.add_argument("--cause", choices=registry.STOPS, help="搁置或终止的原因")
+    one.add_argument("--basis", action="append", default=[], help="当前有效的问题结论编号，可重复给出")
     one = sub.add_parser("design")
     one.add_argument("--question", required=True)
     one.add_argument("--study", type=Path, required=True)
@@ -371,7 +448,7 @@ def main(argv=None):
         else:
             if action == "design":
                 args["study"] = read(args["study"].absolute())
-            result = dict(id=dict(question=question, design=design)[action](root, **args))
+            result = dict(id=dict(question=question, design=design, route=route, assign=assign, conclude=conclude)[action](root, **args))
     except Blocked as exc:
         parser.exit(1, f"{exc}\n")
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")) if action == "ticket"

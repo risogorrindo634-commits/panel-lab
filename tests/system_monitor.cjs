@@ -355,7 +355,7 @@ test('容量只认结算与步数，禁止露出分数、排名、配对结果�
    seeds,plans,systemMonitor:monitor,systemCatalog:defs,monitorData:raw,sysPrep:()=>'全人群末窗',
    a:link,ext:link,badge:same,safe:same,code:same,num:(v,d)=>v.toFixed(d),stamp:same,
    details:link,table:(x,y)=>JSON.stringify([x,y]),windowSelection:()=>'',intro:(...a)=>a.join(''),
-   repo:'项目',healthData:()=>[],benchmarkCatalog:{},statusInfo:{},researchHealth:{},
+   repo:'项目',healthData:()=>[],benchmarkCatalog:{},datasetCatalog:{datasets:[]},statusInfo:{},researchHealth:{},
    researchBenchmark:{assemble:(c,p,s,w)=>w,history:()=>[]}
  })
  const rendered=page('v')+decision('v')

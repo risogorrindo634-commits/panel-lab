@@ -10,21 +10,45 @@
 
 ## 入口与监控
 
-主导航有五项：[现状](https://risogorrindo634-commits.github.io/panel-lab/#home)、[研究](https://risogorrindo634-commits.github.io/panel-lab/#research)、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[模型评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[运行与效能](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)。
+主导航有五项：[现状](https://risogorrindo634-commits.github.io/panel-lab/#home)、[研究](https://risogorrindo634-commits.github.io/panel-lab/#routes)、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[模型评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[运行与效能](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)。
 
-- 现状：最新决定、训练内目标走到哪一级、待处理事项。
-- 研究：一个问题一页，从假设、反例、对照、执行到结论。登记之前的实验、手写路线和旧统计收在[早期档案](https://risogorrindo634-commits.github.io/panel-lab/#archive)，每页都写明截止时间，不代表现状。
+- 现状：最新决定、主数据集的目标走到哪一级、其他数据集、正在做和下一步、待处理事项。
+- 研究：[研究路线](https://risogorrindo634-commits.github.io/panel-lab/#routes)写每条路走到哪、通没通、为什么停，可以[按时间看](https://risogorrindo634-commits.github.io/panel-lab/#routes/time)。研究问题一个问题一页，从假设、反例、对照、执行到结论。登记之前的实验、手写路线和旧统计收在[早期档案](https://risogorrindo634-commits.github.io/panel-lab/#archive)，每页都写明截止时间，不代表现状。
 - 算法地图：有哪些方向可以研究，哪些已有登记的问题。
-- 模型评测：评的是模型。登记里的全部训练内比较，随机初始化和强树对照同行显示。正式判定在[跨期与锁定](https://risogorrindo634-commits.github.io/panel-lab/#benchmark/formal)。
+- 模型评测：评的是模型。先看各数据集走到哪一步，再按数据集看训练内比较。正式判定在[跨期与锁定](https://risogorrindo634-commits.github.io/panel-lab/#benchmark/formal)，每种对照能说明什么见[对照说明](https://risogorrindo634-commits.github.io/panel-lab/#benchmark/controls)。
 - 运行与效能：执行进度、中止、重跑原因、历史缺口和设备采样。[科研效能](https://risogorrindo634-commits.github.io/panel-lab/#research-health)评的是研究过程，口径见[下文](#科研效能)。
 
 问题、结论、目标层级和待处理事项只取自[统一登记](../algorithms/registry.md)的公开投影，不在页面或本目录手工填写。线上快照还没有登记时，这些页面写明没有登记，不拿早期数据顶替。`rounds.json`、`window-studies.json`、`health-records.json` 和 `lineage.json` 覆盖的早期轮次没有导入登记，作为历史保留。
 
 算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，没有配对读数的节点取登记里的结论，见[维护说明](algorithm-map.md)。早期基准报告单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。早期档案包含概览、研究路线、[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)、[实验时间线](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline)、[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions)、[科研健康度](https://risogorrindo634-commits.github.io/panel-lab/#research-health/history)和[训练内基准](https://risogorrindo634-commits.github.io/panel-lab/#benchmark/yambda_5b/train_holdout)。任务计划展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。原有的 `#process`、`#timeline`、`#decisions`、`#routes/…` 和 `#research-health/…` 地址继续有效。
 
-### 研究路线的两个视图
+### 归档之前先写接替
 
-研究路线页默认是**路线总览**（`#routes`），给科研负责人看：研究了什么、发现了什么、下一步投哪里。原有的完整演进图是**全部实验关系图**（`#routes/graph`），原来的 `#routes/evolution/…`、`#routes/node/…`、`#routes/path/…` 深链接都打开它。单条主线的地址是 `#routes/line/<主线 ID>`。
+页面过时分两种：内容过时，或者它回答的问题已经没人问。只有内容过时的，要换数据来源，不能整页归档。归档一页时在下表加一行，写不出接替页面的不归档。
+
+| 早期档案里的页 | 原来回答什么 | 现在由哪里回答 |
+| --- | --- | --- |
+| 早期路线 | 哪条路通了，哪条因为什么停 | 研究路线。早期 5 条的结局和放弃的分支也列在那里 |
+| 任务计划 | 在跑什么，接下来做什么 | 现状的“正在做和下一步” |
+| 实验时间线 | 先后跑了什么 | 研究路线的“按时间看” |
+| 决策回放 | 当时怎么取舍 | 研究问题页的结论与以前的决定 |
+| 早期科研健康度 | 投入有没有换来进展 | 科研效能 |
+| 训练内基准 | 各数据集训练内走到哪 | 模型评测的训练内比较 |
+| NEXT 研究 | 预训练路线怎么做、结果如何 | 研究路线里的预训练路线 |
+| 训练探索、配置索引、并行假设 | 早期五窗实验的明细 | 没有对应的新问题，只供查历史 |
+| 研究记忆、策略快照 | 供以后评估自我改进 | 暂无新数据，恢复评估时再启用 |
+
+### 研究路线
+
+`#routes` 的路线、问题归属和结局只取自[统一登记](../algorithms/registry.md#研究路线)。登记里还没有路线的旧快照，按 [registry-history.json](registry-history.json) 的 `routes` 临时归类，一律显示进行中。没有登记结局的路线也显示进行中，页面不根据问题结论推断。早期 5 条路线来自 [mainlines.json](mainlines.json) 的 `outcome`，标为早期记录。
+
+### 数据集目录
+
+[datasets.json](datasets.json) 写每个数据集的名称、任务定义和注意事项，不写成绩。新增数据集时加一条，再运行 `python3 doc/research/catalogs.py`。登记里出现而目录没有的数据集照样列出，标明还没有说明。`main` 是首页目标所看的数据集，其他数据集单独列出，不求平均也不排名。
+
+### 早期路线的两个视图
+
+早期路线页默认是**路线总览**（`#routes/early`），给科研负责人看：研究了什么、发现了什么、下一步投哪里。原有的完整演进图是**全部实验关系图**（`#routes/graph`），原来的 `#routes/evolution/…`、`#routes/node/…`、`#routes/path/…` 深链接都打开它。单条主线的地址是 `#routes/line/<主线 ID>`。
 
 路线总览分三层。首屏是当前走到哪一步（训练内、跨期、独立锁定分开写）、最多三条重要发现和四条下一步。每条路线一张卡片：问题、结论、一到两项逐种子读数、可复用机制和一行关键转折。展开后是 3 至 7 个节点的局部演进图，原假设的结论和过程中的额外发现分开写。实验编号、完整配对、原文引句、实验记录、决策回放和算法地图链接再折叠一层。
 
@@ -93,7 +117,7 @@ python3 doc/research/mission.py
 
 ## 科研效能
 
-[科研效能](https://risogorrindo634-commits.github.io/panel-lab/#research-health)只评研究过程，不放模型差值，也不打总分。计算在 `viewer.js` 的 `registryCore.efficiency`，反例在 [tests/registry_view.cjs](../../tests/registry_view.cjs)。
+[科研效能](https://risogorrindo634-commits.github.io/panel-lab/#research-health)只评研究过程，不打总分。模型差值只出现在“投入增加后，成绩有没有跟着提高”两张走势里，只看主数据集的主任务。计算在 `viewer.js` 的 `registryCore.efficiency`，反例在 [tests/registry_view.cjs](../../tests/registry_view.cjs)。
 
 | 指标 | 分子 ÷ 分母 |
 | --- | --- |
@@ -104,7 +128,7 @@ python3 doc/research/mission.py
 | 重跑 | 首次之后的执行 ÷ 已结束的网络批次，另给卡时占比 |
 | 事先登记的问题 | 跑之前就登记的问题 ÷ 全部问题 |
 
-卡时和回传时间取自公开回传 `research`，按批次号对应，对不上的批次在页面列出。没有公开的卡时写未知，不按 0 计。分母小于 5 时只写分子和分母。只有文字出处、后来被原始回执取代的旧登记不计数。
+卡时和回传时间取自公开回传 `research`，按批次号对应，对不上的批次在页面列出。没有公开的卡时写未知，不按 0 计。分母小于 5 时只写分子和分母。逐日投入和产出按北京时间归日，百卡时结论数是有结论的问题 ÷ 已公开卡时 × 100。只有文字出处、后来被原始回执取代的旧登记不计数。
 
 ## 早期科研健康度
 
