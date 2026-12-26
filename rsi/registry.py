@@ -230,9 +230,7 @@ class Registry:
             earlier = self.get("execution", r["rerun"]["of"])
             require(earlier["design"] == r["design"], "04 §4：重跑须指向同一设计的执行")
             require(not same or r["rerun"]["of"] in same, "04 §4：重跑须指向身份相同的执行")
-        # 签收后没有回传就中止的批次没有输入和环境摘要，只能按历史缺项登记。它只能记为中止，见 `_status`。
-        halted = r["evidence"] is None and r["implementation"] is not None
-        require(design["origin"] == "history" or r["origin"] == "registered" or halted, "04 §4：新设计不能登记历史执行")
+        require(design["origin"] == "history" or r["origin"] == "registered", "04 §4：新设计不能登记历史执行")
 
     def _status(self, r):
         execution = self.get("execution", r["execution"])
@@ -256,9 +254,6 @@ class Registry:
             return
         _choice(r["value"], (*PROGRESS, "failed", "stopped"), "执行进度")
         old = self.progress[r["execution"]]
-        planned = self.records["design"][execution["design"]]["origin"] == "registered"
-        require(not planned or execution["origin"] == "registered" or r["value"] in ("failed", "stopped"),
-                "04 §4：新设计缺少来件的执行只能记为中止或失败")
         require(old not in ENDED, f"04 §4：执行已结束（{old}），不能改写")
         # 历史导入可以跳过没有留下记录的中间状态，新执行逐级前进。失败和中止可以从任何未结束状态进入。
         if r["value"] in PROGRESS:

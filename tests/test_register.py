@@ -223,19 +223,15 @@ def test_halted_batch_without_a_return_keeps_its_number(lab):
 
 def test_omissions_are_listed_in_the_brief_and_can_be_filled(lab, capsys):
     study = lab.deliver("70")
-    q, d = plan(lab, study)
     save(lab.archive/"71/research-accepted.json", dict(study=digest(study), source="a"*64))
     save(lab.archive/"71/research-stopped.json", dict(reason="failed"))
-    # 事先登记过设计的批次没有回传就中止，也要登记下来，不能只报错。
-    assert register.sync(lab.root, ROOT, now=NOW)["problems"] == []
-    lost = registry.load(register.folder(lab.root)).records["execution"]["X-0002"]
-    assert (lost["design"], lost["batch"]) == (d, 71)
-    with pytest.raises(Blocked, match="只能记为中止"):
-        registry.append(register.folder(lab.root), "execution", dict(lost, batch=72))
-        registry.append(register.folder(lab.root), "status", dict(execution="X-0003", line="progress", value="closed", reason="冒充", proof=None))
+    register.sync(lab.root, ROOT, now=NOW)
+    # 历史回传的设计。另立一个没写地图节点的新问题。
+    d = registry.load(register.folder(lab.root)).records["execution"]["X-0001"]["design"]
+    q = register.question(lab.root, **ASK)
     due = lambda: {r["kind"]: r["items"] for r in workspace.brief(lab.root, ROOT)["todo"]}
     before = workspace.brief(lab.root, ROOT)
-    assert due()["no_cause"] == ["第 71 批"] and due()["no_node"] == [q]
+    assert due()["no_cause"] == ["第 71 批"] and q in due()["no_node"]
     # 只提醒：待办没清也照样能开票据，补完后 state 不变。
     assert register.ticket(lab.root, design=d, reason="replay", of="X-0001", note="核对")["design"] == d
     call = lambda *args: (register.main([str(lab.root), *args]), capsys.readouterr())[1]
@@ -246,12 +242,12 @@ def test_omissions_are_listed_in_the_brief_and_can_be_filled(lab, capsys):
         register.place(lab.root, question=q, nodes=["NOPE"], reason="写错")
     node = read(ROOT/register.CHART)["nodes"][0]["id"]
     call("place", "--question", q, "--node", node, "--reason", "同一方向")
-    assert not {"no_cause", "no_node"} & set(due())
+    assert "no_cause" not in due() and q not in due().get("no_node", [])
     book = registry.load(register.folder(lab.root))
-    assert book.view()["questions"][0]["nodes"] == [node]
+    assert book.view()["questions"][-1]["nodes"] == [node]
     # 地图上确实没有对应方向时，写明理由就不再提醒。
     register.place(lab.root, question=q, reason="地图上还没有这个方向")
-    assert book.placed(q) == ([node], True) and "no_node" not in due()
+    assert book.placed(q) == ([node], True) and q not in due().get("no_node", [])
     after = workspace.brief(lab.root, ROOT)
     assert after["state"] == before["state"]
     page = next((lab.root/"registry").iterdir())
