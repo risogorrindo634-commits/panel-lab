@@ -31,16 +31,20 @@ def _digest(at, pools):
 
 def _scope(pool):
     _check(type(pool) is dict and set(pool) == {"batch", "pool", "slots", "cpu", "rows"})
-    for key, low, high in (("batch", 1, 10**9), ("pool", 0, 15), ("slots", 1, 16), ("cpu", 0, 1)):
+    for key, low, high in (("batch", 1, 10**9), ("pool", 0, 15), ("cpu", 0, 1)):
         _check(type(pool[key]) is int and low <= pool[key] <= high)
 
 
 def _series(pool, start, end):
     _scope(pool)
-    # 同一批可以同时有一个强树 CPU 工作者。它计入训练进程，绝不能计入设备分母。
+    # 训练进程取自整个批次的输出根。定长观测只看启动时指定的卡，后续扩卡或并行强树
+    # 都可能使进程数大于采样范围。每个点保留原范围，绝不能按今天的卡数反推。
     rows, slots = pool["rows"], pool["slots"]
-    monitor._series(rows, slots + pool["cpu"], 300, start, end)
-    _check(rows and all(row[2] <= slots for row in rows))
+    monitor._series(rows, 16 + pool["cpu"], 300, start, end)
+    _check(rows and type(slots) is list and len(rows) == len(slots))
+    for i, (row, size) in enumerate(zip(rows, slots)):
+        _check(type(size) is int and 1 <= size <= 16 and row[2] <= size)
+        _check(not i or size == slots[i - 1] or row[9] == 0)
 
 
 def validate(data):
@@ -61,7 +65,7 @@ def _retained(old, at):
     if old is None:
         return {}
     _check(validate(old)["at"] <= at)
-    return {_key(p): dict(p, rows=rows) for p in old["pools"]
+    return {_key(p): dict(p, rows=rows, slots=p["slots"][-len(rows):]) for p in old["pools"]
             if (rows := monitor._recent(p["rows"], at - monitor.WEEK))}
 
 
@@ -76,7 +80,8 @@ def advance(old, data, book, *, now=None):
         was = before.pop(_key(p), None)
         _check(p["batch"] in known)
         if was:
-            _check(dict(p, rows=p["rows"][:len(was["rows"])]) == was)
+            n = len(was["rows"])
+            _check(dict(p, rows=p["rows"][:n], slots=p["slots"][:n]) == was)
     _check(not before)
     return data
 
@@ -93,7 +98,7 @@ def _fragments(folder, now):
         if not lines:
             continue
         rows = [json.loads(line) for line in lines]
-        item = dict(batch=batch, pool=pool, slots=slots, cpu=cpu, rows=rows)
+        item = dict(batch=batch, pool=pool, slots=[slots] * len(rows), cpu=cpu, rows=rows)
         _series(item, start, now + 60)
         _check(len(rows) <= 288 and rows[0][0] <= start + 60)
         yield item
@@ -112,15 +117,16 @@ def project(old, book, folder=None, *, now=None):
         rows = monitor._recent(p["rows"], at - monitor.WEEK)
         if not rows:
             continue
-        target = merged.setdefault(_key(p), dict(p, rows=[]))
-        _check(dict(p, rows=[]) == dict(target, rows=[]))
+        target = merged.setdefault(_key(p), dict(p, rows=[], slots=[]))
+        _check(p["cpu"] == target["cpu"])
         # 多次发布会重读同一段。相同时刻只接收相同读数，不允许回填断档或改写历史。
-        seen = {r[0]: r for r in target["rows"]}
-        for row in rows:
+        seen = {r[0]: (r, s) for r, s in zip(target["rows"], target["slots"])}
+        for row, size in zip(rows, p["slots"][-len(rows):]):
             if row[0] in seen:
-                _check(row == seen[row[0]])
+                _check((row, size) == seen[row[0]])
             else:
                 target["rows"].append(row)
+                target["slots"].append(size)
     pools = [merged[k] for k in sorted(merged)]
     if not pools and old is None:
         return None

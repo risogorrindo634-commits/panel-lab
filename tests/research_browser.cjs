@@ -861,8 +861,9 @@ test('科研效能写明分子分母，对不上的批次列出来，不放模�
 test('迁移设备读数分批展示，手机可查末次与缺口，历史队列不顶替，过期时清空',async()=>{
   const t=Number(NOW)/1000
   const rows=Array.from({length:50},(_,i)=>[t-(49-i)*300,3,2,2,110,110,2,60,120,0,0,0,0,0])
-  const digest=require('node:crypto').createHash('sha256').update(JSON.stringify([1,t,[[35,0,2,1,rows]]])).digest('hex')
-  const devices={schema:1,at:t,pools:[{batch:35,pool:0,slots:2,cpu:1,rows}],digest}
+  const slots=rows.map((_,i)=>i<2?3:2)
+  const digest=require('node:crypto').createHash('sha256').update(JSON.stringify([1,t,[[35,0,slots,1,rows]]])).digest('hex')
+  const devices={schema:1,at:t,pools:[{batch:35,pool:0,slots,cpu:1,rows}],digest}
   const patch={'**/latest.json':text=>JSON.stringify({...JSON.parse(text),registry:REGISTRY,devices})}
   const {context,page,errors}=await open({hash:'system-monitor',patch,viewport:{width:390,height:844}})
   try{
@@ -877,6 +878,7 @@ test('迁移设备读数分批展示，手机可查末次与缺口，历史队�
     await page.locator('details summary',{hasText:'50 个采样点'}).click()
     await page.locator('select[data-samples]').selectOption('48')
     assert.strictEqual(await page.locator('.sys-values tbody tr').count(),2)
+    assert.match(await page.locator('.sys-values').innerText(),/2 \/ 2 \/ 3/)
     await visit(page,'system-monitor/transfer-35/30')
     assert.match(await page.locator('#paper').innerText(),/7 个采样点/)
     await page.clock.setFixedTime(new Date(+NOW+7*864e5))

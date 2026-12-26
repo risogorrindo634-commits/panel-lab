@@ -51,7 +51,9 @@ python3 -B -m deployment.sample_pools --node "$POOL_INDEX" --uid "$TRAIN_UID" \
 
 在已有研究主机发布步骤 `deployment/pages_sync.py` 上加 `--device-samples "$SAMPLE_DIR"`。登记同步后，发布器只接受 `registry.flying` 或已登记执行中的实际批号，无问题编号的在途批次也可展示设备情况。使用单向中继时，生成投影端调用 `pages_sync.devices`，发布端调用 `device_samples.advance` 核对前一版，再由 `device_samples.attach` 装入同一份快照。中继仍只改 `latest.json`。主干离线重建沿用并校验既有摘要，不要求 GitHub 接触设备目录。
 
-迁移摘要只含 `schema`、`at`、`pools`、`digest`。每组只含 `batch`、`pool`、`slots`、`cpu` 和 `rows`。组按批号、节点序号升序唯一排列。摘要对固定顺序数组 `[1, at, [[batch, pool, slots, cpu, rows], …]]` 的紧凑 JSON 计算 SHA-256。浏览器再次核对字段、批号、读数、摘要与历史前缀。CPU 工作者只改变允许的训练进程数，设备上限仍为 `slots`。页面的末次时间取实际采样秒，不能用登记同步时刻代替。
+迁移摘要只含 `schema`、`at`、`pools`、`digest`。每组只含 `batch`、`pool`、`slots`、`cpu` 和 `rows`。组按批号、节点序号升序唯一排列。摘要对固定顺序数组 `[1, at, [[batch, pool, slots, cpu, rows], …]]` 的紧凑 JSON 计算 SHA-256。浏览器再次核对字段、批号、读数、摘要与历史前缀。页面的末次时间取实际采样秒，不能用登记同步时刻代替。
+
+`slots` 是与 `rows` 等长的卡数数组，每项取启动该段采集时的实际范围。进程数统计本批训练身份和输出根匹配的所有训练进程，含同时执行的强树。定长观测期间如果扩大训练范围，进程数可以大于被观测的卡数。新的观测段可以改用经过核对的新范围，首点不带前一段的差量。范围改变时继续按真实可见卡次计算均值，整段覆盖率留空，不能把新范围倒推到此前的缺口。逐点明细保留当时的卡数。
 
 停更时先看专用目录各段最后一行和采集命令是否结束，再核对发布投影及线上 `devices.pools`。已有段会去重。断档后另起一段，首点差量为零，图表断开。缺测不从进程清单、卡时或旧图补齐。
 

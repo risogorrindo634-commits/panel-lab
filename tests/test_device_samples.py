@@ -50,6 +50,23 @@ def test_left_open_retention_does_not_keep_cpu_across_expiry(tmp_path):
     assert samples.project(new, BOOK, tmp_path, now=T + WEEK + 300)["pools"] == []
 
 
+def test_larger_pool_does_not_change_old_denominator(tmp_path):
+    # 以一张卡启动定长观测，期间本批已经有四个进程。下一段才观测四张卡。
+    small = [T, 4, 1, 1, 36, 36, 1, 10, 20, 0, 0, 0, 0, 0]
+    record(tmp_path, [small], "9-1-1-0")
+    first = samples.project(None, BOOK, tmp_path, now=T)
+    record(tmp_path, [point(T + 2700)], "9-1-4-0")
+    second = samples.project(first, BOOK, tmp_path, now=T + 2700)
+    assert second["pools"][0]["slots"] == [1, 4]
+    assert second["pools"][0]["rows"][0] == small
+    assert samples.project(second, BOOK, tmp_path, now=T + WEEK)["pools"][0]["slots"] == [4]
+    altered = deepcopy(second)
+    altered["pools"][0]["slots"] = [4, 4]
+    altered["digest"] = samples._digest(altered["at"], altered["pools"])
+    with pytest.raises(ValueError):
+        samples.advance(first, altered, BOOK, now=T + 2700)
+
+
 @pytest.mark.parametrize("change", ["unknown", "field", "missing", "slots", "cpu", "seen", "overwrite",
                                     "time", "bool", "repeat", "digest", "double", "future"])
 def test_relay_does_not_trust_recomputed_digest(tmp_path, change):
@@ -64,7 +81,7 @@ def test_relay_does_not_trust_recomputed_digest(tmp_path, change):
     elif change == "missing":
         changed["pools"].clear()
     elif change == "slots":
-        pool["slots"] = 3
+        pool["slots"] = [3]
     elif change == "cpu":
         pool["cpu"] = 0
     elif change == "seen":

@@ -43,7 +43,10 @@ const systemMonitor=(()=>{
  function retainedDevices(data,now){
    if(!data)return []
    const cutoff=Math.max(data.at,now)-week
-   return data.pools.map(p=>({...p,rows:recent(p.rows,cutoff)})).filter(p=>p.rows.length)
+   return data.pools.flatMap(p=>{
+     const rows=recent(p.rows,cutoff)
+     return rows.length?[{...p,rows,slots:p.slots.slice(-rows.length)}]:[]
+   })
  }
  const devicePayload=d=>[1,d.at,d.pools.map(p=>[p.batch,p.pool,p.slots,p.cpu,p.rows])]
  async function devices(data,old,book,sha){
@@ -56,11 +59,14 @@ const systemMonitor=(()=>{
    let last=0
    for(const p of data.pools){
      exact(p,'batch pool slots cpu rows')
-     assert(count(p.batch,1e9)&&p.batch>0&&count(p.pool,15)&&count(p.slots,16)&&p.slots>0&&count(p.cpu,1))
+     assert(count(p.batch,1e9)&&p.batch>0&&count(p.pool,15)&&count(p.cpu,1))
      const id=key(p),before=kept.get(id)
-     assert(id>last&&(!before||before.slots===p.slots&&before.cpu===p.cpu))
-     series(p.rows,p.slots+p.cpu,300,data.at-week+1,data.at,before?.rows)
-     assert(p.rows.length&&p.rows.every(row=>row[2]<=p.slots))
+     assert(id>last&&(!before||before.cpu===p.cpu))
+     series(p.rows,16+p.cpu,300,data.at-week+1,data.at,before?.rows)
+     list(p.slots,p.rows.length)
+     assert(!before||same(p.slots.slice(0,before.slots.length),before.slots))
+     assert(p.rows.length&&p.slots.every((size,i)=>count(size,16)&&size>0&&p.rows[i][2]<=size&&
+       (!i||size===p.slots[i-1]||!p.rows[i][9])))
      assert(known.has(p.batch))
      kept.delete(id)
      last=id
@@ -268,9 +274,15 @@ const systemMonitor=(()=>{
    const groups=streams.flatMap((series,i)=>{
      if(pool!==-1&&pool!==i)return []
      const rows=series.filter(r=>r[0]>=cutoff).map((r,k)=>k?r:r.slice(0,9).concat([0,0,0,0,0]))
-     return [{i,rows,...stats(rows,spec.pools[i],step)}]
+     const slots=spec.sampleSizes&&rows.length?spec.sampleSizes[i].slice(-rows.length):null
+     return [{i,rows,slots,...stats(rows,spec.pools[i],step)}]
    })
    const result=combine(groups,step)
+   // 采样范围切换时，断档内何时扩卡未知。保留按实际卡次计算的均值，不能推算整段覆盖率。
+   if(groups.some(g=>g.slots&&g.slots.some(n=>n!==g.cap))){
+     result.variable=true
+     result.coverage=null
+   }
    for(const g of groups)g.expected=result.end?Math.max(g.n,1+Math.round((result.end-result.start)/step)):0
    return {groups,step,...result,latest:lastReadings(groups,step,result.end)}
  }
