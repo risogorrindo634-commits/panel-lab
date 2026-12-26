@@ -119,7 +119,7 @@ def test_full_reference_entry_and_matched_windows(end):
     archived = research.window_replica(replay, end)
     assert research_link.select(ROOT, schema.digest(archived))["study"] == archived
     updated = deepcopy(replay)
-    updated["recipe"]["model"]["micro_batch"] = 64
+    updated["recipe"]["model"]["micro_batch"] = 32
     assert first == research.register(updated, updated["variants"])
     original = research.window_replica(prior, end)
     assert research_link.select(ROOT, schema.digest(original))["study"] == original
