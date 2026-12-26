@@ -39,6 +39,35 @@ const systemMonitor=(()=>{
      last=row
    }
  }
+ // 07 §5.4。迁移实验按公开批号关联。强树可以多一个训练进程，不能多一张卡。
+ function retainedDevices(data,now){
+   if(!data)return []
+   const cutoff=Math.max(data.at,now)-week
+   return data.pools.map(p=>({...p,rows:recent(p.rows,cutoff)})).filter(p=>p.rows.length)
+ }
+ const devicePayload=d=>[1,d.at,d.pools.map(p=>[p.batch,p.pool,p.slots,p.cpu,p.rows])]
+ async function devices(data,old,book,sha){
+   if(data===undefined){assert(!old);return}
+   exact(data,'schema at pools digest')
+   assert(data.schema===1&&count(data.at,4102444800)&&data.at>0&&data.at>=(old?.at??0)&&Array.isArray(data.pools))
+   const known=new Set([...(book?.flying??[]),...(book?.questions??[]).flatMap(q=>q.executions)].map(r=>r.batch))
+   const key=p=>p.batch*16+p.pool
+   const kept=new Map(retainedDevices(old,data.at).map(p=>[key(p),p]))
+   let last=0
+   for(const p of data.pools){
+     exact(p,'batch pool slots cpu rows')
+     assert(count(p.batch,1e9)&&p.batch>0&&count(p.pool,15)&&count(p.slots,16)&&p.slots>0&&count(p.cpu,1))
+     const id=key(p),before=kept.get(id)
+     assert(id>last&&(!before||before.slots===p.slots&&before.cpu===p.cpu))
+     series(p.rows,p.slots+p.cpu,300,data.at-week+1,data.at,before?.rows)
+     assert(p.rows.length&&p.rows.every(row=>row[2]<=p.slots))
+     assert(known.has(p.batch))
+     kept.delete(id)
+     last=id
+   }
+   assert(!kept.size&&await sha(JSON.stringify(devicePayload(data)))===data.digest)
+   return data
+ }
  function floats(values){
    const bytes=new Uint8Array(values.length*8),view=new DataView(bytes.buffer)
    values.forEach((x,i)=>view.setFloat64(8*i,x))
@@ -312,5 +341,6 @@ const systemMonitor=(()=>{
    if(!total)return null
    return {parts,before,total,count:rows.length,settled:batch.progress.rows.filter(r=>r.state==='settled').length}
  }
- return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan,timing,studyWindow}
+ return {series,stats,combine,report,queue,markers,validate,payload,audit,visible,week,selection,plan,timing,studyWindow,
+   devices,devicePayload,retainedDevices}
 })()
