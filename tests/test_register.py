@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from rsi import public_feed, register, registry, registry_import, registry_public
+from rsi import public_feed, register, registry, registry_import, registry_public, workspace
 from rsi.schema import Blocked, canonical, digest, read, save
 from test_public_feed import AT, ROOT, lab  # noqa: F401
 from test_registry_import import RUNS
@@ -114,7 +114,8 @@ def test_results_without_a_decision_become_pending_after_a_day(lab):
     plan(lab, lab.deliver("70"))
     book = register.sync(lab.root, ROOT, now=NOW)["book"]
     kinds = lambda hours: {r["kind"] for r in register.pending(book, NOW+timedelta(hours=hours))}
-    assert kinds(23) == {"missing_control", "no_route"} and kinds(25) == {"missing_control", "no_route", "no_decision"}
+    assert kinds(23) == {"missing_control", "no_route", "no_node"}
+    assert kinds(25) == {"missing_control", "no_route", "no_node", "no_decision"}
 
 
 def history(at=1798111093, runs=RUNS):
@@ -251,7 +252,7 @@ def test_cause_is_added_later_and_only_for_history(lab):
     assert registry_import.gaps(book)["unexplained_repeats"] == [] and book.causes == {"X-0002": "recovery"}
     with pytest.raises(Blocked, match="已经补记"):
         register.cause(lab.root, batch=72, value="replay", text="改口")
-    with pytest.raises(Blocked, match="没有带回执的登记"):
+    with pytest.raises(Blocked, match="没有带回执或已中止的登记"):
         register.cause(lab.root, batch=99, value="replay", text="无")
     assert digest(study) == book.records["design"]["D-0001"]["study"]
 
@@ -265,6 +266,66 @@ def test_halted_batch_without_a_return_keeps_its_number(lab):
     assert x["batch"] == 71 and book.progress["X-0002"] == "stopped" and "evidence" in x["missing"]
     gaps = registry_import.gaps(book)
     assert gaps == dict(absent_batches=[], unexplained_repeats=[], quoted_only=[])
+
+
+def test_an_unverified_first_batch_is_not_overlooked(lab):
+    """首批先签收、后补登，回传又没通过核验。后来带票据的复验不能被当成首次执行。"""
+    study = lab.deliver("70")
+    q, d = plan(lab, study)
+    ticket = register.ticket(lab.root, design=d)
+    lab.deliver("72")
+    edit(lab.archive/"72", lambda e: e["summary"]["proposal"]["goal"].update(ticket=ticket))
+    ack = dict(schema="research-accepted-v1", study=digest(study))
+    (lab.archive/"70/round-1.json").write_bytes(b"{}")
+    book = register.sync(lab.root, ROOT)["book"]
+    assert [x["batch"] for x in book.records["execution"].values()] == [72]
+    for name in ("70", "72"):
+        save(lab.archive/name/"research-accepted.json", ack)
+    os.utime(lab.archive/"72/research-accepted.json", (2_000_000_000, 2_000_000_000))
+    first = lab.archive/"70/research-accepted.json"
+    timing = lambda: registry_public._registration(lab.root, book, [])
+    # 签收早于立项，可以确定是补登。时间偏晚或与复验相同，都只能待核实。
+    for at, want in ((1, {q: "after"}), (1_999_999_999, {}), (2_000_000_000, {}), (2_000_000_001, {})):
+        os.utime(first, (at, at))
+        assert timing() == want
+    # 没有这一批时，复验确实是首次执行。别的研究的签收件不影响判断。
+    save(first, dict(ack, study="c"*64), replace=True)
+    assert timing() == {q: "before"}
+
+
+def test_omissions_are_listed_in_the_brief_and_can_be_filled(lab, capsys):
+    study = lab.deliver("70")
+    save(lab.archive/"71/research-accepted.json", dict(study=digest(study), source="a"*64))
+    save(lab.archive/"71/research-stopped.json", dict(reason="failed"))
+    register.sync(lab.root, ROOT, now=NOW)
+    # 历史回传的设计。另立一个没写地图节点的新问题。
+    d = registry.load(register.folder(lab.root)).records["execution"]["X-0001"]["design"]
+    q = register.question(lab.root, **ASK)
+    due = lambda: {r["kind"]: r["items"] for r in workspace.brief(lab.root, ROOT)["todo"]}
+    before = workspace.brief(lab.root, ROOT)
+    assert due()["no_cause"] == ["第 71 批"] and q in due()["no_node"]
+    # 只提醒：待办没清也照样能开票据，补完后 state 不变。
+    assert register.ticket(lab.root, design=d, reason="replay", of="X-0001", note="核对")["design"] == d
+    call = lambda *args: (register.main([str(lab.root), *args]), capsys.readouterr())[1]
+    with pytest.raises(SystemExit):
+        call("cause", "--batch", "71", "--value", "implementation", "--text", "这是重跑原因")
+    call("cause", "--batch", "71", "--value", "technical", "--text", "显存不足")
+    with pytest.raises(Blocked, match="没有节点"):
+        register.place(lab.root, question=q, nodes=["NOPE"], reason="写错")
+    node = read(ROOT/register.CHART)["nodes"][0]["id"]
+    call("place", "--question", q, "--node", node, "--reason", "同一方向")
+    assert "no_cause" not in due() and q not in due().get("no_node", [])
+    book = registry.load(register.folder(lab.root))
+    assert book.view()["questions"][-1]["nodes"] == [node]
+    # 地图上确实没有对应方向时，写明理由就不再提醒。
+    register.place(lab.root, question=q, reason="地图上还没有这个方向")
+    assert book.placed(q) == ([node], True) and q not in due().get("no_node", [])
+    after = workspace.brief(lab.root, ROOT)
+    assert after["state"] == before["state"]
+    page = next((lab.root/"registry").iterdir())
+    page.write_bytes(page.read_bytes()+b" x")
+    broken = workspace.brief(lab.root, ROOT)
+    assert broken["todo"] is None and broken["state"] == before["state"] and any("待办未列出" in w for w in broken["warnings"])
 
 
 def test_registered_batch_stops_with_no_return_and_cannot_be_used(lab, monkeypatch):
@@ -307,6 +368,17 @@ def test_registered_batch_stops_with_no_return_and_cannot_be_used(lab, monkeypat
     assert next(iter(again.records["status"].values()))["proof"] == digest([ack, stop])
     with pytest.raises(Blocked, match="重跑原因"):
         register.ticket(lab.root, design=d)
+    # 这类批次也会催原因，写了就不再催，仍然不能当成结果。
+    due = lambda: [t["items"] for t in register.todo(lab.root) if t["kind"] == "no_cause"]
+    assert due() == [["第 71 批"]]
+    with pytest.raises(Blocked, match="中止原因"):
+        register.cause(lab.root, batch=71, value="implementation", text="这是重跑原因")
+    register.cause(lab.root, batch=71, value="technical", text="显存不足")
+    book = registry.load(register.folder(lab.root))
+    assert due() == [] and set(book.causes.values()) == {"technical"} and set(book.validity.values()) == {"pending"}
+    with pytest.raises(Blocked, match="已经补记"):
+        register.cause(lab.root, batch=71, value="priority", text="改口")
+    assert register.sync(lab.root, ROOT)["problems"] == []
 
 
 def test_tree_receipts_replace_the_quoted_reading(lab, tmp_path, monkeypatch):

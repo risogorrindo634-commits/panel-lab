@@ -62,6 +62,10 @@ const ledger=(...questions)=>({questions,comparisons:[],gaps:{absent_batches:[],
 const DAY=864e5,NOW=Date.parse('2026-12-26T00:00:00Z')
 const feed=(...rows)=>({runs:rows.map(([batch,hours,ago=1,factor='finetune.lr'])=>({batch,hours,factor,date:new Date(NOW-ago*DAY).toISOString()}))})
 
+test('中止的原因不当成重跑原因',()=>{
+ const [halted,again]=core.runs(ledger(ask('Q-0001',[run('X-1',1,{progress:'stopped',cause:'technical'}),run('X-2',2,{cause:'implementation'})])))
+ assert.deepEqual([halted.cause,halted.halt,again.cause,again.halt],[null,'technical','implementation',null])
+})
 test('登记入口不证明登记时点，缺证据的单列，不能算事先登记或补登',()=>{
  const b=ledger(ask('Q-0001',[]),...['Q-0002','Q-0003','Q-0004'].map(id=>ask(id,[],{origin:'registered'})))
  const count=()=>{const e=core.efficiency(b,null,NOW);return [e.planned,e.unverified]}
