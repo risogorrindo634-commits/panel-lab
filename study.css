@@ -1736,8 +1736,18 @@ body.am-locked{overflow:hidden}
 .rg-stats dd{margin:0;font-size:26px;line-height:1.25;font-variant-numeric:tabular-nums}
 .rg-gaps{font-size:14px;color:var(--soft)}
 .rg-stale{color:var(--rust)}
-.rg-early{margin:40px 0;border-top:1px solid var(--fine);padding-top:16px}
-.rg-early>summary{font-weight:600}
+.rg-archive{margin:16px 0 0;padding:10px 14px;border:1px dashed var(--fine);border-radius:10px;font-size:13.5px;line-height:1.7;color:var(--soft)}
+.rg-archive b{color:var(--ink)}
+.rg-shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr));gap:12px;margin:22px 0}
+.rg-shelf article{border:1px solid var(--fine);border-radius:12px;background:var(--paper);padding:14px 16px}
+.rg-shelf p{font-size:13px;line-height:1.6;color:var(--soft);margin-top:4px}
+.rg-lead{font-size:19px;line-height:1.6}
+.rg-figure{font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rg-figure small{white-space:normal}
+.rg-block .rg-metrics td:first-child{min-width:130px}
+.rg-share{display:flex;align-items:center;gap:10px;font-variant-numeric:tabular-nums}
+.rg-share svg{width:min(260px,40vw);height:8px;fill:var(--copper)}
+.rg-loose{margin:14px 0;font-size:14px;line-height:1.8}
 .area-pages{display:flex;gap:22px;padding-top:20px;font-size:14px}
 .area-pages a{color:var(--soft);padding-bottom:4px}
 .area-pages a[aria-current]{color:var(--ink);font-weight:600;border-bottom:2px solid var(--copper)}
@@ -1746,6 +1756,9 @@ body.am-locked{overflow:hidden}
 @media(max-width:480px){.rg-ladder{grid-template-columns:minmax(0,1fr)}}
 .rg-todo article:only-child ul{columns:300px 3;column-gap:28px}
 .rg-todo li{break-inside:avoid}
+.rg-block .rg-batch td:first-child{min-width:64px;white-space:nowrap}
+.rg-block .rg-batch td:last-child{white-space:nowrap}
+@media(max-width:720px){.rg-metrics thead{display:none}.rg-metrics tr{display:block;padding:12px 0;border-bottom:1px solid var(--fine)}.rg-block .rg-metrics td{display:block;padding:2px 0;border:0}}
 
 /* 07 §5.4　研究评测只复用看板的纸色、墨色与字号体系。 */
 .rh-short,.rh-heading,.rh-controls,.rh-links,.rh-legend,.rh-source li>span,.rh-choices{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -2023,12 +2036,10 @@ body.am-locked{overflow:hidden}
 
 /* 当前运行状态与历史范围分开呈现（07§5.4） */
 .rh-now,.rh-history{margin:8px 0 26px}
-.rh-feed{margin:8px 0 26px}
-.rh-feed-table table{min-width:760px}
-.rh-now,.rh-feed{border:1px solid var(--fine);border-radius:16px;background:var(--paper);padding:18px 22px}
-.rh-feed .linehead,.rh-now .linehead,.rh-history .linehead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
-.rh-feed .linehead h2,.rh-now .linehead h2,.rh-history .linehead h2{margin:0;font-size:20px}
-.rh-feed .linehead span,.rh-now .linehead span,.rh-history .linehead span{font-size:13px;color:var(--soft)}
+.rh-now{border:1px solid var(--fine);border-radius:16px;background:var(--paper);padding:18px 22px}
+.rh-now .linehead,.rh-history .linehead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.rh-now .linehead h2,.rh-history .linehead h2{margin:0;font-size:20px}
+.rh-now .linehead span,.rh-history .linehead span{font-size:13px;color:var(--soft)}
 .rh-now-grid,.rh-scope-facts{margin:12px 0 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 18px;font-size:14px}
 .rh-now-grid div,.rh-scope-facts div{border-top:1px solid var(--fine);padding:10px 0;min-width:0}
 .rh-now-grid div.wide{grid-column:span 2}
@@ -2038,7 +2049,7 @@ body.am-locked{overflow:hidden}
 .rh-now-grid ul{margin:0;padding-left:18px}
 .rh-ideas{margin-top:6px;display:flex;flex-direction:column;gap:2px;font-size:13px}
 @media (max-width:900px){.rh-now-grid,.rh-scope-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:560px){.rh-now-grid,.rh-scope-facts{grid-template-columns:minmax(0,1fr)}.rh-now-grid div.wide{grid-column:auto}.rh-now,.rh-feed{padding:14px}}
+@media (max-width:560px){.rh-now-grid,.rh-scope-facts{grid-template-columns:minmax(0,1fr)}.rh-now-grid div.wide{grid-column:auto}.rh-now{padding:14px}}
 
 /* 07§5。主导航与训练记录在窄屏上允许换行，表格自行横向滚动。 */
 .mast a[data-page="research-health"]:before{content:"";height:16px;width:1px;background:var(--fine);position:absolute;left:clamp(-27px,-1.65vw,-10px)}
