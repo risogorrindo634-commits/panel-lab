@@ -1,4 +1,5 @@
 """04 §3：只复用已经清账的训练内强树。不签发、不训练、不查询标签、不增加执行或用量。"""
+import ast
 from datetime import datetime, timezone
 from functools import cache
 
@@ -11,6 +12,27 @@ def _scope(book, x):
     run = book.records["execution"][x]
     d = book.records["design"][run["design"]]
     return d["dataset"], d["anchor"], d["span"], tuple(d["seeds"]), run["inputs"], run["environment"]
+
+
+def _entry(path):
+    """只排除在树返回之后才调用的网络函数体。入口改写、分支不明或另有引用时按整文件核对。"""
+    module = ast.parse(path.read_bytes())
+    entry = [f for f in module.body if isinstance(f, ast.FunctionDef) and f.name == "main"]
+    branch = ast.parse('if "estimator" in payload: return _train_trees(args, panels, ledger, payload, started)').body[0]
+    cuts = [i for f in entry for i, stmt in enumerate(f.body) if ast.dump(stmt) == ast.dump(branch)]
+    if len(entry) != 1 or len(cuts) != 1:
+        return file_hash(path)
+    names = {"_prepare", "_open_data", "_fit_and_train"}
+    # 同时保留函数签名、默认值、所有顶层语句和整个 main。只认主入口后半段的直接调用。
+    refs = {n for n in ast.walk(module) if isinstance(n, ast.Name) and n.id in names}
+    calls = {n.func for stmt in entry[0].body[cuts[0]+1:] for n in ast.walk(stmt)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in names}
+    if refs != calls or {n.id for n in calls} != names:
+        return file_hash(path)
+    for f in module.body:
+        if isinstance(f, ast.FunctionDef) and f.name in names and not f.decorator_list:
+            f.body = []
+    return digest(ast.dump(module))
 
 
 def _read(folder, repo, run, design):
@@ -27,10 +49,11 @@ def _read(folder, repo, run, design):
                 "03 §4.2：签收、清账、交付代码或执行身份不符")
         search = window_controls._search(code, [design["anchor"]])
         search["trials"] = len(search["grid"])*len(design["seeds"])
-        # 与执行端一样，树训练只涉及这两个入口。逐文件比对，连注释差异也保守地不复用。
+        # 这里只判断已清账的结果能否比较，不产生、替换或放宽执行端的工作量身份。
         files = sorted((code/"gbdt").rglob("*.py"))
         require(files, "04 §3：缺少强树实现")
-        implementation = {p.relative_to(code).as_posix(): file_hash(p) for p in [code/"train.py", *files]}
+        implementation = {p.relative_to(code).as_posix(): file_hash(p) for p in files}
+        implementation["train.py"] = _entry(code/"train.py")
         tree = same_input.verify(code, event) if separate else None
     return event, search, implementation, tree
 

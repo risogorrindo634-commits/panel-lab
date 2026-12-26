@@ -12,6 +12,21 @@ from test_register import NOW, control_sample
 from test_research_replication import observation
 
 
+def test_only_unreachable_neural_bodies_can_differ(tmp_path):
+    code = (ROOT/"train.py").read_text()
+    path = tmp_path/"train.py"
+    def fingerprint(text):
+        path.write_text(text)
+        return tree_reuse._entry(path)
+
+    changed = code.replace("    from model.adapter import check_training", "    assert False")
+    assert changed != code and fingerprint(code) == fingerprint(changed)
+    assert fingerprint(code) != fingerprint(code.replace("shuffle=False", "shuffle=True"))
+    for edit in (lambda s: s.replace("return _train_trees(", "_train_trees("),
+                 lambda s: s.replace("    return train_control(", "    f = _prepare\n    return train_control(")):
+        assert fingerprint(edit(code)) != fingerprint(edit(changed))
+
+
 def _close(folder, event):
     """为合成研究补齐首笔签收和清账，实际回传仍由 station.inspect 复核。"""
     body, summary = event["packet"], event["summary"]
