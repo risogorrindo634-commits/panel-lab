@@ -381,11 +381,10 @@ def test_registered_batch_stops_with_no_return_and_cannot_be_used(lab, monkeypat
     assert register.sync(lab.root, ROOT)["problems"] == []
 
 
-def test_tree_receipts_replace_the_quoted_reading(lab, tmp_path, monkeypatch):
-    """第 53 批和它的强树第 58 批。先只有文字，找到原始回执后由逐种子差值取代。"""
+def control_sample(tmp_path):
+    """同一组完整的合成网络和独立强树回传。"""
     from test_research_replication import observation
     from test_transfer_tree import context
-    from rsi import same_input
     ctx, tree = context(tmp_path/"plan")
     doc = read(ROOT/"recipes/transfer/next/finetune/research_next_freeze_epochs_lr3e-4.json")["study"]
     net = observation(doc, raw_event=True)
@@ -402,6 +401,13 @@ def test_tree_receipts_replace_the_quoted_reading(lab, tmp_path, monkeypatch):
                 rows=rows, trials=24, predictions=0, promoted=False, registrable=False, card_hours=0)
     event = dict(packet=body, promoted=False, budget_id=net["budget_id"],
                  summary=dict(proposal=tree, feedback=digest(body), queries=0, graph=body["graph"], own_hours=0, own_trials=24))
+    return ctx, net, event
+
+
+def test_tree_receipts_replace_the_quoted_reading(lab, tmp_path, monkeypatch):
+    """第 53 批和它的强树第 58 批。先只有文字，找到原始回执后由逐种子差值取代。"""
+    from rsi import same_input
+    _, net, event = control_sample(tmp_path)
     save(lab.archive/"53/round-1.json", net)
     book = register.sync(lab.root, ROOT, now=NOW)["book"]
     assert registry_import.gaps(book)["quoted_only"] == [58]

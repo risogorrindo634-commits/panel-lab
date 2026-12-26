@@ -133,6 +133,24 @@ python3 -m rsi.register runs/research ticket --design D-0025
 
 代码、配方、种子和输入都相同的工作量，`tools/mandate.py` 仍然绝对拒绝，写原因也不放行。
 
+## 复用已清账的同输入强树
+
+04 §3 允许输入、训练和搜索方案完全相同的网络共用一次强树训练。先同步回传和已登记的独立强树归档，再复核。
+
+```bash
+python3 -m rsi.register runs/research sync
+python3 -m rsi.register runs/research reuse-trees
+python3 -m rsi.register runs/research reuse-trees --apply
+python3 -m rsi.register runs/research pending
+```
+
+默认只读，列出可补的比较和逐批跳过原因。加 `--apply` 后重新核验全部来源，只追加比较，重复运行不会增加执行、训练次数或卡时。结果限于训练内主任务，不替代跨期判定或负责人的目标确认。
+
+- 从预登记主候选与随机初始化的可归因比较出发。来源须为有效的原始强树比较，独立树还要重现与原网络的绑定。同图强树沿用原执行号。文字引述、转引和中止批次不作来源。
+- 按签收提交核对交付、清账、训练入口、树实现和完整搜索网格。只有在强树分支直接返回、网络函数只在返回之后被调用时，才排除这三个网络函数的函数体差异。入口不符合该结构时比对整个文件。此检查不改变执行端的工作量查重。
+- 主机缺少历史提交时先取回。核对账本、输入和环境，逐种子核对训练与留出人群，按原规则复核选树。没有唯一匹配时留空，不按成绩挑选。
+- 每条新增比较的 `basis.original` 指向原比较，`control` 仍指向原树执行和原树臂。来源后来失效时，引用它的比较随之失效。看板沿用候选和对照的原批次号。补入新证据后再复核问题结论，不改写历史决定。
+
 ## 公开投影
 
 `deployment/pages_sync.py` 每次发布时调用 [rsi/registry_public.py](../../rsi/registry_public.py)，把登记写进 `latest.json` 的 `registry`。只公开代码里 `QUESTION`、`DECISION` 等常量列出的字段。`flying` 列出在途批次各自在回答哪个问题，认不出研究的只写批次号。`steps` 是每一步的来历和配方。说明文字会公开，写入时就拒绝路径、网址、邮箱和标签。
