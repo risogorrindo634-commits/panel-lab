@@ -61,8 +61,10 @@ import hashlib
 import importlib
 import importlib.metadata
 import importlib.util
+import json
 import platform
 import re
+import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -384,7 +386,25 @@ def _detect_cann() -> str | None:
     return None
 
 
-def actual_environment() -> Environment:
+def _isolated_devices() -> tuple[str | None, str | None]:
+    """03§2：沿用本次安装和原探测器。只隔开驱动句柄的寿命，不缓存上次探测结果。"""
+    probe = """\
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from panel_io.integrity import _detect_npu, _detect_cann
+print(json.dumps([_detect_npu(), _detect_cann()]))
+"""
+    try:
+        raw = subprocess.check_output([sys.executable, "-IB", "-c", probe, str(repo_root())])
+        pair = json.loads(raw)
+    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+        raise IntegrityError("03§2：独立设备探测未正常完成") from exc
+    if type(pair) is not list or len(pair) != 2 or not all(v is None or type(v) is str and v for v in pair):
+        raise IntegrityError("03§2：独立设备探测返回格式错误")
+    return pair[0], pair[1]
+
+
+def actual_environment(*, isolate_devices: bool = False) -> Environment:
     """探测实际环境。只读，不联网（03§2）。"""
     lib, libver = platform.libc_ver()
     packages: dict[str, str] = {}
@@ -392,14 +412,15 @@ def actual_environment() -> Environment:
         name = dist.metadata.get("Name")
         if name:
             packages.setdefault(normalize_dist(name), dist.version)
+    npu, cann = _isolated_devices() if isolate_devices else (_detect_npu(), _detect_cann())
     return Environment(
         fields={
             "os": platform.system(),
             "arch": platform.machine(),
             "glibc": libver if lib == "glibc" and libver else None,
             "python": platform.python_version(),
-            "npu": _detect_npu(),
-            "cann": _detect_cann(),
+            "npu": npu,
+            "cann": cann,
         },
         packages=packages,
     )
@@ -440,11 +461,16 @@ def verify_env_lock(root: Path, actual: Environment | None = None) -> EnvResult 
     return EnvResult(True, sha256_file(path), len(pins), unlocked, fields["profile"])
 
 
-def check(root: Path | None = None, *, formal: bool = False, actual: Environment | None = None) -> IntegrityReport:
+def check(root: Path | None = None, *, formal: bool = False, actual: Environment | None = None,
+          isolate_devices: bool = False) -> IntegrityReport:
     """核对两份清单和 ENV_LOCK。不一致一律抛错；缺失时开发模式标 development，正式模式抛错。"""
     root = repo_root() if root is None else root
     contract = verify_contracts(root)
     protected = verify_protected(root)
+    if isolate_devices:
+        if actual is not None:
+            raise IntegrityError("03§2：独立探测不接受外部环境记录")
+        actual = actual_environment(isolate_devices=True)
     env = verify_env_lock(root, actual)
     missing = [
         n
@@ -471,10 +497,11 @@ def check(root: Path | None = None, *, formal: bool = False, actual: Environment
     )
 
 
-def require(who: str, *, root: Path | None = None, formal: bool = False) -> IntegrityReport:
+def require(who: str, *, root: Path | None = None, formal: bool = False,
+            isolate_devices: bool = False) -> IntegrityReport:
     """入口在启动时调用。核对失败以退出码 2 结束；开发模式的提示写到 stderr，不污染 stdout。"""
     try:
-        report = check(root, formal=formal)
+        report = check(root, formal=formal, isolate_devices=isolate_devices)
     except IntegrityError as exc:
         print(f"{who}：{exc}", file=sys.stderr)
         raise SystemExit(2) from exc

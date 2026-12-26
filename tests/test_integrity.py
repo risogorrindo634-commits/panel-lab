@@ -505,9 +505,74 @@ def test_whitelist_matches_env_policy() -> None:
     assert set(WHITELIST_DISTS) == {integrity.normalize_dist(d.dist_name) for d in DEPENDENCIES}
 
 
+def test_cpu_device_probe_ends_before_training(tmp_path, monkeypatch):
+    """03§2。以进程独占的文件锁模拟驱动句柄，连续核验两次都必须在返回时已释放。"""
+    import fcntl
+    import os
+
+    fake = tmp_path / "panel_io"
+    _write(fake / "__init__.py", "")
+    _write(fake / "integrity.py", """
+import fcntl, os
+from pathlib import Path
+handle = open(Path(__file__).with_name("device"), "a+")
+def _detect_npu():
+    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    handle.write(str(os.getpid()) + "\\n")
+    handle.flush()
+    return "Ascend910B4"
+def _detect_cann():
+    return "8.0.RC2"
+""")
+    monkeypatch.setattr(integrity, "repo_root", lambda: tmp_path)
+    for i in range(2):
+        assert integrity._isolated_devices() == ("Ascend910B4", "8.0.RC2")
+        with (fake / "device").open() as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            pids = handle.read().splitlines()
+            assert len(pids) == i+1 and str(os.getpid()) not in pids
+
+
+@pytest.mark.parametrize("raw", [b"", b"{}", b"[1,2]", b'["fake"]', b'[null, ""]', b'[null,null] trailing'])
+def test_bad_cpu_probe_rejected(raw, monkeypatch):
+    monkeypatch.setattr(integrity.subprocess, "check_output", lambda _: raw)
+    with pytest.raises(IntegrityError, match="03§2"):
+        integrity._isolated_devices()
+
+
+def test_cpu_probe_failure_no_fallback(monkeypatch):
+    def broken(cmd):
+        raise integrity.subprocess.CalledProcessError(2, cmd)
+
+    monkeypatch.setattr(integrity.subprocess, "check_output", broken)
+    with pytest.raises(IntegrityError, match="03§2"):
+        integrity._isolated_devices()
+
+
+def test_cpu_formal_still_checks_locks_and_hashes(repo, monkeypatch):
+    calls = []
+
+    def probe(*, isolate_devices):
+        calls.append(isolate_devices)
+        return ACTUAL if len(calls) == 1 else _actual(cann="8.1.0")
+
+    monkeypatch.setattr(integrity, "actual_environment", probe)
+    assert require("launcher", root=repo, formal=True, isolate_devices=True).status == "verified"
+    with pytest.raises(SystemExit) as error:
+        require("launcher", root=repo, formal=True, isolate_devices=True)
+    assert error.value.code == 2
+    with pytest.raises(IntegrityError, match="外部环境"):
+        check(repo, formal=True, actual=ACTUAL, isolate_devices=True)
+    _write(repo / "panel_io" / "__init__.py", "changed")
+    with pytest.raises(SystemExit):
+        require("launcher", root=repo, formal=True, isolate_devices=True)
+    assert calls == [True, True]
+
+
 def test_actual_environment_probe_on_this_machine() -> None:
     """真探测一次本机：六个字段都有键，包名都已规范化。"""
     env = _REAL_PROBE()
+    assert _REAL_PROBE(isolate_devices=True) == env
     assert set(env.fields) == set(ENV_FIELDS)
     assert env.fields["python"] and env.fields["os"] and env.fields["arch"]
     assert env.fields["cann"] == integrity._detect_cann()

@@ -94,27 +94,28 @@ class Sandbox:
         with subprocess.Popen(argv, env={}, close_fds=True, stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
             try:
+                lead = 60
                 while True:
                     left = expiry - time.time()
                     if left <= 0:
                         break
+                    check = 0 < lead < left
                     try:
-                        code = proc.wait(timeout=left - 60 if left > 60 else left)
+                        code = proc.wait(timeout=left - lead if check else left)
                         return subprocess.CompletedProcess(argv, code)
                     except subprocess.TimeoutExpired:
-                        if time.time() >= expiry:
+                        if not check or time.time() >= expiry:
                             break
                         renewed = self.renew(expiry)
                         if time.time() >= expiry:
                             break
                         if renewed > expiry:
                             expiry = renewed
+                            lead = 60
                         else:
-                            # 无有效续租时仍允许在原租期内完成。
-                            try:
-                                return subprocess.CompletedProcess(argv, proc.wait(timeout=max(0, expiry - time.time())))
-                            except subprocess.TimeoutExpired:
-                                break
+                            # 03§4.2。读到的凭据尚未续期，可能正遇到短时设备探测。
+                            # 原期限内再核对一次，仍无有效续期就只等到原期限。读取异常照旧退出。
+                            lead = 30 if lead == 60 else 0
             except Exception:
                 # 不能把租约读取失败当作免费重试。停止后仍由启动器记录失败消耗。
                 proc.kill()

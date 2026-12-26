@@ -563,12 +563,27 @@ def test_weekly_training_uses_actual_lease_and_unlimited_cpu(monkeypatch):
     assert seen == [50400, None]
 
 
-@pytest.mark.parametrize("extend, expected", [(True, 0), (False, 124)])
-def test_renewal_keeps_one_isolated_process(monkeypatch, extend, expected):
-    """03 §4.2。两小时租期下连续执行十三小时。未续租则在原租期结束。"""
+@pytest.mark.parametrize("condition, expected", [
+    ("持续续期", 0), ("未续期", 124), ("短时探测", 0), ("读取失败", 125), ("到期后返回", 124),
+])
+def test_renewal_keeps_one_isolated_process(monkeypatch, condition, expected):
+    """03 §4.2。跨过短时设备探测仍须核实新凭据。未续租在原期限停，读取故障立即停。"""
     from launcher import sandbox
     now = 0
     started = []
+    checks = []
+
+    def renew(end):
+        nonlocal now
+        assert now < end
+        checks.append(now)
+        if condition == "读取失败":
+            raise OSError("03 §4.2：无法读取独占凭据")
+        if condition == "到期后返回":
+            now = end
+        if condition == "未续期" or (condition == "短时探测" and now < 7150):
+            return end
+        return end + 7200
 
     class Process:
         def __init__(self, argv, **options):
@@ -591,10 +606,14 @@ def test_renewal_keeps_one_isolated_process(monkeypatch, extend, expected):
             raise sandbox.subprocess.TimeoutExpired("python", timeout)
 
         def kill(self):
-            assert now == 7200
+            assert now == (7140 if condition == "读取失败" else 7200)
 
     monkeypatch.setattr(sandbox.subprocess, "Popen", Process)
     monkeypatch.setattr(sandbox.time, "time", lambda: now)
-    box = Sandbox({}, 1, 7200, 7200, renew=lambda end: end + 7200 if extend else end)
+    box = Sandbox({}, 1, 7200, 7200, renew=renew)
     assert box._leased(["python"], 7200).returncode == expected
     assert len(started) == 1
+    if condition in ("短时探测", "未续期"):
+        assert checks[:2] == [7140, 7170]
+    if expected:
+        assert len(checks) == (2 if condition == "未续期" else 1)

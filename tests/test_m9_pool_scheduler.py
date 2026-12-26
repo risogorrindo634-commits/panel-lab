@@ -279,6 +279,61 @@ def test_release_unused_offer(pool):
         assert not d._message(waiting, "grant-"+waiting.ticket)
 
 
+def test_cpu_waits_for_settlement_but_not_network(pool, monkeypatch):
+    """03§4.2。签名回执已生成但尚未结算时不能退出，结算后不必等神经网络。"""
+    cpu, node, _ = pool
+    with c.ledger(cpu, single=True) as (book, commit):
+        cpu.device_scope = cpu.training_only = True
+        a, b = book["graph"]["jobs"][:2]
+        tree = dict(a, backend="cpu", model=None)
+        net = dict(b, backend="npu", model=None)
+        book["graph"]["jobs"] = [tree, net]
+        book["proposal"] = dict(goal=dict(transfer="test"))
+        book["pending"] = {
+            a["fingerprint"]: dict(worker=cpu.worker, job=tree),
+            b["fingerprint"]: dict(worker=node.worker, job=net),
+        }
+        commit()
+        key = a["fingerprint"]
+        path = cpu.paths["state"] / "campaign.json"
+        before = []
+
+        def settle(_):
+            assert not before
+            del book["pending"][key]
+            book["done"][key] = dict(exit_code=0, cost=0., receipt="1"*64)
+            commit()
+            before.append(path.read_bytes())
+
+        monkeypatch.setattr(d, "current", lambda *args: None)
+        monkeypatch.setattr(d.time, "sleep", settle)
+        out = d.run(cpu, SimpleNamespace(schedule=False, preflight=False))
+        assert out == dict(state="cpu_finished", slot="cpu", training_authorized=False)
+        assert before == [path.read_bytes()] and not book["stop"]
+        assert list(book["pending"]) == [b["fingerprint"]]
+        assert not (cpu.paths["state"] / ("ready-"+schema.digest(cpu.worker)+".json")).exists()
+
+
+def test_cpu_exit_requires_complete_fixed_graph():
+    """03§4.2。停发、轮换题目、未就绪、失败和未知状态均不能被解释成正常退席。"""
+    cpu = SimpleNamespace(backend="cpu", training_only=True, device_scope=True)
+    tree = dict(backend="cpu", fingerprint="t", model="p")
+    net = dict(backend="npu", fingerprint="p", model=None)
+    book = dict(proposal=dict(goal=dict(transfer="test")), graph=dict(jobs=[net]), pending={}, done={})
+    assert d._cpu_finished(cpu, book)
+    assert not d._cpu_finished(cpu, dict(book, graph=dict(jobs=[])))
+    assert not d._cpu_finished(cpu, dict(book, proposal=dict(goal={})))
+    for change in (dict(training_only=False), dict(device_scope=False), dict(backend="npu")):
+        assert not d._cpu_finished(SimpleNamespace(**{**vars(cpu), **change}), book)
+    book["graph"]["jobs"].append(tree)
+    assert not list(d._ready_jobs(book, "cpu")) and not d._cpu_finished(cpu, book)
+    for end in ({}, dict(exit_code=124)):
+        assert not d._cpu_finished(cpu, dict(book, done={"t": end}))
+    book["done"]["t"] = dict(exit_code=0)
+    assert d._cpu_finished(cpu, book)
+    assert not d._cpu_finished(cpu, dict(book, pending={"t": dict(job=tree)}))
+
+
 def test_npu_demand():
     train = dict(backend="npu", fingerprint="a", model=None)
     jobs = [train, dict(train, fingerprint="b", model="a"), dict(train, backend="cpu")]

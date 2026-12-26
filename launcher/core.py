@@ -329,7 +329,9 @@ def _launch(req, *, root=None, sandbox=None):
     req.panels = [absolute(p) for p in req.panels]
     req.pretrain_panels = [absolute(p) for p in req.pretrain_panels]
     req.init, req.model, req.recipe = absolute(req.init), absolute(req.model), absolute(req.recipe)
-    report = integrity.require("launcher", root=root, formal=req.formal)
+    # 03§1.1、§2：CPU 沙箱没有计算卡。外层逐任务核验照常进行，探测进程须先于拟合退出。
+    report = integrity.require("launcher", root=root, formal=req.formal,
+                               isolate_devices=req.formal and sandbox is not None and sandbox.devices == 0)
     key = read_key(req.key)
     if req.role == "train" and type(req.seed) is not int:
         raise LaunchError("03§1：train 必须给 --seed")

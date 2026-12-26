@@ -639,6 +639,10 @@ def test_extension_is_signed_bound_and_preserves_original_reservation(pool, monk
     now = int(time.time())
     r = dict(ticket="a", job=dict(backend="npu", role="train"), seconds=600, deadline=now+900)
     node.lease_end = now+7200
+    # 短时设备映射冲突即使有旧的内存值也不能续签。确证恢复后才允许同一派单继续。
+    monkeypatch.setattr(campaign, "leased", lambda ctx: False)
+    assert dispatch._extend(node, r, now+600) == now+600
+    assert dispatch.extension(node, r) == 0
     monkeypatch.setattr(campaign, "leased", lambda ctx: True)
     assert dispatch._extend(node, r, now+600) == now+7200
     assert dispatch.extension(node, r) == 6600
