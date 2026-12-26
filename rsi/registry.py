@@ -26,7 +26,7 @@ from rsi.schema import Blocked, digest, fields, number, plain, require, words
 SCHEMA = "research-registry-v1"
 #: 编号前缀。每种记录各自从 1 连续编号，编号不复用。
 PREFIX = dict(question="Q", design="D", execution="X", comparison="C", decision="V", status="S",
-              route="R", link="L", verdict="W", step="P")
+              route="R", link="L", verdict="W", step="P", place="N")
 FIELDS = dict(
     question="origin hypothesis counterexample stop goal nodes parent",
     design="origin question role study recipe dataset anchor span tasks seeds needs",
@@ -38,6 +38,7 @@ FIELDS = dict(
     link="question route reason",
     verdict="route dataset state cause text next basis supersedes author",
     step="design after title reason supersedes author",
+    place="question nodes reason",
 )
 #: 参照系沿用 rsi.goals。supervised 是充分训练的同结构模型，单独显示，不改写 G0（负责人 2026-12-25 同意）。
 CONTROLS = (*goals.REFERENCES, "supervised")
@@ -50,6 +51,8 @@ RERUNS = ("replay", "recovery", "stability")
 UNRECORDED = "unrecorded"
 #: 事后查明的历史重跑原因，用状态事件补记，不改原页。implementation 指交付实现变化后重跑。
 CAUSES = (*RERUNS, "implementation")
+#: 批次中止或失败的原因：技术故障、优先级让位、查过但没有留下记录。
+HALTS = ("technical", "priority", UNRECORDED)
 #: 主任务。同输入强树只在它上面做（04 §3，`rsi.same_input`）。
 PRIMARY = "drop_50"
 PROGRESS = ("frozen", "accepted", "running", "returned", "closed")
@@ -227,7 +230,9 @@ class Registry:
             earlier = self.get("execution", r["rerun"]["of"])
             require(earlier["design"] == r["design"], "04 §4：重跑须指向同一设计的执行")
             require(not same or r["rerun"]["of"] in same, "04 §4：重跑须指向身份相同的执行")
-        require(design["origin"] == "history" or r["origin"] == "registered", "04 §4：新设计不能登记历史执行")
+        # 签收后没有回传就中止的批次没有输入和环境摘要，只能按历史缺项登记。它只能记为中止，见 `_status`。
+        halted = r["evidence"] is None and r["implementation"] is not None
+        require(design["origin"] == "history" or r["origin"] == "registered" or halted, "04 §4：新设计不能登记历史执行")
 
     def _status(self, r):
         execution = self.get("execution", r["execution"])
@@ -236,9 +241,12 @@ class Registry:
         if r["proof"] is not None:
             _sha(r["proof"], "状态凭据")
         if r["line"] == "cause":
+            require(r["execution"] not in self.causes, "04 §4：原因已经补记")
+            if self.progress[r["execution"]] in ("failed", "stopped"):
+                _choice(r["value"], HALTS, "中止原因")
+                return
             _choice(r["value"], CAUSES, "重跑原因")
             require(execution["origin"] == "history", "04 §4：新执行的重跑原因在开票据时写明，不能事后补记")
-            require(r["execution"] not in self.causes, "04 §4：重跑原因已经补记")
             return
         if r["line"] == "validity":
             _choice(r["value"], VALIDITY, "证据效力")
@@ -248,6 +256,9 @@ class Registry:
             return
         _choice(r["value"], (*PROGRESS, "failed", "stopped"), "执行进度")
         old = self.progress[r["execution"]]
+        planned = self.records["design"][execution["design"]]["origin"] == "registered"
+        require(not planned or execution["origin"] == "registered" or r["value"] in ("failed", "stopped"),
+                "04 §4：新设计缺少来件的执行只能记为中止或失败")
         require(old not in ENDED, f"04 §4：执行已结束（{old}），不能改写")
         # 历史导入可以跳过没有留下记录的中间状态，新执行逐级前进。失败和中止可以从任何未结束状态进入。
         if r["value"] in PROGRESS:
@@ -294,6 +305,18 @@ class Registry:
 
     def route_of(self, question):
         return next((x["route"] for x in reversed(self.records["link"].values()) if x["question"] == question), None)
+
+    def _place(self, r):
+        """问题对应算法地图上的哪些节点。最近一条有效，立项时写的不改。查过确实没有对应节点的写空。"""
+        self.get("question", r["question"])
+        words(r["nodes"])
+        _text(r["reason"], "对应理由")
+
+    def placed(self, question):
+        """（当前节点, 是否已经交代过）。"""
+        last = next((x for x in reversed(self.records["place"].values()) if x["question"] == question), None)
+        nodes = (last or self.records["question"][question])["nodes"]
+        return nodes, bool(nodes or last)
 
     def under(self, route):
         """这条路线连同各级分支的问题。"""
@@ -541,7 +564,7 @@ class Registry:
             ladder = [dict(x, confirmed_by=confirmed.get(digest(dict(key=x["goal"], task=x["task"], result=x["result"]))))
                       for x in self.ladder(key)]
             questions.append(dict(
-                id=key, hypothesis=q["hypothesis"], goal=q["goal"], parent=q["parent"], nodes=q["nodes"],
+                id=key, hypothesis=q["hypothesis"], goal=q["goal"], parent=q["parent"], nodes=self.placed(key)[0],
                 status="needs_review" if stale else decision["outcome"] if decision else "open", decision=head,
                 designs=list(designs), missing_controls=absent, ladder=ladder,
                 undecided=[c for c in pairs if self.usable(c) and c not in judged],

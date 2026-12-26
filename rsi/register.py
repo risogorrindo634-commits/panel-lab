@@ -14,7 +14,8 @@
 补齐历史只需要两条，都可以重复执行：
 
     python3 -m rsi.register runs/research sync --trees <强树批次归档目录>            # 记住目录，以后自动读入
-    python3 -m rsi.register runs/research cause --batch 50 --value implementation --text … # 补记重跑原因
+    python3 -m rsi.register runs/research cause --batch 50 --value implementation --text … # 补记重跑或中止原因
+    python3 -m rsi.register runs/research place --question Q-0001 --node … --reason … # 补写算法地图节点
 
 每条命令先按同一套规则核对，再独占写入下一页。执行、比较和目标层级都不能手填：前两种只由 `sync`
 从已核验的回传生成，层级由登记推导。票据不是执行凭据，执行端仍按自己的规则独立核验。
@@ -37,6 +38,18 @@ TICKET = "research-ticket-v1"
 #: 清账后这么久还没有决定，就列入待处理。
 OVERDUE = timedelta(hours=24)
 SOURCES = "registry-sources.json"
+CHART = "doc/research/algorithm-map.json"
+#: 简报里每类待办怎么处理。都只是提醒，不挡研究。
+TODO = dict(
+    needs_review="结论引用的执行已失效，重新 decide",
+    no_decision="清账超过一天还没有结论，用 decide 写，证据不够就写 insufficient",
+    no_step="设计没写从哪一步来，用 step 补写",
+    route_review="路线引用的问题结论已更新，重新 conclude",
+    no_verdict="路线下的问题都有结论，用 conclude 写路线结论",
+    no_route="问题没有归入路线，用 assign 归入",
+    no_cause="批次中止或失败但没写原因，用 cause 补记，查不到写 unrecorded",
+    no_node="问题没有对应算法地图节点，用 place 补写，地图上没有就只写理由",
+    missing_control="缺必需对照，安排后续实验时考虑")
 
 
 def folder(root):
@@ -298,6 +311,15 @@ def assign(root, *, question, route, reason):
     return registry.append(folder(root), "link", dict(question=question, route=route, reason=reason))
 
 
+def place(root, *, question, reason, nodes=()):
+    """补写或改写问题对应的算法地图节点。地图上没有对应方向时不给节点，只写理由。"""
+    registry.public_text(reason)
+    chart = json.loads((guard.SOURCE/CHART).read_text(encoding="utf-8"))
+    lost = sorted(set(nodes) - {x["id"] for x in chart["nodes"] + chart["hypotheses"]})
+    require(not lost, f"04 §4：算法地图上没有节点 {lost}")
+    return registry.append(folder(root), "place", dict(question=question, nodes=list(nodes), reason=reason))
+
+
 def conclude(root, *, route, dataset, state, text, next, cause=None, basis=(), author="agent"):
     """路线在一个数据集上的去向。依据是当前有效的问题结论编号。"""
     for value in (text, next):
@@ -398,17 +420,18 @@ def decide(root, *, question, outcome, text, scope, next, basis=(), author="agen
 
 
 def cause(root, *, batch, value, text):
-    """补记历史批次的重跑原因。依据写进说明，查不到就不要写。"""
+    """补记历史批次的重跑原因，或批次中止、失败的原因。重跑原因查不到就不要写。"""
     registry.public_text(text)
     book = registry.load(folder(root))
-    found = [k for k, x in book.records["execution"].items() if x["batch"] == batch and x["evidence"]]
-    require(len(found) == 1, f"04 §4：第 {batch} 批没有带回执的登记")
+    found = [k for k, x in book.records["execution"].items() if x["batch"] == batch
+             and (x["evidence"] or book.progress[k] in ("failed", "stopped"))]
+    require(len(found) == 1, f"04 §4：第 {batch} 批没有带回执或已中止的登记")
     return registry.append(folder(root), "status", dict(execution=found[0], line="cause", value=value, reason=text, proof=None))
 
 
 def pending(book, now=None):
-    """要人或 Agent 处理的事：清账超过一天没有决定的问题、缺少的对照、依据失效的结论，没有归入路线的
-    问题、没写来历的设计和该下结论的路线。"""
+    """要人或 Agent 处理的事：清账超过一天没有决定的问题、缺少的对照、依据失效的结论，没有归入路线或没有
+    对应算法地图的问题、没写来历的设计、没写原因的中止批次和该下结论的路线。"""
     now = now or datetime.now(timezone.utc)
     closed = {}
     for row in book.rows:
@@ -431,6 +454,11 @@ def pending(book, now=None):
             rows.append(dict(question=q["id"], kind="no_step", items=bare))
         if book.route_of(q["id"]) is None:
             rows.append(dict(question=q["id"], kind="no_route", items=[]))
+        if not book.placed(q["id"])[1]:
+            rows.append(dict(question=q["id"], kind="no_node", items=[]))
+        halted = [x["id"] for x in q["executions"] if x["progress"] in ("failed", "stopped") and not x["cause"]]
+        if halted:
+            rows.append(dict(question=q["id"], kind="no_cause", items=halted))
     state = {q["id"]: q["status"] for q in view["questions"]}
     for r in view["routes"]:
         moved = [d for d, c in r["current"].items() if c["status"] == "needs_review"]
@@ -443,6 +471,17 @@ def pending(book, now=None):
     return rows
 
 
+def todo(root):
+    """简报用的待办摘要：每类一行，写明怎么处理和涉及哪些问题或路线。明细用 pending 查。"""
+    book = registry.load(folder(root))
+    rows = pending(book)
+    # 中止批次按批次号认，其余按问题或路线。
+    names = lambda r: ([f"第 {book.records['execution'][x]['batch']} 批" for x in r["items"]] if r["kind"] == "no_cause"
+                       else [r.get("question") or r["route"]])
+    return [dict(kind=kind, action=action, items=[n for r in rows if r["kind"] == kind for n in names(r)])
+            for kind, action in TODO.items() if any(r["kind"] == kind for r in rows)]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("root", type=Path, help="研究工作区")
@@ -451,7 +490,8 @@ def main(argv=None):
     one.add_argument("--trees", type=Path, help="强树批次的归档目录。登记一次后定时同步会自动读它")
     one = sub.add_parser("cause")
     one.add_argument("--batch", type=int, required=True)
-    one.add_argument("--value", choices=registry.CAUSES, required=True)
+    one.add_argument("--value", choices=(*registry.CAUSES, *registry.HALTS), required=True,
+                     help="重跑用 "+"、".join(registry.CAUSES)+"，中止或失败用 "+"、".join(registry.HALTS))
     one.add_argument("--text", required=True)
     sub.add_parser("pending")
     sub.add_parser("view")
@@ -469,6 +509,10 @@ def main(argv=None):
     one = sub.add_parser("assign")
     for key in ("question", "route", "reason"):
         one.add_argument("--"+key, required=True)
+    one = sub.add_parser("place")
+    for key in ("question", "reason"):
+        one.add_argument("--"+key, required=True)
+    one.add_argument("--node", dest="nodes", action="append", default=[], help="算法地图节点，可重复给出。确实没有对应的就不写")
     one = sub.add_parser("conclude")
     for key in ("route", "dataset", "text", "next"):
         one.add_argument("--"+key, required=True)
@@ -528,7 +572,7 @@ def main(argv=None):
             if action in ("design", "step") and args["after"] == "none":
                 require(args["reason"] is not None, "04 §4：新起点也要写理由（--why）")
                 args["after"] = None
-            result = dict(id=dict(question=question, design=design, step=step, route=route, assign=assign, conclude=conclude)[action](root, **args))
+            result = dict(id=dict(question=question, design=design, step=step, route=route, assign=assign, place=place, conclude=conclude)[action](root, **args))
     except Blocked as exc:
         parser.exit(1, f"{exc}\n")
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")) if action == "ticket"

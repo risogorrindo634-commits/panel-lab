@@ -933,6 +933,27 @@ test('正式判定单独一页，旧训练内基准归入档案',async()=>{
   }finally{await context.close()}
 })
 
+test('漏写的中止原因和地图节点进首页待办，写了的显示原因',async()=>{
+  const change=r=>{
+    const q=r.questions[0],first=q.executions[0]
+    q.executions.push({...first,id:'X-0091',batch:91,progress:'stopped',validity:'pending',cause:null},{...first,id:'X-0092',batch:92,progress:'stopped',validity:'pending',cause:'technical'})
+    r.pending.push({question:q.id,kind:'no_node',items:[]},{question:q.id,kind:'no_cause',items:['X-0091']})
+    return r
+  }
+  const {context,page,errors}=await open({hash:'home',patch:withFeed({},change)})
+  try{
+    const text=await page.locator('#paper').innerText()
+    assert.match(text,/没有对应算法地图\s*1/)
+    assert.match(text,/第 91 批中止，还没写原因/)
+    await visit(page,'system-monitor')
+    const row=n=>page.locator('section[aria-label="研究执行"] tr',{hasText:`第 ${n} 批`}).last().innerText()
+    assert.match(await row(91),/还没写/)
+    assert.match(await row(92),/技术故障/)
+    assert.doesNotMatch(await page.locator('section[aria-label="研究执行"]').innerText(),/第 92 批[^\n]*重跑/)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
 test('正反两个问题互相指明，被取代的旧登记不计数，中止不写成等核对',async()=>{
   const change=r=>{
     const q=r.questions.find(x=>x.id==='Q-0008'),first=q.executions[0],old=q.executions.find(x=>x.batch===58)

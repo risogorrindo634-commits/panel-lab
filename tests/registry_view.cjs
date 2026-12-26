@@ -62,6 +62,10 @@ const ledger=(...questions)=>({questions,comparisons:[],gaps:{absent_batches:[],
 const DAY=864e5,NOW=Date.parse('2026-12-26T00:00:00Z')
 const feed=(...rows)=>({runs:rows.map(([batch,hours,ago=1,factor='finetune.lr'])=>({batch,hours,factor,date:new Date(NOW-ago*DAY).toISOString()}))})
 
+test('中止的原因不当成重跑原因',()=>{
+ const [halted,again]=core.runs(ledger(ask('Q-0001',[run('X-1',1,{progress:'stopped',cause:'technical'}),run('X-2',2,{cause:'implementation'})])))
+ assert.deepEqual([halted.cause,halted.halt,again.cause,again.halt],[null,'technical','implementation',null])
+})
 test('科研效能：在途不进分母，中止算没有产出，中止的卡时按未知',()=>{
  const b=ledger(ask('Q-0001',[run('X-1',1),run('X-2',2,{progress:'stopped',validity:'pending'}),run('X-3',3,{progress:'running',validity:'pending'})]),
   ask('Q-0002',[run('X-4',4,{progress:'stopped',validity:'pending'})],{undecided:0}))
