@@ -11,15 +11,17 @@
     python3 -m rsi.register runs/research conclude --route R-0002 --dataset yambda_5b --state pause --cause insufficient --basis V-0001 --text … --next …
     python3 -m rsi.register runs/research pending                                 # 待处理事项
 
-补齐历史只需要两条，都可以重复执行：
+补齐历史的命令都可以重复执行：
 
     python3 -m rsi.register runs/research sync --trees <强树批次归档目录>            # 记住目录，以后自动读入
+    python3 -m rsi.register runs/research reuse-trees [--apply]                   # 复核已有强树，指定 --apply 才追加比较
     python3 -m rsi.register runs/research cause --batch 50 --value implementation --text … # 补记重跑原因
 
-每条命令先按同一套规则核对，再独占写入下一页。执行、比较和目标层级都不能手填：前两种只由 `sync`
-从已核验的回传生成，层级由登记推导。票据不是执行凭据，执行端仍按自己的规则独立核验。
+每条命令先按同一套规则核对，再独占写入下一页。执行、比较和目标层级都不能手填。执行由 `sync` 登记，
+比较只从已核验的回传生成，层级由登记推导。票据不是执行凭据，执行端仍按自己的规则独立核验。
 """
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -144,18 +146,25 @@ def tree_folders(root, add=None):
     return [plain(Path(p)) for p in doc["trees"]]
 
 
-def _tree(load, folder, repo, items):
-    """独立强树批次的原始回执。按签收件写明的提交取出当时的代码复核，再与它对照的网络批次配对。"""
-    event = handoff._input(folder, "round-1.json")
+@contextmanager
+def accepted_code(folder, repo):
+    """以签收提交复查当时的交付和搜索方案。只读取文件，不导入历史代码。"""
     commit = handoff._input(folder, "research-accepted.json")["commit"]
     require(re.fullmatch("[0-9a-f]{40}", commit), "03 §4.2：签收件的提交编号不符")
-    book, batch = load.book, public_feed.batch_number(folder)
     with tempfile.TemporaryDirectory() as tmp:
-        raw = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit], capture_output=True)
+        raw = subprocess.run(["git", "-C", str(repo), "--no-replace-objects", "archive", "--format=tar", commit], capture_output=True)
         require(raw.returncode == 0, f"04 §4：本地没有提交 {commit[:12]}，先取回再同步")
         with tarfile.open(fileobj=io.BytesIO(raw.stdout)) as archive:
             archive.extractall(tmp, filter="data")
-        tree = same_input.verify(plain(Path(tmp).resolve()), event)
+        yield plain(Path(tmp).resolve())
+
+
+def _tree(load, folder, repo, items):
+    """先核对独立强树的原始配对。复用另从核验通过的比较出发，不改动这里的研究绑定。"""
+    book, batch = load.book, public_feed.batch_number(folder)
+    event = handoff._input(folder, "round-1.json")
+    with accepted_code(folder, repo) as code:
+        tree = same_input.verify(code, event)
     known, errors = book.records["execution"], []
     for x in reversed([k for k, r in known.items() if r["evidence"] in items]):
         item = items[known[x]["evidence"]]
@@ -467,6 +476,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="action", required=True)
     one = sub.add_parser("sync")
     one.add_argument("--trees", type=Path, help="强树批次的归档目录。登记一次后定时同步会自动读它")
+    one = sub.add_parser("reuse-trees", help="只读复核已清账的强树能否补齐同输入比较")
+    one.add_argument("--apply", action="store_true", help="只追加核验通过的比较，不派发训练")
     one = sub.add_parser("cause")
     one.add_argument("--batch", type=int, required=True)
     one.add_argument("--value", choices=registry.CAUSES, required=True)
@@ -525,6 +536,9 @@ def main(argv=None):
             result = sync(root, guard.SOURCE)
             result = dict(counts=result["book"].view()["counts"], problems=result["problems"], waiting=result["waiting"],
                           gaps=registry_import.gaps(result["book"]))
+        elif action == "reuse-trees":
+            from rsi import tree_reuse
+            result = tree_reuse.review(root, guard.SOURCE, **args)
         elif action == "cause":
             result = dict(id=cause(root, **args))
         elif action == "path":
