@@ -5141,7 +5141,9 @@ function rgQuestions(list = researchBook.questions) {
 function rgCell(c) {
  if (!c) return '<span class="rg-none">没有对照</span>'
  const line = (name, v) => `${name} <b class="rg-${registryCore.size(v.mean)}">${rgSigned(v.mean)}</b>`
- return `<div class="rg-pair${c.usable ? '' : ' rg-void'}">${line('AUC', c.auc)}<br>${line('AP', c.ap)}<small>${registryCore.direction(c.auc)}${c.quoted ? ' · 引自文档' : ''}${c.usable ? '' : ' · 不可用'}</small></div>`
+ const origin = c.reference === 'tree' && Number.isSafeInteger(c.control_batch) && c.control_batch !== c.batch
+  ? `<small>强树来自${rgBatch(c.control_batch)}</small>` : ''
+ return `<div class="rg-pair${c.usable ? '' : ' rg-void'}">${line('AUC', c.auc)}<br>${line('AP', c.ap)}<small>${registryCore.direction(c.auc)}${c.quoted ? ' · 引自文档' : ''}${c.usable ? '' : ' · 不可用'}</small>${origin}</div>`
 }
 const rgReferences = ['ablation', 'random_init', 'supervised', 'tree']
 function rgCompare(rows, own = false) {
