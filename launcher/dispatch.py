@@ -348,6 +348,18 @@ def npu_demand(book):
     return max(0, min(free, ready))
 
 
+def _cpu_finished(ctx, book):
+    """03§4.2：迁移训练的任务图固定，调度端与 CPU 工作者独立运行。"""
+    if not (ctx.backend == "cpu" and getattr(ctx, "device_scope", False)
+            and getattr(ctx, "training_only", False)
+            and "transfer" in book["proposal"].get("goal", {}) and book["graph"]["jobs"]):
+        return False
+    # 暂时没有就绪任务不足以退席。最后一份回执也必须已由调度端核对并写入签名账本。
+    return (not any(r["job"]["backend"] == "cpu" for r in book["pending"].values())
+            and all(book["done"].get(j["fingerprint"], {}).get("exit_code") == 0
+                    for j in book["graph"]["jobs"] if j["backend"] == "cpu"))
+
+
 def _work(ctx, locks, *, yield_idle=False):
     from launcher.mandate import card_lock
 
@@ -375,6 +387,8 @@ def _work(ctx, locks, *, yield_idle=False):
             return campaign._status(book)
         if not ticket:
             current(ctx.pin, ctx.permit["authorization_sha256"])
+            if _cpu_finished(ctx, book):
+                return dict(state="cpu_finished", slot="cpu", training_authorized=False)
             # 03§4.2。只在无票、执行子进程已返回、调度端已结算的边界退席。
             # 短任务交接保留两个调度周期，避免频繁重建外层隔离环境。
             if cooperative and any(r["worker"] == ctx.worker for r in book["pending"].values()):

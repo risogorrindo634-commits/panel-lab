@@ -53,8 +53,11 @@ def test_joint_graph(tmp_path, monkeypatch):
             transfer_jobs.request(ctx, bad)
 
     # 合成投影上实跑一棵树，仅替代本机缺失的隔离环境和发布附件。
-    monkeypatch.setattr(core.integrity, "require", lambda *a, **kw: SimpleNamespace(
-        status="verified", env=SimpleNamespace(env_id="synthetic-test")))
+    def checked(who, *, root, formal, isolate_devices):
+        assert who == "launcher" and formal and isolate_devices
+        return SimpleNamespace(status="verified", env=SimpleNamespace(env_id="synthetic-test"))
+
+    monkeypatch.setattr(core.integrity, "require", checked)
     monkeypatch.setattr(Sandbox, "run", lambda self, cmd, req, code: subprocess.run(cmd, cwd=req.out, check=False))
     log = core._launch(req, sandbox=Sandbox({}, 0, 120, int(time.time())+120))
     assert log["exit_code"] == 0
