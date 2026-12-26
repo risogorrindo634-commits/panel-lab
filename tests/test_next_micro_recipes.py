@@ -4,21 +4,25 @@ from pathlib import Path
 
 import pytest
 
+from panel_io import taste
 from rsi import research, schema
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("dataset,ends,sizes", [
-    ("yambda_5b", (11, 15), (4, 32, 64)),
-    ("vk_lsvd", (20,), (4, 32, 64, 128)),
+@pytest.mark.parametrize("dataset,ends,sizes,default", [
+    ("yambda_5b", taste.TRANSFER_ENDS, (4, 32, 64), 32),
+    ("vk_lsvd", (20,), (4, 32, 64, 128), 128),
 ])
-def test_registered_micro_batches(dataset, ends, sizes):
+def test_registered_micro_batches(dataset, ends, sizes, default):
     recipes = research.installed_recipes(ROOT)
     if dataset == "vk_lsvd":
         base = recipes[schema.read(ROOT/"recipes/transfer_starts.json")[dataset]]
     else:
         base = schema.read(ROOT/"recipes/next_transfer.json")
+    # 03 §4。两域的输入宽度不同，新入口分别选档，原切片仍可按历史摘要复验。
+    assert base["study"]["data"]["dataset"] == dataset
+    assert base["study"]["recipe"]["model"]["micro_batch"] == default
     for end in ends:
         original = research.window_replica(base["study"], end)
         for size in sizes:
@@ -37,6 +41,7 @@ def test_registered_micro_batches(dataset, ends, sizes):
 
 def test_micro_batch_change_requires_new_registration():
     study = schema.read(ROOT/"recipes/next_transfer.json")["study"]
-    study["recipe"]["model"]["micro_batch"] *= 2
+    # 04 §4。即使目标切片已安装，也不能沿用变化前的研究登记。
+    study["recipe"]["model"]["micro_batch"] = 64
     with pytest.raises(schema.Blocked):
         research.compile_plan(ROOT, study)
