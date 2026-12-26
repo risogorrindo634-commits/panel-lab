@@ -68,7 +68,7 @@ python3 -m rsi.registry_import --latest <公开目录>/latest.json --code . --ou
 python3 -m rsi.register runs/research pending
 ```
 
-`pending` 列出缺的对照、清账超过一天还没有结论的问题，和依据失效的结论。看板首页显示同一份清单。单批回传登记失败只影响这一批，原因写进 `problems`，其余照常。
+`pending` 列出已有结果但缺对照的设计、清账超过一天还没有结论的问题，和依据失效的结论。在途、中止和还没执行的设计不算缺对照。看板首页显示同一份清单。单批回传登记失败只影响这一批，原因写进 `problems`，其余照常。
 
 ## 执行票据
 

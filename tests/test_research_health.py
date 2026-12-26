@@ -135,8 +135,8 @@ def test_bundled_assets_and_private_boundary():
     assert "/*__RESEARCH_HEALTH__*/" not in script
     assert "const healthCatalog=" in script and "function healthPage(" in script
     assert b".rh-methods" in sources["study.css"]
-    # 科研评测归在「运行与效能」下，由页内切换条进入。
-    assert "['research-health', '科研评测']" in script
+    # 科研效能归在「运行与效能」下，由页内切换条进入。早期健康度在「早期档案」里。
+    assert "['research-health', '科研效能']" in script
     assert b"connect-src 'self'" in sources["index.html"]
     assert "const memoryLinks=" in script and "function memoryPage(" in script
     for name in ("health.js", "health-view.js", "memory-view.js"):

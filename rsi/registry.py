@@ -415,7 +415,9 @@ class Registry:
             decision = self.records["decision"].get(head)
             stale = bool(decision) and not all(self.usable(k) for k in decision["basis"])
             judged = {k for v in self.records["decision"].values() if v["question"] == key for k in v["basis"]}
-            absent = [dict(design=k, **need) for k, d in designs.items() for need in d["needs"]
+            # 有可用结果才谈得上缺对照。在途、中止和还没执行的设计另有状态，不混进来。
+            settled = {x["design"] for k, x in runs.items() if self.validity[k] == "usable"}
+            absent = [dict(design=k, **need) for k, d in designs.items() if k in settled for need in d["needs"]
                       if not any(self.usable(c) and self._design_of(self.records["comparison"][c]) is d
                                  and all(self.records["comparison"][c][f] == need[f] for f in ("reference", "task"))
                                  for c in pairs)]

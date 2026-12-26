@@ -103,12 +103,12 @@ function healthAdvice(risk){
 }
 function healthSummary(){
  const {analysis:d}=healthSelection()
- if(!d)return '<div class="rh-short">'+a('research-health','RSI 科研评测 · 暂无可比轮次 →')+'</div>'
+ if(!d)return '<div class="rh-short">'+a('research-health/history','早期科研健康度 · 暂无可比轮次 →')+'</div>'
  const top=d.directions.find(x=>x.key!==researchHealth.unknown&&x.cardHours>0)
  const {risk,ledger:l,decisions:o}=d
  const text=top?safe(top.title)+'占 '+healthPct(top.fraction):'方向证据不足'
  const claim=o.covered?'复核到 '+o.findings.length+' 条新结论':'结论待核验'
- return '<a class="rh-short" href="#research-health"><span><b>RSI 科研评测</b> 历史范围 '+safe(d.scope.dataset)+' · '+d.scope.anchors.length+' 窗 · '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
+ return '<a class="rh-short" href="#research-health/history"><span><b>早期科研健康度</b> 历史范围 '+safe(d.scope.dataset)+' · '+d.scope.anchors.length+' 窗 · '+healthRange(d.rounds)+' · 契约 '+d.scope.contract+
    '</span><span>'+text+' · '+hoursText(l.cardHours)+' · '+claim+'</span><strong>'+riskText(risk)+' ↗</strong></a>'
 }
 function healthPanelTitle(index,title,aside=''){
@@ -475,7 +475,7 @@ function healthWindows(series=[]){
 function healthPage(key,range){
  if(key==='memory')return memoryPage(range)
  const {analysis:d,span,series}=healthSelection(key,range)
- const title='RSI 科研评测'
+ const title='早期科研健康度'
  if(!d)return intro('Panel Lab / 研究方法',title,'尚无可用的训练内研究记录。')+healthFormal(series)
  d.span=span
  healthTrail=trailIndex()
@@ -489,8 +489,8 @@ function healthPage(key,range){
      '，分开统计。默认展示最近达到风险样本量的范围'+(short?'；更新的 '+short+' 个范围完整轮次不足 '+healthCatalog.policy.window+'，不判风险':'')+'。</p>':''
  const sub='训练内留出 · '+healthScopeLabel(d)+' · '+healthRange(d.rounds)
  const nav='<div class="rh-nav" role="navigation" aria-label="评测分节">'+healthSections.map(([k,name])=>healthJump(k,name)).join('')+'</div>'
- const page='<div class="rh" data-span="'+span+'">'+intro('研究方法 / 当前状态与历史评测',title,'AI 的科研能力和效率怎么样。先看现在的状态，再看历史范围里的四项速览。')+
-   feedNow()+(researchBook?details('早期窗口实验的最后状态',statusNow()):statusNow())+
+ const page='<div class="rh" data-span="'+span+'">'+intro('早期档案 / 科研健康度',title,'登记启用之前，窗口实验的投入、结论和重复。现在的统计见'+a('research-health','科研效能')+'。')+
+   details('早期窗口实验的最后状态',statusNow())+
    '<section class="rh-history" aria-label="历史科研健康度"><div class="linehead"><h2>历史科研健康度</h2><span>历史评测范围 · '+sub+'</span></div>'+
    '<p class="note">下面的读数和预警只针对所选历史范围内已登记的研究轮次，不表示现在设备上出了故障。</p>'+
    healthControls(series,d,span)+healthScope(d,series,span)+other+'</section>'+nav+healthBrief(d,map)+

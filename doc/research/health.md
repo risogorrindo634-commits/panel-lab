@@ -1,12 +1,14 @@
-# RSI 科研评测与人工纠偏
+# 早期科研健康度与人工纠偏
 
-[打开评测页](https://risogorrindo634-commits.github.io/panel-lab/#research-health) · [回看 1.5 最近五轮](https://risogorrindo634-commits.github.io/panel-lab/#research-health/1.5/5) · [跨期判定](https://risogorrindo634-commits.github.io/panel-lab/#round)
+本页说明[早期档案](https://risogorrindo634-commits.github.io/panel-lab/#archive)里的科研健康度，只覆盖登记启用之前的窗口实验。现在的统计见[科研效能](README.md#科研效能)。
+
+[打开页面](https://risogorrindo634-commits.github.io/panel-lab/#research-health/history) · [回看 1.5 最近五轮](https://risogorrindo634-commits.github.io/panel-lab/#research-health/1.5/5) · [跨期判定](https://risogorrindo634-commits.github.io/panel-lab/#round)
 
 先看三个摘要，再点开 A、B、C。每项列出实际值、阈值、覆盖轮次、研究问题、原方案、实验和取舍。若需要纠偏，可展开「整理纠偏意见」，复制当前范围和证据，自行补充建议。笔记仅留在当前页，快照更新时保留，离开页面后清除。系统没有提交、审批、修改队列或自动停机入口。
 
 ## 页面分节与新增读数
 
-页面顶部是当前运行状态：取最近一批窗口记录，快照超过 2 小时未更新时在途数记为未知，不从历史记录推断“正在运行”。其下的历史科研健康度按所选训练范围统计，方向、预警和人工介入建议只针对该范围；中止与未核验批次跨全部范围列出并标明是历史记录。
+页面顶部折叠着早期窗口实验的最后状态：取最近一批窗口记录，快照超过 2 小时未更新时在途数记为未知，不从历史记录推断“正在运行”。其下的历史科研健康度按所选训练范围统计，方向、预警和人工介入建议只针对该范围；中止与未核验批次跨全部范围列出并标明是历史记录。
 
 页面按四个问题分节。科研健康度保留三项预警、费用、方向回看和纠偏意见。科研探索能力与算法发现能力加入取自算法地图的读数。科研自我改进能力仍是待评测，只列出[历史快照](../algorithms/research.md#历史快照与决策追溯)的形成时间、版本和原始记录入口，快照多少不代表能力高低。下列读数都由既有核对结果推导，页面不另算模型指标，也不打总分。
 

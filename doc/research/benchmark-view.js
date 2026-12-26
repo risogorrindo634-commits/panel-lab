@@ -287,14 +287,16 @@ function benchmarkPage(parts){
    options.map(z=>[base+'/'+z.id,[z.name||z.candidate,'契约 '+z.contract,
      z.task!=='drop_50'?z.task:null,!z.points?z.date:null,z.points&&!z.points.some(t=>t.metrics)?z.points.at(-1).reason:null].filter(Boolean).join(' · ')]),
    base+'/'+g.id):''
- const nav=researchBenchmark.phases.map(k=>bmLink(bmPath(d,k),bmLabel[k],phase===k)).join('')
+ // 早期训练内基准归入档案，跨期与锁定留在模型评测。两页不互相混排。
+ const early=phase==='train_holdout'
+ const nav=researchBenchmark.phases.filter(k=>(k==='train_holdout')===early).map(k=>bmLink(bmPath(d,k),bmLabel[k],phase===k)).join('')
  const guide=`<div class="bm-key">
   <div><b>AUC</b><p>衡量正负样本的排序能力。Δ 为同一评测期内神经网络模型减对照，正数代表点估计更高。</p></div>
   <div><b>AP 与 PR</b><p>用平均精确率 AP 概括精确率–召回率表现。完整 PR 曲线需要逐阈值数据，无法从 AP 还原。</p></div>
   <div><b>Lift@5%</b><p>按预测分数排序，取前 5% 用户的精确率除以同一人群的正例率。不同人群的倍数不直接排名。</p></div></div>
   ${sub('判定沿用评测器原文。缺失不记作零，合成样例不参与。'+a('method','查看口径与证据 →'))}`
- return `<section class="bm">${intro('Benchmark · '+all.length+' 个公开数据集','基准评测',
-   '按数据集追踪端到端神经网络模型的排序表现、头部覆盖与强树差距。',dataset)}
+ return `<section class="bm">${intro(early?'早期档案 / 训练内基准':'模型评测',early?'早期训练内基准':'跨期与锁定',
+   early?'窗口实验时期的逐轮读数，用训练内留出，不是正式判定。':'评测器给出的正式判定。结论不随时间失效，但只对判定当时的候选成立。',dataset)}
    <div class="bm-bar"><div class="bm-tabs" role="group" aria-label="评测阶段">${nav}</div>${groups}</div>
    ${bmDefinition(d,g)}
    ${bmOutcomes(d)}

@@ -274,12 +274,10 @@
 
 /* 当前运行状态与历史范围分开呈现（07§5.4） */
 .rh-now,.rh-history{margin:8px 0 26px}
-.rh-feed{margin:8px 0 26px}
-.rh-feed-table table{min-width:760px}
-.rh-now,.rh-feed{border:1px solid var(--fine);border-radius:16px;background:var(--paper);padding:18px 22px}
-.rh-feed .linehead,.rh-now .linehead,.rh-history .linehead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
-.rh-feed .linehead h2,.rh-now .linehead h2,.rh-history .linehead h2{margin:0;font-size:20px}
-.rh-feed .linehead span,.rh-now .linehead span,.rh-history .linehead span{font-size:13px;color:var(--soft)}
+.rh-now{border:1px solid var(--fine);border-radius:16px;background:var(--paper);padding:18px 22px}
+.rh-now .linehead,.rh-history .linehead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+.rh-now .linehead h2,.rh-history .linehead h2{margin:0;font-size:20px}
+.rh-now .linehead span,.rh-history .linehead span{font-size:13px;color:var(--soft)}
 .rh-now-grid,.rh-scope-facts{margin:12px 0 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0 18px;font-size:14px}
 .rh-now-grid div,.rh-scope-facts div{border-top:1px solid var(--fine);padding:10px 0;min-width:0}
 .rh-now-grid div.wide{grid-column:span 2}
@@ -289,4 +287,4 @@
 .rh-now-grid ul{margin:0;padding-left:18px}
 .rh-ideas{margin-top:6px;display:flex;flex-direction:column;gap:2px;font-size:13px}
 @media (max-width:900px){.rh-now-grid,.rh-scope-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:560px){.rh-now-grid,.rh-scope-facts{grid-template-columns:minmax(0,1fr)}.rh-now-grid div.wide{grid-column:auto}.rh-now,.rh-feed{padding:14px}}
+@media (max-width:560px){.rh-now-grid,.rh-scope-facts{grid-template-columns:minmax(0,1fr)}.rh-now-grid div.wide{grid-column:auto}.rh-now{padding:14px}}
