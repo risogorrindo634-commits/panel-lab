@@ -9,27 +9,28 @@ const part=name=>viewer.split('// <'+name+'>\n')[1].split('// </'+name+'>\n')[0]
 const core=new Function(part('registry-core')+'return registryCore')()
 const catalog=new Function(part('mission-catalog')+'return missionCatalog')()
 
-const rung=(goal,result,confirmation=null,task='drop_50')=>({goal,task,result,confirmation,seeds:null})
-const book=(...ladders)=>({questions:ladders.map((ladder,i)=>({id:'Q-000'+(i+1),ladder,decisions:[]})),comparisons:[]})
+const MAIN='yambda_5b'
+const rung=(goal,result,confirmation=null,task='drop_50',dataset=MAIN)=>({goal,task,dataset,result,confirmation,seeds:null})
+const book=(...ladders)=>({questions:ladders.map((ladder,i)=>({id:'Q-000'+(i+1),ladder,decisions:[],executions:[],designs:[]})),comparisons:[]})
 const pair=(reference,extra={})=>({question:'Q-0001',execution:'X-0001',batch:1,anchor:11,arm:'candidate-drop_50',task:'drop_50',reference,usable:true,quoted:false,
   auc:{mean:.01,deltas:[.01,.01,.01]},ap:{mean:.01,deltas:null},...extra})
 
 test('够到一次不算过，稳定复验才移到下一级',()=>{
  const stages=catalog.stages
- assert.equal(core.current(book([rung('G0','reached','初步观察')]),stages).goal,'G0')
- assert.equal(core.current(book([rung('G0','not_reached')],[rung('G0','reached','稳定复验')]),stages).goal,'G1')
+ assert.equal(core.current(book([rung('G0','reached','初步观察')]),stages,MAIN).goal,'G0')
+ assert.equal(core.current(book([rung('G0','not_reached')],[rung('G0','reached','稳定复验')]),stages,MAIN).goal,'G1')
 })
 test('别的任务达到不算主任务达到',()=>{
- assert.equal(core.current(book([rung('G0','reached','稳定复验','drop_75')]),catalog.stages).goal,'G0')
+ assert.equal(core.current(book([rung('G0','reached','稳定复验','drop_75')]),catalog.stages,MAIN).goal,'G0')
 })
 test('全部稳定后没有当前攻坚，最终挑战不由登记推导',()=>{
  const all=catalog.stages.filter(s=>!s.formal).map(s=>rung(s.key,'reached','稳定复验'))
- assert.equal(core.current(book(all),catalog.stages),null)
+ assert.equal(core.current(book(all),catalog.stages,MAIN),null)
 })
 test('缺对照不写成没够到，也不盖过真实读数',()=>{
- assert.equal(core.level(book([rung('G1','missing_control')]),'G1').best.result,'missing_control')
- assert.equal(core.level(book([rung('G1','missing_control')],[rung('G1','not_reached')]),'G1').best.result,'not_reached')
- assert.equal(core.level(book([]),'G1').best,null)
+ assert.equal(core.level(book([rung('G1','missing_control')]),'G1',MAIN).best.result,'missing_control')
+ assert.equal(core.level(book([rung('G1','missing_control')],[rung('G1','not_reached')]),'G1',MAIN).best.result,'not_reached')
+ assert.equal(core.level(book([]),'G1',MAIN).best,null)
 })
 test('同一次执行的各对照合成一行，有回执的读数取代引述',()=>{
  const b={questions:[],comparisons:[pair('tree',{quoted:true,auc:{mean:-.01,deltas:null}}),pair('random_init'),pair('tree',{auc:{mean:.02,deltas:[.02]}}),
@@ -114,4 +115,54 @@ test('科研效能与线上数据的手工试算一致',()=>{
  assert.deepEqual(e.factors.slice(0,2).map(([k,v])=>[k,(100*v/e.total).toFixed(1)]),[['model.tokenizer','38.5'],['finetune.history_aux','25.6']])
  assert.deepEqual(e.unmatched,{feed:[],book:[]})
  assert.equal(core.runs(live.registry).filter(x=>x.superseded).length,2)
+})
+
+// 数据集、路线和走势。
+const world=()=>({at:0,gaps:{absent_batches:[],quoted_only:[],unexplained_repeats:[]},questions:[
+ ask('Q-0001',[run('X-1',1),run('X-2',2)],{status:'oppose',change:{factor:'finetune.lr',control:1,value:2},ladder:[rung('G0','not_reached')],
+  decisions:[{id:'V-0001',outcome:'oppose',at:'2026-12-25T01:00:00Z'},{id:'V-0002',outcome:'oppose',at:'2026-12-25T02:00:00Z'}],designs:[{id:'D-1',role:'network',dataset:MAIN,anchor:11}]}),
+ ask('Q-0002',[run('Y-1',3,{design:'D-2'}),run('Y-2',4,{design:'D-2',progress:'stopped',validity:'pending'})],{change:{factor:'other',control:1,value:2},
+  ladder:[rung('G0','reached','稳定复验','drop_50','vk_lsvd')],designs:[{id:'D-2',role:'network',dataset:'vk_lsvd',anchor:11}]})],
+ comparisons:[['X-1',1,.01],['X-2',2,-.02],['Y-1',3,.5]].map(([execution,batch,mean])=>pair('random_init',{execution,batch,auc:{mean,deltas:[mean]}}))})
+const SEEDS=[{title:'预训练',aim:'',parent:null,factors:[]},{title:'微调',aim:'',parent:'预训练',factors:['finetune.lr']}]
+
+test('别的数据集够到，不算主数据集够到',()=>{
+ const b=world()
+ assert.equal(core.current(b,catalog.stages,MAIN).goal,'G0')
+ assert.equal(core.level(b,'G0',MAIN).stable,false)
+ assert.equal(core.level(b,'G0','vk_lsvd').stable,true)
+})
+test('比较表按数据集筛选，不筛时写明各自的数据集',()=>{
+ assert.deepEqual(core.rows(world(),'drop_50',true,MAIN).map(r=>r.batch),[2,1])
+ assert.deepEqual(core.rows(world(),'drop_50').map(r=>r.dataset),['vk_lsvd',MAIN,MAIN])
+})
+test('没有登记路线时按改动因素临时归类，归不进去的单独列出，不写结论',()=>{
+ const got=core.routes(world(),SEEDS)
+ assert.equal(got.provisional,true)
+ assert.deepEqual(got.list.map(r=>[r.id,r.parent,r.depth,r.family.map(q=>q.id)]),[['S-1',null,0,['Q-0001']],['S-2','S-1',1,['Q-0001']]])
+ assert.deepEqual(got.loose.map(q=>q.id),['Q-0002'])
+ assert.equal(core.verdict(got.list[1],MAIN),null)
+})
+test('登记了路线就以登记为准，结论按数据集分开，失效的写待复核',()=>{
+ const route=(id,parent,questions,extra={})=>({id,parent,title:id,aim:'',questions,current:{},verdicts:[],...extra})
+ const b={...world(),routes:[route('R-0001',null,[]),route('R-0002',null,['Q-0002']),route('R-0003','R-0001',['Q-0001'],
+  {current:{[MAIN]:{verdict:'W-0001',status:'needs_review'}},verdicts:[{id:'W-0001',state:'stop',cause:'refuted'}]})]}
+ const {list,loose,provisional}=core.routes(b,SEEDS)
+ assert.deepEqual([list.map(r=>r.id),loose,provisional],[['R-0001','R-0003','R-0002'],[],false])
+ assert.equal(core.verdict(list[1],MAIN).status,'needs_review')
+ assert.equal(core.verdict(list[1],'vk_lsvd'),null)
+})
+test('按时间排：有回传的倒序，中止的不猜日期；北京时间跨日',()=>{
+ const got=core.calendar(world(),feed([1,2,3],[2,4,2],[3,1,1]))
+ assert.deepEqual([got.dated.map(x=>x.batch),got.undated.map(x=>x.batch)],[[3,2,1],[4]])
+ assert.equal(core.day('2026-12-25T16:00:00Z'),'2026-12-26')
+})
+test('走势只算一个数据集的卡时，最好一次只升不降',()=>{
+ const got=core.trend(world(),feed([1,2,3],[2,4,2],[3,1,1]),'random_init',MAIN)
+ assert.deepEqual(got.map(p=>[p.batch,p.spent,p.value,p.best]),[[1,2,.01,.01],[2,6,-.02,.01]])
+ assert.deepEqual(core.trend(world(),null,'tree',MAIN),[])
+})
+test('逐日统计：同一问题当天改写几次结论只算一次',()=>{
+ const got=core.daily(world(),feed([1,2,3],[2,4,1]))
+ assert.deepEqual(got.map(d=>[d.day,d.batches,d.hours,d.decided]),[['2026-12-25',1,4,1],['2026-12-23',1,2,0]])
 })

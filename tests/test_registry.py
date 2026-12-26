@@ -344,6 +344,49 @@ def test_unattributable_and_variant_readings_do_not_count():
     assert stage(b.book, "G0")["result"] == "missing_control"
 
 
+def verdict(r, basis, **more):
+    return dict(dict(route=r, dataset="yambda_5b", state="works", cause=None, text="说明", next="换窗", basis=basis,
+                     supersedes=None, author="agent"), **more)
+
+
+def routed(outcome="support", deltas=(0.01, 0.02, 0.03)):
+    b, q, _, c = ready(deltas)
+    r = b.add("route", origin="registered", title="冻结", aim="冻结多久", parent=None)
+    b.add("link", question=q, route=r, reason="立项")
+    return b, q, r, b.add("decision", **decide(q, [c], outcome=outcome))
+
+
+def test_route_verdict_needs_matching_current_decisions():
+    b, q, r, v = routed("oppose", (0.01, -0.02, 0.03))
+    stop = dict(state="stop", cause="refuted")
+    for bad, why in ((dict(), "不能记为走通"), (dict(state="stop"), "终止原因"), (dict(state="stop", cause="technical"), "只能搁置"),
+                     (dict(state="stop", cause="insufficient"), "与终止原因不符"), (dict(stop, basis=[]), "须引用"),
+                     (dict(state="active", cause="refuted"), "不写终止原因"), (dict(stop, dataset="vk_lsvd"), "数据集"),
+                     (dict(stop, supersedes="W-0009"), "取代")):
+        with pytest.raises(Blocked, match=why):
+            b.add("verdict", **{**verdict(r, [v]), **bad})
+    w = b.add("verdict", **verdict(r, [v], **stop))
+    assert b.book.routes()[0]["current"] == {"yambda_5b": dict(verdict=w, status="stop")}
+    b.add("decision", **decide(q, [], outcome="pause", supersedes=v))
+    assert b.book.routes()[0]["current"]["yambda_5b"]["status"] == "needs_review"
+    with pytest.raises(Blocked, match="已被取代"):
+        b.add("verdict", **verdict(r, [v], supersedes=w, **stop))
+    # 没有证据也可以因排期搁置，但不能因此终止。
+    b.add("verdict", **verdict(r, [], supersedes=w, state="pause", cause="priority"))
+
+
+def test_route_works_on_support_and_foreign_decisions_are_refused():
+    b, _, r, v = routed()
+    other = b.add("route", origin="registered", title="目标", aim="预测什么", parent=None)
+    with pytest.raises(Blocked, match="数据集"):
+        b.add("verdict", **verdict(other, [v]))
+    b.add("verdict", **verdict(r, [v]))
+    with pytest.raises(Blocked, match="已在这条路线里"):
+        b.add("link", question="Q-0001", route=r, reason="重复")
+    with pytest.raises(Blocked, match="同名路线"):
+        b.add("route", origin="registered", title="目标", aim="另一个", parent=None)
+
+
 def write(folder, book):
     for row in book.rows:
         registry.append(folder, row["kind"], row["record"], at=row["at"])

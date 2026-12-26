@@ -4,7 +4,7 @@
 
 登记不是执行凭据。签名回执、账本和评测器照旧是事实来源，契约规则不变。目前只有格式、校验和推导，研究主机、看板和执行端还没有接入。
 
-## 五种记录
+## 八种记录
 
 | 记录 | 编号 | 回答什么 | 谁写 |
 | --- | --- | --- | --- |
@@ -12,6 +12,9 @@
 | 设计 `design` | D | 怎么验证。研究摘要、配方、窗口、任务、种子、必需的对照 | 冻结时，之后不可改 |
 | 执行 `execution` | X | 实际跑了什么。设计、实现、输入、环境、第几次、重跑原因 | 由回执导入 |
 | 比较 `comparison` | C | 差多少。两侧各自来自哪次执行、逐种子差值、对照类型 | 核验程序搬运 |
+| 路线 `route` | R | 哪条研究方向。名称、目标、上级路线 | 研究 Agent 或负责人 |
+| 归属 `link` | L | 问题属于哪条路线。可以改归，最近一条有效 | 研究 Agent |
+| 路线结论 `verdict` | W | 路线在一个数据集上的去向、原因、下一步，引用哪些问题结论 | 研究 Agent |
 | 决定 `decision` | V | 怎么办。依据、结论、适用范围、下一步、取代了哪条 | 研究 Agent；目标层级由负责人确认 |
 
 执行的变化另写状态事件 `status`（编号 S），分两条线：进度（冻结、签收、运行、回传、清账，或失败、中止）和证据效力（待核验、可用、不可比、有缺陷）。问题的去向由当前决定给出。
@@ -25,6 +28,8 @@
 5. 结论不能改写。新决定须取代当前决定。依据后来被标为缺陷时，结论自动变为 `needs_review`。
 6. G0 至 G5 由程序按 [rsi/goals.py](../../rsi/goals.py) 推导，只看预登记主候选，每个窗口都够到才算达到，同窗多次取最低值。均值够到而种子方向不一时，只记初步观察，不记稳定复验。负责人只能确认推导出的结果。最终挑战不在这里判定。
 7. 历史记录缺的身份逐项写进 `missing`，不补猜。只剩文字出处的读数用 `quote` 登记，须能在原文逐字找到，汇总里标 `quoted`。新结果只能引用回执。
+
+8. 问题不被支持不等于路线走不通。路线结论单独登记，每个数据集一条，见[研究路线](#研究路线)。
 
 `supervised` 是充分训练的同结构模型对照，单独显示，不改写已有的 G0 记录。
 
@@ -57,18 +62,41 @@ python3 -m rsi.registry_import --latest <公开目录>/latest.json --code . --ou
 
 | 时机 | 命令 | 谁做 |
 | --- | --- | --- |
-| 立项 | `question` 写假设、反例、停止条件和算法地图节点 | 研究 Agent |
+| 开新路线 | `route` 写名称和目标，分支另给 `--parent` | 研究 Agent |
+| 立项 | `question` 写假设、反例、停止条件、算法地图节点和 `--route` | 研究 Agent |
 | 冻结配方后 | `design --question Q-… --study study.json`，必需对照自动列出 | 研究 Agent |
 | 签发前 | `ticket --design D-…`，重跑另给 `--rerun` 原因 | 研究 Agent |
 | 回传清账后 | `sync` 登记执行和比较。每次发布看板也会自动运行 | 定时任务 |
 | 看完结果 | `decide`，引用比较编号，写明范围和下一步 | 研究 Agent |
+| 一条路线的问题都有结论后 | `conclude`，写路线在这个数据集上的去向 | 研究 Agent |
 | 目标层级变更 | `decide --confirm 层级:任务:结果` | 负责人 |
 
 ```bash
 python3 -m rsi.register runs/research pending
 ```
 
-`pending` 列出已有结果但缺对照的设计、清账超过一天还没有结论的问题，和依据失效的结论。在途、中止和还没执行的设计不算缺对照。看板首页显示同一份清单。单批回传登记失败只影响这一批，原因写进 `problems`，其余照常。
+`pending` 列出已有结果但缺对照的设计、清账超过一天还没有结论的问题，依据失效的结论，没有归入路线的问题，以及问题都有结论而自己还没有结论的路线。在途、中止和还没执行的设计不算缺对照。看板首页显示同一份清单。单批回传登记失败只影响这一批，原因写进 `problems`，其余照常。
+
+## 研究路线
+
+```bash
+python3 -m rsi.register runs/research conclude --route R-0002 --dataset yambda_5b --state pause --cause insufficient \
+  --basis V-0001 --basis V-0007 --text "说明" --next "下一步"
+```
+
+| 去向 `state` | 什么时候写 | 程序核对什么 |
+| --- | --- | --- |
+| `works` 走通 | 训练内已经站住。跨期和锁定只由评测器判定 | 引用的结论里有支持，或主任务已稳定复验 |
+| `active` 进行中 | 还在投入 | 不写原因 |
+| `pause` 搁置 | 暂时不投入，以后可能回来 | 须写原因 |
+| `stop` 终止 | 不再投入 | 须写原因并引用问题结论，原因不能是技术故障 |
+
+原因 `cause` 有四种：`refuted` 效果被否定、`insufficient` 证据不足、`technical` 技术故障、`priority` 优先级让位。前两种要求引用的结论里确实有不支持或证据不足。
+
+- `--basis` 写问题当前有效的结论编号，问题须属于这条路线或它的分支，并且在这个数据集上做过。
+- 引用的问题结论后来被取代或失效，路线结论自动变为待复核。
+- 问题改归用 `assign --question Q-… --route R-… --reason …`。
+- 历史问题由 `sync` 按 [registry-history.json](../research/registry-history.json) 的 `routes` 归入一次，改归之后不会搬回。
 
 ## 执行票据
 
@@ -84,7 +112,7 @@ python3 -m rsi.register runs/research ticket --design D-0025
 
 ## 公开投影
 
-`deployment/pages_sync.py` 每次发布时调用 [rsi/registry_public.py](../../rsi/registry_public.py)，把登记写进 `latest.json` 的 `registry`。只公开代码里 `QUESTION`、`DECISION` 等常量列出的字段。说明文字会公开，写入时就拒绝路径、网址、邮箱和标签。
+`deployment/pages_sync.py` 每次发布时调用 [rsi/registry_public.py](../../rsi/registry_public.py)，把登记写进 `latest.json` 的 `registry`。只公开代码里 `QUESTION`、`DECISION` 等常量列出的字段。`flying` 列出在途批次各自在回答哪个问题，认不出研究的只写批次号。说明文字会公开，写入时就拒绝路径、网址、邮箱和标签。
 
 线上已有的问题、决定和读数不能消失或改写。研究主机还没有同步过时，从公开回传推导一份历史登记，主机第一次同步后由它接管，之后不再退回。
 

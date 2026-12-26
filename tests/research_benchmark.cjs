@@ -109,7 +109,7 @@ test('新增数据集单独选取独立锁定证据，不借给其他数据或�
 })
 
 // 只执行基准视图函数。任务说明不能给空阶段补上一条成绩。
-const viewSource=fs.readFileSync(path.join(__dirname,'../doc/research/benchmark-view.js'),'utf8')
+const viewSource='const datasetCatalog='+fs.readFileSync(path.join(__dirname,'../doc/research/datasets.json'),'utf8')+'\n'+fs.readFileSync(path.join(__dirname,'../doc/research/benchmark-view.js'),'utf8')
 const viewWithTable=table=>Function('researchBenchmark','num','safe','code','ext','a','table','sub','repo','signed',
  viewSource+'\nreturn {bmDefinition,bmCoverage}')(
  bm,String,x=>String(x).replaceAll('<','&lt;'),x=>String(x).replaceAll('<','&lt;'),

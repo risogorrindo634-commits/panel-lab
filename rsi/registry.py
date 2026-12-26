@@ -1,4 +1,4 @@
-"""04 §4、07 §5.4。统一研究登记：问题、设计、执行、比较、决定，加上执行的状态事件。
+"""04 §4、07 §5.4。统一研究登记：路线、问题、设计、执行、比较、决定、路线结论，加上执行的状态事件。
 
     python3 -m rsi.registry <登记目录>            # 核对整条链并输出汇总
     python3 -m rsi.registry <登记目录> --code .   # 同时逐字核对引述的原文
@@ -25,7 +25,8 @@ from rsi.schema import Blocked, digest, fields, number, plain, require, words
 
 SCHEMA = "research-registry-v1"
 #: 编号前缀。每种记录各自从 1 连续编号，编号不复用。
-PREFIX = dict(question="Q", design="D", execution="X", comparison="C", decision="V", status="S")
+PREFIX = dict(question="Q", design="D", execution="X", comparison="C", decision="V", status="S",
+              route="R", link="L", verdict="W")
 FIELDS = dict(
     question="origin hypothesis counterexample stop goal nodes parent",
     design="origin question role study recipe dataset anchor span tasks seeds needs",
@@ -33,6 +34,9 @@ FIELDS = dict(
     comparison="reference task candidate control auc ap attributable basis",
     decision="question basis outcome goal text scope next supersedes author",
     status="execution line value reason proof",
+    route="origin title aim parent",
+    link="question route reason",
+    verdict="route dataset state cause text next basis supersedes author",
 )
 #: 参照系沿用 rsi.goals。supervised 是充分训练的同结构模型，单独显示，不改写 G0（负责人 2026-12-25 同意）。
 CONTROLS = (*goals.REFERENCES, "supervised")
@@ -55,6 +59,10 @@ VALID_NEXT = dict(pending=("usable", "incomparable", "defective"), usable=("inco
                   incomparable=("defective",), defective=())
 OUTCOMES = ("open", "support", "oppose", "insufficient", "pause")
 AUTHORS = ("agent", "owner")
+#: 路线在一个数据集上的去向：走通、进行中、搁置、终止。只说训练内，跨期和锁定由评测器判定。
+STATES = ("works", "active", "pause", "stop")
+#: 搁置或终止的原因：效果被否定、证据不足、技术故障、优先级让位（负责人 2026-12-26 同意）。
+STOPS = ("refuted", "insufficient", "technical", "priority")
 
 
 def required(tasks):
@@ -248,6 +256,92 @@ class Registry:
         require(r["proof"] is not None or execution["origin"] == "history" or r["value"] == "running",
                 "03 §1.1：签收、回传、清账、失败和中止须附执行端凭据")
 
+    def _route(self, r):
+        _choice(r["origin"], ORIGINS, "来源")
+        for key, what in (("title", "路线名称"), ("aim", "路线目标")):
+            _text(r[key], what)
+        require(all(x["title"] != r["title"] for x in self.records["route"].values()), "04 §4：同名路线已登记", "DUPLICATE")
+        if r["parent"] is not None:
+            self.get("route", r["parent"])
+
+    def _link(self, r):
+        """问题归入哪条路线。改归另写一条，最近一条有效，问题本身不改。"""
+        self.get("question", r["question"])
+        self.get("route", r["route"])
+        _text(r["reason"], "归入理由")
+        require(self.route_of(r["question"]) != r["route"], "04 §4：问题已在这条路线里", "DUPLICATE")
+
+    def route_of(self, question):
+        return next((x["route"] for x in reversed(self.records["link"].values()) if x["question"] == question), None)
+
+    def under(self, route):
+        """这条路线连同各级分支的问题。"""
+        family = {route}
+        for key, r in self.records["route"].items():   # 上级必须先登记，按顺序走一遍即可
+            if r["parent"] in family:
+                family.add(key)
+        return [q for q in self.records["question"] if self.route_of(q) in family]
+
+    def datasets(self, questions):
+        return sorted({d["dataset"] for d in self.records["design"].values() if d["question"] in questions})
+
+    def verdict_head(self, route, dataset):
+        return next((k for k, v in reversed(self.records["verdict"].items())
+                     if (v["route"], v["dataset"]) == (route, dataset)), None)
+
+    def _stale(self, question):
+        head = self.records["decision"].get(self.head(question))
+        return bool(head) and not all(self.usable(k) for k in head["basis"])
+
+    def _verdict(self, r):
+        """路线结论只能引用当前有效的问题结论。程序只拦明显矛盾，不替研究者下结论。"""
+        self.get("route", r["route"])
+        questions = self.under(r["route"])
+        _choice(r["dataset"], self.datasets(questions), "数据集")
+        _choice(r["state"], STATES, "路线去向")
+        _choice(r["author"], AUTHORS, "决定人")
+        for key, what in (("text", "路线结论说明"), ("next", "下一步")):
+            _text(r[key], what)
+        head = self.verdict_head(r["route"], r["dataset"])
+        require(r["supersedes"] == head, f"04 §4：须取代当前路线结论 {head}，不能另立一条")
+        if r["state"] in ("pause", "stop"):
+            _choice(r["cause"], STOPS, "终止原因")
+            require(r["state"] == "pause" or r["cause"] != "technical", "04 §4：技术故障不能说明路线走不通，只能搁置")
+        else:
+            require(r["cause"] is None, "04 §4：走通和进行中不写终止原因")
+        require(type(r["basis"]) is list and len(set(map(str, r["basis"]))) == len(r["basis"]), "04 §4：依据重复")
+        found = [self.get("decision", k) for k in r["basis"]]
+        for key, v in zip(r["basis"], found):
+            require(v["question"] in questions, f"04 §4：{key} 不属于这条路线")
+            require(self.head(v["question"]) == key and not self._stale(v["question"]), f"04 §4：{key} 已被取代或待复核，不能充当依据")
+            require(r["dataset"] in self.datasets([v["question"]]), f"04 §4：{key} 的问题没有在 {r['dataset']} 上做过")
+        outcomes = {v["outcome"] for v in found}
+        require(found or r["state"] == "active" or r["state"] == "pause" and r["cause"] in ("technical", "priority"),
+                "04 §4：走通、终止和因证据搁置的路线须引用问题结论")
+        if r["cause"] in ("refuted", "insufficient"):
+            want = dict(refuted="oppose", insufficient="insufficient")[r["cause"]]
+            require(want in outcomes, f"04 §4：引用的问题结论里没有 {want}，与终止原因不符")
+        if r["state"] == "works":
+            stable = any(x["dataset"] == r["dataset"] and x["task"] == PRIMARY and x["result"] == "reached"
+                         and x["confirmation"] == goals.REPLICATED for v in found for x in self.ladder(v["question"]))
+            require(stable or "support" in outcomes, "04 §4：没有支持的问题结论，也没有稳定复验，不能记为走通")
+
+    def routes(self):
+        """每条路线的问题和各数据集上的当前结论。没有结论的给空，由页面显示为进行中。"""
+        rows = []
+        for key, r in self.records["route"].items():
+            current = {}
+            for dataset in self.datasets(self.under(key)):
+                head = self.verdict_head(key, dataset)
+                if head:
+                    basis = [self.records["decision"][k] for k in self.records["verdict"][head]["basis"]]
+                    moved = any(self.head(v["question"]) != k or self._stale(v["question"])
+                                for k, v in zip(self.records["verdict"][head]["basis"], basis))
+                    current[dataset] = dict(verdict=head, status="needs_review" if moved else self.records["verdict"][head]["state"])
+            rows.append(dict(id=key, origin=r["origin"], title=r["title"], aim=r["aim"], parent=r["parent"],
+                             questions=[q for q in self.records["question"] if self.route_of(q) == key], current=current))
+        return rows
+
     def _side(self, side, what):
         fields(side, "execution arm")
         _text(side["arm"], what + "臂")
@@ -413,7 +507,7 @@ class Registry:
             pairs = [k for k in self.records["comparison"] if self.question_of(k) == key]
             head = self.head(key)
             decision = self.records["decision"].get(head)
-            stale = bool(decision) and not all(self.usable(k) for k in decision["basis"])
+            stale = self._stale(key)
             judged = {k for v in self.records["decision"].values() if v["question"] == key for k in v["basis"]}
             # 有可用结果才谈得上缺对照。在途、中止和还没执行的设计另有状态，不混进来。
             settled = {x["design"] for k, x in runs.items() if self.validity[k] == "usable"}
@@ -435,7 +529,7 @@ class Registry:
                                  cause=self.causes.get(k),
                                  identity="known" if self.identity(x) else "unknown") for k, x in runs.items()]))
         return dict(schema=SCHEMA, scope="train_holdout", registrable=False,
-                    counts=dict(Counter(r["kind"] for r in self.rows)), questions=questions)
+                    counts=dict(Counter(r["kind"] for r in self.rows)), questions=questions, routes=self.routes())
 
 
 def load(folder):

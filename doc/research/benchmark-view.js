@@ -6,17 +6,12 @@ const bmPct=x=>Number.isFinite(x)?num(100*x,2)+'%':'未公开'
 const bmArm=x=>x?.startsWith('joint_')?x.slice(6):x
 // 01 §8、07 §5.4。任务定义来自面板适配器，不从分数、字段名或页面上的选项猜测。
 // 只解释已核对过的数据集与任务组合。定义本身不能产生一条评测记录。
-const bmEvents=new Map([
- ['yambda_5b',{action:'收听',rule:'一首歌播放到 50% 或以上，计 1 次有效收听。',
-   features:'喜欢、不喜欢及撤销操作只作历史特征。',source:'yambda.py#L105-L106'}],
- ['vk_lsvd',{action:'观看',rule:'观看时长达到视频时长的一半，计 1 次有效观看。',
-   features:'观看超过 10 秒、点赞、点踩、分享、收藏、点击作者和打开评论只作历史特征。',source:'vk_complete.py#L80-L88'}]
-])
-const bmTask=(d,task)=>task==='drop_50'&&bmEvents.has(d.key)?
- '未来 4 周有效'+bmEvents.get(d.key).action+'次数比最近 4 周下降超过 50%':task
+// 定义集中在 datasets.json。没有写进目录的数据集不猜标签定义。
+const bmEvents=new Map(datasetCatalog.datasets.map(d=>[d.key,d]))
+const bmTask=(d,task)=>bmEvents.get(d.key)?.tasks[task]??task
 function bmDefaultTask(d){
  const tasks=new Set(d.groups.map(g=>g.task))
- if(!tasks.size&&bmEvents.has(d.key))return 'drop_50'
+ if(!tasks.size&&bmEvents.has(d.key))return bmEvents.get(d.key).task
  if(tasks.size===1)return [...tasks][0]
 }
 function bmAuxiliary(){
@@ -48,10 +43,11 @@ function bmOrigin(music){
   </div></div>`
 }
 function bmCaveat(d,task){
- if(d.key!=='vk_lsvd'||task!=='drop_50')return ''
- return `<aside class="bm-caveat"><strong>时间边界待核实</strong>
-  <p>同一用户和视频只有一条记录，时长可累计多次观看。尚不能确认历史周的数值当周就已可见。原任务保留，不据此判断跨期收益。</p>
-  ${ext('https://arxiv.org/pdf/2602.04567#page=3','查看作者的数据说明 →')}</aside>`
+ const event=bmEvents.get(d.key)
+ if(!event?.caveat||task!==event.task)return ''
+ return `<aside class="bm-caveat"><strong>${safe(event.caveat.title)}</strong>
+  <p>${safe(event.caveat.text)}</p>
+  ${ext(event.caveat.link,event.caveat.label)}</aside>`
 }
 function bmDefinition(d,g){
  const task=g?g.task:bmDefaultTask(d),event=bmEvents.get(d.key)
@@ -71,8 +67,8 @@ function bmDefinition(d,g){
    </div>
    <p>模型只看过去 12 周。最近 4 周含观测截止周，未来 4 周只用于生成标签。仅当 <b>2F &lt; H</b> 时为正例，恰好减半为负例。</p>
    <p>例如，最近 4 周有 20 次，未来 4 周有 <b>9 次为正例，10 次为负例</b>。历史不足 20 次或未来 4 周未观察完整，不计入正负例。</p>
-   <p>${safe(event.features)}${music?'':'当前 VK-LSVD 面板只生成主任务标签。'}</p>
-   ${bmOrigin(music)}
+   <p>${safe(event.features)}${Object.keys(event.tasks).length>1?'':'当前面板只生成主任务标签。'}</p>
+   ${['yambda_5b','vk_lsvd'].includes(d.key)?bmOrigin(music):''}
    ${music?bmAuxiliary():''}
    <div class="bm-sources">${ext(source+'doc/research/benchmark.md#预测什么','项目任务定义')}
     ${ext(source+'contracts/04_research_contract.md#2-纯单网与任务','研究原则')}
@@ -144,7 +140,7 @@ function bmData(){
    })):[]
    return [researchBenchmark.windowStudy(spec,systemMonitor.studyWindow(systemCatalog,spec),item.run,means,windowMechanism(spec)?.label)]
  })
- return researchBenchmark.assemble(benchmarkCatalog,statusInfo,
+ return researchBenchmark.assemble({...benchmarkCatalog,datasets:{...benchmarkCatalog.datasets,...Object.fromEntries(datasetCatalog.datasets.map(d=>[d.key,d.name]))}},statusInfo,
    researchBenchmark.history(healthData(),researchHealth.scopeKey),windows,preparations)
 }
 function bmMetric(title,value,hint,tone=''){

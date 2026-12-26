@@ -30,6 +30,8 @@ MAINS = ("joint_E", "joint_J")
 TOP = {"schema", "asOf", "note", "position", "findings", "priorities", "next", "lines", "readings", "unfiled"}
 PRIORITIES = ("P0", "P1", "P2")
 VALUES = ("proven", "promising", "blocked", "asset")
+STATES = ("works", "active", "pause", "stop")
+STOPS = ("refuted", "insufficient", "technical", "priority")
 KINDS = ("start", "win", "find", "fail", "turn", "open", "tech", "next", "asset", "reported")
 VERDICTS = ("held", "failed", "mixed", "open")
 EXPECTS = ("up", "down", "auc-up", "auc-down", "none-up", "mixed")
@@ -210,9 +212,9 @@ def validate(data: dict, repo: Path = REPO, study: dict | None = None) -> dict:
     require(type(data["lines"]) is list and data["lines"], "没有任何主线")
     for line in data["lines"]:
         require({"id", "title", "question", "finding", "value", "valueText", "ladder", "headline", "assets",
-                 "hypothesis", "discoveries", "next", "nextEvidence", "nodes"} <= set(line)
+                 "hypothesis", "discoveries", "next", "nextEvidence", "nodes", "outcome"} <= set(line)
                 <= {"id", "title", "question", "finding", "value", "valueText", "ladder", "headline", "assets",
-                    "hypothesis", "discoveries", "next", "nextEvidence", "nodes", "caveat", "algorithms"},
+                    "hypothesis", "discoveries", "next", "nextEvidence", "nodes", "outcome", "caveat", "algorithms"},
                 f"主线字段不对：{line.get('id')}")
         where = f"主线 {line['id']}"
         require(re.fullmatch(r"[a-z][a-z0-9-]*", line["id"]) and line["id"] not in ids, f"{where} 的编号重复或不规范")
@@ -220,6 +222,13 @@ def validate(data: dict, repo: Path = REPO, study: dict | None = None) -> dict:
         for field in ("title", "question", "finding", "valueText", "next"):
             _text(line[field], where)
         require(line["value"] in VALUES, f"{where} 的价值类别未知")
+        outcome = line["outcome"]
+        require(set(outcome) == {"state", "cause", "text"} and outcome["state"] in STATES, f"{where} 的结局未知")
+        # 与 rsi/registry.py 的路线结论同一套说法：技术故障不能说明路线走不通。
+        require(outcome["cause"] in STOPS if outcome["state"] in ("pause", "stop") else outcome["cause"] is None, f"{where} 的终止原因不对")
+        require((outcome["state"], outcome["cause"]) != ("stop", "technical"), f"{where} 不能因技术故障终止")
+        require(outcome["state"] != "works" or line["ladder"]["train"] == "yes", f"{where} 训练内没有达到，不能写走通")
+        _text(outcome["text"], where)
         require(set(line["ladder"]) == set(LADDER) and all(line["ladder"][k] in v for k, v in LADDER.items()),
                 f"{where} 须分别写明训练内、跨期和独立锁定的验证状态")
         require(1 <= len(line["headline"]) <= 2, f"{where} 的关键指标须为一到两项")

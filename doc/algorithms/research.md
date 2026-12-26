@@ -202,7 +202,7 @@ python3 -m rsi.workspace runs/research --trace
 
 ### 归纳科研主线
 
-[mainlines.json](../research/mainlines.json) 是长期维护的科研资产，研究页面「研究路线」的默认视图直接读它。一批结果分析定案后，读这批的记录和相关决策，判断它改变了哪条主线，再改登记：
+[mainlines.json](../research/mainlines.json) 是长期维护的科研资产，研究页面「早期路线」的默认视图和「研究路线」里的早期记录直接读它。一批结果分析定案后，读这批的记录和相关决策，判断它改变了哪条主线，再改登记：
 
 | 这批结果 | 改哪里 |
 | --- | --- |

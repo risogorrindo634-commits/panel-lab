@@ -295,7 +295,8 @@ def test_navigation_is_by_activity_and_retains_the_original_evidence_links():
     nav = Navigation()
     nav.feed(pages.read(root / "index.html").decode())
     nav.close()
-    assert nav.links == [(key, "#" + key) for key in
+    # “研究”菜单先落到第一个标签“研究路线”，区域名不变。
+    assert nav.links == [(key, "#" + dict(research="routes").get(key, key)) for key in
                          ("home", "research", "algorithm-map", "benchmark", "system-monitor")]
     js = pages.read(root / "viewer.js").decode()
     assert "正式首轮" not in js
