@@ -465,6 +465,13 @@ def brief(root, code, *, model=None):
         warnings.append("有站点批次回传已到但尚未清账（见 batches），清账前站点不接收下一批。")
     result["warnings"] = warnings
     try:
+        # 登记里的待办，只提醒，不影响 state。register 依赖本模块，用到时再导入。
+        from rsi import register
+        result["todo"] = register.todo(root)
+    except (Blocked, OSError) as exc:
+        result["todo"] = None
+        warnings.append(f"研究登记读不出，待办未列出：{exc}")
+    try:
         # 04 §4。策略、证据或底层模型有变化才留新的一页，平时只核对。
         result["snapshot"] = snapshot.keep(code, where["memory"], model=model, archives=state["archives"])
         if not result["snapshot"]["agent"]:

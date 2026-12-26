@@ -40,7 +40,7 @@ python3 -m rsi.workspace runs/research --archive "$inbox"
 ### 标准流程
 
 1. **定位与恢复**。`python3 -m rsi.workspace runs/research` 输出简报。`state` 为 `evidence_unverifiable` 时先修复投递目录或记忆链，不据此推断任何进度。
-2. **检查**。读简报的 `study`、`decision`、`checkpoint`、`batches`、`in_flight`、`defects`、`warnings`。研究记忆把待采纳提案单独存放，简报的 `study` 在有提案时指提案，`proposed_from` 指它出自哪道题；收到匹配回传前，研究轮次分析的仍是原题。上一轮的 `rounds/NNNN/context.json` 中，`journal` 是线索、反例与缺陷，`unresolved`、`counterexamples` 是历史问题，`transfer_hints` 是因版本或缺陷不计票的旧回执，`candidates` 是待选项。
+2. **检查**。读简报的 `study`、`decision`、`checkpoint`、`batches`、`in_flight`、`defects`、`warnings`，以及登记待办 `todo`。研究记忆把待采纳提案单独存放，简报的 `study` 在有提案时指提案，`proposed_from` 指它出自哪道题；收到匹配回传前，研究轮次分析的仍是原题。上一轮的 `rounds/NNNN/context.json` 中，`journal` 是线索、反例与缺陷，`unresolved`、`counterexamples` 是历史问题，`transfer_hints` 是因版本或缺陷不计票的旧回执，`candidates` 是待选项。
 3. **提出假设**。写清机制、预期方向、什么结果推翻它、停止条件。在[统一登记](registry.md#日常流程)里立项：`rsi.register` 的 `question`。解释性记录用 `--note`，格式见[读反馈、提出下一轮问题](#读反馈提出下一轮问题)。
 4. **搜索与创新**。运行简报的 `command`（参数列表，逐项加引号执行）。`--strategy`、`--limit`、`--discover` 调整搜索；现有空间不够时按下文开发新算法。
 5. **对照与执行**。候选的 `rejected`、`retained` 和预算先复核，再补匹配消融与随机初始化对照。新题用 `rsi.research --register` 登记编译，经采纳后登记 `design`、开 `ticket`，由独立执行端按现有授权运行。没有票据的迁移批次会被拒收。

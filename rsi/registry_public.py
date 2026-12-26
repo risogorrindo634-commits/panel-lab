@@ -52,12 +52,12 @@ def _registration(root, book, flying):
     if not written:
         return {}
     designs = book.records["design"]
-    by_number = {}
-    for folder in archive.iterdir():
+    by_number, folders = {}, [p for p in archive.iterdir() if p.is_dir()]
+    for folder in folders:
         n = public_feed.batch_number(folder)
-        if n is not None and folder.is_dir():
+        if n is not None:
             by_number[n] = folder if n not in by_number else None
-    first, unknown = {}, set()
+    first, unknown, counted = {}, set(), set()
     executed = [dict(x, id=k) for k, x in book.records["execution"].items()]
     for x in [*executed, *(flying or [])]:
         d = designs.get(x["design"])
@@ -67,6 +67,7 @@ def _registration(root, book, flying):
         if folder is None:
             unknown.add(q)
             continue
+        counted.add(folder)
         try:
             ack = handoff._input(folder, "research-accepted.json")
             if ack["schema"] != "research-accepted-v1" or ack["study"] != d["study"]:
@@ -80,6 +81,20 @@ def _registration(root, book, flying):
                 first[q] = (at, folder, x)
         except (Blocked, KeyError, OSError, TypeError):
             unknown.add(q)
+    # 签收过同一研究、却没进登记也不在途的批次，例如回传没通过核验。它可能才是首次执行，不能当作没有。
+    asked = {x["study"]: x["question"] for x in designs.values() if x["role"] == "network" and x["question"] in written}
+    for folder in folders:
+        if folder in counted or not (folder/"research-accepted.json").exists():
+            continue
+        try:
+            q = asked.get(handoff._input(folder, "research-accepted.json")["study"])
+            at = (folder/"research-accepted.json").stat().st_mtime
+        except (Blocked, KeyError, OSError, TypeError):
+            continue
+        if q is not None:
+            unknown.add(q)
+            if q not in first or at < first[q][0]:
+                first[q] = (at, folder, {})
     result = {}
     positions = {r["id"]: i for i, r in enumerate(book.rows)}
     heads = {digest(r): i for i, r in enumerate(book.rows)}
