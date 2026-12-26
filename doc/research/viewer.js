@@ -4832,6 +4832,8 @@ const registryCore = (() => {
   JSON.stringify([o.change.value, o.change.control]) === JSON.stringify([q.change.control, q.change.value]))
  const decided = q => ['support', 'oppose', 'insufficient', 'pause'].includes(q.status)
  // 科研效能。每项给分子和分母，数据不足给 null。卡时和回传时间取公开回传，按批次号对应，对不上的列出来。
+ const registration = (book, q) => q.origin === 'history' ? 'history' : book.registration?.[q.id] ?? 'unknown'
+ const inflight = (book, q) => (book.flying ?? []).filter(x => x.question === q.id)
  function efficiency(book, feed, now) {
   const live = runs(book).filter(x => !x.superseded && x.role === 'network')
   const returned = live.filter(x => x.validity === 'usable'), over = live.filter(x => ['closed', 'stopped', 'failed'].includes(x.progress))
@@ -4847,7 +4849,8 @@ const registryCore = (() => {
   }).sort((x, y) => (y.days ?? -1) - (x.days ?? -1) || x.id.localeCompare(y.id))
   return {
    decided: [book.questions.filter(decided).length, book.questions.length],
-   planned: [book.questions.filter(q => q.origin === 'registered').length, book.questions.length],
+   planned: [book.questions.filter(q => registration(book, q) === 'before').length, book.questions.length],
+   unverified: book.questions.filter(q => registration(book, q) === 'unknown').length,
    controls: [designs.filter(d => !short.has(d)).length, designs.length],
    lost: [over.filter(x => x.progress !== 'closed').length, over.length], lostBatches: over.filter(x => x.progress !== 'closed').map(x => x.batch).sort((x, y) => x - y),
    repeats: [repeats.length, over.length], repeatHours: hours(repeats), total: feed ? feed.runs.reduce((n, x) => n + x.hours, 0) : null,
@@ -4959,7 +4962,7 @@ const registryCore = (() => {
  }
  // 分母小于 5 时百分比没有意义，只写分子和分母。
  const share = ([n, m]) => m ? `${n} / ${m}${m >= 5 ? `，${(100 * n / m).toFixed(1)}%` : ''}` : '还没有数据'
- return { primary, noise, strength, level, current, direction, size, rows, latest, runs, again, reverse, efficiency, share, homes, routes, paths, verdict, day, calendar, trend, daily }
+ return { primary, noise, strength, level, current, direction, size, rows, latest, runs, again, reverse, registration, inflight, efficiency, share, homes, routes, paths, verdict, day, calendar, trend, daily }
 })()
 // </registry-core>
 let researchBook = null, rgTask = registryCore.primary, rgAll = false, rgSet = datasetCatalog.main
@@ -5114,9 +5117,9 @@ function rgRouteNext(r, dataset = datasetCatalog.main) {
 function rgNext() {
  const { list } = registryCore.routes(researchBook, routeSeeds)
  const next = list.filter(r => r.questions.length && registryCore.verdict(r, datasetCatalog.main)?.status !== 'stop').map(r => ({ r, n: rgRouteNext(r) })).filter(x => x.n)
- const planned = researchBook.questions.filter(q => q.origin === 'registered' && !q.executions.length)
+ const planned = researchBook.questions.filter(q => q.origin === 'registered' && !q.executions.length && !registryCore.inflight(researchBook, q).length)
  return `<section class="rg-block" aria-label="正在做和下一步"><div class="linehead"><h2>正在做和下一步</h2>${a('routes', '研究路线 →')}</div>
-  <div class="rg-now-next"><article><h3>正在跑</h3>${rgFlying()}${planned.length ? `<h3>已立项，还没有执行</h3><ul class="rg-list">${planned.map(q => `<li>${rgLink(q.id, q.id + ' ' + rgName(q))}</li>`).join('')}</ul>` : ''}</article>
+  <div class="rg-now-next"><article><h3>正在跑</h3>${rgFlying()}${planned.length ? `<h3>已立项，尚未关联执行</h3><ul class="rg-list">${planned.map(q => `<li>${rgLink(q.id, q.id + ' ' + rgName(q))}</li>`).join('')}</ul>` : ''}</article>
   <article><h3>下一步</h3>${next.length ? `<ul class="rg-list">${next.map(({ r, n }) => `<li><b>${a('routes/' + r.id, r.title)}</b><p>${safe(n.text)}</p><small>${n.question ? '出自问题 ' + rgLink(n.question) : safe(n.from)}</small></li>`).join('')}</ul>` : '<p class="note">登记里还没有下一步。</p>'}</article></div></section>`
 }
 const rgHead = (q, dataset = null) => {
@@ -5129,12 +5132,15 @@ const rgReverse = q => {
  const list = registryCore.reverse(researchBook, q)
  return list.length ? `<small>与${list.map(o => rgLink(o.id)).join('、')}是同一比较的反方向，两边的证据要一起看</small>` : ''
 }
+function rgInFlight(q) {
+ return registryCore.inflight(researchBook, q).map(x => rgBatch(x.batch) + (x.phase === 'await_closing' ? '已回传，等清账' : '执行中')).join('、')
+}
 function rgQuestions(list = researchBook.questions) {
  const runs = registryCore.runs(researchBook).filter(x => !x.superseded)
  return table(['问题', '状态', '对随机初始化', '对同输入强树', '执行'], list.map(q => {
   const mine = runs.filter(x => x.question === q.id), batches = mine.map(x => x.batch).filter(n => n !== null).sort((x, y) => x - y)
   return [`<b>${rgLink(q.id, q.id + ' ' + rgName(q))}</b><small>${safe(q.hypothesis)}</small>${rgReverse(q)}<small>${[...new Set(q.designs.map(d => d.dataset))].map(k => safe(rgSetName(k))).join('、')}</small>`, rgBadge(rgOutcome[q.status]), ...rgHead(q),
-   `${mine.length} 次<small>${batches.length ? '第 ' + batches.join('、') + ' 批' : '还没有执行'}</small>`]
+   [mine.length ? `${mine.length} 次<small>${batches.length ? '第 ' + batches.join('、') + ' 批' : '批次号缺失'}</small>` : '', safe(rgInFlight(q))].filter(Boolean).join(' ') || '尚未关联执行']
  }), 'rg-table')
 }
 function rgCell(c) {
@@ -5398,6 +5404,8 @@ function rgRuns(q) {
 const rgHome_ = q => { const r = registryCore.routes(researchBook, routeSeeds).list.find(x => x.questions.includes(q.id)); return r ? a('routes/' + r.id, r.title) : '还没有归入' }
 function rgQuestion(q) {
  const last = q.decisions.find(d => d.id === q.decision)
+ const flying = rgInFlight(q)
+ const registration = {history:'由历史回传补登', after:'签收后补登', before:'事先登记', unknown:'登记时点待核实'}[registryCore.registration(researchBook, q)]
  const fact = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`
  const nodes = q.nodes.filter(id => Object.hasOwn(algorithmIndex, id)).map(id => a('algorithm-map/' + id, algorithmIndex[id].item.name)).join('　')
  const rows = registryCore.rows(researchBook, rgTask, !rgAll).filter(x => x.question === q.id)
@@ -5415,13 +5423,13 @@ function rgQuestion(q) {
    : `<p class="note">还没有结论。${q.undecided ? `已有 ${q.undecided} 组比较可以引用。` : '也没有可引用的比较。'}</p>`}
    ${q.decisions.length > 1 ? details('以前的决定', `<ol>${q.decisions.filter(d => d.id !== q.decision).reverse().map(d => `<li>${stamp(d.at)} ${rgBadge(rgOutcome[d.outcome])} ${safe(d.text)}</li>`).join('')}</ol>`) : ''}</section>
   <section class="rg-block" aria-label="立项时的约定"><h2>立项时怎么说的</h2><dl class="rg-facts">${fact('目标', safe(q.goal))}${fact('什么算反例', safe(q.counterexample))}${fact('何时停', safe(q.stop))}
-   ${fact('研究路线', rgHome_(q))}${fact('承接', q.parent ? rgLink(q.parent) : '独立问题')}${fact('算法地图', nodes || '没有对应节点')}${fact('登记方式', q.origin === 'history' ? '由历史回传补登' : '事先登记')}</dl></section>
+   ${fact('研究路线', rgHome_(q))}${fact('承接', q.parent ? rgLink(q.parent) : '独立问题')}${fact('算法地图', nodes || '没有对应节点')}${fact('登记方式', registration)}</dl></section>
   <section class="rg-block" aria-label="证据"><div class="linehead"><h2>证据</h2></div>
    <div class="rg-tools">${pick('rg-task', '任务', rgTasks().map(t => [t, t]), rgTask)}<label><input type="checkbox" id="rg-all"${rgAll ? ' checked' : ''}> 同时看变体</label></div>
    ${rows.length ? rgCompare(rows, true) : '<p class="note">这个任务还没有比较。</p>'}
    ${q.missing_controls.length ? `<p class="rg-stale">还缺：${[...new Set(q.missing_controls.map(m => `${rgReference[m.reference]}（${m.task}）`))].map(safe).join('、')}。</p>` : ''}
    <h3>各级目标</h3>${goals}</section>
-  <section class="rg-block" aria-label="执行"><h2>执行</h2>${q.executions.length ? rgRuns(q) : '<p class="note">还没有执行。</p>'}</section>
+  <section class="rg-block" aria-label="执行"><h2>执行</h2>${flying ? `<p>${safe(flying)}</p>` : ''}${q.executions.length ? rgRuns(q) : flying ? '' : '<p class="note">尚未关联执行。</p>'}</section>
   <p class="note">${rgFresh()}。${a('research', '全部研究问题')}</p>`
 }
 const rgAbsent = () => tip('这份快照还没有研究登记', '研究主机下次同步后会出现。登记之前的实验见' + a('archive', '早期档案') + '。')
@@ -5486,7 +5494,7 @@ function efficiencyPage() {
    line('对照齐全的设计', share(e.controls), '必需对照都有可用比较的设计 ÷ 已有结果的网络设计。历史设计早于这条规则，缺强树不算违规'),
    line('没有产出的批次', share(e.lost), `中止或失败的批次 ÷ 已结束的网络批次。${e.lostBatches.length ? batches(e.lostBatches) + '，卡时没有公开，按未知处理' : ''}`),
    line('重跑', share(e.repeats) + (e.repeatHours !== null && e.repeats[0] ? `<small>${hours(e.repeatHours)}${e.total ? `，占全部卡时 ${(100 * e.repeatHours / e.total).toFixed(1)}%` : ''}</small>` : ''), `首次之后的执行 ÷ 已结束的网络批次。${a('system-monitor', '逐批原因')}`),
-   line('事先登记的问题', share(e.planned), '跑之前就登记的问题 ÷ 全部问题。历史补登的不算')], 'rg-table rg-metrics')}</section>
+   line('事先登记的问题', e.unverified ? `已核实 ${e.planned.join(' / ')}，另有 ${e.unverified} 个待核实` : share(e.planned), '首次执行票据可核对的问题 ÷ 全部问题。补登不计入分子')], 'rg-table rg-metrics')}</section>
   <section class="rg-block" aria-label="卡时分布"><div class="linehead"><h2>卡时花在哪些方向</h2><span>${hours(e.total)}</span></div>
   ${e.factors.length ? table(['改动因素', '卡时', '占比'], e.factors.map(([k, n]) => [safe(rgFactorName(k)), n.toFixed(1),
    `<span class="rg-share"><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect width="${(100 * n / top).toFixed(1)}" height="8"/></svg>${e.total ? (100 * n / e.total).toFixed(1) + '%' : '—'}</span>`]), 'rg-table rg-hours') : '<p class="note">暂不能算。</p>'}

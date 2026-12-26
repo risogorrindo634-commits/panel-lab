@@ -826,6 +826,31 @@ const withFeed=(over={},change=r=>r)=>({'**/latest.json':text=>{
     runs:[run(35,'finetune.lr',6),run(40,'finetune.lr',2),run(53,'finetune.freeze_epochs',8),run(99,'model.unknown_part',4)],...over}
   return JSON.stringify({...JSON.parse(text),registry,research})
 }})
+test('已签收再补登记的批次只列在途，问题详情和科研效能使用同一登记时点',async()=>{
+  const patch=withRegistry(r=>{
+    const q={...r.questions[0],id:'Q-0009',origin:'registered',status:'open',executions:[],designs:[],
+      decision:null,decisions:[],undecided:0,missing_controls:[],ladder:[],hypothesis:'在途补登样例'}
+    r.questions.push(q)
+    r.flying[1].question=q.id
+    r.registration={[q.id]:'after'}
+    return r
+  })
+  const {context,page,errors}=await open({patch})
+  try{
+    const now=await page.locator('section[aria-label="正在做和下一步"]').innerText()
+    assert.equal(now.split('Q-0009').length-1,1)
+    assert.match(now,/第 71 批\s+Q-0009/)
+    const row=await page.locator('section[aria-label="研究问题"] tbody tr',{hasText:'Q-0009'}).innerText()
+    assert.match(row,/第 71 批已回传，等清账/)
+    const detail=(await visit(page,'research/Q-0009')).text
+    assert.match(detail,/签收后补登/)
+    assert.match(detail,/第 71 批已回传，等清账/)
+    assert.doesNotMatch(detail,/还没有执行|尚未关联执行|事先登记/)
+    assert.match((await visit(page,'research-health')).text,/事先登记的问题\s+0 \/ 4\s/)
+    assert.deepStrictEqual(errors,[])
+  }finally{await context.close()}
+})
+
 test('科研效能写明分子分母，对不上的批次列出来，不放模型差值',async()=>{
   const {context,page,errors}=await open({hash:'research-health',patch:withFeed()})
   try{

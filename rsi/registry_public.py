@@ -14,13 +14,13 @@ import math
 from pathlib import Path
 import re
 
-from rsi import goals, path, public_feed, register, registry, registry_import
+from rsi import goals, handoff, path, public_feed, register, registry, registry_import, workspace
 from rsi.schema import Blocked, digest, fields, plain, require
 
 SCHEMA = "research-registry-public-v1"
 VIEW = "schema at source pages head waiting problems gaps pending counts questions comparisons"
 #: 2026-12-26 增加。线上旧文档没有这几项，读取时放行，下次投影自动补上。
-ADDED = "routes flying steps"
+ADDED = "routes flying steps registration"
 QUESTION = ("id origin hypothesis counterexample stop goal parent nodes change status decision decisions missing_controls "
             "undecided ladder designs executions")
 DECISION = "id outcome text scope next author at supersedes basis"
@@ -42,7 +42,82 @@ def _pick(row, names):
     return {k: row[k] for k in names.split()}
 
 
-def project(book, *, at, source, waiting, problems, known=None, flying=None):
+def _registration(root, book, flying):
+    """04 §4。登记命令也能补录在途问题。只公开先后关系，不公开票据、时刻或文件信息。"""
+    archive = workspace.settings(root)["archive"]
+    if not archive:
+        return {}
+    written = {r["id"]: datetime.fromisoformat(r["at"]).timestamp() for r in book.rows
+               if r["kind"] == "question" and r["record"]["origin"] == "registered"}
+    if not written:
+        return {}
+    designs = book.records["design"]
+    by_number, folders = {}, [p for p in archive.iterdir() if p.is_dir()]
+    for folder in folders:
+        n = public_feed.batch_number(folder)
+        if n is not None:
+            by_number[n] = folder if n not in by_number else None
+    first, unknown, counted = {}, set(), set()
+    executed = [dict(x, id=k) for k, x in book.records["execution"].items()]
+    for x in [*executed, *(flying or [])]:
+        d = designs.get(x["design"])
+        if not d or d["role"] != "network" or d["question"] not in written:
+            continue
+        q, folder = d["question"], by_number.get(x["batch"])
+        if folder is None:
+            unknown.add(q)
+            continue
+        counted.add(folder)
+        try:
+            ack = handoff._input(folder, "research-accepted.json")
+            if ack["schema"] != "research-accepted-v1" or ack["study"] != d["study"]:
+                unknown.add(q)
+                continue
+            # 与公开回传日期一样读独立投递时间。晚到、复制过的文件不能证明事先登记。
+            at = (folder/"research-accepted.json").stat().st_mtime
+            if q in first and at == first[q][0]:
+                unknown.add(q)
+            if q not in first or at < first[q][0]:
+                first[q] = (at, folder, x)
+        except (Blocked, KeyError, OSError, TypeError):
+            unknown.add(q)
+    # 签收过同一研究、却没进登记也不在途的批次，例如回传没通过核验。它可能才是首次执行，不能当作没有。
+    asked = {x["study"]: x["question"] for x in designs.values() if x["role"] == "network" and x["question"] in written}
+    for folder in folders:
+        if folder in counted or not (folder/"research-accepted.json").exists():
+            continue
+        try:
+            q = asked.get(handoff._input(folder, "research-accepted.json")["study"])
+            at = (folder/"research-accepted.json").stat().st_mtime
+        except (Blocked, KeyError, OSError, TypeError):
+            continue
+        if q is not None:
+            unknown.add(q)
+            if q not in first or at < first[q][0]:
+                first[q] = (at, folder, {})
+    result = {}
+    positions = {r["id"]: i for i, r in enumerate(book.rows)}
+    heads = {digest(r): i for i, r in enumerate(book.rows)}
+    for q, (at, folder, x) in first.items():
+        if at < written[q]:
+            result[q] = "after"
+        elif q not in unknown and x.get("evidence"):
+            # 只认首次签收那批的已核验回传。后来复验开出的票据不能追认早先的问题。
+            try:
+                event = handoff._input(folder, "round-1.json")
+                ticket = event["summary"]["proposal"]["goal"].get("ticket") or {}
+                d = x["design"]
+                if (digest(event["packet"]) == x["evidence"] and event["packet"]["study_sha256"] == designs[d]["study"]
+                        and type(ticket) is dict and ticket.get("schema") == register.TICKET
+                        and ticket["question"] == q and ticket["design"] == d and ticket["study"] == designs[d]["study"]
+                        and positions[d] <= heads.get(ticket["registry"], -1) < positions[x["id"]]):
+                    result[q] = "before"
+            except (Blocked, KeyError, OSError, TypeError, AttributeError):
+                continue
+    return result
+
+
+def project(book, *, at, source, waiting, problems, known=None, flying=None, root=None):
     """登记到公开字段的投影。状态和层级全部取自 `view`，这里不另作判断。"""
     now = datetime.fromtimestamp(at, timezone.utc)
     known, view, written = known or {}, book.view(), {}
@@ -75,7 +150,8 @@ def project(book, *, at, source, waiting, problems, known=None, flying=None):
     routes = [dict(r, verdicts=[dict(_pick(v, "dataset state cause text next author supersedes basis"), id=k, at=written[k])
                                 for k, v in records["verdict"].items() if v["route"] == r["id"]]) for r in view["routes"]]
     # flying 为空值表示发布端看不到主机，不等于没有在途批次。
-    return validate(dict(schema=SCHEMA, routes=routes, flying=flying, steps=register.lineage(book, known), at=at, source=source, pages=len(book.rows), head=digest(book.rows[-1]) if book.rows else None,
+    timing = _registration(root, book, flying) if root is not None else {}
+    return validate(dict(schema=SCHEMA, routes=routes, flying=flying, registration=timing, steps=register.lineage(book, known), at=at, source=source, pages=len(book.rows), head=digest(book.rows[-1]) if book.rows else None,
                          waiting=waiting, problems=problems, gaps=registry_import.gaps(book), pending=register.pending(book, now),
                          counts=view["counts"], questions=questions, comparisons=comparisons))
 
@@ -106,6 +182,9 @@ def validate(doc):
                     fields(row, names)
             require(all(r["goal"] in [s.key for s in goals.STAGES] for r in q["ladder"]), BAD)
             ids.add(q["id"])
+        timing = doc.get("registration", {})
+        require(type(timing) is dict and set(timing) <= {q["id"] for q in doc["questions"] if q["origin"] == "registered"}
+                and all(value in ("before", "after") for value in timing.values()), BAD)
         known = {r["id"] for r in doc.get("routes", [])}
         for r in doc.get("routes", []):
             fields(r, ROUTE)
@@ -179,7 +258,7 @@ def current(code, latest, workspace=None, repo=None):
         return advance(old, project(result["book"], at=result["feed"]["at"], source="workspace", waiting=result["waiting"],
                                     problems=[dict(p, reason=p["reason"] if not registry.PRIVATE.search(p["reason"]) else "登记被拒，原因见主机日志")
                                               for p in result["problems"]], known=result["known"],
-                                    flying=result["flying"]))
+                                    flying=result["flying"], root=workspace))
     if old is not None and old["source"] == "workspace":
         return old
     feed = latest.get("research")

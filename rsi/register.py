@@ -119,10 +119,27 @@ def _halted(load, folder):
     stop = handoff._input(folder, "research-stopped.json")
     batch = public_feed.batch_number(folder)
     source = accepted.get("source")
-    x = load.add("execution", origin="history", design=load.design(dict(study=accepted["study"], batch=batch)), batch=batch,
-                 implementation=source, inputs=None, environment=None, evidence=None, attempt=1, rerun=None,
-                 missing=[k for k in (*registry.IDENTITY, "evidence") if k != "implementation" or not source])
-    load.add("status", execution=x, line="progress", value="stopped", reason="执行端中止，没有回传", proof=digest(stop))
+    design = load.design(dict(study=accepted["study"], batch=batch))
+    origin = load.book.get("design", design)["origin"]
+    if origin == "registered":
+        # 已登记的在途设计可能在首份回传之前中止。核对两件独立投递的归属，只记中止事实。
+        fields(stop, "schema budget_id authorization graph reason")
+        require(accepted["schema"] == "research-accepted-v1" and stop["schema"] == "research-stopped-v1"
+                and all(accepted[k] == stop[k] for k in ("budget_id", "authorization", "graph"))
+                and type(accepted["budget_id"]) is str and accepted["budget_id"]
+                and type(stop["reason"]) is str and stop["reason"].strip()
+                and all(type(accepted[k]) is str and re.fullmatch(r"[0-9a-f]{64}", accepted[k])
+                        for k in ("authorization", "graph")),
+                "03 §4.2：中止通报与签收件归属不符")
+        origin = registry.STOP_NOTICE
+    notice = dict(origin=origin, design=design, batch=batch, implementation=source, inputs=None, environment=None,
+                  evidence=None, attempt=1, rerun=None,
+                  missing=[k for k in (*registry.IDENTITY, "evidence") if k != "implementation" or not source])
+    # 两次追加之间中断，重读两份原件，只有内容仍匹配才补状态。
+    x = next((k for k, row in load.book.records["execution"].items()
+              if origin == registry.STOP_NOTICE and row == notice), None) or load.add("execution", **notice)
+    load.add("status", execution=x, line="progress", value="stopped", reason="执行端中止，没有回传",
+             proof=digest([accepted, stop]) if origin == registry.STOP_NOTICE else digest(stop))
 
 
 def tree_folders(root, add=None):
@@ -180,7 +197,8 @@ def _tree(load, folder, repo, items):
 
 def _extras(root, repo, book, items, attempt):
     """网络回传之外的两类来件：没有回传就中止的批次，和单独归档的强树批次。"""
-    seen = {x["batch"] for x in book.records["execution"].values()}
+    seen = {x["batch"] for k, x in book.records["execution"].items()
+            if x["origin"] != registry.STOP_NOTICE or book.progress[k] == "stopped"}
     where = workspace.settings(root)
     for child in sorted(p for p in where["archive"].iterdir() if p.is_dir()) if where["archive"] else []:
         if (station.phase(child) == "stopped" and not (child/"round-1.json").exists()
