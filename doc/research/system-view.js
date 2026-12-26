@@ -508,8 +508,9 @@ function sysObservations(item,range){
 }
 function systemPage(k,range){
  const item=sysItem(k)
- const head=intro('运行观察 · 只读快照','系统监控',
-   '资源读数和耗时明细仅保留最近 7 天。训练结算与研究证据长期保留。页面只读公开快照，刷新不会访问训练机器。')
+ const about='资源读数和耗时明细仅保留最近 7 天。训练结算与研究证据长期保留。页面只读公开快照，刷新不会访问训练机器。'
+ // 不带批次时是「执行与设备」页的一节，标题由那一页给出。
+ const head=k?intro('运行观察 · 只读快照','系统监控',about):sub(about)
  const missing=tip('未收录这段观测','未采样的历史保留为空。'+(k?'可返回最新批次。':'卡时不能反推出实际利用率。'))
  if(!monitorData||!item)return head+missing+(monitorData?sysPrepTable():'')+(k?a('system-monitor','返回系统监控'):'')
  const {run,spec}=item

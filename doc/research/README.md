@@ -10,17 +10,17 @@
 
 ## 入口与监控
 
-主导航有五项：[现状](https://risogorrindo634-commits.github.io/panel-lab/#home)、[研究](https://risogorrindo634-commits.github.io/panel-lab/#research)、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[运行与效能](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)。
+主导航有五项：[现状](https://risogorrindo634-commits.github.io/panel-lab/#home)、[研究](https://risogorrindo634-commits.github.io/panel-lab/#research)、[算法地图](https://risogorrindo634-commits.github.io/panel-lab/#algorithm-map)、[模型评测](https://risogorrindo634-commits.github.io/panel-lab/#benchmark)、[运行与效能](https://risogorrindo634-commits.github.io/panel-lab/#system-monitor)。
 
 - 现状：最新决定、训练内目标走到哪一级、待处理事项。
-- 研究：一个问题一页，从假设、反例、对照、执行到结论。登记之前的早期实验在[研究历程](https://risogorrindo634-commits.github.io/panel-lab/#routes)。
+- 研究：一个问题一页，从假设、反例、对照、执行到结论。登记之前的实验、手写路线和旧统计收在[早期档案](https://risogorrindo634-commits.github.io/panel-lab/#archive)，每页都写明截止时间，不代表现状。
 - 算法地图：有哪些方向可以研究，哪些已有登记的问题。
-- 评测：登记里的全部训练内比较，随机初始化和强树对照同行显示。早期基准报告在下方。
-- 运行与效能：执行进度、重跑原因、历史缺口和设备读数。科研能力评价在[科研评测](https://risogorrindo634-commits.github.io/panel-lab/#research-health)。
+- 模型评测：评的是模型。登记里的全部训练内比较，随机初始化和强树对照同行显示。正式判定在[跨期与锁定](https://risogorrindo634-commits.github.io/panel-lab/#benchmark/formal)。
+- 运行与效能：执行进度、中止、重跑原因、历史缺口和设备采样。[科研效能](https://risogorrindo634-commits.github.io/panel-lab/#research-health)评的是研究过程，口径见[下文](#科研效能)。
 
-问题、结论、目标层级和待处理事项只取自[统一登记](../algorithms/registry.md)的公开投影，不在页面或本目录手工填写。线上快照还没有登记时，页面退回早期窗口实验的显示。`rounds.json`、`window-studies.json`、`health-records.json` 和 `lineage.json` 覆盖的早期轮次没有导入登记，作为历史保留。
+问题、结论、目标层级和待处理事项只取自[统一登记](../algorithms/registry.md)的公开投影，不在页面或本目录手工填写。线上快照还没有登记时，这些页面写明没有登记，不拿早期数据顶替。`rounds.json`、`window-studies.json`、`health-records.json` 和 `lineage.json` 覆盖的早期轮次没有导入登记，作为历史保留。
 
-算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，没有配对读数的节点取登记里的结论，见[维护说明](algorithm-map.md)。早期基准报告单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。研究历程包含研究路线（默认）、[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)、[实验时间线](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline)和[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions)。任务计划展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。原有的 `#process`、`#timeline`、`#decisions`、`#routes/…` 和 `#research-health/…` 地址继续有效。
+算法地图按调研报告列出算法与研究假设，节点颜色由已核验快照推导，没有配对读数的节点取登记里的结论，见[维护说明](algorithm-map.md)。早期基准报告单列各数据集的跨期、训练内和独立锁定结果，详见[指标与接入说明](benchmark.md)。早期档案包含概览、研究路线、[任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)、[实验时间线](https://risogorrindo634-commits.github.io/panel-lab/#process/timeline)、[决策回放](https://risogorrindo634-commits.github.io/panel-lab/#process/decisions)、[科研健康度](https://risogorrindo634-commits.github.io/panel-lab/#research-health/history)和[训练内基准](https://risogorrindo634-commits.github.io/panel-lab/#benchmark/yambda_5b/train_holdout)。任务计划展示当前批次、候选顺序和被阻塞的工程，见[交接与老化](#任务计划与交接)。时间线和决策回放共用研究记录选择器，切换视图保留批次。原有的 `#process`、`#timeline`、`#decisions`、`#routes/…` 和 `#research-health/…` 地址继续有效。
 
 ### 研究路线的两个视图
 
@@ -77,7 +77,7 @@ python3 doc/research/lineage.py --study <研究摘录 study-*.json>
 
 ### 目标阶梯与当前焦点
 
-首页的阶梯、门槛和长期挑战口径不写在页面里：[mission.py](mission.py) 从 `rsi/goals.py`、契约 04 §3 和仓库 README 抄进 `viewer.js`。仓库里没有别处可读的项目愿景、阶段名称和预训练对照名单登记在 [mission.json](mission.json)。改了任一来源后运行下面这条命令，测试会拒绝过期的副本。
+现状页的阶梯、门槛和长期挑战口径不写在页面里：[mission.py](mission.py) 从 `rsi/goals.py`、契约 04 §3 和仓库 README 抄进 `viewer.js`。仓库里没有别处可读的项目愿景、阶段名称和预训练对照名单登记在 [mission.json](mission.json)。改了任一来源后运行下面这条命令，测试会拒绝过期的副本。
 
 ```bash
 python3 doc/research/mission.py
@@ -91,24 +91,39 @@ python3 doc/research/mission.py
 
 算法地图顶部的焦点区、节点详情里的结论缺口和研究历程的因果链，都只整理登记过的问题、决策、核对结论和读数，没有记录的环节写明缺失。“有负向证据”不等于已证伪，页面不作证伪认定。
 
-## RSI 科研评测
+## 科研效能
 
-页面先给“当前运行状态”（最近一次同步的记录，页面没有实时数据源），再给“历史科研健康度”。历史部分写明数据集、任务、时间窗口、轮次、契约版本、统计截止和有效样本。页面分四节：科研健康度、科研探索能力、算法发现能力、科研自我改进能力，末尾是证据明细。新增读数只来自既有风险核对结果、结算记录和算法地图推导，不另算模型指标；口径见[指标与登记](health.md)。
+[科研效能](https://risogorrindo634-commits.github.io/panel-lab/#research-health)只评研究过程，不放模型差值，也不打总分。计算在 `viewer.js` 的 `registryCore.efficiency`，反例在 [tests/registry_view.cjs](../../tests/registry_view.cjs)。
 
-[负责人速览](https://risogorrindo634-commits.github.io/panel-lab/#research-health)按同口径训练范围分开显示。打开[契约 1.5 最近五轮](https://risogorrindo634-commits.github.io/panel-lab/#research-health/1.5/5)，点开 A、B、C 查看投入、模型效果和可复核结论，再点回研究问题、实验或决策。管理建议和本地笔记不会改变研究任务。
+| 指标 | 分子 ÷ 分母 |
+| --- | --- |
+| 有结论的问题 | 当前决定有效的问题 ÷ 全部问题 |
+| 结论等了多久 | 没有结论的问题，从最早一批回传算到现在 |
+| 对照齐全的设计 | 必需对照都有可用比较的设计 ÷ 已有结果的网络设计 |
+| 没有产出的批次 | 中止或失败的批次 ÷ 已结束的网络批次 |
+| 重跑 | 首次之后的执行 ÷ 已结束的网络批次，另给卡时占比 |
+| 事先登记的问题 | 跑之前就登记的问题 ÷ 全部问题 |
+
+卡时和回传时间取自公开回传 `research`，按批次号对应，对不上的批次在页面列出。没有公开的卡时写未知，不按 0 计。分母小于 5 时只写分子和分母。只有文字出处、后来被原始回执取代的旧登记不计数。
+
+## 早期科研健康度
+
+这一页在早期档案里，只统计登记启用之前的窗口实验。页面先给折叠的“最后状态”，再给“历史科研健康度”。历史部分写明数据集、任务、时间窗口、轮次、契约版本、统计截止和有效样本。页面分四节：科研健康度、科研探索能力、算法发现能力、科研自我改进能力，末尾是证据明细。新增读数只来自既有风险核对结果、结算记录和算法地图推导，不另算模型指标；口径见[指标与登记](health.md)。
+
+[负责人速览](https://risogorrindo634-commits.github.io/panel-lab/#research-health/history)按同口径训练范围分开显示。打开[契约 1.5 最近五轮](https://risogorrindo634-commits.github.io/panel-lab/#research-health/1.5/5)，点开 A、B、C 查看投入、模型效果和可复核结论，再点回研究问题、实验或决策。管理建议和本地笔记不会改变研究任务。
 
 [连续九窗的研究评测](https://risogorrindo634-commits.github.io/panel-lab/#research-health/1.6-y9/5)与三窗、四窗及旧五窗分开统计。容量核对单列成本。第一个结算到达前只显示进度。
 
 [指标与登记](health.md)说明可计算项、历史缺口、反例和后续记录流程。页面读取原有公开摘录、配对结果、计划和结算。新增的[公开索引](health-records.json)由研究 Agent 在整理研究手记时更新，不要求负责人逐轮填表。构建器把脚本、样式和核过摘要的索引打进现有资源，保留七文件发布方式以及逐轮链接。
 
-[研究记忆回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory)分别列出上轮交接、按当时设计找回的历史对照、原登记引用和后来观察。[多窗回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/y9)区分检索、采用和复验进度，原有[五窗历史](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/weekpair)保留。见[检索规则与交接命令](memory.md)。从「研究历程」进入「研究路线」，在「Transformer 时序预训练与迁移」卡片里点 [NEXT 研究](https://risogorrindo634-commits.github.io/panel-lab/#routes/next)。首页「当前核心问题」旁的按钮也直达此页。先看真实训练内配对、反例和后续研究问题，再看早期快照和合成验证。
+[研究记忆回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory)分别列出上轮交接、按当时设计找回的历史对照、原登记引用和后来观察。[多窗回放](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/y9)区分检索、采用和复验进度，原有[五窗历史](https://risogorrindo634-commits.github.io/panel-lab/#research-health/memory/weekpair)保留。见[检索规则与交接命令](memory.md)。[NEXT 研究](https://risogorrindo634-commits.github.io/panel-lab/#routes/next)的入口在早期档案概览和研究路线的「Transformer 时序预训练与迁移」卡片里，内容写到第 61 批。先看真实训练内配对、反例和后续研究问题，再看早期快照和合成验证。
 
 ## 怎么读
 
 - [研究路径图](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/refine)把执行进度和研究取舍分开。实线表示已经复用的配置，虚线表示计划组合，红色 × 仅表示停止追加该项配方。技术中止、尚未核验或回传摘要不匹配时不得显示这份结论。选择节点可以查看理由、切换神经网络对照和逐种子差值，或打开整轮记录。按种子相减，强树差值只来自有配对依据的训练内留出。
 - 图上保留每轮预登记的主候选和后续复用的消融。第 4 轮的 D4 与 D1、第 11 轮的 AK 与 AV 分开标注。同一轮可以有停止和继续两种决定。拟议的组合不计入执行轮次或训练次数。切换到[早期神经网络训练探索](https://risogorrindo634-commits.github.io/panel-lab/#routes/map/H07)可按原有证据状态查找 11 项问题。
 
-- 首页和路线页并列展示两条真实研究的[进度](https://risogorrindo634-commits.github.io/panel-lab/#home)、证据时间和下一步。跨期验证分开计执行与比较，五窗训练只计成功结算的任务。两者都不等同于实时设备占用。首页首屏只给问题、目标和当前实验，实测差值收在“查看实测结果”里，读者点开才显示。首页优先显示有执行快照的最新一轮。只有预登记时，首页保留上一轮数据。各轮不混合计算。
+- 早期档案概览和路线页并列展示两条真实研究的[进度](https://risogorrindo634-commits.github.io/panel-lab/#home)、证据时间和下一步。跨期验证分开计执行与比较，五窗训练只计成功结算的任务。两者都不等同于实时设备占用。概览首屏只给入口、摘要和最近一批实验，实测差值收在“查看实测结果”里，读者点开才显示。概览优先显示有执行快照的最新一轮。只有预登记时，保留上一轮数据。各轮不混合计算。
 - 首轮三种子均值引用[研究回顾](../pwm/yambda-01.md)。只有配置、种子、回执摘要和训练内分数与原记录逐项匹配时才显示这段回顾。换一份已核验的报告也不能借用原结论。
 
 - [任务可预测性](https://risogorrindo634-commits.github.io/panel-lab/#routes/predictability)单列为证据分析，没有训练队列。仅当已绑定轮次的训练内强树依据齐全，才用选参报告的三种子 AUC 均值 b 推算目标。严格领先 0.200 要求神经网络模型的均值超过 b + 0.200。若 b < 0.800，至少要取得从 b 到满分这段距离的 0.200 / (1 − b) 以上，等号不够。若 b ≥ 0.800，严格领先已不可能。两档假设数值和早期诊断均不参加研究判定。
@@ -216,7 +231,7 @@ SITE="$OUTPUT" node --test tests/research_browser.cjs
 
 [任务计划](https://risogorrindo634-commits.github.io/panel-lab/#process)在本批整体验签、全部结算后直接显示与决策回放一致的结论。只要仍有在途、失败、未派发或排除项，就不按部分成绩选优。完成或停发结清后的设备读数只代表末次采样，无法据此确认当前设备是否空闲。后续计划与已派发任务分开计数。
 
-[首页](https://risogorrindo634-commits.github.io/panel-lab/)有窗口快照时优先显示本批的问题、范围、进度和设备实测入口。按登记顺序倒排，最新六批直接显示，其余可展开。点击进行中的批次查看结算，点击已核验批次查看决策。只有设计说明、没有出现在窗口快照中的方法单列链接，不计入排队、训练或研究结论。容量检查不显示成绩。窗口取舍复用已核验的选窗决定，结构消融复用逐种子主候选比较，× 只针对该批范围内的具体方案。
+[早期档案概览](https://risogorrindo634-commits.github.io/panel-lab/#archive)有窗口快照时优先显示本批的问题、范围、进度和设备实测入口。按登记顺序倒排，最新六批直接显示，其余可展开。点击进行中的批次查看结算，点击已核验批次查看决策。只有设计说明、没有出现在窗口快照中的方法单列链接，不计入排队、训练或研究结论。容量检查不显示成绩。窗口取舍复用已核验的选窗决定，结构消融复用逐种子主候选比较，× 只针对该批范围内的具体方案。
 
 五窗题库单独保留，问题按五窗范围内的最近一轮分类。待检验设想不能代表新批次的调度顺序。没有窗口记录的旧快照仍直接显示原问题列表。
 

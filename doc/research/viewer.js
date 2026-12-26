@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id)
 const localCopy = !!$('embedded')
 const pinnedStudy = document.currentScript.dataset.study
 const shellId = document.currentScript.dataset.release
-const pages = {home:'现状',research:'研究问题','algorithm-map':'算法地图','research-health':'RSI 科研评测',benchmark:'评测','system-monitor':'运行与效能',routes:'研究历程',process:'任务计划',timeline:'实验时间线',decisions:'决策回放'}
+const pages = {home:'现状',research:'研究问题','algorithm-map':'算法地图','research-health':'科研效能',benchmark:'模型评测',formal:'跨期与锁定','system-monitor':'运行与效能',archive:'早期档案',routes:'研究历程',process:'任务计划',timeline:'实验时间线',decisions:'决策回放'}
 const seeds = [17,29,43]
 const repo = 'https://github.com/risogorrindo634-commits/panel-lab'
 const safe = v => String(v).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]))
@@ -265,6 +265,11 @@ function homeResults(){
    '<div><div class="eyebrow">PRETRAINING</div><h2>预训练迁移的配对结果</h2>'+homePretraining()+'</div></section></details>'
 }
 function home(){
+ if(researchBook)return rgHome()
+ return intro('现状',missionCatalog.vision)+tip('这份快照没有研究登记，无法给出现状','研究主机下次同步后会出现。登记之前的实验见'+a('archive','早期档案')+'。')
+}
+// 07 §5.4。登记之前的实验、手写路线和旧统计都收在这里，只作历史，不影响现状页的目标与状态。
+function archiveHome(){
  const problem=(title,body,url,link)=>'<article><h3>'+title+'</h3><p>'+body+'</p>'+a(url,link)+'</article>'
  const state=missionState()
  const early=missionSummary(state)+
@@ -276,9 +281,13 @@ function home(){
    problem('共享头下该放几个任务？','神经网络路线的下一步，按原计划先做这组比较。','process/decisions/round','路由规则 →')+
    '</div></section>'+
    '<div class="links hm-more">'+a('routes','研究路线')+a('process/decisions','决策回放')+a('models','配置索引')+a('home/list','研究全景与早期神经网络探索')+'</div>'
- // 登记接管后，首页的状态只来自登记。早期窗口实验没有导入登记，收进折叠区，不再影响当前目标。
- return researchBook?rgHome()+'<details class="rg-early" id="rg-early"'+(rgEarly?' open':'')+'><summary>登记之前的早期窗口实验</summary>'+early+'</details>'
-   :missionHero(state)+missionRoute(state)+early
+ // 没有登记的旧快照里，只有这里能看到当时推导的目标。有登记后目标只在现状页显示。
+ return selectSeries('archive')+intro('研究 / 早期档案','早期档案','统一登记启用之前的窗口实验、手写路线和旧统计。用来查历史，不用来判断现状。')+
+   '<div class="rg-shelf">'+[['routes','研究路线','当时归纳的几条主线、发现和演进图。'],[nextRoute,nextTitle,'预训练路线的方法说明，写到第 61 批。'],
+     ['process','任务计划','12 月 22 日前后的课题和工程排期。'],['timeline','实验时间线','逐批执行顺序和结算。'],['decisions','决策回放','每批当时怎么取舍，依据是什么。'],
+     ['research-health/history','早期科研健康度','按轮次统计的投入、结论和重复。'],[bmEarly,'早期训练内基准','五窗与窗口复验的逐轮读数。'],['home/list','训练探索','早期神经网络的逐个问题。']]
+     .map(([url,name,text])=>'<article>'+a(url,name)+'<p>'+text+'</p></article>').join('')+'</div>'+
+   (researchBook?'':missionHero(state)+missionRoute(state))+early
 }
 function exploreHome(){
  const trials=Object.values(R), ok=trials.filter(r=>!r.exit).length
@@ -1848,11 +1857,12 @@ function selectSeries(tab,current='explore',batchId=null){
    options.push([tab+'/window-study/'+spec.key,'窗口复验 · '+windowTitle(spec)])
  }
  const suffix=current==='explore'?(batchId?'/'+batchId:''):'/'+current
- // 07§5。研究历程的四个视图共用一条切换栏；路线与任务计划不按研究记录分页。
- const modes=[['routes','研究路线'],['process','任务计划'],['timeline','实验时间线'],['decisions','决策回放']].map(([name,label])=>
-   `<a href="#${safe(name==='routes'||name==='process'?name:publicPath(name+suffix))}"${tab===name?' aria-current="page"':''}>${label}</a>`).join('')
- const picker=tab==='routes'||tab==='process'?'':pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)
- return `<div class="area-switch"><div class="process-tabs" role="group" aria-label="研究历程视图">${modes}</div>${picker}</div>`
+ // 07§5。早期档案的各页共用一条切换栏。只有时间线和决策回放按研究记录分页，换视图时保留所选批次。
+ const views=['timeline','decisions']
+ const modes=[['archive','概览'],['routes','研究路线'],['process','任务计划'],['timeline','实验时间线'],['decisions','决策回放'],['research-health/history','科研健康度'],[bmEarly,'训练内基准']].map(([name,label])=>
+   `<a href="#${safe(views.includes(name)?publicPath(name+suffix):name)}"${tab===name?' aria-current="page"':''}>${label}</a>`).join('')
+ const picker=!views.includes(tab)?'':pick('series-picker','研究记录',options,current==='explore'?tab:tab+'/'+current)
+ return `<div class="area-switch"><div class="process-tabs" role="group" aria-label="早期档案视图">${modes}</div>${picker}</div>`
 }
 const way=(url,name,desc,state='')=>`<a class="way" href="#${publicPath(url)}">
  <span><strong>${safe(name)}</strong>${state}</span><p>${safe(desc)}</p>${arrow}</a>`
@@ -2730,11 +2740,15 @@ function render(initial=false){
    nav='process';title='研究历程 · 任务计划'
    content=selectSeries('process',sysItem()?'window-study/'+sysItem().spec.key:'explore')+processPage()
  }
- else if(route==='research-health'){nav=route;content=healthPage(k,p)}
+ else if(here==='archive'){nav='archive';content=archiveHome()}
+ else if(here==='research-health'){nav=route;content=efficiencyPage()}
+ else if(route==='research-health'){nav='archive';title='早期科研健康度';content=selectSeries('research-health/history')+healthPage(k,p)}
  else if(route==='algorithm-map'){nav=route;content=algorithmPage(k,p)}
  else if(route==='research'){nav=route;if(k)title='研究问题 '+k;content=researchPage(k)}
- else if(route==='benchmark'){nav=route;content=(k?'':rgBenchmark())+benchmarkPage(here.split('/').slice(1))}
- else if(route==='system-monitor'){nav=route;content=(k?'':rgOperations())+systemPage(k,p)}
+ else if(here==='benchmark'){nav=route;content=rgBenchmark()}
+ else if(route==='benchmark'&&p==='train_holdout'){nav='archive';title='早期训练内基准';content=selectSeries(bmEarly)+benchmarkPage(here.split('/').slice(1))}
+ else if(route==='benchmark'){nav='formal';content=benchmarkPage(k==='formal'?[]:here.split('/').slice(1))}
+ else if(route==='system-monitor'){nav=route;content=k?systemPage(k,p):rgOperations()+rgDevices()}
  else if(here===nextRoute){nav='routes';title='研究路线 · '+nextTitle;content=selectSeries('routes')+nextMethods()}
  else if(route==='pwm'&&k==='window-study'){nav='routes';title='用户状态演化模型 · 窗口复验';content=windowPage(p)}
  else if(here==='routes/predictability'){nav='routes';title='任务可预测性';content=predictabilityPage()}
@@ -2758,7 +2772,7 @@ function render(initial=false){
    if(scoped)title='决策回放 · '+(extra?roundName(extra):sequenceName[k])
    content=scoped?reasonHistory(k):selectSeries('decisions','explore',b?Number(k):20)+decisions(b?Number(k):20)
  }
- else if(route==='round'){nav='routes';title='Yambda 跨期验证';content=round()}
+ else if(route==='round'){nav='formal';title='Yambda 跨期验证';content=round()}
  else if(route==='pwm'&&(extra||(!k&&currentRound()))){nav='routes';const r=extra||currentRound();title='用户状态演化模型 · '+roundName(r);content=followPage(r)}
  else if(route==='pwm'&&(!k||k==='grouping')&&groupingInfo){nav='routes';title='用户状态演化模型 · 字段分组';content=groupingRun()}
  else if(route==='pwm'&&!k&&bridgeInfo){nav='routes';title='用户状态演化模型 · 第二轮';content=bridgePage()}
@@ -2769,20 +2783,20 @@ function render(initial=false){
  else if(route==='pwm'&&k==='agenda'&&groupingInfo){nav='routes';title='用户状态演化模型 · 研究方向';content=agendaPage(p)}
  else if(route==='pwm'&&['groups','bundle'].includes(k)){nav='routes';title='用户状态演化模型 · 合成验证';content=pwmPage(k,p)}
  else if(route==='question'&&q){nav='routes';title=Q[k].short;selected=k;content=detail(Q[k],p)}
- else if(route==='model'&&Object.hasOwn(A,k)){title='配置 '+k;content=record(k)}
- else if(route==='run'&&Object.hasOwn(R,k)){title=k;content=record(R[k].arm,k)}
- else if(route==='models'){title='配置索引';failedOnly=k==='failed';lookup='';content=modelIndex()}
+ else if(route==='model'&&Object.hasOwn(A,k)){nav='archive';title='配置 '+k;content=record(k)}
+ else if(route==='run'&&Object.hasOwn(R,k)){nav='archive';title=k;content=record(R[k].arm,k)}
+ else if(route==='models'){nav='archive';title='配置索引';failedOnly=k==='failed';lookup='';content=modelIndex()}
  else if(route==='method'){title='口径与证据';content=method()}
- else {if(q)selected=k;content=k?exploreHome():home()}
+ else {if(q)selected=k;if(k)nav='archive';content=k?exploreHome():home()}
  // 路线类子页面同样挂研究历程的二级视图切换。路线首页自己带。
  if(route==='routes'&&['map','branches','predictability'].includes(k))content=selectSeries('routes')+content
- content=areaTabs(nav)+content
+ content=areaTabs(nav)+archiveNote(nav,here)+content
  if(currentPath&&currentPath!==here)scrollPositions.set(currentPath,scrollY)
  const same=currentPath&&currentPath.split('/')[0]==='home'&&route==='home'&&q
  currentPath=here
  document.title=(title||pages[nav])+' · Panel Lab'
  document.querySelectorAll('nav a').forEach(el=>{
-    // 研究历程的几个视图归在「研究」下，科研评测归在「运行与效能」下。
+    // 早期档案归在「研究」下，科研效能归在「运行与效能」下。
     if(areaOf(nav)===el.dataset.page)el.setAttribute('aria-current','page')
     else el.removeAttribute('aria-current')
  })
@@ -3046,7 +3060,7 @@ const amGlyph = { stable: '✔', early: '↗', active: '◔', negative: '✕', m
 const amFilterStatus = { validated: ['stable', 'early'], ...Object.fromEntries(algorithmCore.statusOrder.map(s => [s, [s]])) }
 const amViews = [
  ['', '全局地图'], ['validated', '已验证有效'], ['negative', '负向发现'], ['gaps', '高价值空白'],
- ['g0', 'G0 破局候选'], ['current', '在研方向']
+ ['g0', '当前目标相关候选'], ['current', '在研方向']
 ]
 
 function amBatches() {
@@ -3174,7 +3188,7 @@ function amOverview() {
    ${stat('gaps', gaps, '高价值空白', 'gap')}
   </div>
   <div class="am-legend" role="group" aria-label="状态图例与筛选">${legend}</div>
-  <p class="am-jumps">${a('routes', '实际探索过哪些方向：研究历程 →')}${a('research-health/explore', '覆盖与研究空白：RSI 科研评测 →')}</p>
+  <p class="am-jumps">${a('research', '登记的研究问题 →')}${a('routes', '早期实际探索过的方向 →')}</p>
  </section>`
 }
 function amToolbar() {
@@ -3193,7 +3207,7 @@ function amToolbar() {
    ${select('am-goal', '目标', [['', '全部目标'], ...algorithmCatalog.goals.map(g => [g[0], g[0] + ' · ' + g[1]])], s.goal)}
   </div>
   <div class="am-bottom"><div class="am-views" role="group" aria-label="快捷视图">${amViews.map(([k, v]) =>
-   `<button type="button" data-am-view="${k}" aria-pressed="${s.view === k && (k !== '' || !amFiltering() && !s.dim)}">${k === 'g0' ? safe(s.goalKey) + ' 破局候选' : v}</button>`).join('')}</div>
+   `<button type="button" data-am-view="${k}" aria-pressed="${s.view === k && (k !== '' || !amFiltering() && !s.dim)}">${k === 'g0' ? safe(s.goalKey) + ' 相关候选' : v}</button>`).join('')}</div>
   <div class="am-controls" role="group" aria-label="树图控制">
    ${act('expand', '全部展开')}${act('collapse', '全部收起')}${act('locate', '定位在研', '定位当前研究方向')}
    <span class="am-zoom">${act('out', '−', '缩小')}<output id="am-zoom">100%</output>${act('in', '+', '放大')}${act('fit', '适配')}</span>
@@ -3384,12 +3398,12 @@ function amOpportunities() {
  ]
  const loose = algorithmResult.unclassified
  return `<section class="am-next" aria-label="下一步机会">
-  <h2>分阶段演进路线图</h2><p class="note">调研报告的研究规划，不代表已获授权或已排期。</p><ol class="am-roadmap">${algorithmCatalog.roadmap.map(([phase, title, focus, outcome, ids]) =>
+  <h2>分阶段演进路线图</h2><p class="note">${safe(algorithmCatalog.surveyed)} 调研报告的研究规划，按当时的目标分期，不代表现在的进度，也不代表已获授权或已排期。</p><ol class="am-roadmap">${algorithmCatalog.roadmap.map(([phase, title, focus, outcome, ids]) =>
    `<li><header><em class="am-tag p">${phase}</em><b>${safe(title)}</b></header><p>${safe(focus)}</p><div class="am-chips">${ids.map(id =>
     `<button type="button" class="am-chip st-${amEntry(id).status}" data-am-open="${id}" data-am-tip="${id}"><i aria-hidden="true">${amGlyph[amEntry(id).status]}</i>${safe(id + ' ' + algorithmIndex[id].item.short)}</button>`).join('')}</div><small>阶段产出：${safe(outcome)}</small></li>`).join('')}</ol>
   <h2>原创假设与优先级</h2><div class="am-hypos">${cards}</div>
   <div class="am-two"><div><h2>高价值研究空白</h2><p class="note">尚无实验，且是 P0/P1 假设部件或调研标注高价值。按优先级与是否面向 G0 排序。</p><ol class="am-rank">${rank}</ol></div>
-  <div><h2>G0 破局：NEXT 负迁移分层归因</h2><p class="note">预训练稳定优于随机初始化是当前首要关口。各层分别验证，不能互相顶替。</p><ol class="am-layers">${layers}</ol></div></div>
+  <div><h2>G0 归因：NEXT 负迁移分层</h2><p class="note">${rgPassed('G0') ? 'G0 已在训练内稳定复验，当前目标见上方焦点区。这里保留调研时的归因，供解释早期负迁移。' : '预训练稳定优于随机初始化是首要关口。各层分别验证，不能互相顶替。'}</p><ol class="am-layers">${layers}</ol></div></div>
   <h2>突破强树的目标阶梯</h2>${table(['目标', '需要突破什么', '现有输入能否做到'], algorithmCatalog.ladder.map(r => r.map(safe)), 'am-ladder')}
   <p class="note">阶梯与可行性是调研判断，尚未由实验证实。</p>
   ${details('目标层级与判据', table(['层级', '含义', '判据'], algorithmCatalog.goals.map(g => g.map(safe))))}
@@ -3484,7 +3498,7 @@ function amNodeRounds(n) {
  const hit = rounds.filter(r => index.get(r.key)?.has(n.id))
  const list = hit.map(r => `<a class="evo-ref st-${evoStatus[r.status][1]}" href="#routes/evolution/${safe(r.key)}" title="${safe(evoTitle(r) + ' · ' + evoStatus[r.status][0])}">${safe((r.external ? 'V' : 'R') + r.r.number + ' ' + r.r.tag)}</a>`).join('')
  return (hit.length ? `<div class="am-rounds">${list}</div>` : '<p class="am-none">没有登记到研究轮次。</p>') +
-  `<div class="am-links">${amPathLink(n)}${a('routes/node/' + n.id, '在研究路线中定位实验轮次 →')}${a('research-health/explore', '覆盖与空白统计 →')}</div>`
+  `<div class="am-links">${amPathLink(n)}${a('routes/node/' + n.id, '在研究路线中定位实验轮次 →')}${a('research-health/explore', '早期的覆盖与空白统计 →')}</div>`
 }
 
 // ——— 当前研究焦点 ———
@@ -3522,11 +3536,12 @@ function amFocusBand() {
  const counted = Object.keys(amDoubtText).map(k => [k, unsure.filter(n => amDoubts(n, context).includes(k)).length]).filter(x => x[1])
  return `<section class="am-focus-band" aria-label="当前研究焦点">
   <div class="am-focus-head"><h2>当前研究焦点</h2><p>当前攻坚 <b>${safe(goal)}</b> · ${safe(missionProblem(state.current))}</p></div>
+  ${rgLoose()}
   <div class="am-focus-grid">
    ${card('正在攻坚的算法分支', routes.length ? `<ul>${routes.map(id => `<li><button type="button" class="am-link" data-am-jump="${id}">${safe(amRoute(id).name)}</button></li>`).join('')}</ul>${chips(current, 4)}` : '<p class="am-none">快照里没有在研节点。</p>', 'current', current.length ? '<button type="button" data-am-act="locate">定位</button>' : '')}
    ${card(`与 ${safe(goal)} 直接相关、尚未有定论`, chips(related), 'g0')}
-   ${card('最近取得有效结果', chips(recent(['stable', 'early'], 'pos'), 4) + `<ul>${conclusions('support')}</ul>`, 'validated')}
-   ${card('最近的负向结果', chips(recent(['negative'], 'neg'), 4) + `<ul>${conclusions('exclude')}</ul><small>训练内排除假设，尚未正式证伪。</small>`, 'negative')}
+   ${card('有效结果', chips(recent(['stable', 'early'], 'pos'), 4) + `<ul>${conclusions('support')}</ul><small>轮次取自早期窗口实验。</small>`, 'validated')}
+   ${card('负向结果', chips(recent(['negative'], 'neg'), 4) + `<ul>${conclusions('exclude')}</ul><small>轮次取自早期窗口实验。训练内排除假设，尚未正式证伪。</small>`, 'negative')}
    ${card('值得优先探索的空白', chips(gaps, 4), 'gaps')}
   </div>
   ${counted.length ? `<div class="am-doubts"><span>${unsure.length} 个“证据不足”节点缺什么（可多项，点击筛出）</span>${counted.map(([k, n]) =>
@@ -3553,7 +3568,6 @@ function algorithmPage(key, arg) {
  }
  return `<div class="am-page"><div class="am-title-row"><h1>算法地图</h1>
   <p>用户行为时序 Transformer 的研究全景。节点按${amFile(algorithmCatalog.report, '调研报告')}（${safe(algorithmCatalog.surveyed)} 调研）整理，颜色由本页已核验的实验记录和研究登记里的结论点亮。</p></div>
-  <div class="links">${nextLink()}</div>
   ${amFocusBand()}
   ${amOverview()}
   <div class="am-workspace${s.selected ? ' has-panel' : ''}${s.wide ? ' am-full' : ''}" id="am-workspace">
@@ -4384,7 +4398,7 @@ function evoMarkup() {
   <p class="evo-legend"><b>连线</b><span><i class="evo-l-stable"></i>稳定成果的传承链</span><span><i class="evo-l-early"></i>初步成果的传承链</span><span><i class="evo-l-line"></i>机制继承、改进演化</span><span><i class="evo-l-combine"></i>机制组合</span><span><i class="evo-l-check"></i>消融与复验</span><span><i class="evo-l-turn"></i>失败转向</span><span><i class="evo-l-inspire"></i>假设启发</span><span><i class="evo-l-ref"></i>引用、复用、续跑（不算演进）</span></p>
   ${picked ? `<article class="paper evo-panel evo-summary" id="evo-path">${evoSummary(g, picked)}</article>` : ''}
   <article class="paper evo-panel" id="evo-panel" aria-live="polite">${evoPanel(g, evoState.selected)}</article>
-  <p class="note">${a('round', '跨期验证 W23 / W27 →')}　节点颜色沿用 ${a('research-health', 'RSI 科研评测')} 的逐轮主假设结论；成果按其中支持某机制的配对读数认定，状态沿用${a('algorithm-map', '算法地图')}。两者可以不同。均为训练内留出证据，不是跨期判定，路径价值不代表沿途实验单独有效。</p>
+  <p class="note">${a('round', '跨期验证 W23 / W27 →')}　节点颜色沿用 ${a('research-health/history', '早期科研健康度')} 的逐轮主假设结论；成果按其中支持某机制的配对读数认定，状态沿用${a('algorithm-map', '算法地图')}。两者可以不同。均为训练内留出证据，不是跨期判定，路径价值不代表沿途实验单独有效。</p>
  </section>`
 }
 
@@ -4611,7 +4625,7 @@ function missionEvidence() {
 }
 function missionState() {
  const evidence = missionEvidence(), ladder = missionCore.ladder(missionCatalog.stages, evidence)
- // 算法地图和科研评测的“当前目标”与首页一致，都取登记推导出的那一级。
+ // 算法地图的“当前目标”与首页一致，都取登记推导出的那一级。
  if (researchBook) ladder.current = registryCore.current(researchBook, missionCatalog.stages)?.goal ?? null
  return { evidence, ladder, current: ladder.rows.find(r => r.key === ladder.current) }
 }
@@ -4723,14 +4737,14 @@ function missionSummary(state) {
  const won = trailRounds().filter(n => n.status === 'support').sort((x, y) => Date.parse(x.r.date) - Date.parse(y.r.date)).at(-1)
  const best = missionBest(state)
  const fact = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`
- return `<section class="ms-results" aria-label="科研成果摘要"><div class="linehead"><h2>科研成果</h2><span>按本页已核验快照，停发与排除批次不计</span></div>
+ return `<section class="ms-results" aria-label="科研成果摘要"><div class="linehead"><h2>早期成果摘要</h2><span>按本页已核验快照，停发与排除批次不计</span></div>
   <div class="ms-tiles">${tile('', `${totals.explored} / ${totals.total}`, `已探索算法节点 · ${Math.round(100 * totals.explored / totals.total)}%`)}
   ${tile('stable', totals.counts.stable, '稳定有效节点', 'good')}${tile('early', totals.counts.early, '初步有效节点', 'early')}
   ${tile('negative', totals.counts.negative, '有负向证据的节点', 'bad')}${tile('gaps', gaps, '高价值研究空白', 'gap')}</div>
   ${monitorData ? '' : '<p class="note">本次快照缺少窗口批次，以上计数和下面的读数不完整。</p>'}
   <dl class="ms-facts">
   ${fact('最近一次有效科研突破', won ? a('routes/evolution/' + won.key, evoTitle(won)) + '<small>最近一轮支持预登记假设，训练内证据</small>' : '暂无记录')}
-  ${fact(`当前目标（${safe(state.ladder.current ?? '—')}）的最好有效对照`, best
+  ${fact(`早期实验里 ${safe(state.ladder.current ?? '—')} 的最好有效对照`, best
    ? a(msBatchPage(best.batch), safe(amBatchName(best.batch)) + ' · ' + safe(best.label)) + `<small>${best.onRandom ? '对匹配随机初始化：' + msDirection(best) : '对强树，开发读数'}</small>`
    : '暂无有效对照')}
   ${fact('工作量与证据（不是算法成果数）', `批次内实验配置 ${configs} 个 · ${a('system-monitor', '已结算训练 ' + runs.length + ' 次')}（失败 ${failed}） · ` +
@@ -4782,10 +4796,51 @@ const registryCore = (() => {
  // 最近的一条决定，跨问题比较时间。
  const latest = book => book.questions.flatMap(q => q.decisions.map(d => ({ ...d, question: q.id })))
   .sort((x, y) => Date.parse(y.at) - Date.parse(x.at) || y.id.localeCompare(x.id))[0] ?? null
- return { primary, noise, strength, level, current, direction, size, rows, latest }
+ // 后来找到原始回执的批次会另登记一次执行。只有文字出处的旧登记不再计数，仍可在问题页查到。
+ function runs(book) {
+  const all = book.questions.flatMap(q => q.executions.map(x => ({ ...x, question: q.id, role: q.designs.find(d => d.id === x.design)?.role })))
+  const proven = new Set(all.filter(x => !x.missing.includes('evidence')).map(x => x.batch))
+  return all.map(x => ({ ...x, superseded: x.batch !== null && x.missing.includes('evidence') && x.validity === 'incomparable' && proven.has(x.batch) }))
+ }
+ // 重跑：登记过原因或次数大于 1，加上身份缺失、只能按同一份设计认出的历史重复。
+ function again(book) {
+  const repeated = new Set(book.gaps.unexplained_repeats.flatMap(r => r.batches.slice(1)))
+  return runs(book).filter(x => !x.superseded && (x.attempt > 1 || x.cause || x.rerun || repeated.has(x.batch)))
+ }
+ // 同一因素、候选与消融对调，是同一个比较的反方向。登记只追加不合并，页面上互相指明。
+ const reverse = (book, q) => !q.change ? [] : book.questions.filter(o => o.id !== q.id && o.change?.factor === q.change.factor &&
+  JSON.stringify([o.change.value, o.change.control]) === JSON.stringify([q.change.control, q.change.value]))
+ const decided = q => ['support', 'oppose', 'insufficient', 'pause'].includes(q.status)
+ // 科研效能。每项给分子和分母，数据不足给 null。卡时和回传时间取公开回传，按批次号对应，对不上的列出来。
+ function efficiency(book, feed, now) {
+  const live = runs(book).filter(x => !x.superseded && x.role === 'network')
+  const returned = live.filter(x => x.validity === 'usable'), over = live.filter(x => ['closed', 'stopped', 'failed'].includes(x.progress))
+  const sent = new Map((feed?.runs ?? []).filter(x => x.batch !== null).map(x => [x.batch, x]))
+  const hours = list => feed && (!list.length || list.some(x => sent.has(x.batch))) ? list.reduce((n, x) => n + (sent.get(x.batch)?.hours ?? 0), 0) : null
+  const designs = [...new Set(returned.map(x => x.design))]
+  const short = new Set(book.questions.flatMap(q => q.missing_controls.map(m => m.design)))
+  const repeats = again(book).filter(x => x.role === 'network'), factors = new Map()
+  for (const x of feed?.runs ?? []) factors.set(x.factor, (factors.get(x.factor) ?? 0) + x.hours)
+  const waits = book.questions.filter(q => !decided(q)).map(q => {
+   const mine = live.filter(x => x.question === q.id), first = Math.min(...mine.filter(x => sent.has(x.batch)).map(x => Date.parse(sent.get(x.batch).date)))
+   return { id: q.id, ready: q.undecided, days: Number.isFinite(first) ? Math.max(0, (now - first) / 864e5) : null, hours: hours(mine) }
+  }).sort((x, y) => (y.days ?? -1) - (x.days ?? -1) || x.id.localeCompare(y.id))
+  return {
+   decided: [book.questions.filter(decided).length, book.questions.length],
+   planned: [book.questions.filter(q => q.origin === 'registered').length, book.questions.length],
+   controls: [designs.filter(d => !short.has(d)).length, designs.length],
+   lost: [over.filter(x => x.progress !== 'closed').length, over.length], lostBatches: over.filter(x => x.progress !== 'closed').map(x => x.batch).sort((x, y) => x - y),
+   repeats: [repeats.length, over.length], repeatHours: hours(repeats), total: feed ? feed.runs.reduce((n, x) => n + x.hours, 0) : null,
+   factors: [...factors].sort((x, y) => y[1] - x[1]), waits,
+   unmatched: feed ? { feed: [...sent.keys()].filter(b => !live.some(x => x.batch === b)), book: returned.filter(x => !sent.has(x.batch)).map(x => x.batch) } : null
+  }
+ }
+ // 分母小于 5 时百分比没有意义，只写分子和分母。
+ const share = ([n, m]) => m ? `${n} / ${m}${m >= 5 ? `，${(100 * n / m).toFixed(1)}%` : ''}` : '还没有数据'
+ return { primary, noise, strength, level, current, direction, size, rows, latest, runs, again, reverse, efficiency, share }
 })()
 // </registry-core>
-let researchBook = null, rgTask = registryCore.primary, rgAll = false, rgEarly = false
+let researchBook = null, rgTask = registryCore.primary, rgAll = false
 const checkedBook = doc => doc?.schema === 'research-registry-public-v1' && Number.isInteger(doc.at) && Array.isArray(doc.questions) &&
  Array.isArray(doc.comparisons) && Array.isArray(doc.pending) && Array.isArray(doc.problems) ? doc : null
 const rgOutcome = { open: ['待下结论', 'active'], support: ['支持', 'stable'], oppose: ['不支持', 'negative'], insufficient: ['证据不足', 'mixed'],
@@ -4793,17 +4848,22 @@ const rgOutcome = { open: ['待下结论', 'active'], support: ['支持', 'stabl
 const rgResult = { reached: ['够到', 'stable'], not_reached: ['没够到', 'negative'], incomplete: ['窗口不全', 'mixed'], missing_control: ['缺对照', 'untried'] }
 const rgReference = { ablation: '消融', random_init: '匹配随机初始化', supervised: '充分训练的同结构模型', tree: '同输入强树' }
 const rgFactor = { 'finetune.lr': '微调学习率', 'finetune.freeze_epochs': '冻结骨干的轮数', 'model.tokenizer': '字段编码', 'model.backbone': '骨干结构',
- 'model.group_size': '分组大小', 'pretrain.objective': '预训练目标' }
+ 'model.group_size': '分组大小', 'pretrain.objective': '预训练目标', 'pretrain.epochs': '预训练轮数', 'finetune.history_aux': '微调时的历史辅助目标',
+ 'finetune.scheduler': '微调调度' }
 const rgCause = { replay: '重放核对', recovery: '故障恢复', stability: '检验稳定性', implementation: '实现变化', unrecorded: '原因没有记录' }
-const rgProgress = { frozen: '配方已冻结', accepted: '已签收', running: '执行中', returned: '已回传', closed: '已清账', stopped: '已中止' }
+const rgProgress = { frozen: '配方已冻结', accepted: '已签收', running: '执行中', returned: '已回传', closed: '已清账', stopped: '已中止', failed: '执行失败' }
 const rgValidity = { pending: '等核对', incomparable: '不可比', defective: '有缺陷' }
 const rgLost = { inputs: '输入', implementation: '实现', environment: '环境', evidence: '原始回执' }
 const rgBadge = ([label, tone]) => `<span class="am-status st-${tone}">${safe(label)}</span>`
 const rgSigned = v => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(4)
 const rgLink = (id, text) => a('research/' + id, text ?? id)
 const rgFind = id => researchBook.questions.find(q => q.id === id)
-const rgName = q => q.change ? `${rgFactor[q.change.factor] ?? q.change.factor}：${q.change.control} 改为 ${q.change.value}` : q.hypothesis.split(/[。；]/)[0]
+const rgFactorName = k => rgFactor[k] ?? k
+const rgName = q => q.change ? `${rgFactorName(q.change.factor)}：${q.change.control} 改为 ${q.change.value}` : q.hypothesis.split(/[。；]/)[0]
 const rgStage = key => missionCatalog.stages.find(s => s.key === key)
+// 批次的完成时间取公开回传。登记时间在历史补登时全是同一刻，不能当时间轴。
+const rgSent = n => n === null ? null : researchFeed?.runs.find(r => r.batch === n)?.date ?? null
+const rgPassed = goal => !!researchBook && registryCore.level(researchBook, goal).stable
 const rgHours = () => Math.max(0, Math.floor((Date.now() / 1000 - researchBook.at) / 3600))
 const rgFresh = () => `登记同步于 ${stamp(new Date(researchBook.at * 1000).toISOString())} 北京时间`
 const rgWeek = n => '第 ' + n + ' 周'
@@ -4864,8 +4924,8 @@ function rgHero() {
  const hours = rgHours()
  return `<section class="hero ms-hero"><div class="lede"><div class="eyebrow"><i></i> ${safe(missionCatalog.stage)}</div>
   <h1 class="ms-vision">${safe(missionCatalog.vision)}</h1>
-  <div class="ms-core"><span>现在卡在哪${nextLink('ms-next-link')}</span><strong>${safe(rgProblem())}</strong>
-  <p>${last ? `最新决定：${rgLink(last.question)} ${safe(rgOutcome[last.outcome][0])}。${safe(last.text)}` : '登记里还没有结论。'}${waiting ? ` ${waiting} 个问题等结论。` : ''}</p>
+  <div class="ms-core"><span>现在卡在哪</span><strong>${safe(rgProblem())}</strong>
+  <p>${last ? `最新决定：${rgLink(last.question)} ${safe(rgOutcome[last.outcome][0])}。${safe(last.text)} 下一步：${safe(last.next)}` : '登记里还没有结论。'}${waiting ? ` ${waiting} 个问题等结论。` : ''}</p>
   <p>主任务：用户会减少收听吗？从过去的收听行为预测未来四周合格播放次数是否下降过半。</p>
   <div class="links">${a('research', '全部研究问题 →')}${a('benchmark', '全部比较 →')}</div></div>
   <p class="note${hours >= 12 ? ' rg-stale' : ''}">${rgFresh()}${hours >= 12 ? `，已 ${hours} 小时没有更新，请检查主机定时任务` : ''}。</p></div>${sound()}</section>`
@@ -4883,11 +4943,16 @@ const rgHead = q => {
  const cell = r => !r ? '—' : rgBadge(rgResult[r.result]) + (r.result === 'reached' ? `<small>${safe(r.confirmation)}${r.seeds === 'mixed' ? '，种子方向不一' : ''}</small>` : '')
  return [cell(best('G0')), cell(best('G1'))]
 }
+const rgReverse = q => {
+ const list = registryCore.reverse(researchBook, q)
+ return list.length ? `<small>与${list.map(o => rgLink(o.id)).join('、')}是同一比较的反方向，两边的证据要一起看</small>` : ''
+}
 function rgQuestions() {
+ const runs = registryCore.runs(researchBook).filter(x => !x.superseded)
  return table(['问题', '状态', '对随机初始化', '对同输入强树', '执行'], researchBook.questions.map(q => {
-  const batches = q.executions.map(x => x.batch).filter(n => n !== null)
-  return [`<b>${rgLink(q.id, q.id + ' ' + rgName(q))}</b><small>${safe(q.hypothesis)}</small>`, rgBadge(rgOutcome[q.status]), ...rgHead(q),
-   `${q.executions.length} 次<small>${batches.length ? '第 ' + batches.join('、') + ' 批' : '还没有执行'}</small>`]
+  const mine = runs.filter(x => x.question === q.id), batches = mine.map(x => x.batch).filter(n => n !== null).sort((x, y) => x - y)
+  return [`<b>${rgLink(q.id, q.id + ' ' + rgName(q))}</b><small>${safe(q.hypothesis)}</small>${rgReverse(q)}`, rgBadge(rgOutcome[q.status]), ...rgHead(q),
+   `${mine.length} 次<small>${batches.length ? '第 ' + batches.join('、') + ' 批' : '还没有执行'}</small>`]
  }), 'rg-table')
 }
 function rgCell(c) {
@@ -4904,22 +4969,27 @@ function rgCompare(rows, own = false) {
 }
 const rgTasks = () => [...new Set(researchBook.comparisons.map(c => c.task))].sort((x, y) => (y === registryCore.primary) - (x === registryCore.primary) || x.localeCompare(y))
 function rgBenchmark() {
- if (!researchBook) return ''
+ const head = intro('模型评测', '训练内比较', `候选模型比各个对照高多少。正式判定见${a('benchmark/formal', '跨期与锁定')}，研究过程的效率见${a('research-health', '科研效能')}。`)
+ if (!researchBook) return head + rgAbsent()
  const rows = registryCore.rows(researchBook, rgTask, !rgAll)
- return `<section class="rg-block" aria-label="训练内全部比较"><div class="linehead"><h2>训练内全部比较</h2><span>${rgFresh()}</span></div>
+ return head + `<section class="rg-block" aria-label="训练内全部比较"><div class="linehead"><h2>训练内全部比较</h2><span>${rgFresh()}</span></div>
   <div class="rg-tools">${pick('rg-task', '任务', rgTasks().map(t => [t, t === registryCore.primary ? t + '（主任务）' : t]), rgTask)}
    <label><input type="checkbox" id="rg-all"${rgAll ? ' checked' : ''}> 同时看变体</label><span>${rows.length} 行</span></div>
   ${rows.length ? rgCompare(rows) : '<p class="note">这个任务还没有比较。</p>'}
   <p class="note">数字是候选减对照的种子平均差，正数代表候选更高。绝对值小于 ${registryCore.noise.toFixed(3)} 的用灰色，多半分不清是不是种子波动。只看训练内留出，不是正式判定。</p></section>`
 }
 function rgRuns(q) {
- return table(['执行', '进度', '第几次', '缺什么'], q.executions.map(x => {
-  const why = x.cause ?? x.rerun?.reason
-  return [`${rgBatch(x.batch)}<small>${stamp(x.at)} 登记</small>`,
-   safe(rgProgress[x.progress] ?? x.progress ?? '—') + (x.validity === 'usable' ? '' : `<small>${rgValidity[x.validity] ?? '没有结果'}</small>`),
+ const all = registryCore.runs(researchBook).filter(x => x.question === q.id).sort((x, y) => (x.batch ?? 0) - (y.batch ?? 0)), old = all.filter(x => x.superseded)
+ const show = list => table(['执行', '进度', '第几次', '缺什么'], list.map(x => {
+  const why = x.cause ?? x.rerun?.reason, sent = rgSent(x.batch)
+  // 中止和在途的执行本来就没有结果，不写成等核对。
+  const validity = x.validity === 'usable' || x.validity === 'pending' && x.progress !== 'closed' ? '' : `<small>${rgValidity[x.validity]}</small>`
+  return [`${rgBatch(x.batch)}<small>${sent ? stamp(sent) + ' 回传' : stamp(x.at) + ' 登记，没有回传时间'}</small>`,
+   safe(rgProgress[x.progress] ?? x.progress ?? '—') + validity,
    `${x.attempt}${why ? `<small>${safe(rgCause[why] ?? why)}</small>` : ''}`,
    x.missing.length ? safe(x.missing.map(m => rgLost[m] ?? m).join('、')) + '记录' : '—']
  }), 'rg-table')
+ return show(all.filter(x => !x.superseded)) + (old.length ? details(`已被原始回执取代的旧登记 ${old.length} 次，不计数`, show(old)) : '')
 }
 function rgQuestion(q) {
  const last = q.decisions.find(d => d.id === q.decision)
@@ -4933,6 +5003,7 @@ function rgQuestion(q) {
   return [`${code(k.slice(0, 8))}<small>${[...new Set(weeks)].map(rgWeek).join('、')}</small>`, ...mine.map(r => rgBadge(rgResult[r.result]) + (r.confirmation ? `<small>${safe(r.confirmation)}</small>` : ''))]
  }), 'rg-table')
  return `${intro('研究问题 · ' + q.id, rgName(q), safe(q.hypothesis), rgBadge(rgOutcome[q.status]))}
+  ${rgReverse(q)}
   <section class="rg-block" aria-label="结论"><h2>结论</h2>${last
    ? `<article class="rg-verdict">${rgBadge(rgOutcome[last.outcome])}<p>${safe(last.text)}</p><dl class="rg-facts">${fact('适用范围', safe(last.scope))}${fact('下一步', safe(last.next))}
      ${fact('谁在何时决定', `${last.author === 'owner' ? '负责人' : 'Agent'} · ${stamp(last.at)}`)}${fact('依据', `${last.basis.length} 组比较`)}</dl>${q.status === 'needs_review' ? '<p class="rg-stale">依据里有执行已失效，这条结论需要重新决定。</p>' : ''}</article>`
@@ -4948,33 +5019,77 @@ function rgQuestion(q) {
   <section class="rg-block" aria-label="执行"><h2>执行</h2>${q.executions.length ? rgRuns(q) : '<p class="note">还没有执行。</p>'}</section>
   <p class="note">${rgFresh()}。${a('research', '全部研究问题')}</p>`
 }
+const rgAbsent = () => tip('这份快照还没有研究登记', '研究主机下次同步后会出现。登记之前的实验见' + a('archive', '早期档案') + '。')
 function researchPage(id) {
- if (!researchBook) return intro('研究', '研究问题') + tip('这份快照还没有研究登记', '研究主机下次同步后会出现。早期实验见' + a('routes', '研究历程') + '。')
+ if (!researchBook) return intro('研究', '研究问题') + rgAbsent()
  if (id) {
   const q = rgFind(id)
   return q ? rgQuestion(q) : intro('研究', '研究问题') + tip('没有这个问题', a('research', '查看全部研究问题'))
  }
- return intro('研究', '研究问题', '一个问题一页，从假设、对照、执行到结论。状态全部取自研究主机的登记。') + rgQuestions() + `<p class="note">${rgFresh()}。登记之前的早期窗口实验见${a('routes', '研究历程')}。</p>`
+ return intro('研究', '研究问题', '一个问题一页，从假设、对照、执行到结论。状态全部取自研究主机的登记。') + rgQuestions() + `<p class="note">${rgFresh()}。登记之前的早期窗口实验见${a('archive', '早期档案')}。</p>`
 }
 // 执行进度、重跑和缺口。设备读数在下面的系统监控里。
 function rgOperations() {
- if (!researchBook) return ''
- const runs = researchBook.questions.flatMap(q => q.executions.map(x => ({ ...x, question: q.id }))), g = researchBook.gaps
- const flying = runs.filter(x => ['accepted', 'running', 'returned'].includes(x.progress)), 
-  // 身份缺失的历史重复数不进 attempt，按同一份设计补上。
-  repeated = new Set(g.unexplained_repeats.flatMap(r => r.batches.slice(1))),
-  again = runs.filter(x => x.attempt > 1 || x.cause || repeated.has(x.batch))
- const stopped = runs.filter(x => x.progress === 'stopped').length, bad = runs.filter(x => ['incomparable', 'defective'].includes(x.validity)).length
+ const head = intro('运行与效能', '执行与设备', '任务跑到哪一步，哪些中止或重跑，设备最近一次采样是什么样。')
+ if (!researchBook) return head + rgAbsent()
+ const runs = registryCore.runs(researchBook).filter(x => !x.superseded), g = researchBook.gaps, again = registryCore.again(researchBook)
+ const byBatch = (x, y) => (x.batch ?? 0) - (y.batch ?? 0)
+ // 同一批在途任务可能同时出现在登记和回传队列，取较大的一个，不相加。
+ const flying = Math.max(runs.filter(x => ['accepted', 'running', 'returned'].includes(x.progress)).length, researchBook.waiting)
+ const lost = runs.filter(x => ['stopped', 'failed'].includes(x.progress)), stopped = lost.length, bad = runs.filter(x => ['incomparable', 'defective'].includes(x.validity)).length
  const stat = (n, t) => `<div><dt>${t}</dt><dd>${n}</dd></div>`
  const gaps = [
   g.absent_batches.length ? `第 ${g.absent_batches.join('、')} 批没有任何记录` : '',
   ...g.unexplained_repeats.map(r => `第 ${r.batches.join('、')} 批是同一份设计，${r.identical ? '读数完全相同' : '读数不同'}，重跑原因没有记录`),
   g.quoted_only.length ? `第 ${g.quoted_only.join('、')} 批只有文档里的数字，没有原始回执` : ''].filter(Boolean)
- return `<section class="rg-block" aria-label="研究执行"><div class="linehead"><h2>研究执行</h2><span>${rgFresh()}${rgHours() >= 12 ? ` · 已 ${rgHours()} 小时没有更新` : ''}</span></div>
-  <dl class="rg-stats">${stat(runs.length, '登记的执行')}${stat(flying.length + researchBook.waiting, '在途')}${stat(again.length, '重跑')}${stat(stopped, '中止')}${stat(bad, '结果不可用')}</dl>
-  ${again.length ? '<h3>重跑</h3>' + table(['批次', '问题', '第几次', '原因'], again.map(x => [rgBatch(x.batch), rgLink(x.question, x.question + ' ' + rgName(rgFind(x.question))), x.attempt > 1 ? String(x.attempt) : '—',
-   safe(rgCause[x.cause ?? x.rerun?.reason] ?? rgCause.unrecorded)]), 'rg-table') : ''}
+ return head + `<section class="rg-block" aria-label="研究执行"><div class="linehead"><h2>研究执行</h2><span>${rgFresh()}${rgHours() >= 12 ? ` · 已 ${rgHours()} 小时没有更新` : ''}</span></div>
+  <dl class="rg-stats">${stat(runs.length, '登记的执行')}${stat(flying, '在途')}${stat(again.length, '重跑')}${stat(stopped, '中止或失败')}${stat(bad, '结果不可用')}</dl>
+  ${again.length ? '<h3>重跑</h3>' + table(['批次', '问题', '原因'], again.sort(byBatch).map(x => [rgBatch(x.batch) + (x.attempt > 1 ? `<small>第 ${x.attempt} 次</small>` : ''), rgLink(x.question, x.question + ' ' + rgName(rgFind(x.question))),
+   safe(rgCause[x.cause ?? x.rerun?.reason] ?? rgCause.unrecorded)]), 'rg-table rg-batch') : ''}
+  ${lost.length ? '<h3>中止或失败</h3>' + table(['批次', '问题', '进度'], lost.sort(byBatch).map(x => [rgBatch(x.batch), rgLink(x.question, x.question + ' ' + rgName(rgFind(x.question))), rgProgress[x.progress]]), 'rg-table rg-batch') : ''}
   ${gaps.length ? `<h3>历史缺口</h3><ul class="rg-gaps">${gaps.map(t => `<li>${safe(t)}</li>`).join('')}</ul>` : ''}</section>`
+}
+// 设备采样有自己的时间。超过两天没有新采样就收起，标题写明是哪一次，不当成现在的设备状态。
+function rgDevices() {
+ const item = sysItem(), page = systemPage()
+ if (!item) return page
+ const end = systemMonitor.report(item.b, item.spec, 0, -1, !item.regular && item.diag).end
+ const note = '<p class="note">这是登记启用之前窗口批次的采样和队列，不代表设备现在的状态。</p>'
+ if (!end) return details('设备 · 最近 7 天没有采样', note + page)
+ return Date.now() / 1000 - end > 48 * 3600 ? details(`设备 · 最近一次采样 ${stamp(new Date(end * 1000).toISOString())} 北京时间`, note + page) : page
+}
+// 科研效能：只评研究过程，不放模型差值。口径见 registryCore.efficiency 和 doc/research/README.md。
+function efficiencyPage() {
+ const head = intro('运行与效能', '科研效能', `投入换来了多少结论，浪费在哪里。模型好不好见${a('benchmark', '模型评测')}。`)
+ if (!researchBook) return head + rgAbsent()
+ const e = registryCore.efficiency(researchBook, researchFeed, Date.now()), late = e.waits.filter(w => w.days !== null), share = registryCore.share
+ const hours = n => n === null ? '暂不能算' : n.toFixed(1) + ' 卡时', open = e.waits.length, ready = e.waits.filter(w => w.ready).length
+ const lead = !e.decided[1] ? '还没有登记研究问题。' : !open ? `${e.decided[1]} 个问题都有结论。`
+  : `${e.decided[1]} 个问题${open === e.decided[1] ? '都' : `里有 ${open} 个`}还没有结论，其中 ${ready} 个已经有可用的比较，缺的是看证据后写决定。`
+ const batches = list => list.length ? '第 ' + list.map(n => n ?? '？').join('、') + ' 批' : ''
+ const line = (name, value, text) => [`<b>${name}</b>`, `<span class="rg-figure">${value}</span>`, text]
+ const top = e.factors[0]?.[1] ?? 1, off = e.unmatched
+ const wrong = off ? [off.feed.length ? `回传里的${batches(off.feed)}没有登记` : '', off.book.length ? `登记里的${batches(off.book)}没有回传，卡时没有计入` : ''].filter(Boolean) : []
+ return head + `<section class="rg-block" aria-label="科研效能指标"><p class="rg-lead">${lead}</p>
+  <p class="note${rgHours() >= 12 ? ' rg-stale' : ''}">${rgFresh()}${rgHours() >= 12 ? `，已 ${rgHours()} 小时没有更新` : ''}。${researchFeed ? `卡时来自 ${stamp(new Date(researchFeed.at * 1000).toISOString())} 的公开回传。` : '没有公开回传，卡时和等待时间暂不能算。'}</p>
+  ${table(['指标', '读数', '怎么算'], [
+   line('有结论的问题', share(e.decided), '当前决定有效的问题 ÷ 全部问题'),
+   line('结论等了多久', late.length ? `最长 ${late[0].days.toFixed(1)} 天` : open ? '暂不能算' : '没有在等的', '没有结论的问题，从最早一批回传算到现在'),
+   line('对照齐全的设计', share(e.controls), '必需对照都有可用比较的设计 ÷ 已有结果的网络设计。历史设计早于这条规则，缺强树不算违规'),
+   line('没有产出的批次', share(e.lost), `中止或失败的批次 ÷ 已结束的网络批次。${e.lostBatches.length ? batches(e.lostBatches) + '，卡时没有公开，按未知处理' : ''}`),
+   line('重跑', share(e.repeats) + (e.repeatHours !== null && e.repeats[0] ? `<small>${hours(e.repeatHours)}${e.total ? `，占全部卡时 ${(100 * e.repeatHours / e.total).toFixed(1)}%` : ''}</small>` : ''), `首次之后的执行 ÷ 已结束的网络批次。${a('system-monitor', '逐批原因')}`),
+   line('事先登记的问题', share(e.planned), '跑之前就登记的问题 ÷ 全部问题。历史补登的不算')], 'rg-table rg-metrics')}</section>
+  <section class="rg-block" aria-label="卡时分布"><div class="linehead"><h2>卡时花在哪些方向</h2><span>${hours(e.total)}</span></div>
+  ${e.factors.length ? table(['改动因素', '卡时', '占比'], e.factors.map(([k, n]) => [safe(rgFactorName(k)), n.toFixed(1),
+   `<span class="rg-share"><svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect width="${(100 * n / top).toFixed(1)}" height="8"/></svg>${e.total ? (100 * n / e.total).toFixed(1) + '%' : '—'}</span>`]), 'rg-table rg-hours') : '<p class="note">暂不能算。</p>'}
+  <p class="note">只含已回传的批次，强树和中止批次的卡时没有公开。${wrong.map(t => safe(t) + '。').join('')}</p></section>
+  ${open ? `<section class="rg-block" aria-label="等待结论"><div class="linehead"><h2>还没有结论的问题</h2><span>等得最久的在前</span></div>
+  ${table(['问题', '可用比较', '等了多久', '已用卡时'], e.waits.map(w => [`<b>${rgLink(w.id, w.id + ' ' + rgName(rgFind(w.id)))}</b>`, w.ready ? w.ready + ' 组' : '没有', w.days === null ? '没有回传' : w.days.toFixed(1) + ' 天', w.hours === null ? '未知' : w.hours.toFixed(1)]), 'rg-table')}</section>` : ''}`
+}
+// 登记过但地图上没有节点的问题。节点在立项时写，登记只追加不改，所以这里如实列出，不替它猜一个。
+function rgLoose() {
+ const list = (researchBook?.questions ?? []).filter(q => !q.nodes.some(id => Object.hasOwn(algorithmIndex, id)))
+ return list.length ? `<p class="rg-loose"><b>还没有归入地图的问题</b>　${list.map(q => rgLink(q.id, q.id + ' ' + rgName(q))).join('　')}</p>` : ''
 }
 // 算法地图：登记过的问题点亮节点。已有配对证据的节点保持原状态，只补上问题链接。
 const rgNodeStatus = { support: 'early', oppose: 'negative', insufficient: 'mixed', needs_review: 'mixed', pause: 'coded', open: 'active' }
@@ -4992,15 +5107,26 @@ const rgNodeSection = id => {
  const list = rgOnNode(id)
  return list.length ? amSection('登记的研究问题', `<ul>${list.map(q => `<li>${rgLink(q.id, q.id + ' ' + rgName(q))} ${rgBadge(rgOutcome[q.status])}</li>`).join('')}</ul>`) : ''
 }
-// 一级菜单收成五项。每个区域里的旧页面用这一条切换，旧链接照常可用。
+// 07 §5.4。一级菜单五项。登记推导的现状和早期内容分在不同页面，旧链接照常可用。
+const bmEarly = 'benchmark/yambda_5b/train_holdout'
+const archived = ['archive', 'process', 'timeline', 'decisions', 'routes']
 const areaPages = {
- research: [['research', '研究问题'], ['routes', '研究历程']],
- 'system-monitor': [['system-monitor', '执行与设备'], ['research-health', '科研评测']]
+ research: [['research', '研究问题'], ['archive', '早期档案']],
+ benchmark: [['benchmark', '训练内比较'], ['benchmark/formal', '跨期与锁定']],
+ 'system-monitor': [['system-monitor', '执行与设备'], ['research-health', '科研效能']]
 }
-const areaOf = nav => ['process', 'timeline', 'decisions', 'routes'].includes(nav) ? 'research' : nav === 'research-health' ? 'system-monitor' : nav
+const areaOf = nav => archived.includes(nav) ? 'research' : nav === 'formal' ? 'benchmark' : nav === 'research-health' ? 'system-monitor' : nav
 const areaTabs = nav => {
- const area = areaPages[areaOf(nav)], here = areaOf(nav) === 'research' && nav !== 'research' ? 'routes' : nav
+ const area = areaPages[areaOf(nav)], here = archived.includes(nav) ? 'archive' : nav === 'formal' ? 'benchmark/formal' : nav
  return area ? `<div class="area-pages" role="group" aria-label="本区页面">${area.map(([k, name]) => `<a href="#${k}"${k === here ? ' aria-current="page"' : ''}>${name}</a>`).join('')}</div>` : ''
+}
+// 档案页统一说明截止时间。手写内容取自己的复核日期，其余取早期数据里最晚的一次核对。
+function archiveNote(nav, here) {
+ if (!archived.includes(nav)) return ''
+ const last = [statusInfo, pilotInfo, bridgeInfo, groupingInfo, ...followups.map(r => r.info), ...(monitorData?.batches ?? []).map(b => b.progress)]
+  .map(x => x?.date).filter(Boolean).sort((x, y) => Date.parse(y) - Date.parse(x))[0]
+ const until = here === nextRoute ? '第 61 批' : here === 'process' ? stamp(workPlan.reviewed).slice(0, 10) : here === 'routes' || here.startsWith('routes/line') ? mainlineCatalog.asOf : last ? stamp(last).slice(0, 10) : '登记启用之前'
+ return `<p class="rg-archive" role="note"><b>早期档案</b>　内容截至 ${safe(until)}，不代表现状。现在的目标和结论见${a('home', '现状')}和${a('research', '研究问题')}。</p>`
 }
 function registryEvents(root) {
  root.addEventListener('change', event => {
@@ -5013,34 +5139,11 @@ function registryEvents(root) {
   $(id)?.focus({ preventScroll: true })
   window.scrollTo(0, at)
  })
- root.addEventListener('toggle', event => { if (event.target.id === 'rg-early') rgEarly = event.target.open }, true)
 }
 // 研究主机从已核验回传自动生成的摘录。旧快照没有这一项时整节不显示，字段不认识时按没有处理。
-const feedActions = { advance: '推进', explore: '保留，查其他机制', pivot: '转向', hold: '证据不全', stop: '停止' }
 function checkedFeed(feed) {
  return feed?.schema === 'research-feed-v1' && Number.isInteger(feed.at) && Array.isArray(feed.runs) && Array.isArray(feed.excluded) ? feed : null
 }
-function feedNow() {
- const feed = researchFeed
- if (!feed) return ''
- const hours = Math.max(0, Math.floor((Date.now() / 1000 - feed.at) / 3600))
- const iso = new Date(feed.at * 1000).toISOString()
- const signed = x => (x > 0 ? '+' : '') + x.toFixed(4)
- const arrow = { positive: '各种子均升', negative: '各种子均降', flat: '持平', mixed: '种子方向不一', insufficient: '不可归因' }
- const list = feed.runs.slice(-10).reverse()
- const row = r => {
-  const main = r.findings.filter(f => f.factor === r.factor), random = r.findings.filter(f => f.factor === 'initialization' && f.left.startsWith('candidate-'))
-  const cell = fs => fs.map(f => `<div>${code(f.task)} ${signed(f.auc.mean)} <small>${arrow[f.auc.direction] ?? ''}</small></div>`).join('') || '—'
-  const out = feed.excluded.includes(r.evidence)
-  return [`${r.batch === null ? code(r.evidence.slice(0, 8)) : '第 ' + r.batch + ' 批'}<br><small>${stamp(r.date)}</small>`,
-   `${code(r.factor)}<br><small>${safe(r.algorithm)} · W${r.anchor} · ${r.seeds.length} 种子 · ${r.trials} 次训练</small>`,
-   cell(main), cell(random), out ? '已中止或标为缺陷，不计入' : safe(feedActions[r.action] ?? r.action)]
- }
- return `<section class="rh-feed" aria-label="最近回传"><div class="linehead"><h2>最近回传</h2><span>研究主机同步于 ${stamp(iso)} 北京时间${hours >= 12 ? ' · 已 ' + hours + ' 小时没有同步，请检查主机定时任务' : ''}</span></div>
-  <p class="note">由已核验回传件自动生成，共 ${feed.runs.length} 批，在途 ${feed.waiting} 批。差值是训练内留出 AUC 的种子平均，不是正式判定。</p>
-  ${list.length ? table(['批次', '因素', '对消融 ΔAUC', '对随机初始化 ΔAUC', '预登记动作'], list.map(row), 'rh-feed-table') : '<p class="note">还没有回传件。</p>'}</section>`
-}
-// 评测页顶部：只说最近一次同步看到的状态。历史预警不在这里出现。
 function statusNow() {
  const head = note => `<section class="rh-now" aria-label="当前运行状态"><div class="linehead"><h2>当前运行状态</h2><span>${note}</span></div>`
  const item = sysItem()
@@ -5071,7 +5174,7 @@ function statusNow() {
   (ideas.length ? `<div class="rh-ideas"><small>调研提出的 P0 假设（未排期）</small>${ideas.map(h => a('algorithm-map/' + h.id, h.id + ' ' + h.name)).join('')}</div>` : '')
  const cell = (k, v, wide = '') => `<div class="${wide}"><dt>${k}</dt><dd>${v}</dd></div>`
  return head(`最近一次同步 ${stamp(run.date)} 北京时间 · 距今 ${age}`) +
-  `<p class="note">页面没有实时数据源。下面是最近一次同步的记录，不代表此刻设备上在做什么。${researchFeed ? '本节只含早期窗口实验，迁移研究看上面的“最近回传”。' : ''}</p><dl class="rh-now-grid">
+  `<p class="note">页面没有实时数据源。下面是最近一次同步的记录，不代表此刻设备上在做什么。本节只含早期窗口实验。</p><dl class="rh-now-grid">
   ${cell('运行状态', `<span class="am-status st-${tone}">${label}</span>`)}
   ${cell('当前科研目标', current ? `${safe(current.key)} · ${safe(current.stage.note)}${missionReported(current.key) ? '（记录已过，待核对）' : ''}` : '阶梯各级开发读数均已复验')}
   ${cell('当前研究主题', safe(missionProblem(current)), 'wide')}
@@ -5232,6 +5335,11 @@ async function checksum(raw){
 function dataStamp(){
  const tag=localCopy?'离线快照 · ':''
  const footer=$('stamp')
+ // 登记页的时间以登记和回传为准。
+ if(researchBook&&(['home','benchmark','system-monitor','research-health'].includes(currentPath)||/^research(\/|$)/.test(currentPath))){
+   footer.textContent=tag+rgFresh()
+   return
+ }
  if(currentPath.startsWith('algorithm-map')){
    footer.textContent=tag+'算法地图 · 状态取自各路线最近一次已核验快照'
    return
@@ -5263,7 +5371,7 @@ function dataStamp(){
    footer.textContent=tag+'可预测性诊断 · 训练内推算与旧记录分开展示'
    return
  }
- if(currentPath==='home'||document.querySelector('.route-summary')||currentPath==='routes'){
+ if(['home','archive'].includes(currentPath)||document.querySelector('.route-summary')||currentPath==='routes'){
    footer.textContent=tag+'各路线按各自的证据时间更新'
    return
  }
@@ -5326,7 +5434,7 @@ async function refresh(manual=false){
    reviewMatches=checkedReview
    if(start)render(true)
    else if(changed&&(currentPath==='process'||/^research(\/|$)/.test(currentPath)||currentPath.startsWith('benchmark')||currentPath.startsWith('algorithm-map')||currentPath.startsWith('research-health')||currentPath.startsWith('system-monitor')||
-     /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||currentPath==='home'||/^routes(\/|$)/.test(currentPath)||['round','timeline/round','decisions/round'].includes(currentPath)||
+     /^(pwm|timeline|decisions)\/window-study/.test(currentPath)||['home','archive'].includes(currentPath)||/^routes(\/|$)/.test(currentPath)||['round','timeline/round','decisions/round'].includes(currentPath)||
      (pilotChanged&&(currentPath.startsWith('routes/map')||['pwm','pwm/agenda','pwm/yambda','timeline/pilot','decisions/pilot','timeline/bridge','decisions/bridge','timeline/grouping','decisions/grouping','pwm/grouping','pwm/bundle','pwm/groups'].includes(currentPath)||roundPath(currentPath)||currentPath.startsWith('pwm/bridge')||currentPath.startsWith('pwm/agenda/')||currentPath.startsWith('pwm/baseline-guide'))))){
      const scroll=scrollY, opened=[...$('paper').querySelectorAll('details')].map(d=>d.open)
      const active=document.activeElement?.id, roundFocus=document.activeElement?.dataset.homeRound

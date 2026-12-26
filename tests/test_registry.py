@@ -121,6 +121,23 @@ def test_missing_control_is_not_reported_as_unknown_or_failed():
     assert [r["design"] for r in sample().book.view()["questions"][0]["missing_controls"]] == ["D-0003"]
 
 
+def test_unfinished_designs_do_not_count_as_missing_controls():
+    """在途、中止和还没执行的设计没有结果可比，不列进缺对照。清账可用后才列。"""
+    b = sample()
+    q = next(iter(b.book.records["question"]))
+    done = b.book.records["design"]["D-0001"]
+    d = b.add("design", **dict(done, question=q, study="a"*64, recipe="b"*64))
+    listed = lambda: {m["design"] for m in b.book.view()["questions"][0]["missing_controls"]}
+    assert d not in listed()
+    x = b.add("execution", **execution(d, 66, evidence="c"*64, missing=["implementation", "inputs", "environment"]))
+    assert d not in listed()
+    b.add("status", execution=x, line="progress", value="stopped", reason="中止", proof=None)
+    assert d not in listed()
+    y = b.add("execution", **execution(d, 70, evidence="d"*64, missing=["implementation", "inputs", "environment"]))
+    b.close(y)
+    assert d in listed()
+
+
 def test_history_gaps_are_kept_visible():
     runs = {r["batch"]: r for r in sample().book.view()["questions"][0]["executions"]}
     assert set(runs) == {53, 55, 58, 59, 61} and all(r["identity"] == "unknown" for r in runs.values())
