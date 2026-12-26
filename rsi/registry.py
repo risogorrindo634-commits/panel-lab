@@ -42,6 +42,8 @@ FIELDS = dict(
 #: 参照系沿用 rsi.goals。supervised 是充分训练的同结构模型，单独显示，不改写 G0（负责人 2026-12-25 同意）。
 CONTROLS = (*goals.REFERENCES, "supervised")
 ORIGINS = ("registered", "history")
+#: 只有独立签收与中止通报，没有执行回传。仅用于标记中止，不能转成正常执行。
+STOP_NOTICE = "stop_notice"
 ROLES = ("network", "tree")
 IDENTITY = ("implementation", "inputs", "environment")
 #: 相同执行默认拒绝，写明下列原因之一才放行（负责人 2026-12-25 同意）。
@@ -197,7 +199,7 @@ class Registry:
         return None if None in parts else digest(parts)
 
     def _execution(self, r):
-        _choice(r["origin"], ORIGINS, "来源")
+        _choice(r["origin"], (*ORIGINS, STOP_NOTICE), "来源")
         design = self.get("design", r["design"])
         if r["batch"] is not None:
             number(r["batch"], integer=True)
@@ -209,6 +211,13 @@ class Registry:
         for key in (*IDENTITY, "evidence"):
             if r[key] is not None:
                 _sha(r[key], key)
+        if r["origin"] == STOP_NOTICE:
+            # 签收件只有实现摘要。不能虚构输入和环境，也不能把新设计当历史执行。
+            require(design["origin"] == "registered" and design["role"] == "network" and r["batch"] is not None
+                    and absent == r["missing"] == ["inputs", "environment", "evidence"]
+                    and type(r["attempt"]) is int and r["attempt"] == 1 and r["rerun"] is None,
+                    "04 §4：中止通报只能关联已登记设计和签收批次，不得携带结果")
+            return
         # 新执行在回传前还没有证据摘要，由 closed 状态的 proof 补上。身份三项任何时候都不能缺。
         require(r["origin"] == "history" or not set(absent) & set(IDENTITY), "04 §4：新执行必须写明实现、输入和环境")
         require(r["missing"] == (absent if r["origin"] == "history" else []), "04 §4：历史缺项须逐项写进 missing")
@@ -235,6 +244,9 @@ class Registry:
         _text(r["reason"], "状态原因")
         if r["proof"] is not None:
             _sha(r["proof"], "状态凭据")
+        if execution["origin"] == STOP_NOTICE:
+            require(r["line"] == "progress" and r["value"] == "stopped" and r["proof"] is not None,
+                    "03 §1.1：中止通报只能附凭据登记中止，不能转成执行结果")
         if r["line"] == "cause":
             _choice(r["value"], CAUSES, "重跑原因")
             require(execution["origin"] == "history", "04 §4：新执行的重跑原因在开票据时写明，不能事后补记")

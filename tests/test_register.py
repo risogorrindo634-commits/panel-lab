@@ -267,6 +267,48 @@ def test_halted_batch_without_a_return_keeps_its_number(lab):
     assert gaps == dict(absent_batches=[], unexplained_repeats=[], quoted_only=[])
 
 
+def test_registered_batch_stops_with_no_return_and_cannot_be_used(lab, monkeypatch):
+    study = lab.deliver("71")
+    folder = lab.archive/"71"
+    (folder/"round-1.json").unlink()
+    common = dict(budget_id="one", authorization="a"*64, graph="b"*64)
+    ack = dict(common, schema="research-accepted-v1", study=digest(study), source="f"*64)
+    save(folder/"research-accepted.json", ack)
+    os.utime(folder/"research-accepted.json", (1, 1))
+    q, d = plan(lab, study)
+    assert register.sync(lab.root, ROOT)["flying"][0]["question"] == q
+    stop = dict(common, schema="research-stopped-v1", reason="failed")
+    for change in ({"graph": "c"*64}, {"authorization": "c"*64}, {"budget_id": "other"}, {"reason": ""}):
+        save(folder/"research-stopped.json", dict(stop, **change), replace=True)
+        result = register.sync(lab.root, ROOT)
+        assert result["problems"][0]["batch"] == 71 and not result["book"].records["execution"]
+    save(folder/"research-stopped.json", stop, replace=True)
+    # 模拟在执行页与中止状态页之间中断，下一次同步须能接续原编号。
+    append = register.snapshot.append
+
+    def pause(path, rows, body):
+        if body["kind"] == "status":
+            raise OSError("模拟写入中断")
+        return append(path, rows, body)
+
+    with monkeypatch.context() as m:
+        m.setattr(register.snapshot, "append", pause)
+        with pytest.raises(OSError, match="模拟写入中断"):
+            register.sync(lab.root, ROOT)
+    doc = registry_public.current(ROOT, {}, lab.root)
+    assert not doc["problems"] and not doc["flying"] and doc["registration"] == {q: "after"}
+    row, = doc["questions"]
+    notice, = row["executions"]
+    assert (notice["design"], notice["batch"], notice["origin"], notice["progress"]) == (d, 71, "stop_notice", "stopped")
+    assert notice["missing"] == ["inputs", "environment", "evidence"]
+    assert not row["missing_controls"] and not doc["comparisons"] and not row["decision"]
+    again = register.sync(lab.root, ROOT)["book"]
+    assert len(again.rows) == doc["pages"] and digest(again.rows[-1]) == doc["head"]
+    assert next(iter(again.records["status"].values()))["proof"] == digest([ack, stop])
+    with pytest.raises(Blocked, match="重跑原因"):
+        register.ticket(lab.root, design=d)
+
+
 def test_tree_receipts_replace_the_quoted_reading(lab, tmp_path, monkeypatch):
     """第 53 批和它的强树第 58 批。先只有文字，找到原始回执后由逐种子差值取代。"""
     from test_research_replication import observation
