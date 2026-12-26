@@ -409,7 +409,8 @@ class Registry:
         require(design["role"] == "network", "04 §2：候选必须是神经网络")
         # 强树可以是独立批次，也可以和网络在同一张任务图里训练。同图时用臂名区分。
         inside = r["control"]["execution"] == r["candidate"]["execution"] and r["control"]["arm"].startswith("tree-")
-        require((r["reference"] == "tree") == (other["role"] == "tree" or inside), "04 §3：对照类型与对照执行不符")
+        reuse = isinstance(r["basis"], dict) and r["basis"].get("kind") == "reuse"
+        require((r["reference"] == "tree") == (other["role"] == "tree" or inside or reuse), "04 §3：对照类型与对照执行不符")
         require(r["candidate"] != r["control"], "04 §4：候选和对照不能是同一臂")
         for key, what in (("dataset", "数据集"), ("anchor", "窗口"), ("span", "预测期")):
             require(design[key] == other[key], f"04 §3：候选与对照的{what}不同")
@@ -417,8 +418,27 @@ class Registry:
         require(r["task"] in design["tasks"] and r["task"] in other["tasks"], "04 §3：任务不在双方设计内")
         require(type(r["attributable"]) is bool, "04 §4：可归因须为布尔值")
         basis = r["basis"]
-        require(type(basis) is dict and basis.get("kind") in ("receipt", "quote"), "04 §4：比较须引用回执或原文")
-        if basis["kind"] == "receipt":
+        require(type(basis) is dict and basis.get("kind") in ("receipt", "quote", "reuse"), "04 §4：比较须引用回执或原文")
+        if reuse:
+            # 只能复用已核验的同一棵树，不能把另一个网络臂、文字引述或二次转引当成树。
+            fields(basis, "kind original evidence")
+            src = self.get("comparison", basis["original"])
+            origin = self.get("execution", src["candidate"]["execution"])
+            require(src["basis"]["kind"] == "receipt" and src["reference"] == "tree" and self.usable(basis["original"])
+                    and r["attributable"] and design["seeds"] == other["seeds"]
+                    and src["task"] == r["task"] == PRIMARY and src["control"] == r["control"]
+                    and src["candidate"]["arm"] == r["candidate"]["arm"] == "candidate-" + PRIMARY
+                    and r["candidate"]["execution"] not in (src["candidate"]["execution"], src["control"]["execution"])
+                    and left["evidence"] and basis["evidence"] == right["evidence"] == src["basis"]["evidence"]
+                    and right["evidence"] and all(left[k] == right[k] == origin[k] and left[k] for k in ("inputs", "environment"))
+                    and self.validity[r["candidate"]["execution"]] == "usable"
+                    and any(c["reference"] == "random_init" and c["task"] == PRIMARY and c["candidate"] == r["candidate"]
+                            and c["basis"]["kind"] == "receipt" and self.usable(k)
+                            for k, c in self.records["comparison"].items())
+                    and not any(c["reference"] == "tree" and c["task"] == PRIMARY and c["candidate"] == r["candidate"]
+                                for c in self.records["comparison"].values()),
+                    "04 §3：复用须指向已有原始强树、同输入环境且候选尚无强树对照")
+        elif basis["kind"] == "receipt":
             fields(basis, "kind evidence")
             known = {x["evidence"] for x in (left, right)}
             known |= {s["proof"] for s in self.records["status"].values()
@@ -454,7 +474,8 @@ class Registry:
     def usable(self, key):
         """比较两侧的执行都可用、且可归因，才能充当依据。"""
         c = self.records["comparison"][key]
-        return c["attributable"] and all(self.validity[c[s]["execution"]] == "usable" for s in ("candidate", "control"))
+        return (c["attributable"] and all(self.validity[c[s]["execution"]] == "usable" for s in ("candidate", "control"))
+                and (c["basis"]["kind"] != "reuse" or self.usable(c["basis"]["original"])))
 
     def question_of(self, key):
         side = self.records["comparison"][key]["candidate"]["execution"]
