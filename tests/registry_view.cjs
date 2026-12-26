@@ -62,6 +62,15 @@ const ledger=(...questions)=>({questions,comparisons:[],gaps:{absent_batches:[],
 const DAY=864e5,NOW=Date.parse('2026-12-26T00:00:00Z')
 const feed=(...rows)=>({runs:rows.map(([batch,hours,ago=1,factor='finetune.lr'])=>({batch,hours,factor,date:new Date(NOW-ago*DAY).toISOString()}))})
 
+test('登记入口不证明登记时点，缺证据的单列，不能算事先登记或补登',()=>{
+ const b=ledger(ask('Q-0001',[]),...['Q-0002','Q-0003','Q-0004'].map(id=>ask(id,[],{origin:'registered'})))
+ const count=()=>{const e=core.efficiency(b,null,NOW);return [e.planned,e.unverified]}
+ assert.deepEqual(count(),[[0,4],3])
+ b.registration={'Q-0002':'before','Q-0003':'after'}
+ assert.deepEqual(count(),[[1,4],1])
+ assert.deepEqual(b.questions.map(q=>core.registration(b,q)),['history','before','after','unknown'])
+})
+
 test('科研效能：在途不进分母，中止算没有产出，中止的卡时按未知',()=>{
  const b=ledger(ask('Q-0001',[run('X-1',1),run('X-2',2,{progress:'stopped',validity:'pending'}),run('X-3',3,{progress:'running',validity:'pending'})]),
   ask('Q-0002',[run('X-4',4,{progress:'stopped',validity:'pending'})],{undecided:0}))

@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import subprocess
 import sys
 
@@ -153,6 +154,52 @@ def test_published_registry_only_moves_forward():
     assert registry_public.current(ROOT, dict(research=history(), registry=host)) is host
     with pytest.raises(Blocked, match="不能退回"):
         registry_public.advance(host, new)
+
+
+def test_question_added_during_execution_is_not_preregistration(lab):
+    # 先投递只读签收件，回传还未送达。签收件不包含研究问题编号。
+    study = lab.deliver("71")
+    folder = lab.archive/"71"
+    (folder/"round-1.json").unlink()
+    ack = folder/"research-accepted.json"
+    save(ack, dict(schema="research-accepted-v1", study=digest(study)))
+    os.utime(ack, (1, 1))
+    q, d = plan(lab, study)
+    doc = registry_public.current(ROOT, {}, lab.root)
+    assert doc["registration"] == {q: "after"} and doc["questions"][0]["origin"] == "registered"
+    assert [(x["batch"], x["design"], x["question"]) for x in doc["flying"]] == [(71, d, q)]
+    old = dict(doc)
+    del old["registration"]
+    assert registry_public.validate(old) is old
+    for bad in ([], {q: "/private"}, {"Q-9000": "before"}, {q: {"batch": 71}}):
+        with pytest.raises(Blocked):
+            registry_public.validate(dict(doc, registration=bad))
+    # 新复制文件的时间偏晚，不能单凭文件的新旧反过来证明立项在先。
+    os.utime(ack, (2_000_000_000, 2_000_000_000))
+    assert registry_public.current(ROOT, {}, lab.root)["registration"] == {}
+
+
+def test_registration_requires_the_first_receipt_and_its_original_ticket(lab):
+    study = lab.deliver("72")
+    q, d = plan(lab, study)
+    ticket = register.ticket(lab.root, design=d)
+    folder = lab.archive/"72"
+    # 没有核准的时点证据时保留未知，不因从登记命令写入而认作预登记。
+    book = register.sync(lab.root, ROOT)["book"]
+    assert registry_public._registration(lab.root, book, []) == {}
+    ack = folder/"research-accepted.json"
+    save(ack, dict(schema="research-accepted-v1", study=digest(study)))
+    os.utime(ack, (2_000_000_000, 2_000_000_000))
+    assert registry_public._registration(lab.root, book, []) == {}
+    for change in ({"question": "Q-9999"}, {"design": "D-9999"}, {"study": "b"*64},
+                   {"registry": digest(book.rows[0])}, {"registry": digest(book.rows[-1])}, {}):
+        edit(folder, lambda e: e["summary"]["proposal"]["goal"].update(ticket=dict(ticket, **change)))
+        assert registry_public._registration(lab.root, book, []) == ({} if change else {q: "before"})
+    # 更早一批仍在途，后来复验的票据不能追认它。
+    earlier = lab.archive/"70/research-accepted.json"
+    save(earlier, read(ack))
+    os.utime(earlier, (1, 1))
+    assert registry_public._registration(lab.root, book, [dict(batch=70, design=d)]) == {q: "after"}
 
 
 def test_host_takes_over_with_the_same_numbers(lab):
