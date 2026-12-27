@@ -110,6 +110,23 @@ def test_studies_reject_tampered_recipe(tmp_path):
         history.studies(tmp_path)
 
 
+def test_starting_recipe_is_visible_and_checked_before_first_return(tmp_path):
+    path = tmp_path/"recipes"/"next_transfer.json"
+    path.parent.mkdir()
+    doc = read(ROOT/"recipes"/path.name)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert history.studies(tmp_path) == {doc["study_sha256"]: doc["study"]}
+    doc["study"]["seeds"] = [1]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(Blocked, match="摘要不符"):
+        history.studies(tmp_path)
+    path.write_text(json.dumps({"seed": 1}), encoding="utf-8")
+    with pytest.raises(Blocked, match="摘要不符"):
+        history.studies(tmp_path)
+    path.write_bytes((ROOT/"tests/fixtures/legacy/recipes/next_transfer.json").read_bytes())
+    assert history.studies(tmp_path) == {}
+
+
 def test_command_writes_once_and_reproducibly(tmp_path, capsys):
     latest = tmp_path/"latest.json"
     latest.write_text(json.dumps(dict(research=feed())), encoding="utf-8")

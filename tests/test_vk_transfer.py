@@ -30,14 +30,26 @@ def sample(tmp_path, end=20):
     return frozen, read(frozen/"evidence.json"), read(frozen/"catalog.json")
 
 
-def test_registered_vk_graph(tmp_path):
+def test_registered_vk_graph(tmp_path, monkeypatch):
     frozen, data, catalog = sample(tmp_path)
     scope = training_scope.for_catalog(data, catalog)
     graph = pwm_training.build(code=ROOT, round_id="vk", max_card_hours=120, evidence=data,
                                views=frozen/"views", catalog=catalog)
     assert not graph["comparisons"]
     assert {j["task_order"][0] for j in graph["jobs"]} == {"drop_50", "drop_75"}
-    assert sum(j["role"] == "train" for j in graph["jobs"]) == 24
+    assert sum(j["role"] == "train" for j in graph["jobs"]) == 8
+    assert sum(j["role"] == "predict" for j in graph["jobs"]) == 8
+    assert {j["seed"] for j in graph["jobs"] if j["role"] == "train"} == {140}
+    with pytest.raises(Blocked, match="配对种子"):
+        transfer_jobs.extended(ROOT, scope, "paired_tree")
+    # 04 §3。回放三种子原入口，保留原先的双任务及树网格验收。只切换测试用的索引。
+    prior = read(ROOT/"recipes/transfer/next/finetune/research_next_history_aux_lr3e-5_4015b3b642.json")
+    index = ROOT/"recipes/transfer_starts.json"
+    monkeypatch.setattr(transfer_jobs, "read", lambda p: {"vk_lsvd": prior["study_sha256"]} if p == index else read(p))
+    full = pwm_training.build(code=ROOT, round_id="vk-full", max_card_hours=120, evidence=data,
+                              views=frozen/"views", catalog=catalog)
+    assert not full["comparisons"] and {j["task_order"][0] for j in full["jobs"]} == {"drop_50", "drop_75"}
+    assert sum(j["role"] == "train" for j in full["jobs"]) == 24
     # 04§3：同输入强树也要通过实际特征语义校验，不能只证明图上出现了 CPU 节点。
     from gbdt.control import Control
     extra = transfer_jobs.extended(ROOT, scope, "paired_tree")
