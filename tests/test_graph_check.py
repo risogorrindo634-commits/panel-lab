@@ -286,8 +286,10 @@ def test_new_orchestration_needs_only_ordinary_code(paired, monkeypatch, tmp_pat
 
     monkeypatch.setitem(graphs.KINDS, "mixed_chain", _heterogeneous)
     ctx, _, _, _ = paired
+    # 04 §4。跨任务父链用原三任务版本复验，独立于当前只检验主任务的起始研究。
+    frozen = read(ROOT/"recipes/transfer/next/finetune/research_next_history_aux_lr3e-5_ba500785e6.json")
+    monkeypatch.setattr(transfer_jobs, "_recipe", lambda code: frozen)
     # 冻结研究须预留网络附加训练的卡时。上限来自研究登记，编排代码不能自行提高。
-    frozen = read(ROOT/"recipes/next_transfer.json")
     scope = transfer_jobs.extended(ROOT, ctx.training_scope, "mixed_chain")
     plan = pwm_training.proposal(ROOT, scope=scope)
     with pytest.raises(core.LaunchError, match="超过登记预算"):

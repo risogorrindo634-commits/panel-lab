@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from launcher import research_link, transfer_jobs
+from launcher import research_link
 from panel_io import taste
 from rsi import development, experience, research, schema
 
@@ -109,8 +109,8 @@ def test_huber_replication_entry_and_matched_windows(end):
 
 @pytest.mark.parametrize("end", taste.TRANSFER_ENDS)
 def test_full_reference_entry_and_matched_windows(end):
-    """04 §4。新首发固定切片后只平移时点，四臂同构且只在微调阶段改变辅助权重。"""
-    first = transfer_jobs._recipe(ROOT)["study"]
+    """04 §4。复算原三任务切片研究，只平移时点，四臂同构且只在微调阶段改变辅助权重。"""
+    first = schema.read(FIRST.with_name("research_next_history_aux_lr3e-5_ba500785e6.json"))["study"]
     # 04 §4。先核对旧版独立复验，再逐字段核对新版只改切片。
     prior = schema.read(FIRST.with_name("research_next_history_aux_lr3e-5_4549954d22.json"))["study"]
     assert prior["data"]["anchors"] == [15] and prior["seeds"] == [134, 135, 136]

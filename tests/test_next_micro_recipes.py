@@ -16,11 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 ])
 def test_registered_micro_batches(dataset, ends, sizes, default):
     recipes = research.installed_recipes(ROOT)
-    if dataset == "vk_lsvd":
-        base = recipes[schema.read(ROOT/"recipes/transfer_starts.json")[dataset]]
-    else:
-        base = schema.read(ROOT/"recipes/next_transfer.json")
-    # 03 §4。两域的输入宽度不同，新入口分别选档，原切片仍可按历史摘要复验。
+    # 03 §4。切片复验绑定当时的完整研究，不能随新的种子、任务和因素改变比较口径。
+    suffix = "4015b3b642" if dataset == "vk_lsvd" else "ba500785e6"
+    base = schema.read(ROOT/f"recipes/transfer/next/finetune/research_next_history_aux_lr3e-5_{suffix}.json")
+    assert recipes[base["study_sha256"]] == base
     assert base["study"]["data"]["dataset"] == dataset
     assert base["study"]["recipe"]["model"]["micro_batch"] == default
     for end in ends:

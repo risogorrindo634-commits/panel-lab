@@ -421,11 +421,35 @@ def receive(code, folder, *, memory=None, journal=None):
     return plan
 
 
+def preview(code, path):
+    """04 §4。复用真实编译器数网络作业，不写入计划或账本，不含可选的外接 CPU 对照。"""
+    raw = read(path)
+    plan = compile_plan(code, raw.get("study", raw))
+    if "study" in raw:
+        require(canonical(raw) == canonical(plan["frozen"]),
+                "00 §5.3：预览的冻结件与当前版本复算结果不符")
+    doc = plan["frozen"]["study"]
+    jobs = plan["trials"]
+    configs = [plan["pair"][j["node"]] for j in jobs]
+    # 共享快照是首个训练作业里的阶段。接收方只做自己的微调，不再加一次预训练。
+    sources = [cfg["pretrain"] for cfg in configs if cfg["pretrain"]["enabled"]]
+    shared = sum(j["parent"] is not None for j in jobs)
+    return dict(study_sha256=plan["frozen"]["study_sha256"], dataset=doc["data"]["dataset"],
+                level=doc["level"], anchors=doc["data"]["anchors"], tasks=doc["data"]["tasks"],
+                seeds=doc["seeds"], network_trainings=len(jobs), predictions=len(jobs),
+                pretraining_runs=len(sources), checkpoint_reuses=shared,
+                pretraining_epochs=sum(p["epochs"] for p in sources),
+                finetuning_epochs=sum(cfg["finetune"]["epochs"] for cfg in configs),
+                initially_ready=len(jobs)-shared, cards=doc["resources"]["cards"],
+                execution_authorized=False)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--rebind", action="store_true", help="只刷新已安装研究的来源摘要，合并主干后使用")
     source.add_argument("--plan", type=Path)
+    source.add_argument("--preview", type=Path, help="只读预览研究声明或冻结配方的网络工作量，不启动训练")
     source.add_argument("--handoff", type=Path, help="复算科研宿主交接目录，仅接受当前版本原件")
     for key in ("code", "out"):
         parser.add_argument("--"+key, type=Path, required=key == "code")
@@ -437,6 +461,12 @@ def main():
     parser.add_argument("--match", choices=("parameters","updates","card_hours"))
     parser.add_argument("--tolerance", type=float, default=0.)
     args = parser.parse_args()
+    if args.preview:
+        require(not (args.out or args.register or args.cards is not None or args.variants or args.match
+                     or args.tolerance or args.memory or args.journal),
+                "04 §4：预览只接受 --code 和 --preview，不能同时改写研究条件")
+        print(canonical(preview(args.code.resolve(), args.preview)).decode())
+        return
     if args.rebind:
         print(json.dumps(rebind(args.code.resolve())))
         return
