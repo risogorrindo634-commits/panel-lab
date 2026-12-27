@@ -78,11 +78,22 @@ def _nearest(base, older, factor):
 
 def steps(designs, known, written=()):
     """按登记顺序给出每一步。`designs` 是网络设计，`written` 是登记过的来历，同一步以最近一条为准。"""
-    nodes, where = {}, {}
+    nodes, where, groups = {}, {}, {}
+    written = list(written)
+    parents = {s["design"]: s["after"] for s in written}
     for d in designs:
         # 看不到研究本体时退回配方摘要，连摘要都没有的各算一步。
         study = known.get(d["study"])
-        key = (d["dataset"], digest(settings(study["recipe"])) if study else d["recipe"] or d["id"])
+        raw = (d["dataset"], d["recipe"] or d["id"])
+        if raw not in groups:
+            key = (d["dataset"], digest(settings(study["recipe"]))) if study else raw
+            # 04 §4。归档后才找回的配方可能只差微批量。不能把已登记的前后两步
+            # 合成自环再丢弃来历。同一份原配方的换窗、换种子仍跟着它走。
+            parent = parents.get(d["id"])
+            if parent in where and nodes.get(key) is where[parent]:
+                key = (d["dataset"], d["id"])
+            groups[raw] = key
+        key = groups[raw]
         node = nodes.setdefault(key, dict(id=d["id"], dataset=d["dataset"], question=d["question"], designs=[], study=None))
         node["designs"].append(d["id"])
         node["study"] = node["study"] or known.get(d["study"])

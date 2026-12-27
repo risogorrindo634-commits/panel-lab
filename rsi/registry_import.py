@@ -20,9 +20,18 @@ HISTORY = Path("doc")/"research"/"registry-history.json"
 def studies(code):
     """研究摘要 → 研究本体。摘要与内容不符时拒绝，不按文件名认。"""
     found = {}
-    for path in research.research_files(code/"recipes"):
+    folder = code/"recipes"
+    start = folder/"next_transfer.json"
+    # 起始研究也是已安装的配方。只扫 research_* 会让正在排队的设计在看板上丢失来历。
+    files = list(research.research_files(folder))
+    if start.exists():
+        files.append(start)
+    for path in files:
         doc = read(path)
-        require(digest(doc["study"]) == doc["study_sha256"], f"00 §5.3：研究内容与摘要不符 {path.name}")
+        if path == start and set(doc) == {"hypothesis", "stop", "seed", "model", "pretrain", "finetune"}:
+            continue  # 旧版单种子入口没有研究声明。
+        require(isinstance(doc.get("study"), dict) and digest(doc["study"]) == doc.get("study_sha256"),
+                f"00 §5.3：研究内容与摘要不符 {path.name}")
         found[doc["study_sha256"]] = doc["study"]
     return found
 

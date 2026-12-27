@@ -79,9 +79,30 @@ def test_registered_origin_wins_and_missing_recipes_stay_unknown():
 
 
 def test_public_steps_follow_the_live_history():
-    """浏览器夹具取自线上数据，来历须与现在的推导一致。"""
+    """先按浏览器快照当时能看到的配方复原，再以归档后的完整配方核对。"""
     doc = registry_public.validate(json.loads((ROOT/"tests/fixtures/registry-path.json").read_text(encoding="utf-8")))
     rows = sorted((dict(d, question=q["id"]) for q in doc["questions"] for d in q["designs"] if d["role"] == "network"), key=lambda d: d["id"])
-    assert path.steps(rows, KNOWN) == doc["steps"]
+    # 生成快照时第 70 批还是入口文件，未被导入，原件标为 unknown。
+    old = dict(KNOWN)
+    item = next(d for d in rows if d["id"] == "D-0034")
+    assert digest(old.pop(item["study"])["recipe"]) == item["recipe"]
+    assert path.steps(rows, old) == doc["steps"]
     after = {s["id"]: s["after"] for s in doc["steps"]}
     assert after["D-0014"] == "D-0013" and after["D-0013"] == "D-0001" and after["D-0025"] is None
+    # 仅按配方推断时，显存设置不算新算法。除最后一步的归属外其余历史必须一致。
+    inferred = deepcopy(doc["steps"])
+    assert inferred.pop()["id"] == "D-0034"
+    next(s for s in inferred if s["id"] == "D-0025")["designs"].append("D-0034")
+    assert path.steps(rows, KNOWN) == inferred
+
+
+def test_registered_parent_survives_finding_a_formerly_missing_recipe():
+    first = base()
+    child = variant(first, model__micro_batch=first["recipe"]["model"].get("micro_batch", 4)*2)
+    replica = dict(child, seeds=[801, 802, 803])
+    written = [dict(id="P-0001", design="D-0002", after="D-0001", title="放大批内分块", reason="核对吞吐", author="agent")]
+    older, newer = walk(first, child, replica, written=written)
+    assert older["designs"] == ["D-0001"] and older["after"] is None
+    assert newer["designs"] == ["D-0002", "D-0003"]
+    assert (newer["source"], newer["after"], newer["title"]) == ("registered", "D-0001", "放大批内分块")
+    assert len(walk(first, child, replica)) == 1
