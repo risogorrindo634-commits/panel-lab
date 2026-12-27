@@ -42,6 +42,7 @@ def test_selected_network_workload(path, parent, level, tasks, seeds, starts, ep
     graph_check.check(plan, jobs, "preview", hashes, views)
     assert not plan["goal"]["test_queries"] and not plan["goal"]["promoted"]
     report = research.preview(ROOT, path)
+    assert report["cpu_tree_trainings"] == 0
     train = [j for j in jobs if j["role"] == "train"]
     count = 4*len(seeds)*len(tasks)
     assert report["network_trainings"] == report["predictions"] == len(train) == len(jobs)//2 == count
@@ -59,6 +60,35 @@ def test_selected_network_workload(path, parent, level, tasks, seeds, starts, ep
             arm+"-"+task for arm in ("candidate", "ablation", "random", "untrained") for task in tasks}
     with pytest.raises(schema.Blocked, match="漏臂"):
         graph_check.check(plan, jobs[:-1], "preview", hashes, views)
+
+
+def test_g1_preview_uses_the_actual_cpu_grid(monkeypatch, capsys):
+    """04 §3。按同一图的实编结果核对预览，树不领卡、不推理、不作为网络训练的父节点。"""
+    args = ["rsi.research", "--code", str(ROOT), "--preview", str(YAMBDA), "--attach", "paired_tree"]
+    monkeypatch.setattr("sys.argv", args)
+    research.main()
+    report = json.loads(capsys.readouterr().out)
+    frozen = schema.read(YAMBDA)
+    data = frozen["study"]["data"]
+    tasks = taste.TRANSFER_PROFILES[data["dataset"]][1]
+    scope = dict(dataset=data["dataset"], train_ends=data["anchors"], task="drop_50", transfer="preview")
+    net = research_plan.bind(ROOT, scope, frozen, "preview", tasks)
+    plan = graph_check.merge(net, graphs.extend(ROOT, scope, net, "paired_tree"))
+    hashes = [schema.digest(i) for i in range(2*len(tasks))]
+    jobs = graphs.jobs(plan, "preview", hashes, tasks)
+    graph_check.check(plan, jobs, "preview", hashes, tasks)
+    cpu = [j for j in jobs if j["backend"] == "cpu"]
+    assert len(cpu) == report["cpu_tree_trainings"] == 24
+    assert all(j["role"] == "train" and not j["model"] for j in cpu)
+    assert {j["seed"] for j in cpu} == set(report["seeds"])
+    assert report["network_trainings"] == report["predictions"] == 12
+    assert len(jobs) == 48 and not report["execution_authorized"]
+    assert "同输入强树" in frozen["study"]["question"]["hypothesis"]
+    with pytest.raises(schema.Blocked, match="配对种子"):
+        research.preview(ROOT, VK, attach="paired_tree")
+    monkeypatch.setattr("sys.argv", ["rsi.research", "--code", str(ROOT), "--rebind", "--attach", "paired_tree"])
+    with pytest.raises(schema.Blocked, match="仅在预览"):
+        research.main()
 
 
 @pytest.mark.parametrize("end", taste.TRANSFER_ENDS)

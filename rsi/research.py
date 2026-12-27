@@ -421,8 +421,8 @@ def receive(code, folder, *, memory=None, journal=None):
     return plan
 
 
-def preview(code, path):
-    """04 §4。复用真实编译器数网络作业，不写入计划或账本，不含可选的外接 CPU 对照。"""
+def preview(code, path, *, attach=None):
+    """04 §3–4。复用研究编译器和可选的强树编排，只预览工作量，不写入计划或账本。"""
     raw = read(path)
     plan = compile_plan(code, raw.get("study", raw))
     if "study" in raw:
@@ -434,9 +434,20 @@ def preview(code, path):
     # 共享快照是首个训练作业里的阶段。接收方只做自己的微调，不再加一次预训练。
     sources = [cfg["pretrain"] for cfg in configs if cfg["pretrain"]["enabled"]]
     shared = sum(j["parent"] is not None for j in jobs)
+    cpu = 0
+    if attach is not None:
+        from rsi import graphs, registry
+        # 强树只做训练内对照。复用实际网格及配对检查，不能给单种子初筛凑三份种子。
+        require(attach == "paired_tree" and doc["schema"] == V2 and len(doc["data"]["anchors"]) == 1,
+                "04 §3：同输入强树预览需要单窗 v2 研究")
+        scope = dict(task=registry.PRIMARY, train_ends=doc["data"]["anchors"])
+        classes = dict(study=doc, source=plan["frozen"]["source"])
+        extra = graphs.extend(code, scope, dict(classes=classes), attach)
+        cpu = extra["notes"]["tree_search"]["trials"]
     return dict(study_sha256=plan["frozen"]["study_sha256"], dataset=doc["data"]["dataset"],
                 level=doc["level"], anchors=doc["data"]["anchors"], tasks=doc["data"]["tasks"],
                 seeds=doc["seeds"], network_trainings=len(jobs), predictions=len(jobs),
+                cpu_tree_trainings=cpu,
                 pretraining_runs=len(sources), checkpoint_reuses=shared,
                 pretraining_epochs=sum(p["epochs"] for p in sources),
                 finetuning_epochs=sum(cfg["finetune"]["epochs"] for cfg in configs),
@@ -449,7 +460,8 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--rebind", action="store_true", help="只刷新已安装研究的来源摘要，合并主干后使用")
     source.add_argument("--plan", type=Path)
-    source.add_argument("--preview", type=Path, help="只读预览研究声明或冻结配方的网络工作量，不启动训练")
+    source.add_argument("--preview", type=Path, help="只读预览研究声明或冻结配方的工作量，不启动训练")
+    parser.add_argument("--attach", choices=("paired_tree",), help="仅用于预览，一并计算同输入 CPU 强树")
     source.add_argument("--handoff", type=Path, help="复算科研宿主交接目录，仅接受当前版本原件")
     for key in ("code", "out"):
         parser.add_argument("--"+key, type=Path, required=key == "code")
@@ -464,9 +476,10 @@ def main():
     if args.preview:
         require(not (args.out or args.register or args.cards is not None or args.variants or args.match
                      or args.tolerance or args.memory or args.journal),
-                "04 §4：预览只接受 --code 和 --preview，不能同时改写研究条件")
-        print(canonical(preview(args.code.resolve(), args.preview)).decode())
+                "04 §4：预览不能同时改写研究条件")
+        print(canonical(preview(args.code.resolve(), args.preview, attach=args.attach)).decode())
         return
+    require(args.attach is None, "04 §3：本命令仅在预览时接受 --attach，实际编排交给执行端")
     if args.rebind:
         print(json.dumps(rebind(args.code.resolve())))
         return
