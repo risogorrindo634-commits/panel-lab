@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import time
 
 from launcher import core, device_pool, training_scope
@@ -39,8 +40,17 @@ def dataset(record):
     return t["training_only"]["dataset"]
 
 
+def lane_name(record, lane=None):
+    """00§5.3、03§4.2。默认以数据集作为通道名；同数据集并行新批须显式指定独立通道名。"""
+    ds = dataset(record)
+    if lane is None:
+        return ds
+    valid(type(lane) is str and bool(re.fullmatch("[a-z0-9][a-z0-9_-]{0,47}", lane)), "并行通道名不合法")
+    return lane
+
+
 def suffix(index, name):
-    valid(name in index["datasets"], "数据集未登记")
+    valid(name in index["datasets"], "并行通道或数据集未登记")
     return "" if name == index["primary"] else "." + name
 
 
@@ -66,13 +76,14 @@ def read_state(path, expected, record=None):
             valid(sha(anchor) == index["origin"] and anchor["authorization"] == index["datasets"][index["primary"]]
                   and all(p.name[7:] in index["datasets"] for p in path.parent.glob("active.*")),
                   "并行登记与原账不符")
-            name = item.get("dataset", index["primary"])
-            extra = suffix(index, name)
-            valid(index["budget_id"] == path.parent.name and (record is None or dataset(record) == name),
+            ds = item.get("dataset", index["primary"])
+            channel = item.get("lane", ds)
+            extra = suffix(index, channel)
+            valid(index["budget_id"] == path.parent.name and (record is None or dataset(record) == ds),
                   "登记与数据集不匹配")
             if extra:
                 first = json.loads(_trusted(path.with_name("1"+extra)))
-                valid(first["authorization"] == index["datasets"][name], "数据集首批不匹配")
+                valid(first["authorization"] == index["datasets"][channel], "并行通道首批不匹配")
                 valid(item.get("origin") == index["origin"] and item["scope"]["route"] == training_scope.PUBLIC,
                       "分支未绑定原账")
         else:
