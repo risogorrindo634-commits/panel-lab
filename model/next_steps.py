@@ -96,15 +96,15 @@ def historical_forward(model, batch, *, pretrain, objective="distribution"):
         value_obj = "events" if (not pretrain and objective == "both") else objective
         loss, terms = model.pretext(hidden, valid, u, masked, model.mix.bin_count, value_obj)
         dyn_obj = "events" if objective in ("events_no_reconstruction", "both") else objective
-        if dyn_obj in ("occurrence", "volume4", "events", "shift4"):
+        if dyn_obj in ("occurrence", "volume4", "events", "shift4", "decay4"):
             if not hasattr(model.pretext, "dynamics"):
                 raise TrainError("04 §2：启用动态目标但模型缺少 dynamics 预测头")
             # 训练入口已核实完整观测周及 c_002 为按周 log1p(合格播放次数)。
             # 还原使用原始列序，跟分词器的分组置换无关。严禁从窗口外补齐。
             coverage = (batch.pad_mask[:, None] > .5).expand_as(valid)
-            volume = batch.numeric[..., 2].float().expm1().round() if dyn_obj in ("volume4", "shift4") else None
+            volume = batch.numeric[..., 2].float().expm1().round() if dyn_obj in ("volume4", "shift4", "decay4") else None
             terms[dyn_obj] = model.pretext.dynamics(hidden[:, :, -1], valid, coverage, volume=volume)
-            loss = loss + (1. if dyn_obj == "events" else .5) * terms[dyn_obj][0]
+            loss = loss + (1. if dyn_obj in ("events", "decay4") else .5) * terms[dyn_obj][0]
     logits = None
     if not pretrain:
         rep = model.readout(hidden, valid)[:, 0]
@@ -113,7 +113,7 @@ def historical_forward(model, batch, *, pretrain, objective="distribution"):
 
 
 def weighted(values):
-    return sum(v * (1. if k in ("V1", "events") else .5) for k, v in values)
+    return sum(v * (1. if k in ("V1", "events", "decay4") else .5) for k, v in values)
 
 
 def total_loss(terms):

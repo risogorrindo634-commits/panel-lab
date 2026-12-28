@@ -30,21 +30,65 @@ class Dynamics(nn.Module):
     def __init__(self, dim=D, objective="occurrence"):
         super().__init__()
         self.objective = objective
-        self.forecast = nn.Linear(dim + 1, 3 if objective == "shift4" else 2 if objective == "events" else 1)
+        out = 5 if objective == "decay4" else 3 if objective == "shift4" else 2 if objective == "events" else 1
+        self.forecast = nn.Linear(dim + 1, out)
+
+    def _events_term(self, scores, observed, history, coverage):
+        eligible = history[:, :-1] & coverage[:, :-1] & coverage[:, 1:]
+        active = observed[:, :-1]
+        logits = torch.where(active, scores[:, :-1, 0], scores[:, :-1, 1])
+        target = active ^ observed[:, 1:]
+        loss = F.binary_cross_entropy_with_logits(logits, target.float(), reduction="none")
+        n = eligible.sum()
+        return loss.masked_fill(~eligible, 0.).sum() / n.clamp_min(1), n
+
+    def _decay4(self, scores, observed, history, coverage, volume):
+        """01 §8、04 §2。联合逐周事件与去偏四周活跃/强度衰减目标，排除完整落入末四周的入组偏置窗。"""
+        ev_loss, ev_n = self._events_term(scores, observed, history, coverage)
+        if states_len := scores.size(1):
+            if states_len < 8 or volume is None:
+                return ev_loss, ev_n
+        # 完整覆盖下，缺席周计零。长度 >= 9 时排除最后一组目标窗（恰好对应按末四周入组的边界窗）。
+        active_w = observed.float().unfold(1, 4, 1).sum(-1)
+        vol_w = volume.detach().float().masked_fill(~observed, 0.).unfold(1, 4, 1).sum(-1)
+        act_before, act_after = active_w[:, :-4], active_w[:, 4:]
+        vol_before, vol_after = vol_w[:, :-4], vol_w[:, 4:]
+        eligible = coverage.unfold(1, 8, 1).all(-1) & history[:, 3:-4]
+        pred = scores[:, 3:-4]
+        if states_len >= 9:
+            act_before, act_after = act_before[:, :-1], act_after[:, :-1]
+            vol_before, vol_after = vol_before[:, :-1], vol_after[:, :-1]
+            eligible = eligible[:, :-1]
+            pred = pred[:, :-1]
+        act_n = eligible.sum()
+        act_target = (act_after - act_before) / 4.0
+        act_loss = F.smooth_l1_loss(pred[..., 2], act_target, reduction="none")
+        act_loss = act_loss.masked_fill(~eligible, 0.).sum() / act_n.clamp_min(1)
+
+        # 仅按前缀当时可知的活跃资格（vol_before > 0）计算相对强度衰减与严格减半（2F < H）。
+        vol_elig = eligible & (vol_before > 0)
+        vol_n = vol_elig.sum()
+        delta = vol_after.log1p() - vol_before.log1p()
+        vol_loss = F.smooth_l1_loss(pred[..., 3], delta, reduction="none")
+        vol_loss = vol_loss.masked_fill(~vol_elig, 0.).sum() / vol_n.clamp_min(1)
+        drop_target = (2.0 * vol_after < vol_before).float()
+        drop_loss = F.binary_cross_entropy_with_logits(pred[..., 4], drop_target, reduction="none")
+        drop_loss = drop_loss.masked_fill(~vol_elig, 0.).sum() / vol_n.clamp_min(1)
+
+        total = ev_loss + 0.5 * act_loss + 0.5 * vol_loss + 0.5 * drop_loss
+        return total, ev_n + act_n + vol_n
 
     def forward(self, states, present, coverage, *, volume=None):
         observed = present & coverage
         x, history = latest(states, observed)
         scores = self.forecast(x).float()
+        if self.objective == "decay4":
+            return self._decay4(scores, observed, history, coverage, volume)
         if volume is None:
-            eligible = history[:, :-1] & coverage[:, :-1] & coverage[:, 1:]
-            # 两类风险人群各用独立 logit。活跃者预测中断，沉默者预测回访。
             if self.objective == "events":
-                active = observed[:, :-1]
-                logits = torch.where(active, scores[:, :-1, 0], scores[:, :-1, 1])
-                target = active ^ observed[:, 1:]
-            else:
-                logits, target = scores[:, :-1, 0], observed[:, 1:]
+                return self._events_term(scores, observed, history, coverage)
+            eligible = history[:, :-1] & coverage[:, :-1] & coverage[:, 1:]
+            logits, target = scores[:, :-1, 0], observed[:, 1:]
             loss = F.binary_cross_entropy_with_logits(logits, target.float(), reduction="none")
         else:
             if states.size(1) < 8:

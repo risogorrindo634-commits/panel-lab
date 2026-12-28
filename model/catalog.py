@@ -24,7 +24,7 @@ def build_next(ctx, layout, cfg):
         objective = ctx.settings.pretrain.objective
         model.mix.mask_unit = objective
         model.mix.period_mask = objective == "period_mask"
-        if objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4"):
+        if objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4", "decay4"):
             from model.next_dynamics import Dynamics
             dyn_obj = "events" if objective == "events_no_reconstruction" else objective
             model.pretext.dynamics = Dynamics(model.mix.dim, dyn_obj)
@@ -159,16 +159,16 @@ def history_keys(cfg):
         keys += ("C",)
     if cfg.objective == "events_no_reconstruction":
         keys += ("events",)
-    elif cfg.objective in ("occurrence", "volume4", "events", "shift4"):
+    elif cfg.objective in ("occurrence", "volume4", "events", "shift4", "decay4"):
         keys += (cfg.objective,)
     return keys
 
 
 def summary(cfg):
-    if cfg.objective in ("events", "events_no_reconstruction", "shift4", "group_mask", "block_mask",
+    if cfg.objective in ("events", "events_no_reconstruction", "shift4", "decay4", "group_mask", "block_mask",
                          "occurrence", "volume4", "balanced", "period_mask", "no_reconstruction"):
         return dict(objective=cfg.objective, mask_probability=cfg.mask_ratio, sigma=.75,
-                    weights={k: 1. if k in ("V1", "events") else .5 for k in history_keys(cfg)})
+                    weights={k: 1. if k in ("V1", "events", "decay4") else .5 for k in history_keys(cfg)})
     if cfg.objective == "window":
         from model.next_history import WINDOW_WEIGHT
         return dict(objective=cfg.objective, mask_probability=cfg.mask_ratio, sigma=.75,
