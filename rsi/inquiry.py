@@ -203,7 +203,7 @@ def discover(code, study, tried, *, diagnostic=False):
                             "finetune.epochs", "finetune.weight_decay", "finetune.readout"):
                     continue
                 options = [v for v in options if v not in ("warmup_hold_decay", "events", "events_no_reconstruction",
-                                                           "shift4", "group_mask", "block_mask")]
+                                                           "shift4", "decay4", "group_mask", "block_mask")]
             if "aux_objective" not in base["finetune"] and axis in ("finetune.epochs", "finetune.weight_decay", "finetune.readout"):
                 continue
             if axis == "model.width" and old == 256:
@@ -227,7 +227,7 @@ def discover(code, study, tried, *, diagnostic=False):
                     options = [v for v in options if v not in ("events", "both")]
                 else:
                     options = [v for v in options if v not in ("occurrence", "volume4", "events",
-                                                               "events_no_reconstruction", "shift4")]
+                                                               "events_no_reconstruction", "shift4", "decay4")]
         values = list(study["search"].get(axis, [old]))
         if not options and (axis in tried or len(values)>1):
             continue

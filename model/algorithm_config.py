@@ -128,7 +128,7 @@ class NextPretrain(Pretrain):
     """03 §5。变化目标只在支持按列分位箱的 NEXT 中开放。"""
     scheduler: str = rule("constant", choices=("constant", "cosine", "warmup_hold_decay"))
     objective: str = rule("distribution", choices=("distribution", "huber", "change", "window",
-                                                       "events", "events_no_reconstruction", "shift4",
+                                                       "events", "events_no_reconstruction", "shift4", "decay4",
                                                        "group_mask", "block_mask", "occurrence", "volume4",
                                                        "balanced", "period_mask", "no_reconstruction"))
 
@@ -279,7 +279,7 @@ def native(payload, path, tasks):
             raise ConfigError("03 §5：随机初始化没有可继承的预训练辅助头")
         if pre is not None and mode in ("events", "both") and pre.objective not in ("events", "events_no_reconstruction"):
             raise ConfigError("03 §5：继承行为事件辅助头要求预训练包含 events 目标")
-    if pre is not None and pre.objective in ("occurrence", "volume4", "shift4") and mode in ("events", "both"):
+    if pre is not None and pre.objective in ("occurrence", "volume4", "shift4", "decay4") and mode in ("events", "both"):
         raise ConfigError("03 §5：预训练动态头与微调行为事件辅助头目标不兼容")
     if spec.validate:
         spec.validate(model, pre, ft)
