@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from launcher import core, device_pool
-from launcher.mandate import binding, initial, sha, valid, dataset, suffix, slot_name
+from launcher.mandate import binding, initial, sha, valid, dataset, lane_name, suffix, slot_name
 
 
 def transition(previous, action, record, instruction):
@@ -47,12 +47,12 @@ def transition(previous, action, record, instruction):
     return event
 
 
-def apply(directory, record, instruction=None, closing=None, *, stage=False, alongside=None):
+def apply(directory, record, instruction=None, closing=None, *, stage=False, alongside=None, lane=None):
     """每台机器只写本地镜像。先在所有机器预写同一指令，全部成功后才切换。"""
     fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        return _apply(directory, record, instruction, closing, stage, alongside)
+        return _apply(directory, record, instruction, closing, stage, alongside, lane)
     finally:
         os.close(fd)
 
@@ -75,13 +75,15 @@ def _unseen(directory, event, extra=""):
     valid(expected == sha(None), "历史登记起点不符")
 
 
-def _parallel(directory, record, alongside):
-    """00§5.3。并行首发核对正在使用的主登记原件，不能另造预算或复制其历史用量。"""
+def _parallel(directory, record, alongside, lane=None):
+    """00§5.3、03§4.2。并行首发核对正在使用的主登记原件，支持不同数据集或同数据集独立通道，不另造预算。"""
     registry = directory/"datasets.json"
     if not os.path.lexists(registry) and alongside is None:
+        valid(lane is None, "首次并行通道需提供当前主批副本")
         valid(not any(directory.glob("active.*")), "并行索引缺失")
-        return None, ""
-    name = dataset(record)
+        return None, "", None, None
+    ds = dataset(record)
+    channel = lane_name(record, lane)
     root = directory/"active"
     valid(root.is_file() and not root.is_symlink(), "缺少原账")
     primary = json.loads(root.read_bytes())
@@ -98,44 +100,50 @@ def _parallel(directory, record, alongside):
           and sha(json.loads(anchor.read_bytes())) == index["origin"], "原登记锚点不符")
     if alongside is not None:
         valid(sha(alongside) == primary["authorization"] and binding(alongside) == primary["scope"]
-              and dataset(alongside) == index["primary"] != name
-              and not os.path.lexists(directory/str(primary["seq"]+1)), "并行首发需要不同数据集的当前主登记")
+              and dataset(alongside) == index["primary"] and channel != index["primary"]
+              and not os.path.lexists(directory/str(primary["seq"]+1)),
+              "并行首发需要当前主登记且使用独立通道名")
         index["datasets"].setdefault(index["primary"], sha(alongside))
-        index["datasets"].setdefault(name, sha(record))
+        if channel in index["datasets"]:
+            valid(index["datasets"][channel] == sha(record), "并行通道已被占用，新并行批请使用独立通道名")
+        else:
+            index["datasets"][channel] = sha(record)
     valid(all(p.name[7:] in index["datasets"] for p in directory.glob("active.*")),
-          "索引与已登记数据集不符")
-    extra = suffix(index, name)
+          "索引与已登记通道不符")
+    extra = suffix(index, channel)
     if extra:
-        # 独立修订号可落后于另一数据集，调度主机、设备策略、研究族和环境仍须一致。
+        # 独立修订号可落后于另一通道，调度主机、设备策略、研究族和环境仍须一致。
         scope = binding(record)
         valid(all(primary["scope"][k] == scope[k] for k in
                   ("budget_id", "policy", "scheduler", "family", "env", "site", "memory", "route")),
               "不能跨研究范围拆账")
-    return index, extra
+    return index, extra, ds, channel
 
 
 def _siblings(directory, index, extra, record, event):
-    """同一目录锁内复核其他数据集全部登记，包含预写尚未切换的工作量。"""
+    """同一目录锁内复核其他并行通道全部登记，包含预写尚未切换的工作量。"""
     jobs = {event["workload_sha256"], event.get("attached", "")}
     for name in index["datasets"]:
         other = suffix(index, name)
         if other == extra:
             continue
         path = directory/("active"+other)
-        valid(path.is_file() and not path.is_symlink(), "相邻批次缺少登记")
+        valid(path.is_file() and not path.is_symlink(), "相邻通道缺少登记")
         current = json.loads(path.read_bytes())
         valid(not os.path.lexists(directory/(str(current["seq"]+1)+other)), "另一路登记切换尚未完成")
         expected = sha(current)
         for n in range(current["seq"], 0, -1):
             numbered = directory/(str(n)+other)
-            valid(numbered.is_file() and not numbered.is_symlink(), "跨数据集登记链缺失")
+            valid(numbered.is_file() and not numbered.is_symlink(), "并行通道登记链缺失")
             prior = json.loads(numbered.read_bytes())
-            valid(sha(prior) == expected and prior["seq"] == n, "跨数据集登记链不符")
+            valid(sha(prior) == expected and prior["seq"] == n, "并行通道登记链不符")
             valid(jobs.isdisjoint({prior.get(k) for k in ("workload_sha256", "parallel_tree", "attached")}),
-                  "禁止跨数据集重复训练")
+                  "禁止跨通道重复训练同一工作量")
             expected = prior["previous"]
-        valid(expected == sha(None), "跨数据集历史缺失")
-        valid(current["scope"]["data"] != event["scope"]["data"], "禁止将同一目录改名登记")
+        valid(expected == sha(None), "并行通道历史缺失")
+        other_dataset = current.get("dataset", index["primary"])
+        if other_dataset != event["dataset"]:
+            valid(current["scope"]["data"] != event["scope"]["data"], "禁止将同一目录改名登记")
         original = Path(current.get("state", index["primary_state"]))
         new = Path(record["paths"]["state"])
         valid(new.is_absolute() and ".." not in new.parts and new.name == directory.name
@@ -163,19 +171,19 @@ def _publish_index(directory, index, workers):
         src.replace(directory/"datasets.json")
 
 
-def _apply(directory, record, instruction, closing, stage, alongside):
+def _apply(directory, record, instruction, closing, stage, alongside, lane=None):
     """只有经过独立认证的控制平面能写此目录。以排他创建防止两个进程同时消费一次授权。"""
     valid(directory.name == record["budget"]["budget_id"] and directory.resolve() == directory
           and directory.stat().st_uid == os.geteuid() and not directory.stat().st_mode & 0o022,
           "预算目录身份不符")
-    index, extra = _parallel(directory, record, alongside)
+    index, extra, ds, channel = _parallel(directory, record, alongside, lane)
     path = directory/("active"+extra)
     valid(not path.is_symlink(), "拒绝登记链接")
     previous = json.loads(path.read_bytes()) if path.exists() else None
     if index:
-        valid(previous is not None or (extra and index["datasets"][dataset(record)] == sha(record)),
+        valid(previous is not None or (extra and index["datasets"][channel] == sha(record)),
               "分支不能丢失历史或替换首批")
-        valid(previous is None or alongside is None, "已有分支须用本数据集清账接续")
+        valid(previous is None or alongside is None, "已有通道须用本通道清账接续")
         if alongside:
             valid(alongside["paths"]["state"] != record["paths"]["state"], "状态目录冲突")
     # 每个目录只允许部署端单写。中断时，后续事件必须先重放已认证的同一条指令。
@@ -198,7 +206,9 @@ def _apply(directory, record, instruction, closing, stage, alongside):
     if device_pool.active(event["scope"]):
         _unseen(directory, event, extra)
     if index:
-        event.update(dataset=dataset(record), origin=index["origin"], state=record["paths"]["state"])
+        event.update(dataset=ds, origin=index["origin"], state=record["paths"]["state"])
+        if channel != ds:
+            event["lane"] = channel
         _siblings(directory, index, extra, record, event)
     raw = core.canonical(event)+b"\n"
     numbered = directory / (str(event["seq"])+extra)
@@ -249,13 +259,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     for k in ("directory", "approval", "instruction", "closing"):
         parser.add_argument("--"+k, type=Path, required=k in ("directory", "approval"))
-    parser.add_argument("--alongside", type=Path, help="新数据集首次登记时，引用原账当前已验签主批副本")
+    parser.add_argument("--alongside", type=Path, help="并行通道首次登记时，引用原账当前已验签主批副本")
+    parser.add_argument("--lane", help="并行通道名；省略时沿用数据集名，同数据集并行须指定独立名称")
     parser.add_argument("--stage", action="store_true", help="只预写下一事件，使旧授权先失效")
     args = parser.parse_args()
     print(json.dumps(apply(args.directory, system_record(args.approval),
                            system_record(args.instruction) if args.instruction else None,
                            system_record(args.closing) if args.closing else None, stage=args.stage,
-                           alongside=system_record(args.alongside) if args.alongside else None)))
+                           alongside=system_record(args.alongside) if args.alongside else None,
+                           lane=args.lane)))
 
 
 if __name__ == "__main__":

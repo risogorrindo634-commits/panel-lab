@@ -168,3 +168,64 @@ def test_lost_index_or_wrong_anchor_blocks_dispatch(pair):
     save(registry, dict(index, origin="a"*64))
     with pytest.raises(core.LaunchError):
         mandate.current(root/"active.vk_lsvd", mandate.sha(v))
+
+
+def test_same_dataset_parallel_lane_shares_readonly_view_and_enforces_guards(pair, tmp_path):
+    """00§5.3、03§4.2@1.12：同数据集不同独立研究可用显式通道并行，共享卡锁与只读数据但严禁重复工作量或共用状态目录。"""
+    import json
+    root, y, _ = pair
+    # 同一数据集 yambda_5b、共享同一只读冻结数据视图（catalog_sha256 相同）、不同工作量、独立状态目录。
+    y2 = study("yambda_5b", "y_d0038")
+    y2["template"]["catalog_sha256"] = y["template"]["catalog_sha256"]
+    y2["paths"] = dict(y2["paths"], state=str(tmp_path.resolve()/"state_d0038"/"joint"))
+
+    # 不指定独立通道名时与主通道冲突，必须拒绝。
+    with pytest.raises(core.LaunchError, match="独立通道名"):
+        apply(root, y2, alongside=y)
+
+    # 非法通道名（大写、路径符、与主通道同名）必须拒绝。
+    for bad_lane in ("Yambda_2", "../escape", "yambda_5b", ""):
+        with pytest.raises(core.LaunchError):
+            apply(root, y2, alongside=y, lane=bad_lane)
+
+    # 合法显式通道名登记成功，不修改主通道 active，且跨通道物理卡锁互斥。
+    first = (root/"active").read_bytes()
+    ev = apply(root, y2, alongside=y, lane="yambda_5b-d0038")
+    assert ev["dataset"] == "yambda_5b" and ev["lane"] == "yambda_5b-d0038"
+    assert (root/"active").read_bytes() == first
+    assert mandate.current(root/"active.yambda_5b-d0038", mandate.sha(y2), y2)
+    assert mandate.current(root/"active", mandate.sha(y), y)
+    index = json.loads((root/"datasets.json").read_bytes())
+    assert set(index["datasets"]) == {"yambda_5b", "yambda_5b-d0038"}
+
+    # 反例 1：换通道名提交相同工作量（workload_sha256 重复）必须被全局工作量查重拦截。
+    dup = study("yambda_5b", "y_dup")
+    dup["budget"]["workload_sha256"] = y["budget"]["workload_sha256"]
+    dup["paths"] = dict(dup["paths"], state=str(tmp_path.resolve()/"state_dup"/"joint"))
+    with pytest.raises(core.LaunchError, match="重复训练"):
+        apply(root, dup, alongside=y, lane="yambda_5b-dup")
+
+    # 反例 2：同数据集新通道复用已有通道的状态目录必须拒绝。
+    same_state = study("yambda_5b", "y_same_state")
+    same_state["paths"] = y2["paths"]
+    with pytest.raises(core.LaunchError, match="状态目录"):
+        apply(root, same_state, alongside=y, lane="yambda_5b-badstate")
+
+    # 反例 3：同数据集通道续接时必须走本通道清账，不得用主通道清账代替；结转后通道名保持不变。
+    close_y2 = _prior(y2, ev)
+    y2_next = study("yambda_5b", "y_d0038_next", close_y2)
+    y2_next["template"]["catalog_sha256"] = y["template"]["catalog_sha256"]
+    y2_next["paths"] = dict(y2_next["paths"], state=str(tmp_path.resolve()/"state_d0038_next"/"joint"))
+    with pytest.raises(core.LaunchError):
+        apply(root, y2_next, closing=dict(close_y2, authorization=mandate.sha(y)), lane="yambda_5b-d0038")
+    ev_next = apply(root, y2_next, closing=close_y2, lane="yambda_5b-d0038")
+    assert ev_next["lane"] == "yambda_5b-d0038" and ev_next["seq"] == 2
+    assert mandate.current(root/"active.yambda_5b-d0038", mandate.sha(y2_next), y2_next)
+
+    # 联合用量汇总同时覆盖主通道与同数据集并行通道，物理卡锁跨通道互斥。
+    ctxs = [SimpleNamespace(pin=root/p, backend="npu", device_scope=True,
+                            worker=dict(host="a", slot=0)) for p in ("active", "active.yambda_5b-d0038")]
+    with mandate.card_lock(ctxs[0]):
+        with pytest.raises(BlockingIOError):
+            mandate.card_lock(ctxs[1])
+
