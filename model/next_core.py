@@ -4,7 +4,7 @@ import torch
 from torch import nn
 
 from model.errors import ModelError
-from model.next_attention import Backbone, HEADS, QueryReadout, TaskHead
+from model.next_attention import Backbone, HEADS, QueryReadout, TaskHead, TemporalContrastReadout
 from model.next_fields import D, FieldProjection, field_groups, quantile_stats, validate_stats
 from model.next_history import HistoryHeads
 
@@ -166,11 +166,13 @@ class NextBody(Backbone):
 class NextCore(nn.Module):
     """共享部分先初始化。历史头追加在最后，保证与随机对照的读出逐元素一致。"""
 
-    def __init__(self, mixer, depth=6):
+    def __init__(self, mixer, depth=6, *, readout="default"):
         super().__init__()
+        if readout not in ("default", "contrast"):
+            raise ModelError(f"04 §2：未登记的 NEXT 读出结构 {readout!r}")
         self.mix = mixer
         self.body = NextBody(mixer, depth)
-        self.readout = QueryReadout(1, mixer.dim)
+        self.readout = TemporalContrastReadout(1, mixer.dim) if readout == "contrast" else QueryReadout(1, mixer.dim)
         self.head = TaskHead(mixer.dim)
         if mixer.history:
             self.pretext = HistoryHeads(mixer.groups, mixer.dim)

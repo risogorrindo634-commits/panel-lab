@@ -48,7 +48,7 @@ def test_registered_return_is_recorded_without_manual_edits(lab):
 
 def test_unplanned_return_is_history_and_grouped_by_change(lab):
     lab.deliver("70")
-    lab.deliver("71", seeds=(5, 7, 11))
+    lab.deliver("71", seeds=(5, 7, 11), at=AT - 999)
     book = register.sync(lab.root, ROOT, now=NOW)["book"]
     row, = book.view()["questions"]
     assert [x["batch"] for x in row["executions"]] == [70, 71] and len(row["designs"]) == 2

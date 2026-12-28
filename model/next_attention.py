@@ -162,6 +162,19 @@ def last_valid(states, valid):
     return torch.where(selected, states, 0.0).sum(dim=1)
 
 
+def _masked_mean_std(states, mask):
+    """01 §8、03 §3。按物理有效掩码求均值与标准差；空窗精确归零，不乘非有限值。"""
+    clean = torch.where(mask.unsqueeze(-1), states.float(), 0.0)
+    count = mask.sum(dim=1, keepdim=True).float()
+    has = count > 0
+    mean = clean.sum(dim=1) / count.clamp_min(1.0)
+    centered = torch.where(mask.unsqueeze(-1), states.float() - mean.unsqueeze(1), 0.0)
+    var = centered.square().sum(dim=1) / count.clamp_min(1.0)
+    # 平方根内加固定平滑项，确保单点或零方差窗口的反向梯度有限且跨设备稳定。
+    std = torch.where(has, torch.sqrt(var + 1e-6), 0.0)
+    return mean, std, count, has
+
+
 class QueryReadout(nn.Module):
     def __init__(self, tasks, dim=D):
         super().__init__()
@@ -173,7 +186,7 @@ class QueryReadout(nn.Module):
         self.out = nn.Linear(dim, dim, bias=False)
         self.final = RMSNorm(dim)
 
-    def forward(self, hidden, valid):
+    def _base(self, hidden, valid):
         B, _, slots, _ = hidden.shape
         x = self.norm(hidden.flatten(1, 2))
         q = heads(self.q(self.queries).expand(B, -1, -1))
@@ -182,7 +195,76 @@ class QueryReadout(nn.Module):
         weights = masked_softmax(q @ k.transpose(-2, -1) / math.sqrt(q.size(-1)), visible)
         context = (weights @ v).transpose(1, 2).flatten(2)
         recent = last_valid(hidden[:, :, -1, :], valid)
-        return self.final(self.out(context) + recent[:, None, :])
+        return self.out(context), recent
+
+    def forward(self, hidden, valid):
+        context, recent = self._base(hidden, valid)
+        return self.final(context + recent[:, None, :])
+
+
+class TemporalContrastReadout(QueryReadout):
+    """04 §2。纯端到端多尺度时序对比读出：在原查询读出上增加近期/前期/全窗的显式统计对比残差。
+
+    只使用观测窗内状态槽与物理在场掩码，不依赖列名或树特征。出口零初始化，保证初始前向与
+    默认读出平滑衔接、不破坏冻结期预训练表征的梯度尺度，同时允许微调阶段直接学习相对变化。
+    """
+
+    def __init__(self, tasks, dim=D, *, recent_window=4):
+        super().__init__(tasks, dim)
+        self.recent_window = recent_window
+        self.norm_all = RMSNorm(dim)
+        self.norm_rec = RMSNorm(dim)
+        self.norm_diff_all = RMSNorm(dim)
+        self.norm_diff_prev = RMSNorm(dim)
+        self.norm_diff_last = RMSNorm(dim)
+        self.norm_std = RMSNorm(dim)
+        self.contrast_in = nn.Linear(6 * dim + 6, dim)
+        self.contrast_drop = nn.Dropout(DROP)
+        self.contrast_out = nn.Linear(dim, dim, bias=False)
+        nn.init.zeros_(self.contrast_out.weight)
+
+    def forward(self, hidden, valid):
+        clean_hidden = torch.where(valid[:, :, None, None], hidden, 0.0)
+        context, recent = self._base(clean_hidden, valid)
+        states = clean_hidden[:, :, -1, :]
+        periods = valid.size(1)
+        w = min(self.recent_window, periods)
+        pos = torch.arange(periods, device=valid.device)
+        m_all = valid
+        m_rec = valid & (pos >= periods - w)
+        if periods >= 2 * w:
+            m_prev = valid & (pos >= periods - 2 * w) & (pos < periods - w)
+            prev_denom = float(w)
+        elif periods > w:
+            m_prev = valid & (pos < periods - w)
+            prev_denom = float(periods - w)
+        else:
+            m_prev = valid
+            prev_denom = float(periods)
+        mu_all, std_all, cnt_all, has_all = _masked_mean_std(states, m_all)
+        mu_rec, _, cnt_rec, has_rec = _masked_mean_std(states, m_rec)
+        mu_prev, _, cnt_prev, has_prev = _masked_mean_std(states, m_prev)
+        diff_all = torch.where(has_rec & has_all, mu_rec - mu_all, 0.0)
+        diff_prev = torch.where(has_rec & has_prev, mu_rec - mu_prev, 0.0)
+        diff_last = torch.where(has_rec, recent.float() - mu_rec, 0.0)
+        r_all = cnt_all / float(periods)
+        r_rec = cnt_rec / float(w)
+        r_prev = cnt_prev / prev_denom
+        density = torch.cat((r_all, r_rec, r_prev, r_rec - r_all, r_rec - r_prev, valid[:, -1:].float()), dim=-1)
+        dtype = hidden.dtype
+        summary = torch.cat((
+            self.norm_all(mu_all.to(dtype)),
+            self.norm_rec(mu_rec.to(dtype)),
+            self.norm_diff_all(diff_all.to(dtype)),
+            self.norm_diff_prev(diff_prev.to(dtype)),
+            self.norm_diff_last(diff_last.to(dtype)),
+            self.norm_std(std_all.to(dtype)),
+            density.to(dtype),
+        ), dim=-1)
+        delta = self.contrast_out(self.contrast_drop(F.silu(self.contrast_in(summary))))
+        # 全缺席用户不注入线性偏置，保持与默认读出一致的零输出语义。
+        delta = torch.where(has_all, delta, 0.0)
+        return self.final(context + recent[:, None, :] + delta[:, None, :])
 
 
 class TaskHead(nn.Sequential):

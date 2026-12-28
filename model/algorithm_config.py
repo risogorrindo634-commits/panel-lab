@@ -156,6 +156,12 @@ class NextAlignedFinetune(NextFinetune):
     aux_init: str = rule("reinit", choices=("reinit", "inherit"))
 
 
+@dataclass(frozen=True)
+class NextReadoutFinetune(NextAlignedFinetune):
+    """04 §4。显式扩展下游微调读出结构；不写 readout 的旧配方沿用原 schema 与摘要。"""
+    readout: str = rule("default", choices=("default", "contrast"))
+
+
 def aux_mode(ft) -> str:
     """04 §4。解析生效的微调辅助目标：A=none，B=distribution，C=events，D=both。"""
     if not getattr(ft, "history_aux", 0.):
@@ -255,6 +261,8 @@ def native(payload, path, tasks):
     if not isinstance(f, dict):
         raise ConfigError("03 §5：微调参数须为对象")
     ft_cls = spec.finetune_schema or Finetune
+    if ft_cls is NextReadoutFinetune and "readout" not in f:
+        ft_cls = NextAlignedFinetune
     if ft_cls is NextAlignedFinetune and f.keys() <= schema(NextFinetune).keys():
         ft_cls = NextFinetune
     ft = strict(ft_cls, {"objective": spec.objective, **f})

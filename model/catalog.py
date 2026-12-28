@@ -3,13 +3,14 @@ from dataclasses import replace
 
 from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
 from model.algorithm_config import (Baseline, Next, NextAligned, NextAlignedFinetune, NextFinetune,
-                                    NextPretrain, Window, aux_init_policy, aux_mode)
+                                    NextPretrain, NextReadoutFinetune, Window, aux_init_policy, aux_mode)
 
 
 def build_next(ctx, layout, cfg):
     from model.net import NextNetwork
     model = NextNetwork(cfg, layout.fingerprint, plan=layout.columns,
                         depth=getattr(ctx.settings.model, "depth", 6),
+                        readout=getattr(ctx.settings.finetune, "readout", "default"),
                         dim=getattr(ctx.settings.model, "width", 256),
                         group_size=getattr(ctx.settings.model, "group_size", 0),
                         event_token=getattr(ctx.settings.model, "event_token", False))
@@ -217,7 +218,7 @@ def registry():
     base = AlgorithmSpec("baseline", 1, Baseline, routes=(("native-baseline", "baseline"),
                                                         ("native-combined", "combined")))
     nxt = AlgorithmSpec("next", 1, NextAligned, tuple(Stage), pretrain_schema=NextPretrain,
-                        finetune_schema=NextAlignedFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
+                        finetune_schema=NextReadoutFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
                         optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
                         staged_layouts=("next_full", "next_sft_random"),
                         signal_keys=history_keys,
@@ -229,7 +230,7 @@ def registry():
                                      "finetune.body_lr_scale", "pretrain.scheduler", "pretrain.lr",
                                      "pretrain.batch_size", "finetune.batch_size",
                                      "finetune.aux_objective", "finetune.aux_init",
-                                     "finetune.epochs", "finetune.weight_decay"),
+                                     "finetune.epochs", "finetune.weight_decay", "finetune.readout"),
                         pretrain_step=history, behavior_probe=behavior, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,
