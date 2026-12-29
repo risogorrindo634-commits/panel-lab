@@ -174,7 +174,7 @@ class NextAlignedFinetune(NextFinetune):
 @dataclass(frozen=True)
 class NextReadoutFinetune(NextAlignedFinetune):
     """04 §4。显式扩展下游微调读出结构；不写 readout 的旧配方沿用原 schema 与摘要。"""
-    readout: str = rule("default", choices=("default", "contrast"))
+    readout: str = rule("default", choices=("default", "contrast", "pma4"))
 
 
 @dataclass(frozen=True)

@@ -293,6 +293,47 @@ class TemporalContrastReadout(QueryReadout):
         return self.final(context + recent[:, None, :] + delta[:, None, :])
 
 
+class MultiQueryReadout(QueryReadout):
+    """04 §2。轻量多查询注意力池化读出（PMA-4）：复用原 QKV 投影增加 4 个可学习查询，经零初始化低秩瓶颈残差融合。
+
+    只使用骨干输出与合法掩码，不引入固定窗超参或高维随机全连接，避免在短程微调中破坏尾部概率校准（AP）。
+    """
+
+    def __init__(self, tasks, dim=D, *, num_queries=4):
+        super().__init__(tasks, dim)
+        self.num_queries = num_queries
+        self.extra_queries = embedding(num_queries, dim)
+        self.pma_norm = RMSNorm(dim)
+        bottleneck = max(64, dim // 4)
+        self.pma_in = nn.Linear(num_queries * dim, bottleneck)
+        self.pma_mid = RMSNorm(bottleneck)
+        self.pma_drop = nn.Dropout(DROP)
+        self.pma_out = nn.Linear(bottleneck, dim, bias=False)
+        nn.init.zeros_(self.pma_out.weight)
+
+    def forward(self, hidden, valid, *, state_valid=None):
+        B, _, slots, _ = hidden.shape
+        slot_ok = _slot_valid(valid, state_valid, slots)
+        clean_hidden = torch.where(slot_ok[:, :, :, None], hidden, 0.0)
+        x = self.norm(clean_hidden.flatten(1, 2))
+        k, v = heads(self.k(x)), heads(self.v(x))
+        visible = slot_ok.flatten(1, 2)[:, None, None, :]
+        scale = math.sqrt(k.size(-1))
+
+        q0 = heads(self.q(self.queries).expand(B, -1, -1))
+        w0 = masked_softmax(q0 @ k.transpose(-2, -1) / scale, visible)
+        context = self.out((w0 @ v).transpose(1, 2).flatten(2))
+        recent = last_valid(clean_hidden[:, :, -1, :], valid if state_valid is None else state_valid)
+
+        qp = heads(self.q(self.extra_queries).expand(B, -1, -1))
+        wp = masked_softmax(qp @ k.transpose(-2, -1) / scale, visible)
+        pooled = self.pma_norm((wp @ v).transpose(1, 2).flatten(2)).flatten(1)
+        delta = self.pma_out(self.pma_drop(F.silu(self.pma_mid(self.pma_in(pooled)))))
+        has_any = slot_ok.flatten(1, 2).any(dim=1, keepdim=True)
+        delta = torch.where(has_any, delta, 0.0)
+        return self.final(context + recent[:, None, :] + delta[:, None, :])
+
+
 class TaskHead(nn.Sequential):
     def __init__(self, dim=D):
         super().__init__(nn.Linear(dim, dim), nn.SiLU(), nn.Linear(dim, 1))
