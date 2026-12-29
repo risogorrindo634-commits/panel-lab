@@ -2,9 +2,9 @@
 from dataclasses import replace
 
 from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
-from model.algorithm_config import (Baseline, Next, NextAligned, NextAlignedFinetune, NextEmaFinetune,
-                                    NextFinetune, NextPretrain, NextReadoutFinetune, NextRegularizedFinetune,
-                                    NextTrajectory, Window, aux_init_policy, aux_mode)
+from model.algorithm_config import (Baseline, Next, NextAligned, NextAlignedFinetune, NextContinuous,
+                                    NextEmaFinetune, NextFinetune, NextPretrain, NextReadoutFinetune,
+                                    NextRegularizedFinetune, NextTrajectory, Window, aux_init_policy, aux_mode)
 
 
 def build_next(ctx, layout, cfg):
@@ -15,7 +15,8 @@ def build_next(ctx, layout, cfg):
                         dim=getattr(ctx.settings.model, "width", 256),
                         group_size=getattr(ctx.settings.model, "group_size", 0),
                         event_token=getattr(ctx.settings.model, "event_token", False),
-                        trajectory=getattr(ctx.settings.model, "trajectory", "off"))
+                        trajectory=getattr(ctx.settings.model, "trajectory", "off"),
+                        absence_state=getattr(ctx.settings.model, "absence_state", "off"))
     if not ctx.settings.legacy:
         model.mix.tokenizer = ctx.settings.model.tokenizer
     ft = ctx.settings.finetune
@@ -219,7 +220,7 @@ def registry():
     from model.multiscale import multiscale
     base = AlgorithmSpec("baseline", 1, Baseline, routes=(("native-baseline", "baseline"),
                                                         ("native-combined", "combined")))
-    nxt = AlgorithmSpec("next", 1, NextTrajectory, tuple(Stage), pretrain_schema=NextPretrain,
+    nxt = AlgorithmSpec("next", 1, NextContinuous, tuple(Stage), pretrain_schema=NextPretrain,
                         finetune_schema=NextRegularizedFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
                         optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
                         staged_layouts=("next_full", "next_sft_random"),
@@ -229,7 +230,7 @@ def registry():
                         search_axes=("model.tokenizer", "model.backbone", "pretrain.objective",
                                      "pretrain.epochs", "finetune.lr", "finetune.scheduler", "finetune.history_aux",
                                      "finetune.freeze_epochs", "model.group_size", "model.width", "model.event_token",
-                                     "model.trajectory",
+                                     "model.trajectory", "model.absence_state",
                                      "finetune.body_lr_scale", "pretrain.scheduler", "pretrain.lr",
                                      "pretrain.batch_size", "finetune.batch_size",
                                      "finetune.aux_objective", "finetune.aux_init",

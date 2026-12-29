@@ -44,8 +44,8 @@ def build(ctx, layout, cfg):
     from model.next_attention import last_valid
 
     class State(nn.Module):
-        def forward(self, hidden, valid):
-            return last_valid(hidden[:, :, -1], valid)[:, None]
+        def forward(self, hidden, valid, *, state_valid=None):
+            return last_valid(hidden[:, :, -1], valid if state_valid is None else state_valid)[:, None]
 
     net = build_next(ctx, layout, cfg)
     net.body.layers = net.body.layers[:ctx.settings.model.layers]
@@ -127,13 +127,15 @@ def probe_inputs(model, batch):
     t = torch.arange(x.shape[1], device=x.device)[:, None]
     f = torch.arange(x.shape[2], device=x.device)
     mask = ((t+f) % 7 == 0) & ~missing
+    coverage = (batch.pad_mask[:, None] > .5).expand_as(valid)
     events = None
     if getattr(model.mix, "event_proj", None) is not None:
         from model.next_dynamics import transitions
-        events = transitions(valid, (batch.pad_mask[:, None] > .5).expand_as(valid)).to(x.dtype)
+        events = transitions(valid, coverage).to(x.dtype)
     tok, u = model.mix.project(x.masked_fill(missing, 0), missing, valid, chunks=model.mix.chunks,
-                               masked=mask, supervise=True, events=events)
-    return model.body(tok, valid), valid, u, mask, model.mix.bin_count
+                               masked=mask, supervise=True, events=events, coverage=coverage)
+    sv = model.mix.state_valid(batch)
+    return model.body(tok, valid, state_valid=sv), valid, u, mask, model.mix.bin_count
 
 
 def evaluate(model, batch, ctx):

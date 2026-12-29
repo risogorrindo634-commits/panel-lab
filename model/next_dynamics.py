@@ -78,9 +78,16 @@ class Dynamics(nn.Module):
         total = ev_loss + 0.5 * act_loss + 0.5 * vol_loss + 0.5 * drop_loss
         return total, ev_n + act_n + vol_n
 
-    def forward(self, states, present, coverage, *, volume=None):
+    def forward(self, states, present, coverage, *, volume=None, continuous=False):
         observed = present & coverage
-        x, history = latest(states, observed)
+        if continuous:
+            # 04 §2：连续缺席演化开启时，缺席期的状态槽已沿骨干因果更新，直接以当期状态预测未来事件与衰减。
+            t = torch.arange(states.size(1), device=states.device)
+            index = torch.where(observed, t, -1).cummax(1).values
+            gap = (t - index).to(states.dtype).unsqueeze(-1) / 64
+            x, history = torch.cat((states, gap), dim=-1), index >= 0
+        else:
+            x, history = latest(states, observed)
         scores = self.forecast(x).float()
         if self.objective == "decay4":
             return self._decay4(scores, observed, history, coverage, volume)

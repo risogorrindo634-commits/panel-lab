@@ -112,6 +112,12 @@ class NextTrajectory(NextAligned):
 
 
 @dataclass(frozen=True)
+class NextContinuous(NextTrajectory):
+    """04 §4。显式扩展缺席期状态连续演化；不写 absence_state 的旧配方沿用原 schema 与摘要。"""
+    absence_state: str = rule("off", choices=("off", "continuous"))
+
+
+@dataclass(frozen=True)
 class Schedule:
     epochs: int = rule(6, 1)
     batch_size: int = rule(64, 1)
@@ -269,6 +275,8 @@ def native(payload, path, tasks):
         raise ConfigError("03 §5：推理组件未登记")
     raw_model = payload.get("model", {})
     cls = spec.config_schema
+    if cls is NextContinuous and isinstance(raw_model, dict) and "absence_state" not in raw_model:
+        cls = NextTrajectory
     if cls is NextTrajectory and isinstance(raw_model, dict) and "trajectory" not in raw_model:
         cls = NextAligned
     if cls is NextAligned and isinstance(raw_model, dict) and raw_model.keys() <= schema(NextCapacity).keys():
