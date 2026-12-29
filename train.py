@@ -675,9 +675,10 @@ def _report(args, out, panels, pretrain, ledger, run, provenance, config_payload
         "data_usage": ledger.to_json(),
         "ledger": ledger.stamp(),
     }
-    if recipe.train.ema_samples:
+    ema_samples = (getattr(recipe.settings.finetune, "ema_samples", 0) if recipe.settings else 0) or recipe.train.ema_samples
+    if ema_samples:
         report["parameter_ema"] = {
-            "decay_samples": recipe.train.ema_samples,
+            "decay_samples": ema_samples,
             "updates": sum(row.ema_updates for row in history),
             "valid_samples": sum(row.n_train for row in history),
             "applied_after_epoch": history[-1].epoch,

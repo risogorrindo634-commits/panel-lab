@@ -168,6 +168,12 @@ class NextReadoutFinetune(NextAlignedFinetune):
     readout: str = rule("default", choices=("default", "contrast"))
 
 
+@dataclass(frozen=True)
+class NextEmaFinetune(NextReadoutFinetune):
+    """03 §3、04 §4。显式扩展微调按有效样本数参数平均（ema_samples，0 为关闭）；旧配方不自动补键。"""
+    ema_samples: int = rule(0, 0)
+
+
 def aux_mode(ft) -> str:
     """04 §4。解析生效的微调辅助目标：A=none，B=distribution，C=events，D=both。"""
     if not getattr(ft, "history_aux", 0.):
@@ -269,6 +275,8 @@ def native(payload, path, tasks):
     if not isinstance(f, dict):
         raise ConfigError("03 §5：微调参数须为对象")
     ft_cls = spec.finetune_schema or Finetune
+    if ft_cls is NextEmaFinetune and "ema_samples" not in f:
+        ft_cls = NextReadoutFinetune
     if ft_cls is NextReadoutFinetune and "readout" not in f:
         ft_cls = NextAlignedFinetune
     if ft_cls is NextAlignedFinetune and f.keys() <= schema(NextFinetune).keys():

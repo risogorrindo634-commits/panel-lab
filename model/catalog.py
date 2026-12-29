@@ -2,8 +2,9 @@
 from dataclasses import replace
 
 from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
-from model.algorithm_config import (Baseline, Next, NextAligned, NextAlignedFinetune, NextFinetune,
-                                    NextPretrain, NextReadoutFinetune, NextTrajectory, Window, aux_init_policy, aux_mode)
+from model.algorithm_config import (Baseline, Next, NextAligned, NextAlignedFinetune, NextEmaFinetune,
+                                    NextFinetune, NextPretrain, NextReadoutFinetune, NextTrajectory, Window,
+                                    aux_init_policy, aux_mode)
 
 
 def build_next(ctx, layout, cfg):
@@ -219,7 +220,7 @@ def registry():
     base = AlgorithmSpec("baseline", 1, Baseline, routes=(("native-baseline", "baseline"),
                                                         ("native-combined", "combined")))
     nxt = AlgorithmSpec("next", 1, NextTrajectory, tuple(Stage), pretrain_schema=NextPretrain,
-                        finetune_schema=NextReadoutFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
+                        finetune_schema=NextEmaFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
                         optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
                         staged_layouts=("next_full", "next_sft_random"),
                         signal_keys=history_keys,
@@ -232,7 +233,8 @@ def registry():
                                      "finetune.body_lr_scale", "pretrain.scheduler", "pretrain.lr",
                                      "pretrain.batch_size", "finetune.batch_size",
                                      "finetune.aux_objective", "finetune.aux_init",
-                                     "finetune.epochs", "finetune.weight_decay", "finetune.readout"),
+                                     "finetune.epochs", "finetune.weight_decay", "finetune.readout",
+                                     "finetune.ema_samples"),
                         pretrain_step=history, behavior_probe=behavior, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,
