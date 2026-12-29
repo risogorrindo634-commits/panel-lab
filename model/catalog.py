@@ -28,13 +28,17 @@ def build_next(ctx, layout, cfg):
         objective = ctx.settings.pretrain.objective
         model.mix.mask_unit = objective
         model.mix.period_mask = objective == "period_mask"
-        if objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4", "decay4"):
+        if objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4", "decay4", "decay4_all"):
             from model.next_dynamics import Dynamics
-            dyn_obj = "events" if objective == "events_no_reconstruction" else objective
+            dyn_obj = ("events" if objective == "events_no_reconstruction"
+                       else "decay4" if objective == "decay4_all" else objective)
             model.pretext.dynamics = Dynamics(model.mix.dim, dyn_obj)
         elif wants_events:
             from model.next_dynamics import Dynamics
             model.pretext.dynamics = Dynamics(model.mix.dim, "events")
+        if objective == "decay4_all":
+            from model.next_history import Trend4Head
+            model.pretext.trend4 = Trend4Head(model.mix.width, model.mix.dim)
         if objective == "balanced":
             model.pretext.balance(model.mix.plan.numeric_group_ids)
     if not ctx.settings.legacy and mode != "none" and (
@@ -144,6 +148,8 @@ def transfer(model, ctx):
                 inherited.append("pretext.dynamics")
             else:
                 ignored.append("pretext.dynamics")
+    if hasattr(model.pretext, "trend4"):
+        ignored.append("pretext.trend4")
     return model, dict(inherited=inherited, initialized=["readout", "head"],
                        reinitialized=reinitialized, ignored=ignored)
 
@@ -163,13 +169,15 @@ def history_keys(cfg):
         keys += ("C",)
     if cfg.objective == "events_no_reconstruction":
         keys += ("events",)
+    elif cfg.objective == "decay4_all":
+        keys += ("decay4", "trend4")
     elif cfg.objective in ("occurrence", "volume4", "events", "shift4", "decay4"):
         keys += (cfg.objective,)
     return keys
 
 
 def summary(cfg):
-    if cfg.objective in ("events", "events_no_reconstruction", "shift4", "decay4", "group_mask", "block_mask",
+    if cfg.objective in ("events", "events_no_reconstruction", "shift4", "decay4", "decay4_all", "group_mask", "block_mask",
                          "occurrence", "volume4", "balanced", "period_mask", "no_reconstruction"):
         return dict(objective=cfg.objective, mask_probability=cfg.mask_ratio, sigma=.75,
                     weights={k: 1. if k in ("V1", "events", "decay4") else .5 for k in history_keys(cfg)})

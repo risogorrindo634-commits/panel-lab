@@ -297,7 +297,9 @@ def _prepare(args, payload, panels, pretrain, ledger):
     needs_coverage = (
         events
         or absence_cont
-        or (settings.pretrain and settings.pretrain.objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4", "decay4"))
+        or (settings.pretrain and settings.pretrain.objective in (
+            "occurrence", "volume4", "events", "events_no_reconstruction", "shift4", "decay4", "decay4_all"
+        ))
         or aux_mode(settings.finetune) in ("events", "both")
     )
     if needs_coverage and not (is_transfer(primary) and validated[0]["prepared_view"]):
