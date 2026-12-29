@@ -293,9 +293,11 @@ def _prepare(args, payload, panels, pretrain, ledger):
     # 01 §6、§8。只有已核实全周覆盖和原始计数定义的视图允许解释沉默周。
     from model.algorithm_config import aux_mode
     events = getattr(settings.model, "event_token", False)
+    absence_cont = getattr(settings.model, "absence_state", "off") == "continuous"
     needs_coverage = (
         events
-        or (settings.pretrain and settings.pretrain.objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4"))
+        or absence_cont
+        or (settings.pretrain and settings.pretrain.objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4", "decay4"))
         or aux_mode(settings.finetune) in ("events", "both")
     )
     if needs_coverage and not (is_transfer(primary) and validated[0]["prepared_view"]):
