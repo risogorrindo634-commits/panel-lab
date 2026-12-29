@@ -149,7 +149,7 @@ class FieldProjection(nn.Module):
     """两条路径共用字段投影和位置参数。主任务训练不产生遮蔽与未来监督坐标。"""
 
     def __init__(self, groups, fields, events=0, *, dropped=(), dim=D, trajectory="off",
-                 absence_state="off", tokenizer="piecewise"):
+                 absence_state="off", tokenizer="piecewise", interaction="off"):
         super().__init__()
         F, L = fields, events
         self.groups = groups
@@ -157,8 +157,10 @@ class FieldProjection(nn.Module):
         self.tokenizer = tokenizer
         check(trajectory in ("off", "causal_delta"), f"未登记的逐列时序轨迹编码 {trajectory!r}")
         check(absence_state in ("off", "continuous"), f"未登记的缺席状态演化模式 {absence_state!r}")
+        check(interaction in ("off", "cross_gate"), f"未登记的期内跨槽交互模式 {interaction!r}")
         self.trajectory = trajectory
         self.absence_state = absence_state
+        self.interaction = interaction
         check(fields > 0 and all(groups) and sorted(i for g in groups for i in g) == list(range(fields)),
               "字段分组须恰好覆盖每一列")
         order = torch.tensor([j for g in self.groups for j in g], dtype=torch.long)
@@ -194,6 +196,16 @@ class FieldProjection(nn.Module):
         self.state = embedding(dim)
         self.slot_embed = embedding(self.slots, dim)
         self.recency_embed = embedding(PERIODS, dim)
+        # 04 §4：严格期内跨槽 SwiGLU 乘法交互。出口零初始化保证初始前向与关闭模式逐元素一致。
+        if interaction == "cross_gate":
+            self.cross_scale = nn.Parameter(torch.ones(dim))
+            self.cross_gate = nn.Linear(dim, dim, bias=False)
+            self.cross_ctx = nn.Linear(dim, dim, bias=False)
+            self.cross_val = nn.Linear(dim, dim, bias=False)
+            self.cross_out = nn.Linear(dim, dim, bias=False)
+            nn.init.zeros_(self.cross_out.weight)
+        else:
+            self.cross_scale = self.cross_gate = self.cross_ctx = self.cross_val = self.cross_out = None
 
     @torch.no_grad()
     def set_stats(self, edges, count):
@@ -264,4 +276,14 @@ class FieldProjection(nn.Module):
             tokens = tokens.masked_fill(~slot_valid[:, :, :, None], 0.0)
         else:
             tokens = tokens.masked_fill(~valid[:, :, None, None], 0.0)
+        if self.cross_out is not None:
+            # 仅在有效在场期内沿槽轴做跨组乘法门控（严禁跨期聚合），缺席期与补位行精确零残差。
+            live_tokens = torch.where(valid[:, :, None, None], tokens, 0.0)
+            x_f = live_tokens.float()
+            normed = (x_f * torch.rsqrt(x_f.square().mean(-1, keepdim=True) + 1e-6)
+                      * self.cross_scale.float()).to(tokens.dtype)
+            ctx = normed.mean(dim=2, keepdim=True)
+            gate = nn.functional.silu(self.cross_gate(normed) + self.cross_ctx(ctx))
+            delta = self.cross_out(gate * self.cross_val(normed))
+            tokens = tokens + torch.where(valid[:, :, None, None], delta, 0.0)
         return tokens, torch.cat(coordinates, dim=-1) if supervise else None
