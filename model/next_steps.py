@@ -75,6 +75,9 @@ def freeze(model, frozen, *, aux="distribution"):
             use_events = (not frozen) and aux in ("events", "both")
             model.pretext.dynamics.requires_grad_(use_events)
             model.pretext.dynamics.train(use_events)
+        if hasattr(model.pretext, "trend4"):
+            model.pretext.trend4.requires_grad_(False)
+            model.pretext.trend4.eval()
 
 
 def historical_forward(model, batch, *, pretrain, objective="distribution"):
@@ -97,7 +100,8 @@ def historical_forward(model, batch, *, pretrain, objective="distribution"):
     else:
         value_obj = "events" if (not pretrain and objective == "both") else objective
         loss, terms = model.pretext(hidden, valid, u, masked, model.mix.bin_count, value_obj)
-        dyn_obj = "events" if objective in ("events_no_reconstruction", "both") else objective
+        dyn_obj = ("events" if objective in ("events_no_reconstruction", "both")
+                   else "decay4" if objective == "decay4_all" else objective)
         if dyn_obj in ("occurrence", "volume4", "events", "shift4", "decay4"):
             if not hasattr(model.pretext, "dynamics"):
                 raise TrainError("04 §2：启用动态目标但模型缺少 dynamics 预测头")
@@ -107,6 +111,14 @@ def historical_forward(model, batch, *, pretrain, objective="distribution"):
             volume = batch.numeric[..., 2].float().expm1().round() if dyn_obj in ("volume4", "shift4", "decay4") else None
             terms[dyn_obj] = model.pretext.dynamics(hidden[:, :, -1], valid, coverage, volume=volume, continuous=continuous)
             loss = loss + (1. if dyn_obj in ("events", "decay4") else .5) * terms[dyn_obj][0]
+        if pretrain and objective == "decay4_all":
+            if not hasattr(model.pretext, "trend4"):
+                raise TrainError("04 §2：启用全列趋势目标但模型缺少 trend4 预测头")
+            coverage = (batch.pad_mask[:, None] > .5).expand_as(valid)
+            terms["trend4"] = model.pretext.trend4(
+                hidden[:, :, -1], valid, coverage, u, model.mix.bin_count, continuous=continuous,
+            )
+            loss = loss + .5 * terms["trend4"][0]
     logits = None
     if not pretrain:
         rep = model.readout(hidden, valid, state_valid=sv)[:, 0]

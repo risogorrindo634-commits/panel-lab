@@ -147,6 +147,48 @@ def _term(logits, coord, eligible, bins, objective, weights=None):
     return values.masked_fill(~eligible, 0.0).sum() / n.clamp_min(1), n
 
 
+class Trend4Head(nn.Module):
+    """01 §8、04 §2。全列去偏四周行为趋势预测头：预测全部数值列未来四周与过去四周的归一化分位秩均值差。
+
+    仅在完整周覆盖的训练窗内部构造目标，排除长度 >= 9 时完整落入末四周的入组偏置边界窗；
+    缺席周归一化分位秩计零，常数列（bins <= 1）、无前缀历史及补位行不贡献损失。
+    """
+
+    def __init__(self, fields, dim=D):
+        super().__init__()
+        self.norm = RMSNorm(dim + 1)
+        self.output = nn.Linear(dim + 1, fields)
+
+    def forward(self, states, present, coverage, u, bins, *, continuous=False):
+        from model.next_dynamics import latest
+        observed = present & coverage
+        if continuous:
+            t = torch.arange(states.size(1), device=states.device)
+            index = torch.where(observed, t, -1).cummax(1).values
+            gap = (t - index).to(states.dtype).unsqueeze(-1) / 64
+            x, history = torch.cat((states, gap), dim=-1), index >= 0
+        else:
+            x, history = latest(states, observed)
+        scores = self.output(self.norm(x)).float()
+        periods = scores.size(1)
+        if periods < 8:
+            return scores.sum() * 0, observed.new_zeros((), dtype=torch.long)
+        norm_u = torch.where(observed[..., None], u.detach().float() / bins.float().clamp_min(1.0), 0.0)
+        mean_w = norm_u.unfold(1, 4, 1).mean(-1)
+        before, after = mean_w[:, :-4], mean_w[:, 4:]
+        eligible = coverage.unfold(1, 8, 1).all(-1) & history[:, 3:-4]
+        pred = scores[:, 3:-4]
+        if periods >= 9:
+            before, after = before[:, :-1], after[:, :-1]
+            eligible = eligible[:, :-1]
+            pred = pred[:, :-1]
+        live = eligible[..., None] & (bins > 1)
+        target = after - before
+        loss = F.smooth_l1_loss(pred, target, reduction="none")
+        n = live.expand_as(loss).sum()
+        return loss.masked_fill(~live, 0.0).sum() / n.clamp_min(1), n
+
+
 class HistoryHeads(nn.Module):
     """训练阶段使用的两个头，随模型一起保存。预测不读取历史目标。"""
 
@@ -178,7 +220,7 @@ class HistoryHeads(nn.Module):
         terms = {k: empty for k in ("V1", "V2", "C")}
         window = objective == "window"
         weights = self.weights if objective == "balanced" else None
-        if objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4", "decay4",
+        if objective in ("occurrence", "volume4", "events", "events_no_reconstruction", "shift4", "decay4", "decay4_all",
                          "group_mask", "block_mask", "period_mask", "balanced", "no_reconstruction"):
             if objective in ("no_reconstruction", "events_no_reconstruction"):
                 masked = None
