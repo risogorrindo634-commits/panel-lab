@@ -7,7 +7,7 @@ import torch
 from torch import nn
 
 
-D, K, FIELD, PERIODS = 256, 32, 16, 64
+D, K, FIELD, PERIODS, PLR_FREQ = 256, 32, 16, 64, 8
 
 
 def embedding(*shape):
@@ -149,11 +149,12 @@ class FieldProjection(nn.Module):
     """两条路径共用字段投影和位置参数。主任务训练不产生遮蔽与未来监督坐标。"""
 
     def __init__(self, groups, fields, events=0, *, dropped=(), dim=D, trajectory="off",
-                 absence_state="off"):
+                 absence_state="off", tokenizer="piecewise"):
         super().__init__()
         F, L = fields, events
         self.groups = groups
-        self.tokenizer = "piecewise"
+        check(tokenizer in ("piecewise", "threshold", "sqrt", "plr"), f"未登记的列分词器 {tokenizer!r}")
+        self.tokenizer = tokenizer
         check(trajectory in ("off", "causal_delta"), f"未登记的逐列时序轨迹编码 {trajectory!r}")
         check(absence_state in ("off", "continuous"), f"未登记的缺席状态演化模式 {absence_state!r}")
         self.trajectory = trajectory
@@ -170,6 +171,14 @@ class FieldProjection(nn.Module):
         self.register_buffer("calibrated", torch.tensor(False))
         self.weight = nn.Parameter(torch.randn(F, K, FIELD) / math.sqrt(K))
         self.bias = nn.Parameter(torch.zeros(F, FIELD))
+        # 04 §4：逐列周期+非线性嵌入（PLR-SiLU）。出口权重零初始化，初始前向与 piecewise 逐元素一致。
+        if tokenizer == "plr":
+            self.plr_freq = nn.Parameter(torch.empty(F, PLR_FREQ).normal_(std=0.5))
+            self.plr_w1 = nn.Parameter(torch.randn(F, 2 * PLR_FREQ, FIELD) / math.sqrt(2 * PLR_FREQ))
+            self.plr_b1 = nn.Parameter(torch.zeros(F, FIELD))
+            self.plr_w2 = nn.Parameter(torch.zeros(F, FIELD, FIELD))
+        else:
+            self.plr_freq = self.plr_w1 = self.plr_b1 = self.plr_w2 = None
         # 零初始化逐列因果轨迹残差投影：初始前向与关闭轨迹编码逐元素一致，首步反向即可注入梯度。
         self.traj_weight = nn.Parameter(torch.zeros(F, 4, FIELD)) if trajectory == "causal_delta" else None
         # 04 §4：缺席状态连续演化参数（零初始化，首步反向即由状态槽注入梯度；关闭时不注册参数）。
@@ -211,6 +220,16 @@ class FieldProjection(nn.Module):
             elif self.tokenizer == "sqrt":
                 ratio = ratio.sqrt()
             numeric = torch.einsum("btfk,fkd->btfd", ratio, self.weight[sl]) + self.bias[sl]
+            if self.plr_w2 is not None:
+                # 仅在有效观测单元上对 asinh 压缩值求多频周期基，再与分位表示经逐列 SiLU 融合；
+                # 严格逐单元计算，绝不跨期或跨列泄露，遮蔽单元后续被 mask_embed 完整覆盖。
+                scaled_plr = torch.asinh(torch.where(~missing[..., sl], x[..., sl].float(), 0.0))
+                phase = scaled_plr[..., None] * self.plr_freq[sl].float()
+                periodic = torch.cat((torch.sin(phase), torch.cos(phase)), dim=-1).to(numeric.dtype)
+                h_plr = nn.functional.silu(
+                    numeric + torch.einsum("btfp,fpd->btfd", periodic, self.plr_w1[sl]) + self.plr_b1[sl]
+                )
+                numeric = numeric + torch.einsum("btfd,fde->btfe", h_plr, self.plr_w2[sl])
             if self.traj_weight is not None:
                 obs = ~missing[..., sl]
                 if masked is not None:

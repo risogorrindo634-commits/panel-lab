@@ -204,7 +204,7 @@ def discover(code, study, tried, *, diagnostic=False):
                             "finetune.ema_samples", "finetune.drop_path", "finetune.objective",
                             "model.trajectory", "model.absence_state"):
                     continue
-                options = [v for v in options if v not in ("warmup_hold_decay", "layerwise_cosine",
+                options = [v for v in options if v not in ("warmup_hold_decay", "layerwise_cosine", "plr",
                                                            "events", "events_no_reconstruction",
                                                            "shift4", "decay4", "group_mask", "block_mask")]
             if "aux_objective" not in base["finetune"]:
@@ -212,7 +212,7 @@ def discover(code, study, tried, *, diagnostic=False):
                             "finetune.ema_samples", "finetune.drop_path", "finetune.objective",
                             "model.trajectory", "model.absence_state"):
                     continue
-                options = [v for v in options if v != "layerwise_cosine"]
+                options = [v for v in options if v not in ("layerwise_cosine", "plr")]
             if axis == "model.width" and old == 256:
                 # 04 §4。先检验 512，沿保留的宽骨干再提出 768。
                 options = [v for v in options if v != 768]

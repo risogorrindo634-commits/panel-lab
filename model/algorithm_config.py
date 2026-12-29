@@ -99,6 +99,7 @@ class NextCapacity(Next):
 @dataclass(frozen=True)
 class NextAligned(NextCapacity):
     """04 §4。只有显式扩展的配方才加入新叶子，旧登记保持原字节语义。"""
+    tokenizer: str = rule("piecewise", choices=("piecewise", "threshold", "sqrt", "plr"))
     width: int = rule(256, choices=(256, 512, 768))
     group_size: int = rule(0, choices=(0, 4, 8, 16, 32))
     event_token: bool = rule(False, choices=(False, True))
@@ -279,7 +280,7 @@ def native(payload, path, tasks):
         cls = NextTrajectory
     if cls is NextTrajectory and isinstance(raw_model, dict) and "trajectory" not in raw_model:
         cls = NextAligned
-    if cls is NextAligned and isinstance(raw_model, dict) and raw_model.keys() <= schema(NextCapacity).keys():
+    if cls is NextAligned and isinstance(raw_model, dict) and raw_model.keys() <= schema(NextCapacity).keys() and raw_model.get("tokenizer") != "plr":
         cls = NextCapacity
     model = strict(cls, raw_model)
     if isinstance(model, Baseline) and spec.pooling != "default":
