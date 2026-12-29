@@ -132,6 +132,12 @@ class Pipeline:
             for module in model.modules():
                 if isinstance(module, torch.nn.Dropout):
                     module.p = schedule.dropout
+            dp = getattr(schedule, "drop_path", 0.0) if stage == Stage.FINETUNE else 0.0
+            if hasattr(model, "body") and hasattr(model.body, "layers"):
+                depth = len(model.body.layers)
+                for idx, layer in enumerate(model.body.layers):
+                    if hasattr(layer, "drop_path"):
+                        layer.drop_path.drop_prob = dp * (idx / max(1, depth - 1)) if depth > 1 else dp
         if hasattr(self.settings.model, "micro_batch"):
             from model.next_batch import preflight
             preflight(model, schedule.batch_size, self.settings.model.micro_batch)
