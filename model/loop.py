@@ -467,9 +467,11 @@ class _ParameterEMA:
         if self.finished or not (n > 0 and float(n).is_integer()):
             raise TrainError("01 §8、03 §3：每次参数平均必须对应一次非空的有效更新")
         # 尾批、补位和未知标签都影响实际样本数。按样本计时，改变批大小仍能解释衰减尺度。
+        # 冻结期内冻结参数不参与平均（保持原预训练锚点），解冻后自动纳入平滑。
         alpha = -math.expm1(-n / self.samples)
         for p, avg in self.params:
-            avg.mul_(1.0 - alpha).add_(p, alpha=alpha)
+            if p.requires_grad:
+                avg.mul_(1.0 - alpha).add_(p, alpha=alpha)
         self.updates += 1
 
     @torch.no_grad()
@@ -499,7 +501,8 @@ def train_epochs(
     flow = pipeline or Pipeline(getattr(model, "cfg", ModelConfig()), cfg)
     optimizer = flow.start(model, Stage.FINETUNE)
     ft = flow.settings.finetune
-    ema = _ParameterEMA(model, cfg.ema_samples) if cfg.ema_samples else None
+    ema_samples = getattr(ft, "ema_samples", 0) or cfg.ema_samples
+    ema = _ParameterEMA(model, ema_samples) if ema_samples else None
     history: list[EpochMetrics] = []
     for epoch in range(1, cfg.epochs + 1):
         started = time.perf_counter()
