@@ -125,16 +125,39 @@ def causal_trajectory(x, obs):
     return torch.stack((delta_mean, delta_prev, ema_contrast, within_z), dim=-1)
 
 
+def causal_silence(valid, coverage):
+    """01 §8、04 §2。按严格因果（仅含 ≤t 的在场与覆盖掩码）计算用户静默演化特征 [B,T,3]。
+
+    三通道分别为：当期已知缺席标记、此前已出现但当期静默的归一化间隔（gap / T）、以及截至当期
+    是否已出现过（ever_seen）。补位行（~coverage）全零，保证跨批边界精确无关。
+    """
+    periods = valid.size(1)
+    pos = torch.arange(periods, device=valid.device)
+    obs = valid & coverage
+    is_absent = (~obs) & coverage
+    last_seen = torch.where(obs, pos[None, :], -1).cummax(dim=1).values
+    ever_seen = (last_seen >= 0) & coverage
+    gap = torch.where(
+        is_absent & ever_seen,
+        (pos[None, :] - last_seen).float() / float(periods),
+        torch.where(is_absent, 1.0, 0.0),
+    )
+    return torch.stack((is_absent.float(), gap, ever_seen.float()), dim=-1)
+
+
 class FieldProjection(nn.Module):
     """两条路径共用字段投影和位置参数。主任务训练不产生遮蔽与未来监督坐标。"""
 
-    def __init__(self, groups, fields, events=0, *, dropped=(), dim=D, trajectory="off"):
+    def __init__(self, groups, fields, events=0, *, dropped=(), dim=D, trajectory="off",
+                 absence_state="off"):
         super().__init__()
         F, L = fields, events
         self.groups = groups
         self.tokenizer = "piecewise"
         check(trajectory in ("off", "causal_delta"), f"未登记的逐列时序轨迹编码 {trajectory!r}")
+        check(absence_state in ("off", "continuous"), f"未登记的缺席状态演化模式 {absence_state!r}")
         self.trajectory = trajectory
+        self.absence_state = absence_state
         check(fields > 0 and all(groups) and sorted(i for g in groups for i in g) == list(range(fields)),
               "字段分组须恰好覆盖每一列")
         order = torch.tensor([j for g in self.groups for j in g], dtype=torch.long)
@@ -149,6 +172,11 @@ class FieldProjection(nn.Module):
         self.bias = nn.Parameter(torch.zeros(F, FIELD))
         # 零初始化逐列因果轨迹残差投影：初始前向与关闭轨迹编码逐元素一致，首步反向即可注入梯度。
         self.traj_weight = nn.Parameter(torch.zeros(F, 4, FIELD)) if trajectory == "causal_delta" else None
+        # 04 §4：缺席状态连续演化参数（零初始化，首步反向即由状态槽注入梯度；关闭时不注册参数）。
+        self.absent_state = nn.Parameter(torch.zeros(dim)) if absence_state == "continuous" else None
+        self.silence_proj = nn.Linear(3, dim, bias=False) if absence_state == "continuous" else None
+        if self.silence_proj is not None:
+            nn.init.zeros_(self.silence_proj.weight)
         self.field_embed = embedding(F, FIELD)
         self.missing_embed = embedding(F, FIELD)
         self.mask_embed = embedding(FIELD)
@@ -166,7 +194,8 @@ class FieldProjection(nn.Module):
         self.bin_count.copy_(count)
         self.calibrated.fill_(True)
 
-    def project(self, x, missing, valid, size=None, *, chunks=None, events=None, masked=None, supervise=False):
+    def project(self, x, missing, valid, size=None, *, chunks=None, events=None,
+                masked=None, supervise=False, coverage=None):
         B, T, F = x.shape
         # 按列分块控制 [B,T,f,K] 临时值。只保留原始坐标供监督，遮蔽值没有其他残差通路。
         vectors, coordinates = [], []
@@ -197,9 +226,23 @@ class FieldProjection(nn.Module):
         slots = [proj(chunk.flatten(2)) for proj, chunk in zip(self.group_proj, chunks, strict=True)]
         if self.event_proj is not None:
             slots.append(self.event_proj(events))
-        slots.append(self.state.expand(B, T, -1))
+        state_slot = self.state.expand(B, T, -1)
+        if self.absence_state == "continuous" and coverage is not None:
+            silence = causal_silence(valid, coverage).to(state_slot.dtype)
+            is_absent = ((~valid) & coverage)[:, :, None]
+            state_slot = state_slot + torch.where(is_absent, self.absent_state, 0.0)
+            state_slot = state_slot + self.silence_proj(silence)
+        slots.append(state_slot)
         tokens = torch.stack(slots, dim=2)
         positions = self.recency_embed[:T].flip(0)
         tokens = tokens + self.slot_embed + positions[None, :, None, :]
-        tokens = tokens.masked_fill(~valid[:, :, None, None], 0.0)
+        if self.absence_state == "continuous" and coverage is not None:
+            # 缺席期只保留状态槽参与因果演化，字段槽仍精确置零以防未观测数值泄露。
+            slot_valid = torch.cat(
+                (valid[:, :, None].expand(-1, -1, self.slots - 1), coverage[:, :, None]),
+                dim=-1,
+            )
+            tokens = tokens.masked_fill(~slot_valid[:, :, :, None], 0.0)
+        else:
+            tokens = tokens.masked_fill(~valid[:, :, None, None], 0.0)
         return tokens, torch.cat(coordinates, dim=-1) if supervise else None

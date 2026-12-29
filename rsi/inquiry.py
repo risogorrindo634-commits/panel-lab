@@ -202,7 +202,7 @@ def discover(code, study, tried, *, diagnostic=False):
                             "finetune.aux_objective", "finetune.aux_init",
                             "finetune.epochs", "finetune.weight_decay", "finetune.readout",
                             "finetune.ema_samples", "finetune.drop_path", "finetune.objective",
-                            "model.trajectory"):
+                            "model.trajectory", "model.absence_state"):
                     continue
                 options = [v for v in options if v not in ("warmup_hold_decay", "layerwise_cosine",
                                                            "events", "events_no_reconstruction",
@@ -210,7 +210,7 @@ def discover(code, study, tried, *, diagnostic=False):
             if "aux_objective" not in base["finetune"]:
                 if axis in ("finetune.epochs", "finetune.weight_decay", "finetune.readout",
                             "finetune.ema_samples", "finetune.drop_path", "finetune.objective",
-                            "model.trajectory"):
+                            "model.trajectory", "model.absence_state"):
                     continue
                 options = [v for v in options if v != "layerwise_cosine"]
             if axis == "model.width" and old == 256:

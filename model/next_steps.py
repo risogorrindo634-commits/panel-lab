@@ -84,13 +84,15 @@ def historical_forward(model, batch, *, pretrain, objective="distribution"):
     if objective == "none":
         raise TrainError("04 §2：关闭辅助目标时不得调用历史前向")
     tokens, valid, u, masked = model.mix.encode(batch, supervise=True, mask=pretrain)
-    hidden = model.body(tokens, valid)
+    sv = model.mix.state_valid(batch)
+    continuous = sv is not None
+    hidden = model.body(tokens, valid, state_valid=sv)
     if not pretrain and objective == "events":
         # 04 §4：微调仅开启行为事件辅助（方案 C）时不调用数值分布头，仍复用同一次因果骨干前向。
         if not hasattr(model.pretext, "dynamics"):
             raise TrainError("04 §2：启用行为事件辅助学习但模型缺少 dynamics 预测头")
         coverage = (batch.pad_mask[:, None] > .5).expand_as(valid)
-        terms = {"events": model.pretext.dynamics(hidden[:, :, -1], valid, coverage)}
+        terms = {"events": model.pretext.dynamics(hidden[:, :, -1], valid, coverage, continuous=continuous)}
         loss = terms["events"][0]
     else:
         value_obj = "events" if (not pretrain and objective == "both") else objective
@@ -103,11 +105,11 @@ def historical_forward(model, batch, *, pretrain, objective="distribution"):
             # 还原使用原始列序，跟分词器的分组置换无关。严禁从窗口外补齐。
             coverage = (batch.pad_mask[:, None] > .5).expand_as(valid)
             volume = batch.numeric[..., 2].float().expm1().round() if dyn_obj in ("volume4", "shift4", "decay4") else None
-            terms[dyn_obj] = model.pretext.dynamics(hidden[:, :, -1], valid, coverage, volume=volume)
+            terms[dyn_obj] = model.pretext.dynamics(hidden[:, :, -1], valid, coverage, volume=volume, continuous=continuous)
             loss = loss + (1. if dyn_obj in ("events", "decay4") else .5) * terms[dyn_obj][0]
     logits = None
     if not pretrain:
-        rep = model.readout(hidden, valid)[:, 0]
+        rep = model.readout(hidden, valid, state_valid=sv)[:, 0]
         logits = model.head(rep).squeeze(-1)
     return loss, terms, logits
 

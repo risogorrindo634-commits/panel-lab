@@ -54,12 +54,12 @@ def sample_rows(batches, width, limit=SAMPLE_SIZE):
 
 class NumericMixer(FieldProjection):
     def __init__(self, group_ids, periods, order, chunks, attention, history, signature=(), *,
-                 dim=D, group_size=0, event_token=False, trajectory="off"):
+                 dim=D, group_size=0, event_token=False, trajectory="off", absence_state="off"):
         width = len(group_ids)
         if sorted(order) != list(range(width)) or attention not in ("joint", "factored"):
             raise ModelError("05 §2：NEXT 字段排列或注意力类型无效")
         super().__init__(field_groups(group_ids, group_size), width, 3 if event_token else 0,
-                         dim=dim, trajectory=trajectory)
+                         dim=dim, trajectory=trajectory, absence_state=absence_state)
         self.dim = dim
         self.mask_unit = "cell"
         ids = [0] * width
@@ -111,6 +111,12 @@ class NumericMixer(FieldProjection):
         super()._load_from_state_dict(state, prefix, *args)
         self.ready = True
 
+    def state_valid(self, batch):
+        """04 §2。连续缺席演化开启时，覆盖窗内全部物理期状态槽保持激活；关闭时返回 None。"""
+        if self.absence_state != "continuous":
+            return None
+        return (batch.pad_mask[:, None] > 0.5).expand_as(present(batch))
+
     def encode(self, batch, *, supervise=False, mask=False):
         """01 §8。遮蔽只影响历史预训练的输入；无效期、原始坐标和分位点不随掩码改变。"""
         if batch.label is not None:
@@ -123,6 +129,7 @@ class NumericMixer(FieldProjection):
         if x.shape[1:] != (self.periods, self.width):
             raise ModelError("01 §6：NEXT 输入期数或列数变化")
         valid = present(batch)
+        coverage = (batch.pad_mask[:, None] > .5).expand_as(valid)
         missing = ~valid[..., None].expand_as(x)
         # 04 §2。整期联合遮蔽避免同一原值从滚动均值、最大值等列被直接复制。
         masked = None
@@ -139,9 +146,9 @@ class NumericMixer(FieldProjection):
         events = None
         if self.event_proj is not None:
             from model.next_dynamics import transitions
-            events = transitions(valid, (batch.pad_mask[:, None] > .5).expand_as(valid)).to(x.dtype)
+            events = transitions(valid, coverage).to(x.dtype)
         tokens, u = self.project(x.masked_fill(missing, 0), missing, valid, chunks=self.chunks,
-                                 masked=masked, supervise=supervise, events=events)
+                                 masked=masked, supervise=supervise, events=events, coverage=coverage)
         return tokens, valid, u, masked
 
     def forward(self, batch):
@@ -183,7 +190,8 @@ class NextCore(nn.Module):
 
     def representation(self, batch):
         valid = present(batch)
-        return self.readout(self.body(self.input_stage(batch), valid), valid)[:, 0]
+        sv = self.mix.state_valid(batch)
+        return self.readout(self.body(self.input_stage(batch), valid, state_valid=sv), valid, state_valid=sv)[:, 0]
 
     def forward(self, batch):
         return self.head(self.representation(batch)).squeeze(-1) + torch.zeros_like(batch.pad_mask)

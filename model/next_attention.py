@@ -32,21 +32,29 @@ def heads(x):
     return x.unflatten(-1, (HEADS, -1)).transpose(1, 2)
 
 
-def block_mask(valid, slots):
+def _slot_valid(valid, state_valid, slots):
+    """[B,T] (+ 可选 state_valid [B,T]) → [B,T,S]。字段槽按在场掩码，状态槽按 state_valid。"""
+    if state_valid is None:
+        return valid[:, :, None].expand(-1, -1, slots)
+    return torch.cat((valid[:, :, None].expand(-1, -1, slots - 1), state_valid[:, :, None]), dim=-1)
+
+
+def block_mask(valid, slots, state_valid=None):
     """[B,T] → 可见键 [B,1,T*S,T*S] 与物理期距 [T*S,T*S]。同一期的槽位等价。"""
     index = torch.arange(valid.size(1), device=valid.device).repeat_interleave(slots)
     delta = index[:, None] - index[None, :]
-    keys = valid.repeat_interleave(slots, dim=1)
+    keys = _slot_valid(valid, state_valid, slots).flatten(1, 2)
     return (delta >= 0) & keys[:, None, None, :], delta.clamp(0, PERIODS-1)
 
 
-def factored_mask(valid, slots):
-    """01 §8。期内保留所有槽，跨期仅保留更早的有效状态，不能把当期状态计两次。"""
+def factored_mask(valid, slots, state_valid=None):
+    """01 §8。期内保留有效槽，跨期仅保留更早的有效状态，不能把当期状态计两次。"""
     periods = valid.size(1)
     t = torch.arange(periods, device=valid.device)
     lag = t[:, None] - t[None, :]
-    same = valid[:, :, None].expand(-1, -1, slots)
-    past = valid[:, None, :] & (lag > 0)
+    same = _slot_valid(valid, state_valid, slots)
+    state_ok = valid if state_valid is None else state_valid
+    past = state_ok[:, None, :] & (lag > 0)
     visible = torch.cat((same, past), dim=-1)[:, None, :, None, :]
     distance = torch.cat((lag.new_zeros(periods, slots), lag.clamp(0, PERIODS-1)), dim=-1)
     return visible, distance
@@ -154,14 +162,14 @@ class Backbone(nn.Module):
         self.layers = nn.ModuleList(Block(dim) for _ in range(depth))
         self.norm = RMSNorm(dim)
 
-    def forward(self, tokens, valid):
+    def forward(self, tokens, valid, *, state_valid=None):
         slots = tokens.size(2)
         mask = factored_mask if self.attention == "factored" else block_mask
-        visible, distance = mask(valid, slots)
+        visible, distance = mask(valid, slots, state_valid=state_valid)
         if self.attention == "joint":
             # 整个同期槽块具有相同期距。只在 T×T 上匹配，避免创建 (T·S)²×64 的表。
             distance = distance[::slots, ::slots]
-        keep = valid.repeat_interleave(slots, dim=1).unsqueeze(-1)
+        keep = _slot_valid(valid, state_valid, slots).flatten(1, 2).unsqueeze(-1)
         x = tokens.flatten(1, 2).masked_fill(~keep, 0)
         for layer in self.layers:
             x = layer(x, visible, distance, keep)
@@ -203,19 +211,19 @@ class QueryReadout(nn.Module):
         self.out = nn.Linear(dim, dim, bias=False)
         self.final = RMSNorm(dim)
 
-    def _base(self, hidden, valid):
+    def _base(self, hidden, valid, *, state_valid=None):
         B, _, slots, _ = hidden.shape
         x = self.norm(hidden.flatten(1, 2))
         q = heads(self.q(self.queries).expand(B, -1, -1))
         k, v = heads(self.k(x)), heads(self.v(x))
-        visible = valid.repeat_interleave(slots, dim=1)[:, None, None, :]
+        visible = _slot_valid(valid, state_valid, slots).flatten(1, 2)[:, None, None, :]
         weights = masked_softmax(q @ k.transpose(-2, -1) / math.sqrt(q.size(-1)), visible)
         context = (weights @ v).transpose(1, 2).flatten(2)
-        recent = last_valid(hidden[:, :, -1, :], valid)
+        recent = last_valid(hidden[:, :, -1, :], valid if state_valid is None else state_valid)
         return self.out(context), recent
 
-    def forward(self, hidden, valid):
-        context, recent = self._base(hidden, valid)
+    def forward(self, hidden, valid, *, state_valid=None):
+        context, recent = self._base(hidden, valid, state_valid=state_valid)
         return self.final(context + recent[:, None, :])
 
 
@@ -240,9 +248,10 @@ class TemporalContrastReadout(QueryReadout):
         self.contrast_out = nn.Linear(dim, dim, bias=False)
         nn.init.zeros_(self.contrast_out.weight)
 
-    def forward(self, hidden, valid):
-        clean_hidden = torch.where(valid[:, :, None, None], hidden, 0.0)
-        context, recent = self._base(clean_hidden, valid)
+    def forward(self, hidden, valid, *, state_valid=None):
+        slot_ok = _slot_valid(valid, state_valid, hidden.size(2))
+        clean_hidden = torch.where(slot_ok[:, :, :, None], hidden, 0.0)
+        context, recent = self._base(clean_hidden, valid, state_valid=state_valid)
         states = clean_hidden[:, :, -1, :]
         periods = valid.size(1)
         w = min(self.recent_window, periods)
