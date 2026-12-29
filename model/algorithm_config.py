@@ -119,6 +119,12 @@ class NextContinuous(NextTrajectory):
 
 
 @dataclass(frozen=True)
+class NextInteraction(NextContinuous):
+    """04 §4。显式扩展期内跨槽乘法交互；不写 interaction 的旧配方沿用原 schema 与摘要。"""
+    interaction: str = rule("off", choices=("off", "cross_gate"))
+
+
+@dataclass(frozen=True)
 class Schedule:
     epochs: int = rule(6, 1)
     batch_size: int = rule(64, 1)
@@ -276,6 +282,8 @@ def native(payload, path, tasks):
         raise ConfigError("03 §5：推理组件未登记")
     raw_model = payload.get("model", {})
     cls = spec.config_schema
+    if cls is NextInteraction and isinstance(raw_model, dict) and "interaction" not in raw_model:
+        cls = NextContinuous
     if cls is NextContinuous and isinstance(raw_model, dict) and "absence_state" not in raw_model:
         cls = NextTrajectory
     if cls is NextTrajectory and isinstance(raw_model, dict) and "trajectory" not in raw_model:

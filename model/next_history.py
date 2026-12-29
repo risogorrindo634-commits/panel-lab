@@ -147,11 +147,17 @@ def _term(logits, coord, eligible, bins, objective, weights=None):
     return values.masked_fill(~eligible, 0.0).sum() / n.clamp_min(1), n
 
 
+TREND4_BETA = 0.1
+TREND4_SCALE = 5.0
+
+
 class Trend4Head(nn.Module):
     """01 §8、04 §2。全列去偏四周行为趋势预测头：预测全部数值列未来四周与过去四周的归一化分位秩均值差。
 
     仅在完整周覆盖的训练窗内部构造目标，排除长度 >= 9 时完整落入末四周的入组偏置边界窗；
     缺席周归一化分位秩计零，常数列（bins <= 1）、无前缀历史及补位行不贡献损失。
+    秩差 target 位于 [-1, 1]（实测均方根约 0.16），使用 beta=0.1 与 5.0 倍尺度标定，
+    使加权损失与 decay4 处于同一量级，避免被分布与重建损失淹没。
     """
 
     def __init__(self, fields, dim=D):
@@ -184,7 +190,7 @@ class Trend4Head(nn.Module):
             pred = pred[:, :-1]
         live = eligible[..., None] & (bins > 1)
         target = after - before
-        loss = F.smooth_l1_loss(pred, target, reduction="none")
+        loss = F.smooth_l1_loss(pred, target, beta=TREND4_BETA, reduction="none") * TREND4_SCALE
         n = live.expand_as(loss).sum()
         return loss.masked_fill(~live, 0.0).sum() / n.clamp_min(1), n
 

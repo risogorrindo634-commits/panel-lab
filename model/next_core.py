@@ -55,12 +55,13 @@ def sample_rows(batches, width, limit=SAMPLE_SIZE):
 class NumericMixer(FieldProjection):
     def __init__(self, group_ids, periods, order, chunks, attention, history, signature=(), *,
                  dim=D, group_size=0, event_token=False, trajectory="off", absence_state="off",
-                 tokenizer="piecewise"):
+                 tokenizer="piecewise", interaction="off"):
         width = len(group_ids)
         if sorted(order) != list(range(width)) or attention not in ("joint", "factored"):
             raise ModelError("05 §2：NEXT 字段排列或注意力类型无效")
         super().__init__(field_groups(group_ids, group_size), width, 3 if event_token else 0,
-                         dim=dim, trajectory=trajectory, absence_state=absence_state, tokenizer=tokenizer)
+                         dim=dim, trajectory=trajectory, absence_state=absence_state,
+                         tokenizer=tokenizer, interaction=interaction)
         self.dim = dim
         self.mask_unit = "cell"
         ids = [0] * width
