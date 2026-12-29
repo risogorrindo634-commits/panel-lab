@@ -86,14 +86,55 @@ def quantile_stats(x, eligible):
     return edges, count
 
 
+def causal_trajectory(x, obs):
+    """01 §8、04 §2。按列独立计算严格因果（仅含 ≤t 有效且未遮蔽观测）的个人时序轨迹特征 [B,T,f,4]。
+
+    先经 asinh 有界压缩再求矩与多尺度指数均值，避免极端有限数值（01 §6）在平方时溢出；
+    全程使用下三角矩阵乘（无 gather/scatter，无时间循环），保证昇腾 910B3 同种子确定性与分块显存上界。
+    """
+    _, periods, _ = x.shape
+    clean = torch.where(obs, x.float(), 0.0)
+    scaled = torch.asinh(clean)
+    m = obs.float()
+    idx = torch.arange(periods, device=x.device)
+    lag = idx[:, None] - idx[None, :]
+    le = lag >= 0
+    lt = lag > 0
+    tril = le.float()
+    k_prev = torch.where(lt, torch.pow(0.25, (lag - 1).clamp_min(0).float()), 0.0)
+    k_fast = torch.where(le, torch.pow(0.5, lag.clamp_min(0).float()), 0.0)
+    k_slow = torch.where(le, torch.pow(0.85, lag.clamp_min(0).float()), 0.0)
+
+    cnt = torch.einsum("ts,bsf->btf", tril, m)
+    denom = cnt.clamp_min(1.0)
+    mu = torch.einsum("ts,bsf->btf", tril, scaled) / denom
+    ex2 = torch.einsum("ts,bsf->btf", tril, scaled * scaled) / denom
+    var = (ex2 - mu * mu).clamp_min(0.0)
+
+    prev_mass = torch.einsum("ts,bsf->btf", k_prev, m)
+    prev_val = torch.einsum("ts,bsf->btf", k_prev, scaled) / prev_mass.clamp_min(1e-6)
+    fast_val = torch.einsum("ts,bsf->btf", k_fast, scaled) / torch.einsum("ts,bsf->btf", k_fast, m).clamp_min(1e-6)
+    slow_val = torch.einsum("ts,bsf->btf", k_slow, scaled) / torch.einsum("ts,bsf->btf", k_slow, m).clamp_min(1e-6)
+
+    has_hist = obs & (cnt >= 2.0)
+    has_prev = obs & (prev_mass > 0.0)
+    delta_mean = torch.where(has_hist, scaled - mu, 0.0)
+    delta_prev = torch.where(has_prev, scaled - prev_val, 0.0)
+    ema_contrast = torch.where(has_hist, fast_val - slow_val, 0.0)
+    within_z = torch.where(has_hist, torch.asinh((scaled - mu) * torch.rsqrt(var + 1e-4)), 0.0)
+    return torch.stack((delta_mean, delta_prev, ema_contrast, within_z), dim=-1)
+
+
 class FieldProjection(nn.Module):
     """两条路径共用字段投影和位置参数。主任务训练不产生遮蔽与未来监督坐标。"""
 
-    def __init__(self, groups, fields, events=0, *, dropped=(), dim=D):
+    def __init__(self, groups, fields, events=0, *, dropped=(), dim=D, trajectory="off"):
         super().__init__()
         F, L = fields, events
         self.groups = groups
         self.tokenizer = "piecewise"
+        check(trajectory in ("off", "causal_delta"), f"未登记的逐列时序轨迹编码 {trajectory!r}")
+        self.trajectory = trajectory
         check(fields > 0 and all(groups) and sorted(i for g in groups for i in g) == list(range(fields)),
               "字段分组须恰好覆盖每一列")
         order = torch.tensor([j for g in self.groups for j in g], dtype=torch.long)
@@ -106,6 +147,8 @@ class FieldProjection(nn.Module):
         self.register_buffer("calibrated", torch.tensor(False))
         self.weight = nn.Parameter(torch.randn(F, K, FIELD) / math.sqrt(K))
         self.bias = nn.Parameter(torch.zeros(F, FIELD))
+        # 零初始化逐列因果轨迹残差投影：初始前向与关闭轨迹编码逐元素一致，首步反向即可注入梯度。
+        self.traj_weight = nn.Parameter(torch.zeros(F, 4, FIELD)) if trajectory == "causal_delta" else None
         self.field_embed = embedding(F, FIELD)
         self.missing_embed = embedding(F, FIELD)
         self.mask_embed = embedding(FIELD)
@@ -139,6 +182,12 @@ class FieldProjection(nn.Module):
             elif self.tokenizer == "sqrt":
                 ratio = ratio.sqrt()
             numeric = torch.einsum("btfk,fkd->btfd", ratio, self.weight[sl]) + self.bias[sl]
+            if self.traj_weight is not None:
+                obs = ~missing[..., sl]
+                if masked is not None:
+                    obs = obs & ~masked[..., sl]
+                traj = causal_trajectory(x[..., sl], obs).to(numeric.dtype)
+                numeric = numeric + torch.einsum("btfc,fcd->btfd", traj, self.traj_weight[sl])
             field = torch.where(missing[..., sl, None], self.missing_embed[sl], numeric)
             if masked is not None:
                 field = torch.where(masked[..., sl, None], self.mask_embed, field)

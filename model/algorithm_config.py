@@ -106,6 +106,12 @@ class NextAligned(NextCapacity):
 
 
 @dataclass(frozen=True)
+class NextTrajectory(NextAligned):
+    """04 §4。显式扩展逐列因果时序轨迹编码；不写 trajectory 的旧配方沿用原 schema 与摘要。"""
+    trajectory: str = rule("off", choices=("off", "causal_delta"))
+
+
+@dataclass(frozen=True)
 class Schedule:
     epochs: int = rule(6, 1)
     batch_size: int = rule(64, 1)
@@ -249,6 +255,8 @@ def native(payload, path, tasks):
         raise ConfigError("03 §5：推理组件未登记")
     raw_model = payload.get("model", {})
     cls = spec.config_schema
+    if cls is NextTrajectory and isinstance(raw_model, dict) and "trajectory" not in raw_model:
+        cls = NextAligned
     if cls is NextAligned and isinstance(raw_model, dict) and raw_model.keys() <= schema(NextCapacity).keys():
         cls = NextCapacity
     model = strict(cls, raw_model)
