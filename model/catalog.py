@@ -3,8 +3,8 @@ from dataclasses import replace
 
 from model.algorithm import AlgorithmRegistry, AlgorithmSpec, Stage, Step
 from model.algorithm_config import (Baseline, Next, NextAligned, NextAlignedFinetune, NextEmaFinetune,
-                                    NextFinetune, NextPretrain, NextReadoutFinetune, NextTrajectory, Window,
-                                    aux_init_policy, aux_mode)
+                                    NextFinetune, NextPretrain, NextReadoutFinetune, NextRegularizedFinetune,
+                                    NextTrajectory, Window, aux_init_policy, aux_mode)
 
 
 def build_next(ctx, layout, cfg):
@@ -72,14 +72,14 @@ def behavior(model, batch, ctx):
 
 def downstream(model, batch, ctx):
     from model.next_batch import forward
-    from model.objectives import focal, masked_bce
+    from model.objectives import bce_aucm, focal, masked_bce
     ft = ctx.settings.finetune
     mode = aux_mode(ft)
     extra, terms, logits = forward(model, batch._replace(label=None), getattr(ctx.settings.model, "micro_batch", 0),
                                    auxiliary=ctx.epoch > ft.freeze_epochs and mode != "none",
                                    aux_objective=mode if mode != "none" else "distribution")
     main, n = masked_bce(logits, batch)
-    objective = ctx.settings.spec.loss or (focal if ft.objective == "focal" else None)
+    objective = ctx.settings.spec.loss or (focal if ft.objective == "focal" else bce_aucm if ft.objective == "bce_aucm" else None)
     loss = objective(logits, batch)[0] if objective else main
     if terms:
         loss = loss + ft.history_aux * extra
@@ -194,7 +194,7 @@ def panel_parts(ctx):
 
 
 def validate_schedule(model, pre, ft):
-    if ft.scheduler in ("layerwise", "progressive"):
+    if ft.scheduler in ("layerwise", "progressive", "layerwise_cosine"):
         from model.config import ConfigError
         if model.mode != "matched" or ft.body_lr_scale != 1 or ft.optimizer != "adamw":
             raise ConfigError("03 §5：逐层调度只支持匹配 NEXT、AdamW 和单位主干倍率")
@@ -207,7 +207,7 @@ def next_optimizer(model, ctx):
     from model.pipeline import optimizer
     settings = ctx.settings
     cfg = settings.pretrain if ctx.stage == Stage.PRETRAIN else settings.finetune
-    if ctx.stage == Stage.FINETUNE and cfg.scheduler in ("layerwise", "progressive"):
+    if ctx.stage == Stage.FINETUNE and cfg.scheduler in ("layerwise", "progressive", "layerwise_cosine"):
         from model.next_steps import layer_optimizer
         return layer_optimizer(model, cfg.lr, cfg.weight_decay)
     if settings.staged and cfg.optimizer == "adamw" and getattr(cfg, "body_lr_scale", 1.) == 1:
@@ -220,7 +220,7 @@ def registry():
     base = AlgorithmSpec("baseline", 1, Baseline, routes=(("native-baseline", "baseline"),
                                                         ("native-combined", "combined")))
     nxt = AlgorithmSpec("next", 1, NextTrajectory, tuple(Stage), pretrain_schema=NextPretrain,
-                        finetune_schema=NextEmaFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
+                        finetune_schema=NextRegularizedFinetune, validate=validate_schedule, factory=build_next, fit=fit_next,
                         optimizer=next_optimizer, pretrain_report=summary, inputs="numeric",
                         staged_layouts=("next_full", "next_sft_random"),
                         signal_keys=history_keys,
@@ -234,7 +234,7 @@ def registry():
                                      "pretrain.batch_size", "finetune.batch_size",
                                      "finetune.aux_objective", "finetune.aux_init",
                                      "finetune.epochs", "finetune.weight_decay", "finetune.readout",
-                                     "finetune.ema_samples"),
+                                     "finetune.ema_samples", "finetune.drop_path", "finetune.objective"),
                         pretrain_step=history, behavior_probe=behavior, transfer=transfer, totals=history_totals, finetune_step=downstream, freeze=next_freeze)
     return AlgorithmRegistry((
         base, nxt,

@@ -201,14 +201,18 @@ def discover(code, study, tried, *, diagnostic=False):
                             "pretrain.batch_size", "finetune.batch_size",
                             "finetune.aux_objective", "finetune.aux_init",
                             "finetune.epochs", "finetune.weight_decay", "finetune.readout",
-                            "finetune.ema_samples", "model.trajectory"):
+                            "finetune.ema_samples", "finetune.drop_path", "finetune.objective",
+                            "model.trajectory"):
                     continue
-                options = [v for v in options if v not in ("warmup_hold_decay", "events", "events_no_reconstruction",
+                options = [v for v in options if v not in ("warmup_hold_decay", "layerwise_cosine",
+                                                           "events", "events_no_reconstruction",
                                                            "shift4", "decay4", "group_mask", "block_mask")]
-            if "aux_objective" not in base["finetune"] and axis in (
-                    "finetune.epochs", "finetune.weight_decay", "finetune.readout",
-                    "finetune.ema_samples", "model.trajectory"):
-                continue
+            if "aux_objective" not in base["finetune"]:
+                if axis in ("finetune.epochs", "finetune.weight_decay", "finetune.readout",
+                            "finetune.ema_samples", "finetune.drop_path", "finetune.objective",
+                            "model.trajectory"):
+                    continue
+                options = [v for v in options if v != "layerwise_cosine"]
             if axis == "model.width" and old == 256:
                 # 04 §4。先检验 512，沿保留的宽骨干再提出 768。
                 options = [v for v in options if v != 768]

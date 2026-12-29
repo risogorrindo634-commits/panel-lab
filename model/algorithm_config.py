@@ -152,7 +152,9 @@ class Finetune(Schedule):
 @dataclass(frozen=True)
 class NextFinetune(Finetune):
     """04 §4。逐层调度只改变微调，保留原配方的键和默认值。"""
-    scheduler: str = rule("constant", choices=("constant", "layerwise", "progressive", "cosine", "warmup_hold_decay"))
+    scheduler: str = rule("constant", choices=("constant", "layerwise", "progressive", "cosine",
+                                               "warmup_hold_decay", "layerwise_cosine"))
+    objective: str = rule("bce", choices=("bce", "focal", "bce_aucm"))
 
 
 @dataclass(frozen=True)
@@ -172,6 +174,12 @@ class NextReadoutFinetune(NextAlignedFinetune):
 class NextEmaFinetune(NextReadoutFinetune):
     """03 §3、04 §4。显式扩展微调按有效样本数参数平均（ema_samples，0 为关闭）；旧配方不自动补键。"""
     ema_samples: int = rule(0, 0)
+
+
+@dataclass(frozen=True)
+class NextRegularizedFinetune(NextEmaFinetune):
+    """04 §4。显式扩展骨干随机深度（drop_path，0 为关闭）；旧配方不自动补键。"""
+    drop_path: float = rule(0., 0, .5)
 
 
 def aux_mode(ft) -> str:
@@ -275,6 +283,8 @@ def native(payload, path, tasks):
     if not isinstance(f, dict):
         raise ConfigError("03 §5：微调参数须为对象")
     ft_cls = spec.finetune_schema or Finetune
+    if ft_cls is NextRegularizedFinetune and "drop_path" not in f:
+        ft_cls = NextEmaFinetune
     if ft_cls is NextEmaFinetune and "ema_samples" not in f:
         ft_cls = NextReadoutFinetune
     if ft_cls is NextReadoutFinetune and "readout" not in f:

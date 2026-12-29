@@ -110,6 +110,22 @@ class BlockAttention(nn.Module):
         return (local @ values).flatten(2, 3) + memory.flatten(2, 3) @ values[:, :, :, -1]
 
 
+class DropPath(nn.Module):
+    """03 §3、04 §4：严格逐样本随机深度（Stochastic Depth）。无跨用户耦合，评估态与 0 概率精确恒等。"""
+
+    def __init__(self, drop_prob: float = 0.0):
+        super().__init__()
+        self.drop_prob = float(drop_prob)
+
+    def forward(self, x):
+        if not self.training or self.drop_prob <= 0.0:
+            return x
+        keep_prob = 1.0 - self.drop_prob
+        shape = (x.size(0),) + (1,) * (x.ndim - 1)
+        mask = (torch.rand(shape, device=x.device, dtype=torch.float32) < keep_prob).to(x.dtype)
+        return x * (mask / keep_prob)
+
+
 class Block(nn.Module):
     def __init__(self, dim=D):
         super().__init__()
@@ -120,11 +136,12 @@ class Block(nn.Module):
         self.gate_value = nn.Linear(dim, 2*inner, bias=False)
         self.down = nn.Linear(inner, dim, bias=False)
         self.dropout = nn.Dropout(DROP)
+        self.drop_path = DropPath(0.0)
 
     def forward(self, x, visible, distance, keep):
-        x = x + self.dropout(self.attn(self.attn_norm(x), visible, distance))
+        x = x + self.drop_path(self.dropout(self.attn(self.attn_norm(x), visible, distance)))
         gate, value = self.gate_value(self.ffn_norm(x)).chunk(2, dim=-1)
-        x = x + self.dropout(self.down(self.dropout(F.silu(gate) * value)))
+        x = x + self.drop_path(self.down(self.dropout(F.silu(gate) * value)))
         return x.masked_fill(~keep, 0)
 
 
