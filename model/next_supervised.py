@@ -17,8 +17,9 @@ from panel_io.reader import chunk_slices
 class NextMixer(NumericMixer):
     """布局与签名属于平台适配。核心只接收排列和分组。"""
 
-    def __init__(self, raw, cfg, depth=6, *, dim=256, group_size=0, event_token=False):
-        self.options = dict(dim=dim, group_size=group_size, event_token=event_token)
+    def __init__(self, raw, cfg, depth=6, *, dim=256, group_size=0, event_token=False, trajectory="off"):
+        self.options = dict(dim=dim, group_size=group_size, event_token=event_token,
+                            **({"trajectory": trajectory} if trajectory != "off" else {}))
         self.depth = depth
         if (not raw.n_numeric or raw.n_enum or raw.n_hist or raw.n_static_numeric
                 or raw.static_enum_n_values or not 1 <= raw.n_periods <= PERIODS):
