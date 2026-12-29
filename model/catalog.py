@@ -16,7 +16,8 @@ def build_next(ctx, layout, cfg):
                         group_size=getattr(ctx.settings.model, "group_size", 0),
                         event_token=getattr(ctx.settings.model, "event_token", False),
                         trajectory=getattr(ctx.settings.model, "trajectory", "off"),
-                        absence_state=getattr(ctx.settings.model, "absence_state", "off"))
+                        absence_state=getattr(ctx.settings.model, "absence_state", "off"),
+                        tokenizer=ctx.settings.model.tokenizer if not ctx.settings.legacy else "piecewise")
     if not ctx.settings.legacy:
         model.mix.tokenizer = ctx.settings.model.tokenizer
     ft = ctx.settings.finetune
