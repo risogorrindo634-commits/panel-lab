@@ -1135,3 +1135,17 @@ def test_memory_extraction_needs_exact_paired_publication(tmp_path, monkeypatch)
     path.write_bytes(pages.encode(packet))
     with pytest.raises(ValueError):
         memory.extract(src, path)
+
+
+def test_home_renders_matching_goal_ladders_for_all_datasets():
+    """04 §4、07 §5.4：首页每个数据集都按统一阶梯风格单独展示，越级达成不折叠且不硬编码读数。"""
+    source = Path(__file__).resolve().parents[1] / "doc" / "research"
+    js = pages.read(source / "viewer.js").decode()
+    body = js.split("function rgDatasetLadder(dataset)", 1)[1].split("function rgLadder()", 1)[0]
+    assert "registryCore.current(researchBook, missionCatalog.stages, dataset)" in body
+    assert "registryCore.level(researchBook, s.key, dataset)" in body
+    assert "!x.reached.length" in body
+    assert "rgStagePeak(x.reached)" in body
+    assert "return rgSets().map(rgDatasetLadder).join('')" in js
+    assert "0.774" not in body and "0.742" not in body
+
