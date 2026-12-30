@@ -47,6 +47,6 @@ python3 -m tools.check --full
 | [`scheduler/`](scheduler/) | M9 | [工作机顺序、任务顺序和忙卡退避](scheduler/queue.json) |
 | [`orchestration/`](orchestration/) | M9 | [轮询与续期](orchestration/loops.json)、[公开研究队列和进度交接](orchestration/research_queue.py) |
 | [`data_tools/`](data_tools/) | 开发 | [合成面板生成器](data_tools/synth.py)，保留原 `panel-io synth` 命令 |
-| [`world_contract/`](world_contract/) | 契约 | `WM-Contract v1` 独立契约包：成品包、张量接口与共享主干合流，[规范](world_contract/SPEC.md)，自检用 `python3 -m world_contract.self_check` |
+| [`world_contract/`](world_contract/) | 契约 | `WM-Contract v1` 独立契约包：[架构](world_contract/ARCHITECTURE.md)、[接口规范](world_contract/SPEC.md)、[数据与验收基准](world_contract/BENCHMARK.md)，自检用 `python3 -m world_contract.self_check` |
 | [`recipes/`](./recipes/) | M3 | 超参数和训练流程（只有 JSON，白名单里没有 yaml）；`auto/` 留给 M9 |
 | [tests/](tests/) | 验收 | 契约样例、反例和端到端检查 |
