@@ -4975,7 +4975,9 @@ const rgReference = { ablation: '消融', random_init: '匹配随机初始化', 
 const rgFactor = { 'finetune.lr': '微调学习率', 'finetune.freeze_epochs': '冻结骨干的轮数', 'model.tokenizer': '字段编码', 'model.backbone': '骨干结构',
  'model.group_size': '分组大小', 'pretrain.objective': '预训练目标', 'pretrain.epochs': '预训练轮数', 'finetune.history_aux': '微调时的历史辅助目标',
  'finetune.scheduler': '微调调度', 'finetune.epochs': '微调轮数', 'model.width': '模型宽度', 'finetune.batch_size': '微调批大小', 'pretrain.batch_size': '预训练批大小',
- 'pretrain.lr': '预训练学习率', 'pretrain.scheduler': '预训练调度', 'finetune.aux_objective': '辅助目标', 'finetune.aux_init': '辅助头初始化', 'model.event_token': '事件 Token' }
+ 'pretrain.lr': '预训练学习率', 'pretrain.scheduler': '预训练调度', 'finetune.aux_objective': '辅助目标', 'finetune.aux_init': '辅助头初始化', 'model.event_token': '事件 Token',
+ 'model.trajectory': '逐列因果轨迹', 'model.absence_state': '缺席状态演化', 'model.interaction': '期内跨槽门控',
+ 'finetune.readout': '下游读出结构', 'finetune.ema_samples': '微调参数平均', 'finetune.drop_path': '随机深度', 'finetune.objective': '微调损失目标' }
 const rgCause = { replay: '重放核对', recovery: '故障恢复', stability: '检验稳定性', implementation: '实现变化', unrecorded: '原因没有记录' }
 const rgHalt = { technical: '技术故障', priority: '优先级让位', unrecorded: '原因没有记录' }
 const rgProgress = { frozen: '配方已冻结', accepted: '已签收', running: '执行中', returned: '已回传', closed: '已清账', stopped: '已中止', failed: '执行失败' }
@@ -5033,27 +5035,41 @@ function rgProblem() {
  if (now.best.result === 'reached') return `${now.goal} 已有${now.best.confirmation}，还没有稳定复验。`
  return `相对${against}还没够到 ${now.goal}：${stage.note}。`
 }
-function rgLadder() {
- const now = registryCore.current(researchBook, missionCatalog.stages, datasetCatalog.main)?.goal, keys = missionCatalog.stages.map(s => s.key)
+function rgStagePeak(reached) {
+ const vals = reached.flatMap(r => {
+  const ws = Object.values(r.windows ?? {}).filter(Number.isFinite)
+  return ws.length ? [Math.min(...ws)] : []
+ })
+ return vals.length ? Math.max(...vals) : null
+}
+function rgDatasetLadder(dataset) {
+ const info = rgSetInfo(dataset), isMain = dataset === datasetCatalog.main
+ const now = registryCore.current(researchBook, missionCatalog.stages, dataset)?.goal, keys = missionCatalog.stages.map(s => s.key)
  const cards = missionCatalog.stages.map(s => {
   if (s.formal) return `<li class="rg-stage rg-final"><header><b>最终</b><em>长期挑战</em></header><h3>ΔAUC > ${msThreshold(s.threshold)}</h3>
-   <p>相对两种强树，每个判定期和锁定期都要超过。只由评测判定。</p><p>${a('routes/predictability', '历史行为够不够预测到这一步？还没有答案 →')}</p></li>`
-  const x = registryCore.level(researchBook, s.key, datasetCatalog.main)
+   <p>相对两种强树，每个判定期和锁定期都要超过。只由评测判定。</p>${isMain ? `<p>${a('routes/predictability', '历史行为够不够预测到这一步？还没有答案 →')}</p>` : ''}</li>`
+  const x = registryCore.level(researchBook, s.key, dataset)
   const title = s.key === 'G0' ? '预训练优于匹配的随机初始化' : s.key === 'G1' ? '追平同输入强树' : `对强树 ΔAUC ≥ ${msThreshold(s.threshold)}`
-  // 低一级还没过时，后面几级没有单独的信息。
-  if (now && keys.indexOf(s.key) > keys.indexOf(now)) return `<li class="rg-stage"><header><b>${s.key}</b><em>后续目标</em></header><h3>${safe(title)}</h3></li>`
+  // 低一级还没过且本级也没有达成时，后面几级折叠；越级达到更高一层照常展示（rsi/goals.py）。
+  if (now && keys.indexOf(s.key) > keys.indexOf(now) && !x.reached.length) return `<li class="rg-stage"><header><b>${s.key}</b><em>后续目标</em></header><h3>${safe(title)}</h3></li>`
   const ids = list => [...new Set(list.map(r => r.question))].map(id => rgLink(id)).join('、')
   const missed = x.missed.filter(r => !x.reached.some(y => y.question === r.question))
-  const facts = [x.reached.length ? `够到：${ids(x.reached)}` : '', missed.length ? `没够到：${ids(missed)}` : '',
+  const peak = rgStagePeak(x.reached)
+  const facts = [x.reached.length ? `够到：${ids(x.reached)}${peak !== null ? `（最高 ΔAUC ${rgSigned(peak)}）` : ''}` : '',
+   missed.length ? `没够到：${ids(missed)}` : '',
    x.missing.length ? `缺对照或窗口的配方 ${x.missing.length} 份` : ''].filter(Boolean)
   const state = !x.best ? ['没有读数', 'untried'] : x.best.result === 'reached' ? [x.best.confirmation, x.stable ? 'stable' : 'early'] : rgResult[x.best.result]
   return `<li class="rg-stage${s.key === now ? ' rg-now' : ''}"><header><b>${s.key}</b><em>${s.key === now ? '当前攻坚' : x.stable ? '已稳定复验' : ''}</em></header>
    <h3>${safe(title)}</h3>${rgBadge(state)}<p>${facts.join('<br>') || '还没有登记'}</p></li>`
  }).join('')
- return `<section class="rg-block" aria-label="训练内目标阶梯"><div class="linehead"><h2>目标走到哪一级 · ${safe(rgSetName(datasetCatalog.main))}</h2>${a('benchmark', '查看全部比较 →')}</div>
+ const task = info?.task ?? registryCore.primary
+ const caveat = info?.caveat ? `<p class="note rg-stale">${safe(info.caveat.title)}：${safe(info.caveat.text)}</p>` : ''
+ return `<section class="rg-block" aria-label="训练内目标阶梯 · ${safe(rgSetName(dataset))}"><div class="linehead"><h2>目标走到哪一级 · ${safe(rgSetName(dataset))}</h2>${a('benchmark/' + dataset, '查看全部比较 →')}</div>
   <ol class="rg-ladder">${cards}</ol>
-  <p class="note">看主任务 drop_50，只用训练内留出，由登记自动推导。同一窗口跑过多次时取最低的一次。这不是正式判定。</p>
-  ${rgSets().length > 1 ? `<h3>其他数据集</h3>${rgSetTable(rgSets().filter(k => k !== datasetCatalog.main))}<p class="note">单独列出，不计入上面的目标进度，也不与主数据集求平均。</p>` : ''}</section>`
+  <p class="note">看主任务 ${safe(task)}，只用训练内留出，由登记自动推导。同一窗口跑过多次时取最低的一次。${isMain ? '' : '单独列出，不与主数据集求平均。'}这不是正式判定。</p>${caveat}</section>`
+}
+function rgLadder() {
+ return rgSets().map(rgDatasetLadder).join('')
 }
 // 数据集目录与登记合起来看。登记里出现、目录还没有说明的数据集照样列出，不隐藏。
 const rgSets = () => [...new Set([datasetCatalog.main, ...datasetCatalog.datasets.map(d => d.key), ...(researchBook?.questions ?? []).flatMap(q => q.designs.map(d => d.dataset))])]
