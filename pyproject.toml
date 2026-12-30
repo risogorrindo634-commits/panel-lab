@@ -34,7 +34,7 @@ panel-launch = "launcher.cli:main"
 panel-rsi = "rsi.cli:main"
 
 [tool.setuptools]
-packages = ["panel_io", "evaluator", "ledger", "model", "tools", "adapters", "rsi", "gbdt", "launcher", "scheduler", "orchestration", "data_tools"]
+packages = ["panel_io", "evaluator", "ledger", "model", "tools", "adapters", "rsi", "gbdt", "launcher", "scheduler", "orchestration", "data_tools", "world_contract"]
 py-modules = ["train", "predict"]
 
 [tool.setuptools.package-data]
