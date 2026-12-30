@@ -701,6 +701,8 @@ class UserBehaviorWorldModel(nn.Module):
                 self.head[t.name] = nn.Sequential(RMSNorm(d), nn.Linear(d, t.num_classes))
             elif t.task_type == "continuous_dist":
                 self.head[t.name] = nn.Sequential(RMSNorm(d), nn.Linear(d, t.output_dim))
+            elif t.task_type == "uplift":
+                self.head[t.name] = nn.Sequential(RMSNorm(d), nn.Linear(d, t.output_dim))
         if content_dim > 0:
             self.head["entity_ranking"] = PairwiseEntityRankingHead(
                 d, content_dim, heads=ranking_heads

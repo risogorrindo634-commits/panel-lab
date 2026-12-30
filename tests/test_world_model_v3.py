@@ -187,11 +187,13 @@ def test_pairwise_ranking_ssl_zero_shot_and_core_artifact(tmp_path: Path) -> Non
     fe = EventNativeFrontEnd(b2.spec, num_slots=4, d_model=32, preserve_event_stream=True)
     core = PairwiseHSTUWorldModelCore(d_model=32, depth=2, event_layers=2, heads=4, dropout=0.0)
     t_bin = TaskSpec("drop_50", "binary", label_start_offset=1, label_end_offset=4, reveal_lag=4)
-    wm = UserBehaviorWorldModel(fe, core, autonomous_tasks=(t_bin,), content_dim=16, ranking_heads=4)
+    t_up = TaskSpec("promo_uplift", "uplift", label_start_offset=1, label_end_offset=2, reveal_lag=2, output_dim=3)
+    wm = UserBehaviorWorldModel(fe, core, autonomous_tasks=(t_bin, t_up), content_dim=16, ranking_heads=4)
 
     seam_out = wm.forward_seam(b2)
     auto_preds = wm.predict_autonomous(seam_out)
     assert auto_preds["drop_50"].shape == (4,)
+    assert auto_preds["promo_uplift"].shape == (4, 3)
 
     # 窗口内 SSL + Zero-Shot + V3 Pairwise Ranking
     assert b2.track_e is not None and b2.track_e.ext_emb is not None and seam_out.event_tokens is not None and seam_out.event_valid is not None
