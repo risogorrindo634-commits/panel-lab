@@ -91,6 +91,8 @@ def validate_task_spec(spec: TaskSpec) -> None:
         _check(spec.num_classes >= 3, f"multiclass 任务 {spec.name} num_classes 必须 >= 3")
     if spec.task_type == "continuous_dist":
         _check(spec.horizon >= 1 and spec.output_dim >= 1, f"continuous_dist 任务 {spec.name} horizon/output_dim 必须 >= 1")
+    if spec.task_type == "uplift":
+        _check(spec.output_dim >= 2, f"uplift 任务 {spec.name} output_dim 必须 >= 2（至少含对照组与 1 个作用组）")
     seen_keys = set()
     for k, v in spec.task_factors:
         _check(bool(k) and bool(v), f"任务 {spec.name} task_factors 键值不能为空")
@@ -615,6 +617,19 @@ def validate_supervision(batch: EventStateBatch, bundle: SupervisionBundle) -> N
                 _check(tgt.candidate_ext_emb.ndim == 3 and tgt.candidate_ext_emb.shape[:2] == (B, n_cand),
                        f"entity_ranking 任务 {spec.name} candidate_ext_emb 必须为 [B, N_cand, D_ext]")
                 _check_finite(tgt.candidate_ext_emb, f"TaskTarget({spec.name}).candidate_ext_emb")
+        elif spec.task_type == "uplift":
+            _check(tgt.values.shape == (B,) and tgt.valid_mask.shape == (B,), f"uplift 任务 {spec.name} values/valid_mask 必须为 [B]")
+            _check_finite(tgt.values, f"TaskTarget({spec.name}).values")
+            _check(tgt.treatment_arm is not None, f"uplift 任务 {spec.name} 必须提供 treatment_arm")
+            assert tgt.treatment_arm is not None
+            _check(tgt.treatment_arm.shape == (B,) and tgt.treatment_arm.dtype == torch.long,
+                   f"uplift 任务 {spec.name} treatment_arm 必须为 int64 [B]")
+            arms = tgt.treatment_arm.masked_select(tgt.valid_mask)
+            if arms.numel() > 0:
+                _check(
+                    bool(((arms >= 0) & (arms < spec.output_dim)).all().item()),
+                    f"uplift 任务 {spec.name} treatment_arm 越界（须在 [0, {spec.output_dim}) 内）",
+                )
 
 
 def _extract_tensor(out) -> torch.Tensor:

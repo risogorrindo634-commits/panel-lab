@@ -11,7 +11,7 @@
 
 为兼顾**大规模跨领域预训练的多样性**与**科研对照验收的严谨性**，数据治理工厂将全部数据资产划分为严格分级的双池体系：
 
-### 1.1 核心验收池（严出，首批 8 个）
+### 1.1 核心验收池（严出，首批 7 个）
 
 用于严格消融对照、能力阶梯验收与跨版本基准追踪，覆盖多行业、多粒度、多决策形态：
 
@@ -23,9 +23,10 @@
 - **2 个纯宽表基石**：
   - **`AmEx`**：188 匿名数值列 × 13 期月账单、缺失模式丰富；用于验证 Tier-0 宽表无损压缩与纯单网挑战强 GBDT 上限。
   - **`Freddie Mac`**：20+ 年干净逐月逾期状态序列；用于超长程状态转移与跨宏观周期漂移验证（窄特征，不作超越强树的主战场）。
-- **2 个专项集**：
-  - **`KKBox`**：订阅、续费、到期、流失全过程；**必须剔除近泄漏强开关**（如自动续费标志，规避树模型约 0.99 的虚假天花板），专注非自动续费流失、提前预警与多任务。
+- **1 个专项集**：
   - **`MerRec`**：6 步电商漏斗、秒级真实时间（跨度仅 6 个月）；只做漏斗优先级与实体排序专项，不做长程 OOT。
+- **强制留出领域（Holdout Domains，严禁参与开发与预训练）**：
+  - **`KKBox`**：研究负责人于 2026-12-30 决定将其登记为**留出领域**（对齐 `doc/research/holdout-domains.md` 与契约 1.13 草案 `04 §7`），专门留作强度与转折任务在方法与配方完全冻结后的未见领域验证；**绝不列入核心开发验收池，严禁用于任何任务的训练、预训练、统计量拟合、选参或开发评测**（接入验证时亦须剔除自动续费等近泄漏强开关）。
 - **明确排除出验收池**：
   - **`EB-NeRD`**：跨度仅 6 周且以实时热点新闻冷启动为主，不适合评估多步用户内在状态演化。
 
@@ -97,5 +98,5 @@
 | :--- | :--- | :--- |
 | **Phase 0 · 接入契约与双平台立界** | 1 天 | 将 `world_contract/` 复制到新项目，运行 `python -m world_contract.self_check` 通过全部门禁；确立「数据治理工厂」与「RSI 实验平台」物理边界及评测裁判只读权限 |
 | **Phase 1 · 2–3 个主力集跑通最小闭环** | 1–2 周 | 数据治理工厂优先打通 `Yambda`（验 Tier-0→1→2）、`VK-LSVD`（验被动曝光裁剪与 `entity_ranking`）及 `Sber MBD` 或 `T-ECD` 其一（验多期 OOT 与原生多任务）；全量通过 `validate_bundle_manifest(verify_checksums=True)` 与 `validate_batch / validate_supervision / validate_user_independence` |
-| **Phase 2 · 主干 Scaling 与 22→220 扩展** | 3–6 周 | 在 RSI 实验平台内按 `PARAM_GROUPS` 实现生产级 `DomainFrontEnd`、标准主干族 `WorldModelCore`、四件套 `PretextSuite` 与 `TaskSuite`；以域内同质批 + 多域温度采样扩展至全部 8 个核验收集 + 20–50+ 扩展燃料池（保留 Held-out Domains），逐项通过第 3 章四项科研验收宪法 |
+| **Phase 2 · 主干 Scaling 与 22→220 扩展** | 3–6 周 | 在 RSI 实验平台内按 `PARAM_GROUPS` 实现生产级 `DomainFrontEnd`、标准主干族 `WorldModelCore`、四件套 `PretextSuite` 与 `TaskSuite`；以域内同质批 + 多域温度采样扩展至全部 7 个核心开发验收集 + 20–50+ 扩展燃料池（永久隔离 `KKBox` 等留出领域），逐项通过第 3 章四项科研验收宪法 |
 | **Phase 3 · 导出 `CoreArtifact` 跨项目无损合流** | 持续迭代 | 导出 `core.safetensors` + `core_manifest.json` + `golden_seam.safetensors`，经合流双方运行 `validate_core_artifact(..., core_builder=...)` 数值对账通过后，直接将共享主干权重互插迁移至目标业务域或新训练平台 |

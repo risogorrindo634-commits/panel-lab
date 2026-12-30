@@ -710,6 +710,8 @@ def write_bundle_split(
                     t_tensors["candidate_entity_ids"] = tgt.candidate_entity_ids[start:end].detach().cpu().contiguous()
                 if tgt.candidate_ext_emb is not None:
                     t_tensors["candidate_ext_emb"] = tgt.candidate_ext_emb[start:end].detach().cpu().contiguous()
+                if tgt.treatment_arm is not None:
+                    t_tensors["treatment_arm"] = tgt.treatment_arm[start:end].detach().cpu().long().contiguous()
                 if tgt.label_start is not None:
                     t_tensors["label_start"] = tgt.label_start[start:end].detach().cpu().long().contiguous()
                 if tgt.label_end is not None:

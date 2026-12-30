@@ -29,7 +29,7 @@ VALID_EMBEDDING_PROVENANCE = ("pure_content", "causal_cutoff_cf")
 VALID_ABSENCE_MODES = ("zero_mask", "continuous")
 VALID_TRANSFER_SCOPES = ("universal", "conditional", "domain_specific")
 VALID_BACKFILL_ACTIONS = ("dropped", "lagged")
-VALID_TASK_TYPES = ("binary", "multiclass", "continuous_dist", "entity_ranking")
+VALID_TASK_TYPES = ("binary", "multiclass", "continuous_dist", "entity_ranking", "uplift")
 VALID_EXPOSURE_OBSERVABILITY = ("none", "passive_logged", "randomized")
 VALID_DECISION_MODES = ("autonomous", "conditioned")
 VALID_LABEL_ORIGINS = ("native", "derived")
@@ -434,7 +434,7 @@ class TaskSpec:
     """统一任务规格（相对视野，天然跨多锚点复用，覆盖宏观统计与细粒度语义/实体预测任务族）。"""
 
     name: str
-    task_type: str  # binary | multiclass | continuous_dist | entity_ranking
+    task_type: str  # binary | multiclass | continuous_dist | entity_ranking | uplift
     label_start_offset: int  # 相对 anchor_step 的起始偏移，必须 >= 1
     label_end_offset: int  # 相对 anchor_step 的终止偏移，必须 >= label_start_offset
     reveal_lag: int  # 相对 anchor_step 的可观测滞后，必须 >= label_end_offset
@@ -459,6 +459,7 @@ class TaskTarget:
     valid_mask: torch.Tensor
     candidate_entity_ids: Optional[torch.Tensor] = None  # int64 [B, N_cand, E_slots] (entity_ranking)
     candidate_ext_emb: Optional[torch.Tensor] = None  # float [B, N_cand, D_ext] (entity_ranking)
+    treatment_arm: Optional[torch.Tensor] = None  # int64 [B] in [0, output_dim) (uplift：0 为对照组，1..K-1 为作用组)
     label_start: Optional[torch.Tensor] = None  # int64 [B]
     label_end: Optional[torch.Tensor] = None  # int64 [B]
     available_at: Optional[torch.Tensor] = None  # int64 [B]

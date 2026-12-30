@@ -896,3 +896,77 @@ def test_entity_table_online_lookup_and_causal_entity_state(tmp_path):
     bad_batch = dataclasses.replace(batch, track_e=dataclasses.replace(batch.track_e, entity_state=bad_st))
     with pytest.raises(ContractViolation, match="entity_state_valid=False"):
         validate_batch(bad_batch)
+
+
+def test_uplift_task_form_alignment_and_counterexamples(tmp_path):
+    """验证 uplift 输出形式（对齐契约 1.13 草案 02§10）的规格、监督校验、任务头输出与反例拦截。"""
+    from world_contract import validate_task_spec
+
+    torch.manual_seed(31)
+    batch = _make_tier0_wide_batch(B=4, T=6)
+    uplift_spec = TaskSpec(
+        "promo_response",
+        "uplift",
+        label_start_offset=1,
+        label_end_offset=2,
+        reveal_lag=2,
+        decision_mode="autonomous",
+        output_dim=3,
+    )
+    valid = batch.pad_mask.clone()
+    arms = torch.tensor([0, 1, 2, 0], dtype=torch.long)
+    vals = torch.tensor([0.0, 1.0, 1.0, 0.0], dtype=torch.float32)
+    sup = SupervisionBundle(
+        anchor_step=batch.anchor_step,
+        tasks=(TaskTarget(spec=uplift_spec, values=vals, valid_mask=valid, treatment_arm=arms),),
+    )
+    validate_supervision(batch, sup)
+
+    fe = ReferenceFrontEnd(batch.spec, num_slots=4, d_model=32)
+    core = ReferenceWorldModelCore(d_model=32, depth=2, heads=4)
+    head = ReferenceTaskHead([uplift_spec], d_model=32)
+    out = head(core(fe(batch)))
+    assert out["promo_response"].shape == (4, 3)
+
+    bdir = tmp_path / "uplift_bundle"
+    write_bundle_split(
+        bdir,
+        spec=batch.spec,
+        anchor_step=batch.anchor_step,
+        user_ids=[f"u{i}" for i in range(4)],
+        step_ids=batch.step_ids,
+        step_delta_t=batch.step_delta_t,
+        step_present=batch.step_present,
+        track_s=batch.track_s,
+        supervision=sup,
+        split="train",
+        license_id="Apache-2.0",
+    )
+    validate_bundle_manifest(bdir, verify_checksums=True)
+
+    # 反例 1：uplift output_dim < 2 必须拦截
+    with pytest.raises(ContractViolation, match="output_dim"):
+        validate_task_spec(
+            TaskSpec("bad_uplift", "uplift", label_start_offset=1, label_end_offset=1, reveal_lag=1, output_dim=1)
+        )
+
+    # 反例 2：缺少 treatment_arm 必须拦截
+    with pytest.raises(ContractViolation, match="treatment_arm"):
+        validate_supervision(
+            batch,
+            SupervisionBundle(
+                anchor_step=batch.anchor_step,
+                tasks=(TaskTarget(spec=uplift_spec, values=vals, valid_mask=valid, treatment_arm=None),),
+            ),
+        )
+
+    # 反例 3：treatment_arm 越界必须拦截
+    bad_arms = torch.tensor([0, 3, 1, 0], dtype=torch.long)
+    with pytest.raises(ContractViolation, match="treatment_arm 越界"):
+        validate_supervision(
+            batch,
+            SupervisionBundle(
+                anchor_step=batch.anchor_step,
+                tasks=(TaskTarget(spec=uplift_spec, values=vals, valid_mask=valid, treatment_arm=bad_arms),),
+            ),
+        )

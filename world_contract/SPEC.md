@@ -155,7 +155,7 @@
 
 ### 4.2 相对视野任务协议（`TaskSpec` + `SupervisionBundle`）
 
-- 4 类标准任务头：`binary`、`multiclass`、`continuous_dist`、`entity_ranking`；
+- 5 类标准任务头：`binary`、`multiclass`、`continuous_dist`、`entity_ranking`、`uplift`（与契约 1.13 草案 `02 §10` 五种输出形式对齐）；
 - 统一采用相对偏移视野：`label_start_offset >= 1`、`label_end_offset >= label_start_offset`、`reveal_lag >= label_end_offset`，同一 `TaskSpec` 可跨全部滑窗锚点复用（非均匀窗口可在 `TaskTarget` 中逐样本提供 `label_start / label_end / available_at`）；
 - 显式声明决策模式 `decision_mode ∈ {"autonomous", "conditioned"}`、标签来源 `label_origin ∈ {"native", "derived"}` 与正交网格因子 `task_factors`。
 

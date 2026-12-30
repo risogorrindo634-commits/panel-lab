@@ -565,7 +565,7 @@ class ReferenceWorldModelCore(WorldModelCore):
 
 
 class ReferenceTaskHead(nn.Module):
-    """第 4 层统一任务头：支持 binary / multiclass / continuous_dist 与 Event-Native 目标-历史交叉注意力 entity_ranking。"""
+    """第 4 层统一任务头：支持 binary / multiclass / continuous_dist / uplift 与 Event-Native 目标-历史交叉注意力 entity_ranking。"""
 
     def __init__(
         self,
@@ -605,6 +605,8 @@ class ReferenceTaskHead(nn.Module):
                 self.heads[spec.name] = nn.Linear(d_model, spec.horizon * spec.output_dim)
             elif spec.task_type == "entity_ranking":
                 self.heads[spec.name] = nn.Linear(d_model, d_model, bias=False)
+            elif spec.task_type == "uplift":
+                self.heads[spec.name] = nn.Linear(d_model, spec.output_dim)
 
     def _readout(self, seam: SeamTensor, task_name: str) -> torch.Tensor:
         state_seq = seam.state_tokens
@@ -668,4 +670,6 @@ class ReferenceTaskHead(nn.Module):
                 else:
                     q_user = self.heads[name](user_vec).unsqueeze(1)
                     outputs[name] = torch.matmul(q_user, cand_vec.transpose(-1, -2)).squeeze(1) * (self.d_model ** -0.5)
+            elif spec.task_type == "uplift":
+                outputs[name] = self.heads[name](user_vec)  # [B, output_dim]：对照组与各作用组预测值
         return outputs
