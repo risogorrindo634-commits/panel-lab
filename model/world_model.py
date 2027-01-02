@@ -25,7 +25,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from world_contract.schema import EventStateBatch, SeamTensor, TaskSpec
+from world_contract.schema import VALID_ABSENCE_MODES, EventStateBatch, SeamTensor, TaskSpec
 from world_contract.seam import (
     ContinuousTimeEncoder,
     DomainFrontEnd,
@@ -33,6 +33,32 @@ from world_contract.seam import (
     WorldModelCore,
 )
 from world_contract.validator import ContractViolation, validate_batch, validate_seam
+
+
+def _last_valid_index(mask: torch.Tensor) -> torch.Tensor:
+    """返回二维布尔掩码 `[B, L]` 中每行最后一个 True 的下标；全 False 时回退为 0。
+
+    注意：TrackE 展平为 `[B, T*M]` 或 TrackS 存在中间缺席步时，有效位是非连续的，
+    严禁使用 `mask.sum(dim=1) - 1`（否则会落到中间的 padding 零槽）。
+    """
+    L = mask.shape[1]
+    idx = torch.arange(L, device=mask.device, dtype=torch.long).unsqueeze(0)
+    return torch.where(mask, idx, torch.zeros_like(idx)).max(dim=1).values
+
+
+def _anchor_macro_state(seam_out: SeamTensor) -> torch.Tensor:
+    """提取锚点处的宏观状态向量 `[B, d]`。
+
+    - `absence_mode == "continuous"`：末步 `T - 1` 已吸收尾部缺席演化（且补位用户 `pad_mask=False`
+      已严格清零），直接取 `state_tokens[:, -1]`；
+    - `absence_mode == "zero_mask"`：取 `step_valid` 最后一个有效步下标对应的状态。
+    """
+    state_seq = seam_out.state_tokens  # [B, T, d]
+    if seam_out.absence_mode == "continuous":
+        return state_seq[:, -1]
+    B = state_seq.shape[0]
+    last_t = _last_valid_index(seam_out.step_valid)
+    return state_seq[torch.arange(B, device=state_seq.device), last_t]
 
 
 class RMSNorm(nn.Module):
@@ -136,13 +162,13 @@ class CausalTimeBiasBlock(nn.Module):
         )
         scores = scores + bias
 
-        # 严格因果掩码（允许自身位，防止全 -inf 产生 NaN）
+        # 严格因果掩码（允许自身位，防止全 -inf 产生 NaN）；在 fp32 下计算 softmax 保障昇腾 bf16 精度
         causal = torch.tril(torch.ones(L, L, device=x.device, dtype=torch.bool))
         key_ok = valid[:, None, None, :] & causal[None, None, :, :]
         eye = torch.eye(L, device=x.device, dtype=torch.bool)[None, None, :, :]
         scores = scores.masked_fill(~(key_ok | eye), -1e4)
 
-        attn = self.drop(torch.softmax(scores, dim=-1))
+        attn = self.drop(torch.softmax(scores.float(), dim=-1).to(x.dtype))
         ctx = torch.matmul(attn, v).transpose(1, 2).contiguous().view(B, L, d)
         x = x + self.drop(self.out_proj(ctx))
         x = x + self.ffn(self.norm2(x))
@@ -166,8 +192,8 @@ class EventNativeFrontEnd(DomainFrontEnd):
         super().__init__()
         if num_slots < 1:
             raise ValueError("num_slots K 必须 >= 1")
-        if absence_mode not in ("continuous", "zero_absent"):
-            raise ContractViolation(f"absence_mode 非法: {absence_mode}")
+        if absence_mode not in VALID_ABSENCE_MODES:
+            raise ContractViolation(f"absence_mode 非法: {absence_mode}（允许 {VALID_ABSENCE_MODES}）")
         self.spec = spec
         self.num_slots = int(num_slots)
         self.d_model = int(d_model)
@@ -281,9 +307,10 @@ class EventNativeFrontEnd(DomainFrontEnd):
         ev_m = ev_valid.unsqueeze(-1).to(dtype)
         step_pool = (h * ev_m).sum(dim=2) / ev_m.sum(dim=2).clamp(min=1.0)  # [B, T, d]
 
-        # 构造事件原生连续时间轴：按 step_delta_t 累积步起点 + sub_step_offset
-        step_origin = torch.cumsum(batch.step_delta_t.to(dtype), dim=1) - batch.step_delta_t.to(dtype)
-        ev_time = (step_origin.unsqueeze(-1) + te.sub_step_offset).reshape(B, T * M)
+        # 构造事件原生连续时间轴：按 step_delta_t 累积步起点 + 步内相对偏移按步长缩放（保持量纲一致且严格单调）
+        step_dt = batch.step_delta_t.to(dtype)
+        step_origin = torch.cumsum(step_dt, dim=1) - step_dt
+        ev_time = (step_origin.unsqueeze(-1) + te.sub_step_offset.to(dtype) * step_dt.unsqueeze(-1)).reshape(B, T * M)
         ev_tokens = h.reshape(B, T * M, self.d_model)
         ev_valid_flat = ev_valid.reshape(B, T * M)
         return step_pool, ev_tokens, ev_valid_flat, ev_time
@@ -493,7 +520,7 @@ class PairwiseCrossAttnBlock(nn.Module):
         safe_valid[:, 0] = safe_valid[:, 0] | (~has_any[:, 0])
         sc = sc.masked_fill(~safe_valid[:, None, None, :], -1e4)
 
-        attn = self.drop(torch.softmax(sc, dim=-1)) * has_any[:, None, None, :].to(q.dtype)
+        attn = self.drop(torch.softmax(sc.float(), dim=-1).to(q.dtype)) * has_any[:, None, None, :].to(q.dtype)
         ctx = torch.matmul(attn, Vv).transpose(1, 2).contiguous().view(B, K, self.d_model)
         pv = self.pair_val(p_feat)
         pv_agg = torch.einsum("bhkl,bklc->bkhc", attn, pv).contiguous().view(B, K, self.heads * 32)
@@ -517,19 +544,32 @@ class NextContentSSLHead(nn.Module):
         event_valid: torch.Tensor,   # [B, L] bool
         max_samples: int = 2048,
     ) -> torch.Tensor:
-        """严格窗口内 t -> t+1 批内对比损失，绝不触碰锚点之后任何未来事件。"""
-        nxt_valid = event_valid[:, :-1] & event_valid[:, 1:] & (event_emb[:, 1:].abs().sum(dim=-1) > 0)
+        """严格窗口内按单用户真实因果顺序配对下一条有效事件（支持跨步与跨缺席周，绝不触碰锚点后未来事件）。"""
+        B, L = event_valid.shape
+        if L < 2:
+            return event_tokens.sum() * 0.0
+        device = event_valid.device
+        pos = torch.arange(L, device=device, dtype=torch.long).unsqueeze(0).expand(B, L)
+        sentinel = torch.where(event_valid, pos, torch.full_like(pos, L))
+        # 对位置 j > i 求最小有效下标（反向 cummin），纯单用户向量化、零跨用户
+        next_idx_rev, _ = torch.cummin(sentinel[:, 1:].flip(dims=[1]), dim=1)
+        next_idx = next_idx_rev.flip(dims=[1])  # [B, L - 1]
+        has_next = event_valid[:, :-1] & (next_idx < L)
+        safe_next = next_idx.clamp(max=L - 1)
+        tgt_emb_all = event_emb.gather(1, safe_next.unsqueeze(-1).expand(B, L - 1, event_emb.shape[-1]))
+        nxt_valid = has_next & (tgt_emb_all.abs().sum(dim=-1) > 0)
         if not nxt_valid.any():
             return event_tokens.sum() * 0.0
         bi, ti = torch.nonzero(nxt_valid, as_tuple=True)
         if bi.numel() > max_samples:
-            perm = torch.randperm(bi.numel(), device=event_tokens.device)[:max_samples]
+            perm = torch.randperm(bi.numel(), device=device)[:max_samples]
             bi, ti = bi[perm], ti[perm]
-        pred = F.normalize(self.proj(event_tokens[bi, ti]), dim=-1)
-        tgt = F.normalize(event_emb[bi, ti + 1], dim=-1)
-        scale = self.logit_scale.exp().clamp(1.0, 30.0)
+        tj = safe_next[bi, ti]
+        pred = F.normalize(self.proj(event_tokens[bi, ti]).float(), dim=-1)
+        tgt = F.normalize(event_emb[bi, tj].float(), dim=-1)
+        scale = self.logit_scale.float().exp().clamp(1.0, 30.0)
         logits = (pred @ tgt.T) * scale
-        return F.cross_entropy(logits, torch.arange(pred.size(0), device=event_tokens.device))
+        return F.cross_entropy(logits, torch.arange(pred.size(0), device=device))
 
     @torch.no_grad()
     def zero_shot_score(
@@ -541,11 +581,12 @@ class NextContentSSLHead(nn.Module):
         if not seam_out.has_event_stream or seam_out.event_tokens is None or seam_out.event_valid is None:
             raise ContractViolation("zero_shot_score 需要 Event-Native SeamTensor（preserve_event_stream=True）")
         B = seam_out.tokens.shape[0]
-        li = (seam_out.event_valid.long().sum(dim=1) - 1).clamp(min=0)
+        li = _last_valid_index(seam_out.event_valid)
+        has_any = seam_out.event_valid.any(dim=1, keepdim=True).to(cand_emb.dtype)
         h_last = seam_out.event_tokens[torch.arange(B, device=cand_emb.device), li]
-        pred_e = F.normalize(self.proj(h_last), dim=-1)
-        c_norm = F.normalize(cand_emb, dim=-1)
-        return (c_norm * pred_e.unsqueeze(1)).sum(dim=-1)  # [B, K_cand]
+        pred_e = F.normalize(self.proj(h_last).float(), dim=-1)
+        c_norm = F.normalize(cand_emb.float(), dim=-1)
+        return ((c_norm * pred_e.unsqueeze(1)).sum(dim=-1).to(cand_emb.dtype)) * has_any  # [B, K_cand]
 
 
 class PairwiseEntityRankingHead(nn.Module):
@@ -574,7 +615,9 @@ class PairwiseEntityRankingHead(nn.Module):
         self.xattn_blocks = nn.ModuleList(
             [PairwiseCrossAttnBlock(d_model, pair_dim=8, heads=heads, dropout=dropout) for _ in range(n_xattn)]
         )
-        self.temps = nn.Parameter(torch.tensor([1.0, 4.0, 12.0, 30.0]))
+        # 仅保留实际参与前向的两个温度参数，避免分布式/全参梯度检查出现未使用的死参数
+        self.temp_med = nn.Parameter(torch.tensor(4.0))
+        self.temp_hot = nn.Parameter(torch.tensor(12.0))
         self.stat_plr = PerColumnPLR(9, d_col=16, n_freq=6)
         self.stat_proj = nn.Linear(9 * 16, d_model)
         self.readout = nn.Sequential(
@@ -606,7 +649,7 @@ class PairwiseEntityRankingHead(nn.Module):
         Ls = h.shape[1]
         dtype = cand_emb.dtype
 
-        li = (vm.long().sum(dim=1) - 1).clamp(min=0)
+        li = _last_valid_index(vm)
         t_last = th[torch.arange(B, device=h.device), li].unsqueeze(1)
         log_age = (torch.log1p((t_last - th).clamp(min=0.0)) / 8.0) * vm.to(dtype)  # [B, L]
 
@@ -649,8 +692,8 @@ class PairwiseEntityRankingHead(nn.Module):
         s_top5 = torch.topk(sim_m, k=min(5, Ls), dim=-1).values.clamp(min=-1.0).mean(dim=-1) * has_any.to(dtype)
         s_top20 = torch.topk(sim_m, k=min(20, Ls), dim=-1).values.clamp(min=-1.0).mean(dim=-1) * has_any.to(dtype)
         s_mean = (sim * vm[:, None, :].to(dtype)).sum(dim=-1) / vm.to(dtype).sum(dim=-1, keepdim=True).clamp(min=1.0)
-        w_hot = torch.softmax(sim_m * F.softplus(self.temps[2]), dim=-1) * has_any[:, None, :].to(dtype)
-        w_med = torch.softmax(sim_m * F.softplus(self.temps[1]), dim=-1) * has_any[:, None, :].to(dtype)
+        w_hot = torch.softmax((sim_m * F.softplus(self.temp_hot)).float(), dim=-1).to(dtype) * has_any[:, None, :].to(dtype)
+        w_med = torch.softmax((sim_m * F.softplus(self.temp_med)).float(), dim=-1).to(dtype) * has_any[:, None, :].to(dtype)
         l2_min = l2.masked_fill(~safe_vm[:, None, :], 1e4).min(dim=-1).values * has_any.to(dtype)
         stat_vec = torch.stack(
             [
@@ -668,10 +711,8 @@ class PairwiseEntityRankingHead(nn.Module):
         )
         stat_h = self.stat_proj(self.stat_plr(stat_vec))
 
-        # 融合宏观末步 [STATE_t]（来自 SeamTensor 末槽）
-        state_seq = seam_out.state_tokens  # [B, T, d]
-        last_t = (seam_out.step_valid.long().sum(dim=1) - 1).clamp(min=0)
-        macro_state = state_seq[torch.arange(B, device=h.device), last_t].unsqueeze(1).expand(B, K, -1)
+        # 融合锚点处宏观 [STATE_t]（continuous 取末步 T-1，zero_mask 取最后有效步）
+        macro_state = _anchor_macro_state(seam_out).unsqueeze(1).expand(B, K, -1)
 
         return self.readout(torch.cat([q, q0, macro_state, q * q0, stat_h], dim=-1)).squeeze(-1)
 
@@ -694,13 +735,16 @@ class UserBehaviorWorldModel(nn.Module):
         d = core.d_model
         self.pretext = NextContentSSLHead(d, content_dim) if content_dim > 0 else None
         self.head = nn.ModuleDict()
+        self._task_specs: Dict[str, TaskSpec] = {}
         for t in autonomous_tasks:
+            self._task_specs[t.name] = t
             if t.task_type == "binary":
                 self.head[t.name] = nn.Sequential(RMSNorm(d), nn.Linear(d, 1))
             elif t.task_type == "multiclass":
                 self.head[t.name] = nn.Sequential(RMSNorm(d), nn.Linear(d, t.num_classes))
             elif t.task_type == "continuous_dist":
-                self.head[t.name] = nn.Sequential(RMSNorm(d), nn.Linear(d, t.output_dim))
+                # 严格遵循 WM-Contract v1：输出重塑为 [B, horizon, output_dim]
+                self.head[t.name] = nn.Sequential(RMSNorm(d), nn.Linear(d, int(t.horizon) * int(t.output_dim)))
             elif t.task_type == "uplift":
                 self.head[t.name] = nn.Sequential(RMSNorm(d), nn.Linear(d, t.output_dim))
         if content_dim > 0:
@@ -730,12 +774,17 @@ class UserBehaviorWorldModel(nn.Module):
 
     def predict_autonomous(self, seam_out: SeamTensor) -> Dict[str, torch.Tensor]:
         B = seam_out.tokens.shape[0]
-        last_t = (seam_out.step_valid.long().sum(dim=1) - 1).clamp(min=0)
-        s_last = seam_out.state_tokens[torch.arange(B, device=seam_out.tokens.device), last_t]
+        s_last = _anchor_macro_state(seam_out)
         out: Dict[str, torch.Tensor] = {}
         for name, mod in self.head.items():
             if name == "entity_ranking":
                 continue
             pred = mod(s_last)
-            out[name] = pred.squeeze(-1) if pred.shape[-1] == 1 else pred
+            spec = self._task_specs.get(name)
+            if spec is not None and spec.task_type == "continuous_dist":
+                out[name] = pred.view(B, int(spec.horizon), int(spec.output_dim))
+            elif spec is not None and spec.task_type == "binary":
+                out[name] = pred.squeeze(-1)
+            else:
+                out[name] = pred
         return out

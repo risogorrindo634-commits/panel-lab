@@ -211,3 +211,51 @@ def test_world_bundle_reader_end_to_end_and_test_label_guard(tmp_path: Path) -> 
             validate_user_independence(lambda b: wm.forward_seam(b), mb_feat)
 
     assert total_real == B
+
+
+def test_load_entity_state_tables_rejects_shape_mismatch(tmp_path: Path) -> None:
+    """反例：entity_state_table 实际张量形状与 manifest 声明不符时须立即拒绝。"""
+    import json
+    from safetensors.torch import save_file as save_safetensors
+
+    spec = DomainSpec(
+        domain_id="state_shape_check",
+        step_unit="week",
+        numeric_cols=(ColumnSpec("num_0"),),
+        entity_slots=(EntitySlotSpec("author_id", mode="id", vocab_size=10),),
+    )
+    B, T = 2, 3
+    bdir = tmp_path / "bad_state_bundle"
+    write_bundle_split(
+        bdir,
+        spec=spec,
+        anchor_step=10,
+        user_ids=["u0", "u1"],
+        step_ids=torch.arange(8, 11).unsqueeze(0).expand(B, T).clone(),
+        step_delta_t=torch.ones(B, T),
+        step_present=torch.ones(B, T, dtype=torch.bool),
+        track_s=TrackS(
+            numeric=torch.randn(B, T, 1, 1),
+            numeric_valid=torch.ones(B, T, 1, 1, dtype=torch.bool),
+            sub_step_present=torch.ones(B, T, 1, dtype=torch.bool),
+        ),
+        split="train",
+        shard_size=2,
+        license_id="Apache-2.0",
+    )
+    write_entity_state_table(bdir, slot_id="author_id", states=torch.randn(10, 11, 3), max_step_cutoff=10)
+    # 篡改张量形状并更新 manifest checksum，仅保留错误的 shape 元数据以单独验证形状核对
+    st_path = bdir / "entity_state_tables" / "author_id.safetensors"
+    save_safetensors({"states": torch.randn(10, 11, 4)}, str(st_path))
+    mpath = bdir / "bundle_manifest.json"
+    manifest_data = json.loads(mpath.read_text(encoding="utf-8"))
+    from world_contract.bundle import compute_file_sha256
+
+    sha, sz = compute_file_sha256(st_path)
+    manifest_data["entity_state_tables"][0]["file"]["sha256"] = sha
+    manifest_data["entity_state_tables"][0]["file"]["size_bytes"] = sz
+    mpath.write_text(json.dumps(manifest_data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    reader = WorldBundleReader(bdir, verify_checksums=True)
+    with pytest.raises(ContractViolation, match="形状"):
+        reader.load_entity_state_tables()

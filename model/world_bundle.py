@@ -157,7 +157,13 @@ class WorldBundleReader:
             raw = load_safetensors(str(path))
             if "states" not in raw:
                 raise ContractViolation(f"entity_state_table 缺少 states 张量: {path}")
-            tables[entry.slot_id] = raw["states"]
+            states = raw["states"]
+            expected = (int(entry.num_entities), int(entry.num_steps), int(entry.state_dim))
+            if tuple(states.shape) != expected:
+                raise ContractViolation(
+                    f"entity_state_table {entry.slot_id} 形状 {tuple(states.shape)} 与 manifest 声明 {expected} 不符"
+                )
+            tables[entry.slot_id] = states
         return tables
 
     def load_feature_shard(

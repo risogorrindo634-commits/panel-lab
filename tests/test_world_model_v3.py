@@ -240,3 +240,105 @@ def test_pairwise_ranking_ssl_zero_shot_and_core_artifact(tmp_path: Path) -> Non
         ),
         verify_checksums=True,
     )
+
+
+def test_sparse_cross_step_ssl_last_index_zero_mask_continuous_dist_and_bf16() -> None:
+    """回归验证：
+    1. 每步仅 1 条有效事件（M=6 非连续）时，跨步 SSL 损失非零、Zero-Shot 不读到 padding 零槽、全空用户归零；
+    2. PairwiseEntityRankingHead 全部参数均有有限梯度（无死温度参数）；
+    3. absence_mode='zero_mask' 通过契约校验并按最大有效下标取锚点状态，'continuous' 末步吸收尾部缺席演化；
+    4. continuous_dist 精确输出 [B, horizon, output_dim]（含 horizon=4,output_dim=2 与 horizon=1,output_dim=1）；
+    5. event_time 按 step_delta_t 缩放步内偏移且 bf16 前反向无 NaN/Inf。
+    """
+    torch.manual_seed(97)
+    B, T, M, D_ext = 4, 4, 6, 16
+    b2 = _make_tier2_batch(B=B, T=T, M=M, D_ext=D_ext)
+    assert b2.track_e is not None and b2.track_s is not None
+    # 构造极端稀疏非连续事件：用户 0/1/2 每步仅第 0 槽有效（间隔 5 个 padding 槽），用户 3 全空
+    sparse_em = torch.zeros(B, T, M, dtype=torch.bool)
+    sparse_em[:3, :, 0] = True
+    # 给用户 1 构造中间缺席步 (t=1) 和尾部缺席步 (t=3)
+    sp = torch.ones(B, T, dtype=torch.bool)
+    sp[1, 1] = False
+    sp[1, 3] = False
+    sp[3, :] = False
+    sparse_em[1, 1, :] = False
+    sparse_em[1, 3, :] = False
+
+    b2.step_present.copy_(sp)
+    b2.step_delta_t.copy_(torch.tensor([[7.0, 7.0, 14.0, 7.0]] * B))
+    b2.track_s.numeric.mul_(sp[:, :, None, None].float())
+    b2.track_s.numeric_valid.copy_(sp[:, :, None, None].expand_as(b2.track_s.numeric_valid))
+    b2.track_s.sub_step_present.copy_(sp[:, :, None])
+    b2.track_e.event_mask.copy_(sparse_em)
+    b2.track_e.event_type.copy_(torch.where(sparse_em, torch.ones_like(b2.track_e.event_type), torch.zeros_like(b2.track_e.event_type)))
+    b2.track_e.sub_step_offset.copy_(torch.where(sparse_em, torch.full((B, T, M), 0.5), torch.zeros(B, T, M)))
+    b2.track_e.num_attrs.mul_(sparse_em.unsqueeze(-1).float())
+    b2.track_e.attr_valid.copy_(sparse_em.unsqueeze(-1).expand_as(b2.track_e.attr_valid))
+    assert b2.track_e.ext_emb is not None and b2.track_e.entity_state is not None and b2.track_e.entity_state_valid is not None
+    b2.track_e.ext_emb.mul_(sparse_em.unsqueeze(-1).float())
+    b2.track_e.entity_state.mul_(sparse_em.unsqueeze(-1).float())
+    b2.track_e.entity_state_valid.copy_(sparse_em.unsqueeze(-1).expand_as(b2.track_e.entity_state_valid))
+    validate_batch(b2)
+
+    # 1. 验证 zero_mask 契约兼容 + 连续时间轴按 step_delta_t 缩放
+    fe_zm = EventNativeFrontEnd(b2.spec, num_slots=4, d_model=32, absence_mode="zero_mask", preserve_event_stream=True)
+    seam_zm = fe_zm(b2)
+    validate_seam(seam_zm, expected_k=4, expected_d=32)
+    assert seam_zm.event_time is not None
+    # step 0 delta_t=7.0, offset=0.5 -> 3.5; step 2 origin=14.0, delta_t=14.0, offset=0.5 -> 21.0
+    assert abs(seam_zm.event_time[0, 0].item() - 3.5) < 1e-5
+    assert abs(seam_zm.event_time[0, 2 * M].item() - 21.0) < 1e-5
+
+    # 2. 验证 continuous + continuous_dist 双形状 + 跨步 SSL + Zero-Shot + 全参梯度
+    t_dist4 = TaskSpec("gmv_4w", "continuous_dist", label_start_offset=1, label_end_offset=4, reveal_lag=4, horizon=4, output_dim=2)
+    t_dist1 = TaskSpec("watch_1w", "continuous_dist", label_start_offset=1, label_end_offset=1, reveal_lag=1, horizon=1, output_dim=1)
+    t_bin = TaskSpec("drop_50", "binary", label_start_offset=1, label_end_offset=4, reveal_lag=4)
+    fe = EventNativeFrontEnd(b2.spec, num_slots=4, d_model=32, absence_mode="continuous", preserve_event_stream=True)
+    core = PairwiseHSTUWorldModelCore(d_model=32, depth=2, event_layers=2, heads=4, dropout=0.0)
+    wm = UserBehaviorWorldModel(fe, core, autonomous_tasks=(t_bin, t_dist4, t_dist1), content_dim=D_ext, ranking_heads=4)
+
+    seam_out = wm.forward_seam(b2)
+    preds = wm.predict_autonomous(seam_out)
+    assert preds["drop_50"].shape == (B,)
+    assert preds["gmv_4w"].shape == (B, 4, 2)
+    assert preds["watch_1w"].shape == (B, 1, 1)
+
+    hist_emb = b2.track_e.ext_emb.reshape(B, T * M, D_ext)
+    assert wm.pretext is not None and seam_out.event_tokens is not None and seam_out.event_valid is not None
+    ssl_loss = wm.pretext.ssl_loss(seam_out.event_tokens, hist_emb, seam_out.event_valid)
+    assert torch.isfinite(ssl_loss) and ssl_loss.item() > 0.0
+
+    cand_emb = torch.randn(B, 5, D_ext)
+    zs = wm.pretext.zero_shot_score(seam_out, cand_emb)
+    assert zs[:3].abs().sum().item() > 0.0
+    assert torch.equal(zs[3], torch.zeros(5))  # 全空用户严格归零
+
+    rk = wm.head["entity_ranking"](
+        seam_out, hist_emb=hist_emb, cand_emb=cand_emb, cand_scalars=torch.randn(B, 5, 1)
+    )
+    total_loss = ssl_loss + rk.pow(2).mean() + preds["drop_50"].pow(2).mean() + preds["gmv_4w"].pow(2).mean() + preds["watch_1w"].pow(2).mean()
+    total_loss.backward()
+    for name, p in wm.head["entity_ranking"].named_parameters():
+        assert p.grad is not None and torch.isfinite(p.grad).all(), f"排序头参数 {name} 缺少有效梯度"
+
+    # 3. 验证 bf16 前反向数值稳定（昇腾 910B3 混精安全）
+    wm_bf16 = UserBehaviorWorldModel(
+        EventNativeFrontEnd(b2.spec, num_slots=4, d_model=32, absence_mode="continuous", preserve_event_stream=True),
+        PairwiseHSTUWorldModelCore(d_model=32, depth=2, event_layers=2, heads=4, dropout=0.0),
+        autonomous_tasks=(t_bin, t_dist4),
+        content_dim=D_ext,
+        ranking_heads=4,
+    ).to(torch.bfloat16)
+    with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        s_bf = wm_bf16.forward_seam(b2)
+        p_bf = wm_bf16.predict_autonomous(s_bf)
+        r_bf = wm_bf16.head["entity_ranking"](
+            s_bf,
+            hist_emb=hist_emb.to(torch.bfloat16),
+            cand_emb=cand_emb.to(torch.bfloat16),
+            cand_scalars=torch.zeros(B, 5, 1, dtype=torch.bfloat16),
+        )
+        assert torch.isfinite(r_bf.float()).all() and torch.isfinite(p_bf["gmv_4w"].float()).all()
+        (r_bf.float().pow(2).mean() + p_bf["gmv_4w"].float().pow(2).mean()).backward()
+
